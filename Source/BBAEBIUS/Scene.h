@@ -148,23 +148,27 @@ inline void crowd(Mesh& m,const Game& g){
         }
     }
 }
+inline void shieldMesh(Mesh& m,ShieldPose pose,Tint accent,Tint trim){
+    V n=pose.normal,c=pose.centre,side=cross(pose.top,n);
+    m.rod(c-n*.09f,c,.39f,.4f,trim,32,side);
+    m.rod(c,c+n*.02f,.37f,.36f,accent,32,side);
+    m.rod(c+n*.022f,c+n*.11f,.132f,.059f,Brass,20,side);
+    for(int j=0;j<12;j++){
+        V radial=side*cosf(j*Tau/12)+pose.top*sinf(j*Tau/12);
+        V rivet=c+radial*.33f+n*.02f;
+        m.rod(rivet,rivet+n*.015f,.017f,.011f,Gold,6,side);
+        m.tri(c+n*.023f+radial*.12f,c+n*.023f+radial*.29f,
+            c+n*.023f+radial*.119f+cross(radial,n)*.045f,Gold);
+    }
+}
 inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
-    float run=cap(f.speed*.46f),wave=sinf(f.step)*run,pain=f.flash*3.8f;
-    float kneel=f.headLost?cap(f.fall*2.7f):0;
-    float fall=f.headLost?cap((f.fall-.37f)*1.59f)*1.44f:f.fall*1.5f;
-    float bounce=f.legLost?cap(sinf(f.hop*8.38f))*(1-f.fall):0;
-    float air=sinf(time*(f.lung?10.f:3.4f))*(f.lung?.039f:.012f);
-    V y=f.face.right(),x=f.face*cosf(fall)+Up*sinf(fall),z=Up*cosf(fall)-f.face*sinf(fall);
-    V origin=f.p+Up*(.22f*f.fall+.17f*bounce);
-    V hip=origin+z*(.91f-.05f*fabsf(wave)-.26f*cap(f.dodge*6)-.47f*kneel);
-    float strike=cap(1-f.untilHit()/LungeTime)*cap(f.swing/Recovery);
-    float draw=f.swing?cap(f.untilHit()/LungeTime)*cap(f.windProgress()*3+(hero?f.force:0)):f.charging;
-    float recoil=sinf(cap(f.recoil/RecoilTime)*Tau*.5f);
-    int action=f.held?(f.held==Heavy?Thrust:Slash):f.move;
+    const Stance pose=f.stance(time);
+    float run=pose.run,wave=pose.wave,pain=pose.pain,kneel=pose.kneel;
+    V x=pose.x,y=pose.y,z=pose.z,origin=pose.origin,hip=pose.hip,neck=pose.neck;
+    float strike=pose.strike,draw=pose.draw,recoil=pose.recoil;
+    int action=pose.action;
     int zone=f.swing?f.attackZone:f.target;
     bool stab=action==Thrust,overhead=action==Smash,low=action==Trip;
-    float brace=draw*(overhead?.11f:.055f)+recoil*.18f;
-    V neck=hip+z*(.62f+air)+x*(.06f+.16f*strike+.1f*!!f.lung-.14f*pain+.18f*!!f.broken+.16f*(1-f.warmth*.01f)-brace);
     V spine=neck-hip;
     Tint accent=hero?Wine:0x146575,trim=tier?Gold:Brass;
     Tint metal=hero?0x78503a:0x394958;
@@ -235,12 +239,12 @@ inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
         m.rod(shoulder-z*.083f,shoulder+z*.031f,.15f,.14f,metal,12,y);
         m.rod(shoulder+z*.031f,shoulder+z*.105f,.14f,.062f,trim,12,y);
         if(s<0 && f.severed){
-            m.rod(shoulder-z*.09f,shoulder-z*.15f,.103f,.074f,0x721421,10);
+            m.rod(shoulder-z*.09f,pose.armWound(),.103f,.074f,0x721421,10);
             continue;
         }
         float guard=f.block?.29f:0;
         float high=zone==Head?.35f:zone==Leg?-.45f:-.07f;
-        V hand=shoulder+x*(.35f+guard)+y*(s*.11f)-z*(.32f-guard+.044f*wave*run);
+        V hand=s<0?pose.shieldHand:shoulder+x*(.35f+guard)+y*.11f-z*(.32f-guard+.044f*wave*run);
         V blade=x*.61f+z*.79f;
         if(s>0 && action!=Bash){
             // Draw a thrust to the ribs, lift a smash overhead, or open out for a sweep.
@@ -251,25 +255,13 @@ inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
             hand=mix(hand,shoulder+x*.684f-y*(stab?.15f:.39f)+z*high,strike);
             hand=hand+y*(recoil*.35f)+z*(recoil*.42f)-x*(recoil*.32f);
             blade=mix(mix(blade,aim,draw),x+z*high-y*(stab?0:.39f),strike).unit();
-        }else if(s<0 && action==Bash)hand=hand+x*(strike*.43f);
+        }
         V elbow=mix(shoulder,hand,.52f)+(y*s*.13f-x*.1f-z*.24f)*(1-.8f*strike);
         m.rod(shoulder,elbow,.106f,.083f,skin,12);
         m.rod(elbow,hand,.089f,.055f,metal,12);
         m.band(elbow,hand,.13f,.09f,trim);m.band(elbow,hand,.88f,.066f,trim);
         m.rod(hand-z*.06f,hand+z*.065f,.061f,.069f,Leather);
-        if(s<0){
-            V n=(x-y*(f.block?.07f:.53f)).unit(),c=hand+n*.15f+z*.01f;
-            m.rod(c-n*.09f,c,.39f,.4f,trim,32);
-            m.rod(c,c+n*.02f,.37f,.36f,accent,32);
-            m.rod(c+n*.022f,c+n*.11f,.132f,.059f,Brass,20);
-            for(int j=0;j<12;j++){
-                V radial=n.right()*cosf(j*Tau/12)+z*sinf(j*Tau/12);
-                V rivet=c+radial*.33f+n*.02f;
-                m.rod(rivet,rivet+n*.015f,.017f,.011f,Gold,6);
-                m.tri(c+n*.023f+radial*.12f,c+n*.023f+radial*.29f,
-                    c+n*.023f+radial*.119f+cross(radial,n)*.045f,Gold);
-            }
-        }else{
+        if(s>0){
             m.rod(hand-blade*.18f,hand+blade*.18f,.037f,.032f,Leather);
             m.band(hand-blade*.19f,hand,.13f,.052f,Gold,.055f);
             V start=hand+blade*.13f,tip=start+blade*.9f;
@@ -292,6 +284,7 @@ inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
             }
         }
     }
+    shieldMesh(m,f.severed?f.dropped.pose():pose.shield,accent,trim);
 }
 inline void moving(Mesh& m,const Game& g){
     m.size=0;

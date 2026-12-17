@@ -75,6 +75,10 @@ struct FArenaRuntime
         if(Duel.sounds&Sand::Clash)Metal=1;
         if(Duel.sounds&Sand::Deflect){Ring=1;RingPhase=0;}
         if(Duel.sounds&Sand::Hit)Thud=1;
+        if(Duel.sounds&Sand::ShieldLand){
+            Metal=FMath::Max(Metal,.55f);
+            Thud=FMath::Max(Thud,.7f);
+        }
         if(Duel.sounds&Sand::Gasp)Breath=1;
         if(Duel.sounds&Sand::Whoosh)Sweep=1;
         while(Wave->GetAvailableAudioByteCount()<4096){
@@ -198,7 +202,7 @@ void AArenaHUD::DrawHUD()
     auto Bars=[&](const Sand::Fighter& F,float X,const FString& Name){
         Label(Name,X,.012f,1.14f);
         DrawRect(Red,W*(X-.158f),H*.052f,W*.316f*F.hp/F.maxHp,H*.015f);
-        DrawRect(Gold,W*(X-.158f),H*.072f,W*.00316f*F.guard,H*.008f);
+        if(!F.severed)DrawRect(Gold,W*(X-.158f),H*.072f,W*.00316f*F.guard,H*.008f);
         DrawRect(FLinearColor(.21f,.69f,.89f),W*(X-.158f),H*.086f,W*.00316f*F.breath,H*.006f);
         FString Status;
         if(F.bleed)Status+=TEXT("출혈  ");

@@ -12,6 +12,85 @@ static void checkMesh(const Mesh& m){
         assert(isfinite(v.p.len())&&isfinite(v.n.len()));
     }
 }
+static V checkShieldDrop(int fps,bool hero){
+    Game g;
+    g.think=10;
+    Fighter& attacker=hero?g.b:g.a;
+    Fighter& defender=hero?g.a:g.b;
+    attacker.p=attacker.face*(-.85f);
+    defender.p=defender.face*(-.85f);
+    attacker.target=Arm;
+    attacker.start(Slash,1,hero);
+    g.strike(attacker,defender,.7f);
+    assert(!defender.severed && !defender.dropped.landed);
+    defender.start(Bash,0,!hero);
+    const ShieldPose held=defender.stance(g.time).shield;
+    attacker.start(Slash,1,hero);
+    g.strike(attacker,defender,.7f);
+    const LooseShield& shield=defender.dropped;
+    assert(defender.severed && !defender.swing && !defender.parry);
+    assert(attacker.target==Leg && !defender.hasZone(Arm));
+    assert((shield.p-held.centre).len()<.001f && dot(shield.forward,held.normal)>.999f);
+    assert(dot(shield.velocity,attacker.face)>0);
+    float hp=defender.hp,wound=defender.injury[Arm];
+    assert(defender.receive(Slash,Arm,1,1)<0);
+    assert(defender.hp==hp && defender.injury[Arm]==wound);
+    defender.start(Bash,0,false);
+    assert(!defender.swing);
+    int landings=0;
+    Mesh mesh;
+    for(int i=0;i<fps*2;i++){
+        g.tick(1.f/fps,hero?Guard:0);
+        if(g.sounds&ShieldLand)landings++;
+        assert(!defender.block && shield.p.z+.0001f>=shield.clearance());
+        ShieldPose pose=shield.pose();
+        assert(near(pose.normal.len(),1) && near(pose.top.len(),1) && near(dot(pose.top,pose.normal),0));
+        mesh.size=0;
+        shieldMesh(mesh,pose,Wine,Brass);checkMesh(mesh);
+        for(int j=0;j<mesh.size;j++)assert(mesh.data[j].p.z>=-.0001f);
+    }
+    assert(landings==1 && shield.resting && near(shield.p.z,.09f));
+    assert(near(defender.hp,hp-16.f));
+    V rest=shield.p;
+    defender.p={4,3,0};
+    advance(g,12,hero?Shove:0);
+    assert((shield.p-rest).len()==0 && !defender.swing);
+    moving(mesh,g);checkMesh(mesh);
+    g.round();
+    assert(!defender.severed && !shield.landed && !shield.resting);
+    return rest;
+}
+static void checkLostTargets(){
+    Game g;
+    g.think=10;
+    g.a.receive(Slash,Arm,1,1);
+    g.a.receive(Slash,Arm,1,1);
+    g.update(1.f/120,Forward);
+    assert(g.count==1 && (g.dust[0].p-g.a.stance(g.time).armWound()).len()<.001f);
+    const V drop=g.dust[0].p;
+    const unsigned decisions=g.rng.seed;
+    advance(g,4,Right);
+    assert(g.dust[0].p.z<drop.z && (g.dust[0].p-drop).len()<.075f);
+    assert(g.rng.seed==decisions);
+    g.round();g.think=10;
+    for(int zone:{Arm,Leg}){
+        g.b.receive(Slash,zone,1,1);
+        g.b.receive(Slash,zone,1,1);
+        assert(!g.b.hasZone(zone));
+    }
+    advance(g,1,Aim);
+    assert(g.a.target==Head);
+    advance(g,1);advance(g,1,Aim);
+    assert(g.a.target==Chest);
+    // The shield still falls if the same hit ends the fight.
+    g.round();
+    g.b.hp=25;
+    for(int i=0;i<2;i++)g.b.receive(Slash,Arm,1,1);
+    advance(g,120);
+    assert(g.phase==Reward && g.b.dropped.resting);
+    advance(g,3,One);
+    assert(g.level==2 && !g.b.severed && !g.b.dropped.landed);
+}
 static void prepareThrust(Game& g){
     g.think=10;
     g.a.p={0,0,0};
@@ -131,6 +210,12 @@ int main(){
         }
     }
     puts("windup, lunge, contact and recovery meshes OK");
+    for(bool hero:{true,false}){
+        V rest=checkShieldDrop(30,hero);
+        for(int fps:{60,120})assert((rest-checkShieldDrop(fps,hero)).len()<.002f);
+    }
+    checkLostTargets();
+    puts("shield release, ground clearance, single impact and missing targets at 30/60/120 Hz OK");
     for(int fps: {30,60,120}){
         Game g;g.think=50;
         g.a.receive(Slash,Arm,1,1);assert(!g.a.severed);
