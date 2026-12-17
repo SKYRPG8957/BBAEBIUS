@@ -43,7 +43,7 @@ struct FArenaRuntime
     TArray<FColor> Colors;
     TArray<int32> Indices;
     Sand::Dice Noise;
-    float Low=0,Mid=0,Metal=0,Thud=0,Breath=0,Sweep=0;
+    float Low=0,Mid=0,Metal=0,Thud=0,Breath=0,Sweep=0,Ring=0,RingPhase=0;
 
     void Upload(UProceduralMeshComponent* Geo,int32 Section,const Sand::Mesh& Mesh)
     {
@@ -73,6 +73,7 @@ struct FArenaRuntime
     void Audio(USoundWaveProcedural* Wave)
     {
         if(Duel.sounds&Sand::Clash)Metal=1;
+        if(Duel.sounds&Sand::Deflect){Ring=1;RingPhase=0;}
         if(Duel.sounds&Sand::Hit)Thud=1;
         if(Duel.sounds&Sand::Gasp)Breath=1;
         if(Duel.sounds&Sand::Whoosh)Sweep=1;
@@ -83,6 +84,11 @@ struct FArenaRuntime
                 Mid+=.39f*(White-Mid);Low+=.061f*(White-Low);
                 float Crowd=(Mid-Low)*(.067f+.14f*Duel.cheer);
                 float Mix=Crowd+Low*Thud*2+White*Metal*.39f+Mid*Breath*.32f+White*Sweep*.12f;
+                if(Ring>.001f){
+                    Mix+=Ring*(.17f*sinf(RingPhase)+.08f*sinf(RingPhase*2.71f));
+                    RingPhase+=Sand::Tau*1180.f/24000.f;
+                    Ring*=.99955f;
+                }
                 Samples[i]=int16(FMath::Clamp(Mix,-1.f,1.f)*32000);
                 Metal*=.9993f;Thud*=.9988f;Breath*=.9996f;Sweep*=.998f;
             }
@@ -213,7 +219,34 @@ void AArenaHUD::DrawHUD()
         DrawRect(Ink,0,H*.89f,W,H*.11f);
         Label(FString::Printf(TEXT("F  %s     |     Q  %s     |     힘  %.0f%%"),G.focused?TEXT("적 주시 중"):TEXT("자유 시점"),Zones[G.a.target],G.a.charging*100),.5f,.896f);
         Label(TEXT("WASD 이동     마우스 시점     좌/우 클릭 베기/찌르기     Space 방어     Shift 회피     E 밀기"),.5f,.94f);
-        if(G.b.swing>.38f)Label(TEXT("상대 공격 준비"),.5f,.185f,1.3f);
+        const auto& Enemy=G.b;
+        if(Enemy.recoil || G.a.recoil){
+            const bool Counter=Enemy.recoil>0;
+            DrawRect(Ink,W*.365f,H*.17f,W*.27f,H*.064f);
+            Label(Counter?TEXT("쳐내기 성공  ·  반격 기회"):TEXT("공격이 튕겨 나감"),.5f,.178f,1.1f);
+            DrawRect(Counter?Gold:Red,W*.39f,H*.216f,W*.22f*(Counter?Enemy.recoil:G.a.recoil)/Sand::RecoilTime,H*.006f);
+        }else if(Enemy.untilHit()>0){
+            const TCHAR* Attacks[]={TEXT("베기"),TEXT("찌르기"),TEXT("휘두르기"),TEXT("내려찍기"),
+                TEXT("방패 밀기"),TEXT("발 걸기"),TEXT("그물")};
+            const Sand::V Line=Enemy.projectedLine(G.a.p);
+            const bool Danger=Enemy.covers(Line);
+            const bool Frontal=Sand::Fighter::frontalHit(G.forward(),Line);
+            const bool Enough=G.a.guard>Sand::Fighter::guardCost(Enemy.move,Enemy.power,Enemy.force);
+            const bool Ready=G.a.freeToAct() && !G.a.severed && !G.a.held && !G.a.block && !G.a.rearm;
+            const TCHAR* Hint=!Danger?TEXT("범위 밖"):G.a.severed?TEXT("방패 없음"):
+                !Frontal?TEXT("뒤를 조심하세요"):!Enough?TEXT("가드 부족"):G.a.parry?TEXT("쳐내기 중"):
+                G.a.block?TEXT("방어 중"):Ready && Enemy.untilHit()<=Sand::ParryWindow?TEXT("Space 쳐내기"):TEXT("위험");
+            DrawRect(Ink,W*.33f,H*.17f,W*.34f,H*.066f);
+            Label(FString::Printf(TEXT("%s  ·  %s     %s"),Attacks[Enemy.move],Zones[Enemy.attackZone],Hint),.5f,.177f,1.1f);
+            const float X=W*.36f,Y=H*.216f,Length=W*.28f;
+            DrawRect(FLinearColor(.18f,.14f,.11f),X,Y,Length,H*.008f);
+            DrawRect(Danger?Red:FLinearColor(.29f,.53f,.58f),X,Y,Length*Enemy.windProgress(),H*.008f);
+            if(Danger && Frontal && Enough && (Ready || G.a.parry)){
+                const float Band=Length*Sand::ParryWindow/Enemy.wind;
+                DrawRect(Gold,X+Length-Band,Y,Band,H*.008f);
+            }
+            DrawRect(FLinearColor::White,X+Length*Enemy.windProgress()-S,Y-H*.004f,2*S,H*.016f);
+        }
     }else if(G.wait>.85f){
         DrawRect(Ink,W*.13f,H*.37f,W*.74f,H*.26f);
         bool Won=G.phase==Sand::Reward;

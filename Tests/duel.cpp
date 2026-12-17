@@ -12,6 +12,74 @@ static void checkMesh(const Mesh& m){
         assert(isfinite(v.p.len())&&isfinite(v.n.len()));
     }
 }
+static void prepareThrust(Game& g){
+    g.think=10;
+    g.a.p={0,0,0};
+    g.b.p={2.05f,0,0};
+    g.b.start(Thrust,.5f,true);
+    assert(g.b.covers(g.b.projectedLine(g.a.p)));
+    assert(!g.b.covers(g.b.projectedLine({-1,0,0})));
+}
+static void combatTiming(int fps){
+    float dt=1.f/fps;
+    Game g;
+    prepareThrust(g);
+    while(g.b.untilHit()>.1f)g.tick(dt,0);
+    int deflections=0;
+    for(int i=0;i<fps/4;i++){
+        g.tick(dt,Guard);
+        if(g.sounds&Deflect)deflections++;
+    }
+    assert(deflections==1 && g.a.hp==100 && !g.a.injury[Chest]);
+    assert(near(g.a.guard,100-Rules[Thrust][0].guard*1.9f));
+    assert(!g.b.swing && g.b.recoil && !g.b.freeToAct());
+    assert(near(g.b.p.x,2.05f-.405f));
+    Mesh m;moving(m,g);checkMesh(m);
+    g.tick(dt,Light);
+    for(int i=0;i<fps/4;i++)g.tick(dt,0);
+    assert(g.b.recoil && g.b.hp<g.b.maxHp);
+    for(int i=0;i<fps;i++)g.tick(dt,0);
+    assert(g.b.freeToAct());
+
+    g.round();prepareThrust(g);
+    while(g.b.untilHit())g.tick(dt,Guard);
+    assert(g.a.hp==100 && g.a.guard<100 && !g.b.recoil && (g.sounds&Clash));
+    g.round();prepareThrust(g);
+    g.a.guard=1;
+    while(g.b.untilHit()>.1f)g.tick(dt,0);
+    while(g.b.untilHit())g.tick(dt,Guard);
+    assert(g.a.broken && !g.b.recoil && !(g.sounds&Deflect));
+
+    g.round();prepareThrust(g);
+    g.rotateView(Tau*.5f,0);
+    assert(!Fighter::frontalHit(g.forward(),g.b.projectedLine(g.a.p)));
+    while(g.b.untilHit()>.1f)g.tick(dt,0);
+    while(g.b.untilHit())g.tick(dt,Guard);
+    assert(g.a.hp<100 && g.a.guard==100 && !g.b.recoil);
+
+    g.round();prepareThrust(g);
+    while(g.b.untilHit())g.tick(dt,Right);
+    assert(!g.b.covers(g.a.p-g.b.p) && near(g.b.face.x,-1));
+    assert(g.a.hp==100 && !g.a.injury[Chest] && !(g.sounds&Hit));
+    g.round();prepareThrust(g);
+    while(g.b.untilHit())g.tick(dt,0);
+    assert(g.a.hp<100 && g.a.injury[Chest]>0);
+
+    g.round();g.think=10;
+    int swings=0;
+    for(int i=0;i<fps*4;i++){
+        g.tick(dt,Heavy);
+        if(g.sounds&Whoosh)swings++;
+    }
+    assert(swings==1 && !g.a.held && !g.a.swing && !g.a.charging);
+    g.tick(dt,0);g.tick(dt,Heavy);g.tick(dt,0);
+    assert(g.a.untilHit()>0 && g.a.move==Thrust);
+    g.tick(dt,Aim|Focus);
+    assert(g.a.target==Arm && g.a.attackZone==Chest);
+    while(g.a.untilHit())g.tick(dt,0);
+    assert(near(g.a.face.x,1) && !g.b.injury[Arm]);
+}
+
 int main(){
     for(int i=0;i<7;i++){
         Fighter f;f.block=true;
@@ -28,6 +96,41 @@ int main(){
     f.dodge=0;f.block=true;f.guard=4;f.receive(Bash,Arm,1,1);
     assert(f.broken>0&&!f.block&&f.hp==100);
     puts("dodge and guard break OK");
+    for(int fps: {30,60,120})combatTiming(fps);
+    {
+        Game duel;
+        duel.a.p={};duel.b.p={1.5f,0,0};
+        duel.think=10;
+        duel.a.start(Slash,0,false);
+        advance(duel,4);
+        duel.b.guardInput(true,true);
+        advance(duel,6);
+        assert(duel.a.recoil && duel.b.hp==duel.b.maxHp);
+        duel.b.guardInput(false,false);
+        duel.b.guardInput(true,true);
+        assert(duel.b.block && !duel.b.parry);
+        duel.round();
+        assert(!duel.a.recoil && !duel.b.rearm);
+        duel.a.severed=true;duel.a.guardInput(true,true);
+        assert(!duel.a.block && !duel.a.parry);
+    }
+    puts("committed attacks, sidestep, guard, deflection and counter at 30/60/120 Hz OK");
+    {
+        Mesh poses;
+        Fighter actor;actor.face={1,0,0};
+        for(int move: {Slash,Thrust,Swing,Smash,Bash,Trip}){
+            actor.weapon=move==Swing || move==Smash;
+            for(int zone: {Chest,Arm,Leg,Head}){
+                actor.target=zone;actor.start(move,.7f,true);
+                for(float remaining: {actor.wind*.55f,.075f,0.f,-.16f}){
+                    actor.swing=Recovery+remaining;
+                    poses.size=0;
+                    gladiator(poses,actor,1,false,1);checkMesh(poses);
+                }
+            }
+        }
+    }
+    puts("windup, lunge, contact and recovery meshes OK");
     for(int fps: {30,60,120}){
         Game g;g.think=50;
         g.a.receive(Slash,Arm,1,1);assert(!g.a.severed);
@@ -86,7 +189,10 @@ int main(){
     advance(g,1,Aim);advance(g,1,0);advance(g,1,Aim);
     assert(g.a.target==Leg);
     g.round();
-    for(int i=0;i<1500 && g.phase==Fight;i++)g.tick(1.f/60,Heavy|Forward|Focus);
+    for(int i=0;i<1500 && g.phase==Fight;i++){
+        int attack=(g.a.held || (g.a.freeToAct() && !g.a.cool && !(g.prev&Heavy)))?Heavy:0;
+        g.tick(1.f/60,attack|Forward|Focus);
+    }
     assert(g.phase==Reward);
     advance(g,64);advance(g,1,One);assert(g.level==2&&g.a.power>1);
     advance(g,3000);assert(g.phase==Defeat);

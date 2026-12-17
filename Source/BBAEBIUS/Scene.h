@@ -157,9 +157,14 @@ inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
     V y=f.face.right(),x=f.face*cosf(fall)+Up*sinf(fall),z=Up*cosf(fall)-f.face*sinf(fall);
     V origin=f.p+Up*(.22f*f.fall+.17f*bounce);
     V hip=origin+z*(.91f-.05f*fabsf(wave)-.26f*cap(f.dodge*6)-.47f*kneel);
-    float strike=f.swing?cap((.54f-f.swing)*5.9f)*cap(f.swing*3):0;
-    float draw=f.swing?cap((f.swing-.39f)*7):f.charging;
-    V neck=hip+z*(.62f+air)+x*(.06f+.16f*strike+.1f*!!f.lung-.14f*pain+.18f*!!f.broken+.16f*(1-f.warmth*.01f));
+    float strike=cap(1-f.untilHit()/LungeTime)*cap(f.swing/Recovery);
+    float draw=f.swing?cap(f.untilHit()/LungeTime)*cap(f.windProgress()*3+(hero?f.force:0)):f.charging;
+    float recoil=sinf(cap(f.recoil/RecoilTime)*Tau*.5f);
+    int action=f.held?(f.held==Heavy?Thrust:Slash):f.move;
+    int zone=f.swing?f.attackZone:f.target;
+    bool stab=action==Thrust,overhead=action==Smash,low=action==Trip;
+    float brace=draw*(overhead?.11f:.055f)+recoil*.18f;
+    V neck=hip+z*(.62f+air)+x*(.06f+.16f*strike+.1f*!!f.lung-.14f*pain+.18f*!!f.broken+.16f*(1-f.warmth*.01f)-brace);
     V spine=neck-hip;
     Tint accent=hero?Wine:0x146575,trim=tier?Gold:Brass;
     Tint metal=hero?0x78503a:0x394958;
@@ -234,15 +239,19 @@ inline void gladiator(Mesh& m,const Fighter& f,float time,bool hero,int tier){
             continue;
         }
         float guard=f.block?.29f:0;
-        float high=f.target==Head?.47f:f.target==Leg?-.52f:.03f;
+        float high=zone==Head?.35f:zone==Leg?-.45f:-.07f;
         V hand=shoulder+x*(.35f+guard)+y*(s*.11f)-z*(.32f-guard+.044f*wave*run);
         V blade=x*.61f+z*.79f;
-        if(s>0){
-            bool stab=f.move==Thrust;
-            hand=hand-x*(.43f*draw)+z*(.48f*draw);
+        if(s>0 && action!=Bash){
+            // Draw a thrust to the ribs, lift a smash overhead, or open out for a sweep.
+            V ready=stab?x*.13f-z*.18f:overhead?z*.59f-x*.11f:
+                y*.43f-x*.22f+z*(low?-.34f:.18f);
+            V aim=stab?x:overhead?z-x*.65f:y+z*(low?-.22f:.46f)-x*.47f;
+            hand=mix(hand,shoulder+ready,draw);
             hand=mix(hand,shoulder+x*.684f-y*(stab?.15f:.39f)+z*high,strike);
-            blade=mix(blade-x*draw, x+z*high-y*(stab?0:.39f),strike).unit();
-        }else if(f.move==Bash)hand=hand+x*(strike*.43f);
+            hand=hand+y*(recoil*.35f)+z*(recoil*.42f)-x*(recoil*.32f);
+            blade=mix(mix(blade,aim,draw),x+z*high-y*(stab?0:.39f),strike).unit();
+        }else if(s<0 && action==Bash)hand=hand+x*(strike*.43f);
         V elbow=mix(shoulder,hand,.52f)+(y*s*.13f-x*.1f-z*.24f)*(1-.8f*strike);
         m.rod(shoulder,elbow,.106f,.083f,skin,12);
         m.rod(elbow,hand,.089f,.055f,metal,12);
