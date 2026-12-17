@@ -99,6 +99,74 @@ static void prepareThrust(Game& g){
     assert(g.b.covers(g.b.projectedLine(g.a.p)));
     assert(!g.b.covers(g.b.projectedLine({-1,0,0})));
 }
+static void checkSpear(int fps){
+    Game g;
+    float dt=1.f/fps;
+    g.level=2;g.round();
+    assert(g.b.weapon==Weapon::Mace);
+    g.b.hp=0;
+    advance(g,62);advance(g,1,Three);
+    assert(g.level==3 && g.b.weapon==Weapon::Spear && g.a.hp==122);
+    auto startAt=[&](float distance,int keys){
+        g.a.p={};g.b.p={distance,0,0};
+        g.think=0;
+        g.tick(dt,keys);
+    };
+    startAt(3.1f,0);
+    Fighter sword;sword.face=g.b.face;sword.start(Thrust,g.b.force,true);
+    assert(g.b.spearThrust() && g.b.wind>sword.wind);
+    assert(!sword.covers({-3.1f,0,0}) && g.b.covers({-3.1f,0,0}));
+    assert(sword.covers({-1.5f,1,0}) && !g.b.covers({-1.5f,1,0}));
+    while(g.b.untilHit())g.tick(dt,0);
+    assert(g.a.hp<122);
+    g.round();startAt(3.1f,Right);
+    while(g.b.untilHit())g.tick(dt,Right);
+    assert(g.a.hp==122 && !(g.sounds&Hit));
+    g.round();startAt(3.1f,0);
+    while(g.b.untilHit()>.1f)g.tick(dt,0);
+    while(g.b.untilHit())g.tick(dt,Guard);
+    assert(g.a.hp==122 && g.b.recoil);
+
+    g.round();startAt(1.55f,0);
+    assert(g.b.move==Bash && g.b.attackZone==Chest && g.b.reach()<1.5f);
+    while(g.b.untilHit())g.tick(dt,0);
+    assert(g.a.knock>0);
+    for(int i=0;i<fps/4;i++)g.tick(dt,0);
+    assert(g.a.p.x<-.7f);
+    for(int i=0;i<fps*4 && !g.b.untilHit();i++)g.tick(dt,0);
+    assert(g.b.untilHit() && g.b.spearThrust());
+
+    g.round();startAt(1.55f,0);
+    g.b.receive(Slash,Arm,1,1);g.b.receive(Slash,Arm,1,1);
+    assert(g.b.severed && !g.b.swing);
+    float old=g.b.p.x;
+    g.tick(dt,0);
+    assert(g.b.p.x>old);
+    for(int i=0;i<fps*4 && !g.b.untilHit();i++)g.tick(dt,0);
+    assert(g.b.untilHit() && g.b.spearThrust() && !g.b.block);
+    Mesh m;moving(m,g);checkMesh(m);
+    g.b.hp=0;advance(g,62);advance(g,1,One);
+    assert(g.level==4 && g.b.weapon==Weapon::Sword && g.a.power>1);
+    assert(enemyWeapon(6)==Weapon::Spear);
+}
+// Play the first rotation entirely through the same input bits as the UE host.
+static void playRotation(int fps){
+    Game g;
+    for(int stage=1;stage<=3;stage++){
+        assert(g.level==stage && g.b.weapon==enemyWeapon(stage));
+        for(int i=0;i<fps*40 && g.phase==Fight;i++){
+            int keys=Forward;
+            if(i==0)keys|=Focus|Aim;
+            if(i==2)keys|=Aim;
+            if(g.a.held || (g.a.freeToAct() && !g.a.cool && !(g.prev&Light)))keys|=Light;
+            g.tick(1.f/fps,keys);
+        }
+        assert(g.phase==Reward);
+        for(int i=0;i<fps;i++)g.tick(1.f/fps,0);
+        for(int i=0;i<3;i++)g.tick(1.f/fps,One);
+        assert(g.upgrades[0]==stage && g.level==stage+1 && g.phase==Fight);
+    }
+}
 static void combatTiming(int fps){
     float dt=1.f/fps;
     Game g;
@@ -198,7 +266,7 @@ int main(){
         Mesh poses;
         Fighter actor;actor.face={1,0,0};
         for(int move: {Slash,Thrust,Swing,Smash,Bash,Trip}){
-            actor.weapon=move==Swing || move==Smash;
+            actor.weapon=move==Swing || move==Smash?Weapon::Mace:Weapon::Sword;
             for(int zone: {Chest,Arm,Leg,Head}){
                 actor.target=zone;actor.start(move,.7f,true);
                 for(float remaining: {actor.wind*.55f,.075f,0.f,-.16f}){
@@ -210,6 +278,11 @@ int main(){
         }
     }
     puts("windup, lunge, contact and recovery meshes OK");
+    for(int fps:{30,60,120}){
+        checkSpear(fps);
+        playRotation(fps);
+    }
+    puts("spear range, sidestep, parry, shove, disarm and stage progression at 30/60/120 Hz OK");
     for(bool hero:{true,false}){
         V rest=checkShieldDrop(30,hero);
         for(int fps:{60,120})assert((rest-checkShieldDrop(fps,hero)).len()<.002f);

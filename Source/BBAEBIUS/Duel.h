@@ -25,6 +25,11 @@ struct Dice {
 };
 enum Zone { Chest, Arm, Leg, Head };
 enum Move { Slash, Thrust, Swing, Smash, Bash, Trip, Net };
+enum class Weapon { Sword, Mace, Spear };
+inline Weapon enemyWeapon(int stage){
+    return stage%3==0?Weapon::Spear:stage%3==2?Weapon::Mace:Weapon::Sword;
+}
+constexpr float SpearExtension=.82f;
 enum Phase { Fight, Reward, Defeat };
 enum Button { Forward=1, Back=2, Left=4, Right=8, Light=16, Heavy=32, Guard=64,
     Dodge=128, Aim=256, One=512, Two=1024, Three=2048, Restart=4096, Shove=8192, Focus=16384, TurnLeft=32768, TurnRight=65536 };
@@ -92,7 +97,7 @@ struct Stance {
     V armWound()const{return neck-y*.309f-z*.229f;}
 };
 struct Fighter {
-    V p,face={1,0,0},dashDir,velocity;
+    V p,face={1,0,0},dashDir,velocity,knockDir;
     LooseShield dropped;
     float hp=100,maxHp=100,guard=100,breath=100,armor=0,power=1;
     float bleed=0,lung=0,stun=0,broken=0,slow=0,winded=0,locked=0,root=0,knock=0;
@@ -101,7 +106,8 @@ struct Fighter {
     float warmth=100,hop=0,drip=0;
     float parry=0,rearm=0,recoil=0,drawStart=0;
     bool headLost=false,legLost=false;
-    int target=Chest,attackZone=Chest,move=Slash,weapon=0,held=0;
+    int target=Chest,attackZone=Chest,move=Slash,held=0;
+    Weapon weapon=Weapon::Sword;
     bool block=false,severed=false;
     bool hasZone(int zone)const{
         return !((zone==Arm && severed) || (zone==Leg && legLost) || (zone==Head && headLost));
@@ -137,13 +143,18 @@ struct Fighter {
             rearm=.55f;
         }
     }
-    float reach()const{return (move==Bash?1.48f:move==Thrust?2.35f:2.06f)+force*.24f;}
+    bool spearThrust()const{return weapon==Weapon::Spear && move==Thrust;}
+    float reach()const{
+        float base=move==Bash?1.48f:move==Thrust?2.35f:2.06f;
+        return base+force*.24f+(spearThrust()?SpearExtension:0);
+    }
     float untilHit()const{return fmaxf(0,swing-Recovery);}
     float windProgress()const{return wind>0?cap(1-untilHit()/wind):0;}
     float lungeLeft(float after=0)const{return cap(untilHit()-after,0,LungeTime)*2.7f;}
     float mobility()const{return .55f+.0045f*warmth;}
     bool covers(V offset)const{
-        return offset.len()<=reach() && dot(offset.unit(),face)>=(move==Thrust?.74f:.39f);
+        float angleLimit=spearThrust()?.9f:move==Thrust?.74f:.39f;
+        return offset.len()<=reach() && dot(offset.unit(),face)>=angleLimit;
     }
     V projectedLine(V point)const{
         return point-p-face*(lungeLeft()*mobility());
@@ -158,7 +169,7 @@ struct Fighter {
         if(action==Bash && severed)return;
         move=action; attackZone=target; force=charge; held=0; charging=0; block=false;parry=0;
         drawStart=npc?0:charge;
-        wind=(npc?.53f:.145f)+.11f*charge;
+        wind=(npc?.53f:.145f)+.11f*charge+(spearThrust()?.12f:0);
         swing=wind+Recovery;cool=swing+(npc?.55f:.06f);
     }
     // Fictional, normalized gameplay depth. Not a medical model.
@@ -183,7 +194,7 @@ struct Fighter {
             case Thrust: locked=rule.duration;break;
             case Swing: stun=rule.duration;break;
             case Smash: winded=rule.duration;break;
-            case Bash: knock=rule.duration;break;
+            case Bash: knock=rule.duration;knockDir=incoming.len()?incoming:face*(-1);break;
             case Trip: slow=rule.duration;break;
             case Net: root=rule.duration;break;
         }
@@ -259,7 +270,7 @@ struct Game {
         a.maxHp=a.hp=100+upgrades[2]*22.f;
         if(upgrades[1]>6){a.hp+=12.f*(upgrades[1]-6);a.maxHp=a.hp;}
         b.maxHp=b.hp=92+12.f*(level-1);b.power=1+.08f*(level-1);
-        b.weapon=(level%3==2);b.armor=cap(.025f*(level-1),0,.3f);
+        b.weapon=enemyWeapon(level);b.armor=cap(.025f*(level-1),0,.3f);
         phase=Fight;wait=0;think=.7f;shake=0;cheer=0;impact=0;
         for(auto& p:dust)p.life=0;
     }
@@ -307,7 +318,7 @@ struct Game {
         if(f.lung)v=v*(.55f+.004f*f.breath);
         // Integrate just the part of this step that overlaps the lunge.
         if(f.swing)v=f.face*((f.lungeLeft()-f.lungeLeft(dt))/dt);
-        if(f.knock)v=f.face*(-3.3f);
+        if(f.knock)v=f.knockDir*3.3f;
         if(f.dodge)v=f.dashDir*5.3f;
         if(f.legLost){
             float bounce=cap(sinf(f.hop*8.38f));
@@ -323,6 +334,27 @@ struct Game {
         if(int(old*2/Tau)!=int(f.step*2/Tau)){
             burst(f.p,0,f.dodge?20:7);sounds|=StepDust;
         }
+    }
+    void decideAttack(float dist){
+        orbit=rng.roll()<.5f?1.f:-1.f;
+        bool spear=b.weapon==Weapon::Spear;
+        // A shield shove creates space for one thrust. Never chain shoves.
+        bool shove=spear && dist<1.78f && !b.severed && !b.cool && b.move!=Bash;
+        bool guard=!shove && !b.severed && (!spear || dist<2.35f) && rng.roll()<.28f;
+        b.guardInput(guard,!b.block);
+        think=.34f+rng.roll()*.43f;
+        if(b.block || b.cool || dist>=(spear?3.24f:2.26f))return;
+        if(spear){
+            b.target=!shove && !a.legLost && rng.roll()<.35f?Leg:Chest;
+            b.start(shove?Bash:Thrust,shove?0:.28f+rng.roll()*.54f,true);
+            return;
+        }
+        b.target=int(rng.roll()*4);
+        if(!a.hasZone(b.target))b.target=a.nextZone(b.target);
+        int act=b.weapon==Weapon::Mace?Swing:Slash;
+        if(rng.roll()<.48f)act++;
+        if(level>=3 && rng.roll()<.18f)act=Trip;
+        b.start(act,.12f+rng.roll()*.78f,true);
     }
     void update(float dt,int keys){
         int tap=keys&~prev;prev=keys;time+=dt;
@@ -386,21 +418,11 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.guardInput(false,false);
-            if(think<=0 && b.freeToAct()){
-                orbit=rng.roll()<.5f?1.f:-1.f;
-                b.guardInput(!b.severed && rng.roll()<.28f,!b.block);
-                think=.34f+rng.roll()*.43f;
-                if(dist<2.26f && !b.block && b.cool<=0){
-                    b.target=int(rng.roll()*4);
-                    if(!a.hasZone(b.target))b.target=a.nextZone(b.target);
-                    int act=b.weapon?Swing:Slash;
-                    if(rng.roll()<.48f)act++;
-                    if(level>=3 && rng.roll()<.18f)act=Trip;
-                    b.start(act,.12f+rng.roll()*.78f,true);
-                }
-            }
+            if(think<=0 && b.freeToAct())decideAttack(dist);
             walk(a,wish*3.55f,dt);
-            walk(b,b.face*(dist>1.72f?2.12f:dist<1.36f?-1.f:0)+b.face.right()*(orbit*.52f),dt);
+            float pace=b.weapon==Weapon::Spear?(dist>2.88f?2.12f:dist<2.46f?-1.65f:0)
+                :(dist>1.72f?2.12f:dist<1.36f?-1.f:0);
+            walk(b,b.face*pace+b.face.right()*(orbit*.52f),dt);
             V separation=b.p-a.p;
             float overlap=1.04f-separation.len();
             if(overlap>0){

@@ -217,7 +217,11 @@ void AArenaHUD::DrawHUD()
         Label(Status,X,.103f);
     };
     Bars(G.a,.219f,TEXT("배민우"));
-    Bars(G.b,.781f,G.b.weapon?TEXT("철퇴의 루키우스"):TEXT("검투사"));
+    auto Opponent=[](Sand::Weapon Weapon){
+        if(Weapon==Sand::Weapon::Spear)return TEXT("장창의 카시아");
+        return Weapon==Sand::Weapon::Mace?TEXT("철퇴의 루키우스"):TEXT("검투사");
+    };
+    Bars(G.b,.781f,Opponent(G.b.weapon));
     if(G.phase==Sand::Fight){
         const TCHAR* Zones[]={TEXT("가슴"),TEXT("방패 팔"),TEXT("다리"),TEXT("머리")};
         DrawRect(Ink,0,H*.89f,W,H*.11f);
@@ -241,7 +245,8 @@ void AArenaHUD::DrawHUD()
                 !Frontal?TEXT("뒤를 조심하세요"):!Enough?TEXT("가드 부족"):G.a.parry?TEXT("쳐내기 중"):
                 G.a.block?TEXT("방어 중"):Ready && Enemy.untilHit()<=Sand::ParryWindow?TEXT("Space 쳐내기"):TEXT("위험");
             DrawRect(Ink,W*.33f,H*.17f,W*.34f,H*.066f);
-            Label(FString::Printf(TEXT("%s  ·  %s     %s"),Attacks[Enemy.move],Zones[Enemy.attackZone],Hint),.5f,.177f,1.1f);
+            const TCHAR* Action=Enemy.spearThrust()?TEXT("장창 찌르기"):Attacks[Enemy.move];
+            Label(FString::Printf(TEXT("%s  ·  %s     %s"),Action,Zones[Enemy.attackZone],Hint),.5f,.177f,1.1f);
             const float X=W*.36f,Y=H*.216f,Length=W*.28f;
             DrawRect(FLinearColor(.18f,.14f,.11f),X,Y,Length,H*.008f);
             DrawRect(Danger?Red:FLinearColor(.29f,.53f,.58f),X,Y,Length*Enemy.windProgress(),H*.008f);
@@ -255,6 +260,7 @@ void AArenaHUD::DrawHUD()
         DrawRect(Ink,W*.13f,H*.37f,W*.74f,H*.26f);
         bool Won=G.phase==Sand::Reward;
         Label(Won?TEXT("승리  ·  다음 장비 선택"):TEXT("패배"),.5f,.415f,1.67f);
+        if(Won)Label(FString::Printf(TEXT("다음 상대   %s"),Opponent(Sand::enemyWeapon(G.level+1))),.5f,.488f);
         const TCHAR* Choices=G.upgrades[1]>=6?TEXT("1   검 연마 +19%       2   흉갑 보강 체력 +12       3   투구 체력 +22"):
             TEXT("1   검 연마 +19%       2   흉갑 +10% (최대 58%)       3   투구 체력 +22");
         Label(Won?Choices:TEXT("R   다시 도전"),.5f,.54f);
