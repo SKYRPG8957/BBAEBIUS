@@ -144,6 +144,10 @@ public:
             mesh.put(v.p,v.n,v.color);
         };
         for (const auto& f : shape.faces) {
+            // When the sleeve continues past ring 5 it replaces the original
+            // skirt and cap. Keeping both creates a three-way edge.
+            constexpr int inner=1+(Rings-1)*Sides;
+            if(backing&&(f.a>=inner||f.b>=inner||f.c>=inner))continue;
             emit(f.a);
             emit(detached ? f.c : f.b);
             emit(detached ? f.b : f.c);
