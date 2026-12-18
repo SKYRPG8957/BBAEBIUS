@@ -4,9 +4,19 @@
 // The loose shield bears on the grip, rear braces and individual rim
 // corners as it rolls. Add only real mesh vertices, once per loadout.
 struct FShieldSupport {
+    static bool Rails(Sand::School Kit){
+        return Kit==Sand::School::Murmillo||Kit==Sand::School::Secutor;
+    }
+    // A smaller static vertex error did not produce stable rolling contacts
+    // on tower shields. Keep their tested rail hull and solver as a pair.
+    static void Released(Sand::ShieldHull& Hull,const Sand::Mesh& Model,Sand::School Kit,bool Distant){
+        Hull.fit(Model);
+        if(!Rails(Kit))Complete(Hull,Model,Kit,Distant);
+    }
+    // Also used in isolation to compare candidate hulls in CPU geometry tests.
     static void Complete(Sand::ShieldHull& Hull,const Sand::Mesh& Mesh,Sand::School Kit,bool Distant){
         using namespace Sand;
-        const bool Tower=Kit==School::Murmillo||Kit==School::Secutor;
+        const bool Tower=Rails(Kit);
         for(float Side:{-1.f,1.f}){
             // Steep slopes either side of the transverse grip.
             for(float Z:{-4.f,-8.f})Hull.addExtreme(Mesh,{0,Side,Z});
@@ -60,8 +70,7 @@ struct FShieldBody {
         const int Key=int(Kit)*64+(Variant+1)*2+int(Distant);
         if(auto* Existing=Shapes.Find(Key)){Hull=*Existing;return;}
         Sand::ShieldHull Support;
-        Support.fit(Model);
-        FShieldSupport::Complete(Support,Model,Kit,Distant);
+        FShieldSupport::Released(Support,Model,Kit,Distant);
         for(auto P:Support.points)Hull.Add(WorldPoint(P));
         if(Hull.Num()>=4)Shapes.Emplace(Key,Hull);
     }
@@ -77,7 +86,7 @@ struct FShieldBody {
     void Drop(UProceduralMeshComponent* Item,const Sand::Fighter& F,const Sand::Relic& Event){
         if(Released||Hull.Num()<4||!Item->IsVisible())return;
         Released=true;
-        const bool Heavy=F.school==Sand::School::Murmillo||F.school==Sand::School::Secutor;
+        const bool Heavy=FShieldSupport::Rails(F.school);
         auto Initial=Tracking?LastHeld:Item->GetComponentTransform();
         // The hand can be hidden this frame. Its zero scale is never inherited.
         Initial.SetScale3D(FVector::OneVector);
@@ -106,7 +115,7 @@ struct FShieldBody {
         Item->SetLinearDamping(.46f);Item->SetAngularDamping(1.55f);
         Item->SetSimulatePhysics(true);
         auto* Simulation=Item->GetBodyInstance(NAME_None,false);
-        if(Simulation)FShieldSupport::Settle(*Simulation,UPhysicsSettingsCore::Get()->SolverOptions);
+        if(Simulation&&!Heavy)FShieldSupport::Settle(*Simulation,UPhysicsSettingsCore::Get()->SolverOptions);
         const FVector Push=Event.active?WorldPoint(Event.v):Front*43-Side*77+Up*25;
         Item->SetPhysicsLinearVelocity(Push+Carry.GetClampedToMaxSize(235)*.55+
             Initial.GetUnitAxis(EAxis::Z)*FMath::Min(86.,Push.Size()*.52));
