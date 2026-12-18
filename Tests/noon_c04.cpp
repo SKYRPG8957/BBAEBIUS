@@ -177,6 +177,98 @@ void reaction(){
     assert(!Attack::clearHand({},{.01f,0,0},.09f,axis));
     assert(Attack::clearHand({},V{-.4f,0,0},.09f,axis)&&axis.x==1);
 }
+// A settled veteran may attack from the ground. The right wrist is busy,
+// never a load-bearing palm during the same strike. No upright leg take.
+Fighter crawlingFighter(int move,bool npc,int loss){
+    Fighter f;
+    f.skill=.7f;f.face=dir(npc?2.4f:.0f);f.grounded=true;f.trauma.low=1;
+    f.ankle=loss==0;f.legLost=loss>0;f.bothLegsLost=loss==2;
+    assert(f.crawling()&&f.freeToAct());
+    f.start(move,.5f,npc);f.swing=.38f;
+    return f;
+}
+void grounded(int hz){
+    int runs=0;
+    for(bool npc:{false,true})for(int move:{Slash,Thrust,Swing,Smash})for(int loss:{0,1,2}){
+        auto f=crawlingFighter(move,npc,loss);
+        f.severed=loss==2;
+        const auto body=BodyReaction::derive(f,1,0);
+        assert(body.low&&body.support.grounded&&!body.support.usable[1].palm);
+        const bool thrust=move==Thrust;
+        const auto motion=Attack::pose(f,0);
+        assert(motion.window(.39f,.37f).valid());
+        assert(motion.line==(thrust?Line::Point:Line::Low));
+        assert(motion.clip==(thrust?13:14)&&fabsf(motion.axis.z)<.08f);
+        const auto c=Cue::actor(f,0,true,.8f);
+        assert(c.attack==motion.line&&c.clip==motion.clip&&!c.move()&&!c.recovery());
+        for(int id=1;id<=18;++id){
+            if(id>=5&&id<=8)assert(c.influence(id,1)>0);
+            else assert(c.influence(id,1)==0);
+        }
+        f.target=Head;
+        assert((Attack::pose(f,0).axis-motion.axis).len()==0);
+        const V base{2,-4,.26f};
+        const V point=base+f.face*(thrust?1.14f:.82f);
+        auto frame=[&](float swing){
+            f.swing=swing;
+            const auto m=Attack::pose(f,0);
+            const auto cue=Cue::actor(f,0,false,0);
+            assert(cue.attack==m.line&&cue.phase==m.phase&&cue.influence(1,1)==0);
+            assert(fabsf(m.axis.len()-1)<.0001f&&m.axis.z>=-.07f);
+            StrikePath::Frame x;
+            // Measured in metres. The controlled hand sample is the input to
+            // C03, not a hit point or an assumption about the victim's zone.
+            x.hand=base+f.face*(thrust?3.2f*(.38f-swing):0);
+            x.rig.blade={x.hand+m.axis*.115f,x.hand+m.axis*1.14f,.033f};
+            x.rig.body[0]={{point,point,.062f},11,Leg,true,true,false};
+            x.rig.count=1;
+            return x;
+        };
+        StrikePath path;
+        StrikePath::Action action;
+        action.active=true;action.owner=1;action.victim=2;action.power=.5f;action.thrust=thrust;
+        int hits=0;
+        const float dt=1.f/hz;
+        for(float t=.38f+f.wind;t>.14f;t-=dt){
+            const auto w=motion.window(t,t-dt);
+            if(!w.valid())continue;
+            const auto x=frame(t-w.from*dt),y=frame(t-w.to*dt);
+            StrikePath::Hit h;
+            if(path.sample(action,x,y,(w.to-w.from)*dt,h)){
+                assert(h.touch.foot&&h.touch.right&&h.touch.zone==Leg);
+                assert(h.kind==(thrust?StrikePath::Kind::Thrust:StrikePath::Kind::SideCut));
+                ++hits;
+            }
+        }
+        assert(hits==1);++runs;
+    }
+    std::printf("C04a %d Hz %d grounded attack paths, 1 first contact per path\n",hz,runs);
+}
+void groundedLimits(){
+    auto f=crawlingFighter(Slash,false,0);
+    auto unavailable=[](Fighter g){
+        assert(Attack::pose(g,0).line==Line::None);
+        assert(Cue::actor(g,0,true,.2f).attack==Line::None);
+    };
+    auto g=f;g.skill=.59f;unavailable(g);
+    g=f;g.grounded=false;unavailable(g);
+    g=f;g.breath=0;unavailable(g);
+    g=f;g.knock=.1f;unavailable(g);
+    g=f;g.stun=.1f;unavailable(g);
+    g=f;g.broken=.1f;unavailable(g);
+    g=f;g.hp=0;unavailable(g);
+    g=f;g.headLost=true;unavailable(g);
+    g=f;g.trauma.ending=Condition::Delayed;unavailable(g);
+    g=f;g.topple(.5f);unavailable(g);
+    g=f;g.mounted=true;unavailable(g);
+    g=f;g.throwing=Throw::CastNet;unavailable(g);
+    g=f;g.move=Trip;unavailable(g);
+    g=f;g.move=Bash;
+    assert(Attack::pose(g,0).line==Line::Shield&&!Attack::pose(g,0).window(.39f,.37f).valid());
+    g.severed=true;unavailable(g);
+    f.interrupt();
+    assert(Cue::actor(f,0,true,.55f).clip<0);
+}
 void blade(int hz,int move,int style){
     auto f=actor(move);
     const auto centre=Attack::pose(f,style);
@@ -210,8 +302,9 @@ void blade(int hz,int move,int style){
 int main(){
     captures();motion();reaction();
     for(int hz:{30,60,120}){
-        clocks(hz);
+        clocks(hz);grounded(hz);
         for(int move:{Slash,Swing,Smash,Trip})for(int style:{0,1})blade(hz,move,style);
         std::printf("C04 %d Hz 120 clocks, 8 animated blade paths OK\n",hz);
     }
+    groundedLimits();
 }

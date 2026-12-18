@@ -174,12 +174,19 @@ struct AttackMotion {
     static AttackMotion pose(const Fighter& f,int variant,bool slide=false,float pulse=0){
         AttackMotion m;
         if(!(f.hp>0&&f.swing>0&&f.wind>0)||f.throwing!=Throw::None||f.headLost||
-           f.dodge||f.prone()||f.trauma.falling()||f.school==School::Slinger||f.move==Net)return m;
+           f.dodge||f.trauma.falling()||f.trauma.ending!=Condition::Active||
+           f.school==School::Slinger||f.move==Net)return m;
+        // A settled veteran can still strike with the weapon hand. Never
+        // use freeToAct here: an active swing itself makes it false.
+        const bool crawl=f.prone();
+        if(crawl&&(!f.crawling()||f.knock||f.stun||f.broken||f.mounted||f.move==Trip||
+                   (f.move==Bash&&!f.canBlock())))return m;
         const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
         const bool heavy=f.weapon||f.force>.65f;
+        const bool lowCut=crawl?(f.move!=Thrust):(slide||f.move==Trip);
         float anchor=.5f;
         if(f.move==Bash){m.line=Line::Shield;m.clip=15;}
-        else if(slide||f.move==Trip){m.line=Line::Low;m.clip=14;anchor=.48f;}
+        else if(lowCut){m.line=Line::Low;m.clip=14;anchor=.48f;}
         else if(f.move==Thrust){m.line=Line::Point;m.clip=13;anchor=.37f;}
         else if(f.move==Smash||(heavy&&f.move!=Swing)){m.line=Line::Down;m.clip=13;anchor=.51f;}
         else if(f.move==Swing){m.line=Line::Rise;m.clip=12;anchor=.49f;}
@@ -212,7 +219,14 @@ struct AttackMotion {
             case Line::Shield: yaw=.61f;pitch=.65f;break;
             default:break;
         }
-        const float idleYaw=pole?.3805f:.3912f,idlePitch=pole?.4192f:-.4975f;
+        if(crawl&&m.line!=Line::Shield){
+            // Sweep across the sand from a low socket. The measured wrist
+            // supplies thrust travel. Do not aim down at a selected leg.
+            if(!thrust)yaw=.76f*arc;
+            pitch=thrust?.035f*arc*arc+.3f*kick:.045f*arc;
+            m.weight*=.55f;
+        }
+        const float idleYaw=pole?.3805f:.3912f,idlePitch=crawl?.055f:(pole?.4192f:-.4975f);
         yaw=idleYaw+(yaw-idleYaw)*fade;
         pitch=idlePitch+(pitch-idlePitch)*fade;
         m.axis=(forward*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch);
@@ -241,7 +255,7 @@ struct PerformanceCue {
     GuardStride guard{};
     AttackMotion::Line attack=AttackMotion::Line::None;
     float glance=0,kick=0;
-    bool lostShieldArm=false;
+    bool lostShieldArm=false,crawlStrike=false;
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}
@@ -267,6 +281,8 @@ struct PerformanceCue {
             return arm?alpha*armCapture(id):alpha;
         }
         if(attack!=AttackMotion::Line::None){
+            // Keep the pelvis, support, gaze and opposite arm in the low pose.
+            if(crawlStrike&&(id<5||id>8))return 0;
             // Leave the gaze with BodyReaction and the wrist with the base
             // weapon take. A look at a wound never steers either hand.
             if(id==3||id==4)return alpha*(id==4?.34f:.53f)*(1-glance);
@@ -321,11 +337,11 @@ struct PerformanceCue {
             const float leave=f.prone()?1-rise:1-sq(sq(rise));
             return {id,f.prone()?0:rise,blend*leave*.96f};
         }
-        if(f.prone())return {};
         if(f.swing>0&&f.throwing==Throw::None){
             const auto swing=AttackMotion::pose(f,variant,slide,pulse);
-            if(swing.clip<0)return {};
+            if(swing.clip<0||(f.prone()&&swing.line==AttackMotion::Line::Shield))return {};
             PerformanceCue cue{swing.clip,swing.phase,swing.weight};
+            cue.crawlStrike=f.prone();
             cue.attack=swing.line;cue.kick=cap(pulse);
             cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
             cue.lostShieldArm=f.severed;
@@ -334,7 +350,7 @@ struct PerformanceCue {
                 cue.glance=cap((f.hitAge-.09f)/.19f)*cap((.84f-f.hitAge)/.37f)*(1-cap(f.swing*4));
             return cue;
         }
-        if(!moving||f.held||f.stun||f.knock)return {};
+        if(f.prone()||!moving||f.held||f.stun||f.knock)return {};
         const bool limp=f.slow||f.trauma.limp>.3f;
         const int id=limp?(f.trauma.limp>.57f?8:6):f.speed>=3.6f?9:7;
         const float jog=cap((f.speed-1.6f)/2.f);
