@@ -15,16 +15,24 @@ void StoryView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post)
     }
     case Shot::Oath:{
         const float U=Scene::ease((T-Scene::Answer)/(Scene::Sign-Scene::Answer));
-        Eye=O+FVector(66-11*U,-63+16*U,159+3*U);
-        Aim=A+FVector(7,-3,157-3*U);
-        Lens=46;
+        const float Bow=Scene::pulse(T,3.73f,4.54f,5.1f,6.15f);
+        Eye=O+FVector(72-7*U,-59+7*U,161+U);
+        Aim=A+FVector(9,-2,158-4*Bow);
+        // Follow only part of the bow. A stale socket at a cut must not steer the lens.
+        if(Hero.Skin&&Hero.Skin->DoesSocketExist(TEXT("head"))){
+            const FVector Skull=Hero.Skin->GetSocketLocation(TEXT("head"));
+            const double Offset=Skull.Z-4-Aim.Z;
+            if((Skull-Aim).Length()<36&&Offset>-15&&Offset<15)Aim.Z+=.4*Offset;
+        }
+        Lens=48-2*U;
         break;
     }
     case Shot::Seal:{
         const float U=Scene::ease((T-Scene::Sign)/(Scene::Chamber-Scene::Sign));
-        Eye=O+FVector(-19+11*U,-54,151-7*U);
-        Aim=O+FVector(1,-2,98);
-        Lens=43;
+        // Stay nearly square to the lines of ink through contact and release.
+        Eye=O+FVector(-1.2+1.2*U,-50+2*U,152-2*U);
+        Aim=O+FVector(0,-2.7,96);
+        Lens=42;
         break;
     }
     case Shot::Prepare:{
@@ -60,9 +68,22 @@ void StoryView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post)
     }
     default:return;
     }
-    if(Arrival.court())Post.AutoExposureBias=Arrival.shot==Shot::Seal?-1.06f:-.68f;
+    const bool Speaking=Arrival.shot==Shot::Oath;
+    const float Lift=Arrival.corridor()?1-Scene::ease((T-Scene::Call)/(Scene::Walk-Scene::Call)):0;
+    if(Arrival.court()){
+        // This is the last exposure write. Spare the cool fill and restore
+        // the chamber key before the wax impression, even after a frame jump.
+        if(Chamber.Key)Chamber.Key->SetIntensity(Speaking?302.f:540.f);
+        Post.AutoExposureBias=Speaking?-1.24f:Arrival.shot==Shot::Seal?-1.06f:-.68f;
+    }else if(Arrival.corridor()){
+        // ArenaMode has already blended the gate exposure with the outside.
+        // Fade the extra interior lift out before the first step.
+        Post.AutoExposureBias+=.52f*Lift;
+    }
     Director.Fresh=true;
     Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
-    Post.DepthOfFieldFstop=Arrival.court()?5.f:Arrival.corridor()?5.f:6.f;
-    Post.VignetteIntensity=Arrival.court()?.47f:.31f;
+    Post.DepthOfFieldFstop=(Arrival.court()||Arrival.corridor())?5.f:6.f;
+    if(Arrival.shot==Shot::Seal)Post.DepthOfFieldFstop=8.f;
+    Post.VignetteIntensity=Arrival.court()&&!Speaking?.47f:.31f;
+    Post.VignetteIntensity-=.09f*Lift;
 }
