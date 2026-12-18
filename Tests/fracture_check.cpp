@@ -10,6 +10,8 @@ namespace Sand {
 #include "../Source/BBAEBIUS/GearStress.h"
 #include "../Source/BBAEBIUS/WeaponRemnant.h"
 }
+// The Unreal forward utility also exists in global scope.
+template<class T> T&& Forward(T&&);
 #define BBAEBIUS_FRACTURE_SCENARIO_ONLY
 #include "../Source/BBAEBIUS/FractureCheck.inl"
 #undef BBAEBIUS_FRACTURE_SCENARIO_ONLY

@@ -1,5 +1,7 @@
 # A 장비 파손 장면 검수
 
+UE 전역 Forward 유틸리티와 같은 이름의 전진 입력을 명시적으로 구분한다. 독립 검사에도 전역 함수가 보이는 환경을 만들어 양쪽 카메라에서 전진과 후퇴를 검증한다.
+
 적용 대상은 CP03의 Development 빌드다. GearStress와 C09a 접촉 어댑터, ShieldBreakView, WeaponRemnant 및 WeaponBreakView의 휨 패치가 먼저 필요하다. Shipping에는 포함하지 않는다.
 
 ## 적용 지점

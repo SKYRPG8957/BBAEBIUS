@@ -74,7 +74,7 @@ struct FFractureScenario {
         // Creep into range with ordinary input. Never move a fighter by
         // assigning positions after the initial placement.
         const float gap=(b.p-a.p).len()-Range();
-        if(fabsf(gap)>.022f)return Creep|(gap>0?Forward:Back);
+        if(fabsf(gap)>.022f)return Sand::Creep|(gap>0?Sand::Forward:Sand::Back);
         if(a.speed>.09f)return 0;
         constexpr Line cuts[6]={Line::FromRight,Line::FromLeft,Line::FromRight,
                                 Line::LowRight,Line::FromLeft,Line::High};
