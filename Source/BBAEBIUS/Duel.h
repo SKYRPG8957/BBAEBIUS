@@ -446,6 +446,45 @@ struct Game {
     bool playerView=false,firstView=false,freeLook=false;
     bool focused=false,field=false;
     V travel;
+    // Mouse orbit, travel direction and torso heading are distinct. Holding
+    // Alt freezes the movement axes instead of feeding the turn back into WASD.
+    struct FootTurn {
+        V basis{};
+        float rate=0;
+        V axes(V facing,V camera,bool orbiting,bool moving){
+            if(!orbiting)basis=moving?camera:V{};
+            else if(basis.len()<.5f)basis=facing;
+            return orbiting?basis:camera;
+        }
+        void step(Fighter& f,V& wish,float dt){
+            const bool moving=wish.len()>.1f;
+            const float sprint=cap(f.speed/6.44f);
+            const float support=1-.26f*f.trauma.limp-.12f*f.exhaustion()-.34f*cap(f.flash/.19f);
+            const float limit=(10.6f-2.5f*sprint)*support;
+            const float brake=104.f*support;
+            float error=0;
+            if(moving){
+                const float side=dot(f.face.right(),wish),along=dot(f.face,wish);
+                error=atan2f(side,along);
+                // At exactly 180 degrees do not let rounding choose a new
+                // shoulder every frame. Keep the last turning impulse.
+                if(along<-.999f)error=copysignf(fabsf(error),fabsf(rate)>.05f?rate:1.f);
+            }
+            const float goal=copysignf(fminf(limit,sqrtf(2*brake*fabsf(error))),error);
+            const float accel=(goal*rate<=0||fabsf(goal)<fabsf(rate))&&rate!=0?
+                brake:(76.f-19.f*sprint)*support;
+            const float old=rate;
+            rate+=cap(goal-rate,-accel*dt,accel*dt);
+            float turn=.5f*(old+rate)*dt;
+            if(moving&&turn*error>=0&&fabsf(turn)>=fabsf(error)){
+                turn=error;rate=0;
+            }
+            if(turn!=0)f.face=(f.face*cosf(turn)+f.face.right()*sinf(turn)).unit();
+            // Brake on the old leg before pushing off in the new direction.
+            // The existing ground-specific acceleration still limits travel.
+            if(moving)wish=wish*cap(.32f+.86f*dot(f.face,wish));
+        }
+    } footTurn;
     const V* posts=nullptr; // Owned by the level. XY is base, Z is height.
     float dashBuild=0,engage=0,roundTime=0;
     float distance()const{return (b.p-a.p).len();}
@@ -498,7 +537,7 @@ struct Game {
         requestedCut=bufferedCut=BladeLine::Free;
         yaw=elevation=0;focused=false;
         a.p={-1.65f,0,0}; b.p={1.65f,0,0}; a.face={1,0,0};b.face={-1,0,0};
-        travel={};dashBuild=engage=roundTime=mountDelay=0;
+        footTurn={};travel={};dashBuild=engage=roundTime=mountDelay=0;
         parkedHorse=false;a.mounted=horseUnlocked();
         if(field){
             climate.season(level);drift={};
@@ -807,14 +846,23 @@ struct Game {
             }
             if(focused)trackEnemy();
             else rotateView(dt*2.5f*(!!(keys&TurnRight)-!!(keys&TurnLeft)),0);
-            V view=playerView&&freeLook?a.face:forward();
-            V wish=(view*float(!!(keys&Forward)-!!(keys&Back))+
-                view.right()*float(!!(keys&Right)-!!(keys&Left))).unit();
-            if(focused)a.face=view;
-            else if(a.freeToAct()){
-                if(playerView&&firstView&&!a.mounted)a.face=view;
-                else if(a.held || (keys&(Light|Heavy|Guard|Shove)))a.face=view;
-                else if(wish.len()>0)a.face=wish;
+            const bool onFoot=playerView&&!firstView&&!a.mounted&&!focused;
+            if(!onFoot)footTurn={};
+            const int ahead=!!(keys&Forward)-!!(keys&Back);
+            const int across=!!(keys&Right)-!!(keys&Left);
+            V view=onFoot?footTurn.axes(a.face,forward(),freeLook,ahead||across):
+                playerView&&freeLook&&!firstView?a.face:forward();
+            V wish=(view*float(ahead)+view.right()*float(across)).unit();
+            const bool facingAttack=a.held||(keys&(Light|Heavy|Guard|Shove));
+            if(onFoot&&a.freeToAct()&&!a.root&&!facingAttack&&!(tap&Dodge)){
+                footTurn.step(a,wish,dt);
+            }else{
+                footTurn.rate=0;
+                if(focused)a.face=view;
+                else if(a.freeToAct()){
+                    if((playerView&&firstView&&!a.mounted)||facingAttack)a.face=view;
+                    else if(!onFoot&&wish.len()>0)a.face=wish;
+                }
             }
             if(playerView && !a.prone()&&!a.severed){
                 a.guardZone=elevation>.34f?Leg:elevation<-.09f?Head:Chest;
