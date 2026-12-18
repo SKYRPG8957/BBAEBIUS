@@ -2550,7 +2550,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();Post.DepthOfFieldFstop=13;
     }
 #endif
-    Runtime->FX.Frame(Geometry,Game,Eye,Aim,Runtime->Clock);
+    Runtime->FX.Frame(Geometry,Game,Eye,Aim,Runtime->Clock,Runtime->Impacts.panels);
     Runtime->Weather.Render(Geometry,Game,Eye,Aim,Runtime->Clock,Dt,AtCourt);
     FRotator Angle=(Aim-Eye).Rotation();
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Game.phase==Sand::Fight&&Runtime->Entrance<=0)Angle.Roll=Runtime->Director.Bank;
