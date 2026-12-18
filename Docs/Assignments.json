@@ -223,9 +223,10 @@
     },
     "P2": {
       "ticket": "b0cf7fd84b456dc09b5465d1",
-      "state": "active",
+      "state": "review",
       "branch": "work/p2/arena-01-b0cf7fd84b",
-      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "6aa35fa4798893aea48fae5cdaff85acc549647cfb990805eb07b8e707f4ec57"
     }
   }
 }
