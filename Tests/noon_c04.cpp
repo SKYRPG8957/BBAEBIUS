@@ -1,6 +1,9 @@
 #include "../Source/BBAEBIUS/Performance.h"
 #include "../Source/BBAEBIUS/BodyReaction.h"
 #include "../Source/BBAEBIUS/StrikePath.h"
+#include "../Source/BBAEBIUS/Footing.h"
+#define BBAEBIUS_STRIDE_TEST
+#include "../Source/BBAEBIUS/CastMotion.cpp"
 #include <cassert>
 #include <cstdio>
 #include <fstream>
@@ -36,11 +39,119 @@ Fighter actor(int move,float power=.4f){
     Fighter f;f.face={1,0,0};f.start(move,power,false);f.swing=.38f;
     return f;
 }
+// Reproduce the shared ready/brace gates without altering their timings.
+// Measure only the sampled hand offset (cm), before the UE arm solve.
+void guardExit(const Performance& bank,int hz,int divisor){
+    const int ticks=hz*divisor;
+    const float dt=1.f/ticks;
+    int runs=0;
+    float peak=0;
+    for(float speed:{.8f,1.2f,1.59f,1.6f,2.f,3.f,3.59f,3.6f,5.f,6.5f})
+    for(float sign:{1.f,-1.f,0.f}){
+        Fighter f;f.school=School::Open;f.speed=speed;f.face={1,0};
+        f.stride={sign,sign==0?1.f:0.f};f.gear.equip(1,2,3,4);
+        GuardStride guard;
+        f.block=true;guard.update(f,.1f,1,7,true,0);
+        assert(guard.moving&&guard.weight==1);
+        assert(f.receive(Swing,Chest,1,.12f,true)==0&&f.recoil==.18f);
+        f.gear.shieldBroken=true;f.applyGearDamage();
+        StrideWarp warp;FootCadence cadence;cadence.previous=speed;
+        const float span=bank.ready()?bank.seconds(speed<3.6f?7:9):1;
+        V previous{};
+        float brace=1,ready=0,alpha=0,phase=0;
+        bool walking=false,opened=false,blended=false;
+        for(int i=0;i<=ticks;++i){
+            if(i)f.decay(dt);
+            guard.update(f,dt,1,7,guard.weight>0,0);
+            assert(!guard.moving&&!guard.weight&&!guard.at&&guard.take<0);
+            const bool moving=!f.recoil;
+            const float rate=cadence.rate(f,dt,span,moving);
+            if(moving&&!walking){phase=0;walking=true;}
+            phase=FootCadence::advance(phase,rate*dt,f,moving);
+            auto cue=Cue::actor(f,0,moving,phase);
+            cue.guard=guard;
+            warp.step(moving,f.stride*(speed*i*100.f*dt),f.face,cue,speed,dt);
+            assert(cue.move()==moving&&!cue.shield);
+            brace=f.recoil>.02f?1.f:fmaxf(0,brace-6*dt);
+            if(!moving)continue;
+            ready=fminf(speed<1.6f?.61f:speed<3.6f?.54f:.48f,ready+5*dt);
+            alpha=fminf(cue.weight,alpha+6.5f*dt);
+            if(brace>.001f)continue;
+            Performance::Pose sample;sample.translation[2]=84.5f;
+            if(bank.ready())assert(bank.sample(cue.clip,cue.phase,sample));
+            const auto& v=sample.translation;
+            auto offset=[&](const Cue& c,bool left){
+                return c.carry(left,alpha,v[0],v[1],v[2])*ready;
+            };
+            auto settled=cue;settled.guard={};
+            const V target=offset(settled,true),now=offset(cue,true);
+            assert((offset(settled,false)-offset(cue,false)).len()==0);
+            if(!opened){assert(now.len()<.05f&&target.len()>5);opened=true;}
+            if(now.len()>.1f&&now.len()<target.len()-.1f)blended=true;
+            peak=fmaxf(peak,(now-previous).len());
+            previous=now;
+            if(i*dt>=.56f)assert((target-now).len()==0);
+        }
+        assert(opened&&blended);
+        ++runs;
+    }
+    assert(runs==30&&peak<100*dt+.01f);
+    std::printf("C04d %d Hz x1/%d, %d releases, peak left offset %.3f cm\n",hz,divisor,runs,peak);
+}
+// A copied pose must release the old board on a refit or focus change.
+// A fresh swing still owns the whole upper body during the hand-off.
+void afterBreak(int hz){
+    Fighter f;f.school=School::Open;f.speed=1.2f;f.face={1,0};f.gear.equip(1,2,3,4);
+    GuardStride g;
+    f.block=true;g.update(f,.10f,1,7,true,0);
+    f.recoil=.18f;f.gear.shieldBroken=true;f.applyGearDamage();
+    g.update(f,0,1,7,true,0);
+    const float dt=1.f/hz;
+    for(int i=0;i<hz*2/5;++i){f.decay(dt);g.update(f,dt,1,7,false,0);}
+    assert(g.freeArm()>0&&g.freeArm()<1&&!f.recoil);
+    const float partial=g.freeArm();
+    for(float frozen:{0.f,-dt}){
+        g.update(f,frozen,1,7,false,0);
+        assert(g.freeArm()==partial);
+    }
+    for(int change:{0,1,2,3,4}){
+        auto other=f;auto pose=g;
+        if(change==0)other.severed=true;
+        if(change==1)other.gear.equip(1,2,3,0);
+        if(change==2){other.gear.equip(1,2,3,5);other.block=true;}
+        if(change==3){other.gear.equip(1,4,6,7);other.gear.shieldBroken=true;}
+        if(change==4)other.school=School::Retiarius;
+        pose.update(other,dt,1,7,other.block,0);
+        assert(pose.freeArm()==1&&bool(pose.weight)==(change==2));
+    }
+    const unsigned serial=f.swingSerial;
+    f.start(Bash,.4f,false);assert(!f.swing&&f.swingSerial==serial);
+    f.start(Slash,.4f,false);assert(f.swing>0&&f.swingSerial==serial+1);
+    const auto start=Attack::pose(f,0);
+    float duration=0;
+    while(f.swing>0){
+        const auto strike=Attack::pose(f,0);
+        g.update(f,dt,1,7,false,0);
+        auto c=Cue::actor(f,0,false,0);c.guard=g;
+        assert(!c.shield&&c.clip==strike.clip&&c.attack==strike.line&&c.phase==strike.phase);
+        assert(!c.carry(true,1,0,0,84.5f).len()&&!g.weight&&g.take<0);
+        const float previous=f.swing;
+        f.swing=fmaxf(0,f.swing-dt);
+        const auto w=strike.window(previous,f.swing);
+        if(w.valid())duration+=(w.to-w.from)*(previous-f.swing);
+    }
+    assert(fabsf(duration-start.lead-start.follow)<.00001f&&g.freeArm()==1);
+    f.recoil=.18f;g.update(f,dt,1,7,false,0);
+    assert(g.freeArm()==1); // An unrelated later bump cannot replay this loss.
+}
 void captures(){
     Performance bank;std::ifstream input("Content/Field/Movement.bin",std::ios::binary);
-    if(!input){std::puts("C04 BMC1 unavailable, motion math only");return;}
-    std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>{input},{});
-    assert(bank.load(bytes.data(),bytes.size()));
+    if(input){
+        std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>{input},{});
+        assert(bank.load(bytes.data(),bytes.size()));
+    }
+    for(int hz:{30,60,120})for(int divisor:{1,4})guardExit(bank,hz,divisor);
+    if(!bank.ready()){std::puts("C04 BMC1 unavailable, motion math only");return;}
     int frames=0;
     float minimum=1.e5f;
     for(int i=10;i<=15;++i){
@@ -370,7 +481,7 @@ void blade(int hz,int move,int style){
 int main(){
     captures();motion();reaction();
     for(int hz:{30,60,120}){
-        clocks(hz);shieldLoss(hz);grounded(hz);
+        clocks(hz);shieldLoss(hz);afterBreak(hz);grounded(hz);
         for(int move:{Slash,Swing,Smash,Trip})for(int style:{0,1})blade(hz,move,style);
         std::printf("C04 %d Hz 116 attacks, 4 refused bashes, 8 animated blade paths OK\n",hz);
     }
