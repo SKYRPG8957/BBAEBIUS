@@ -3,7 +3,7 @@ assets = unreal.EditorAssetLibrary
 assert unreal.load_class(None, '/Script/BBAEBIUS.ArenaMode')
 assert unreal.load_class(None, '/Script/BBAEBIUS.ArenaHUD')
 assert unreal.load_class(None, '/Script/BBAEBIUS.CastMotion')
-for m in ('M_ArenaVertex','M_Cinders','M_Patina','M_Course','M_WetCoat','M_WetHair','M_Gallery','M_Cast','M_SkinShade','M_ClothShade','SK_Levy','Faces'):
+for m in ('M_ArenaVertex','M_Cinders','M_Patina','M_Course','M_WetCoat','M_WetHair','M_GalleryWave','M_Cast','M_SkinShade','M_ClothShade','SK_Levy','Faces'):
     assert assets.load_asset('/Game/BBAEBIUS/Generated/'+m)
 cast = '/Game/Headland/Cast/'
 assert assets.load_asset(cast+'G_Portrait29')

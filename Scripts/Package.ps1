@@ -77,7 +77,7 @@ Initialize-ArenaAssets 'BuildSoldier' @('SK_Levy')
 Initialize-ArenaAssets 'ImportHorse' @('Warhorse\Warhorse\SkeletalMeshes\Warhorse','Warhorse\Warhorse\SkeletalMeshes\WarhorseGallop')
 Initialize-ArenaAssets 'BuildWeather' @('M_WetHair','M_WetCoat')
 Initialize-ArenaAssets 'BuildFaces' @('M_Course','M_Cast','Faces')
-Initialize-ArenaAssets 'BuildGallery' @('M_Gallery','M_SkinShade','M_ClothShade')
+Initialize-ArenaAssets 'BuildGallery' @('M_GalleryWave','M_SkinShade','M_ClothShade')
 & $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -map=/Engine/Maps/Entry -stage -pak -archive "-archivedirectory=$Destination" -unattended -utf8output -NoCompileEditor -nocompile -WaitForUATMutex '-AdditionalCookerOptions=-SkipZenStore -CoreLimit=6' '-ubtargs=-WaitMutex -MaxParallelActions=3' -nodebuginfo
 if($LASTEXITCODE){throw "Packaging failed ($LASTEXITCODE)"}
 Write-Output (Join-Path $Destination 'Windows\BBAEBIUS.exe')

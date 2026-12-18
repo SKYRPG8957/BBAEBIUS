@@ -1,16 +1,18 @@
-# D2 관중석 연쇄 반응
+# D2 관중석 연쇄 반응 · UE 5.9 통합
 
-`Source/BBAEBIUS/CrowdWave.h`의 `Sand::CrowdWave`는 경기장당 하나씩 둔다. 전투 상태를 바꾸지 않는 C++17 모듈이다. 이번 변경은 모듈, `Tests/crowd_wave.cpp`, 이 문서까지다. 아래 UE 호출부는 통합 시 연결한다.
+`FArenaRuntime::Spectators`가 경기장당 `Sand::CrowdWave` 하나를 소유한다. 전투·날씨 상태는 읽기만 하고 관중과 꽃은 독립 난수열을 사용한다.
 
 ## 호출 순서
 
-1. `ArenaMode.cpp`의 `FArenaRuntime`에 인스턴스를 두고 타이틀 진입과 새 라운드 시작 때 `reset()`한다. 일시정지 중에는 갱신하지 않는다.
-2. `Terraces.h`의 `Spectacle::step`에서 사건이 발생한 순간에만 `emit(kind, sector, tier, reach, strength)`을 호출한다. 강도는 기본 1이다. 피격에 따른 환호·야유와 번개에 놀라 일어서는 동작은 `Reach::Local`, 승리의 환호와 꽃은 `Reach::Whole`로 제안한다. 위치 각도 `atan2(y,x)`를 [0, 2π)로 맞춰 22등분한 구역 번호(0~21)와 맨 앞 높이 0을 사용한다.
-3. `Spectators.step` 다음, `Gallery.React`와 `FrontRow.Update` 전에 `step(Dt, Game.climate.rain, Game.climate.snow)`을 한 번 호출한다. 시간은 게임 초, 비와 눈은 0~1이다. `at(sector, tier)`는 해당 칸의 반응을 반환한다. 범위 밖은 무반응이다.
-4. `Gallery.inl`의 12줄은 `tierForRow(Row)`로 높이 0~4에 대응한다. 현재 공유 재질 하나로는 칸별 제어가 어려워 구역과 높이를 구분하는 재질 입력이 필요하다. `FrontRow.inl`에서는 높이 0을 쓴다. 각 칸의 `level[kind]`는 환호(`Cheer`), 야유(`Boo`), 꽃 던지기(`Flowers`), 기립(`Rise`) 동작의 가중치(0~1)다. `ArenaAudio::atmosphere`에는 야유, 환호 순서로 각각 110칸 평균을 전달한다.
-5. `arrival[CrowdWave::Flowers]`는 꽃 던지기 반응이 도착한 프레임에만 양수다. 한 번만 소비하고 기존 즉시 투척 호출과 중복하지 않는다. `Spectacle::cast`의 꽃 96개 한도에 맞춰 구역별 투척 수를 배분한다. 지연으로 반응 수명이 통째로 지나면 뒤늦게 투척하지 않는다.
+1. `ArenaMode.cpp`에서 전투와 소켓 접촉 판정 후 `Spectacle::step`을 한 번 호출한다. 입력 시간은 게임 초이며 한 번에 최대 0.1초로 제한한다. 일시정지 중에는 호출하지 않는다. 타이틀과 라운드 전환에서 대기 중인 파도와 꽃을 비우고 누적 받아치기 횟수에 맞춘다.
+2. `Terraces.h`에서 피격·받아치기·근접 대치·번개는 국소 반응으로, 승리·패배는 전체 파도로 전달한다. `emit(kind, sector, tier, reach, strength)`의 시작점은 사건 위치의 방위각이 속한 구역(0~21)과 높이 0이다. 승리에서 장비 선택으로 넘어갈 때 환호를 재발행하지 않는다.
+3. `wave.step(dt, rain, snow)` 직후의 `at(sector,tier).level`은 0~1의 동작 가중치다. 환호·야유는 각각 110칸 평균으로 모아 재생·녹화 양쪽의 `ArenaAudio::atmosphere`에 야유, 환호 순으로 보낸다. 별도의 전투 효과음과 음소거 동작은 유지한다.
+4. `arrival[CrowdWave::Flowers]`를 한 번만 소비한다. 국소와 전체 반응은 도착 강도에 각각 2.4와 0.9를 곱해 소수 부분까지 누적한다. 활성 꽃 96개가 모두 찼을 때의 초과분은 버린다. 경기장 가장자리에서는 가까운 관중석에서 던지고, 중앙에서는 기존의 짧은 공중 궤적을 쓴다. 꽃이 모두 사라지면 메시 섹션 3을 비운다.
+5. `Gallery.inl`은 메시 22개를 유지한다. 각 구역에서 12줄을 `tierForRow`로 5개 높이에 대응한다. UV0은 기존 동작, UV1은 얼굴, UV2는 높이 번호와 발 고정 가중치다. 구역별 재질의 `Tier0`~`Tier4`에 환호·야유·투척·기립을 RGBA 순으로 보낸다. `FrontRow.inl`은 재사용하는 배우 번호 대신 실제 좌석의 구역과 높이 0을 읽는다.
 
 ## 전파와 제한
+
+동적 재질은 직전 프레임의 시간과 반응을 자동으로 보존하지 않는다. `PrevSeconds`와 `PrevTier0`~`PrevTier4`로 직전 값을 전달하고 `Previous Frame Switch`에서 현재 값과 짝지어 TSR이 손과 팔의 이동을 계산하도록 한다. 최초 표시와 일시정지에는 두 값이 같아야 한다. 기존 `M_Gallery`는 그대로 둔다. 이전 시험판의 `M_GalleryWave`가 있으면 별도 사본에서 새로 생성해 두 세트의 입력을 확인한다.
 
 가까운 방향으로 센 구역 간격에 5를, 높이 차에 2를 곱해 더한 값이 거리 d다. 0번과 21번은 이웃이다. 도착 시점은 `0.10 + d / 30`초다. 국소 반응은 d ≤ 12, 전체 파도는 110칸에 도달한다. 거리와 날씨에 따라 강도만 줄어든다. 비와 눈이 각각 최대일 때 배율은 0.65와 0.5이며 동시에 적용되면 곱한다.
 
@@ -18,11 +20,8 @@
 
 ## 검증
 
-저장소 루트에서 `Saved`를 만든 후 다음 명령으로 재현한다.
+- 좌석은 기존 인원과 난수 순서를 유지하고 각 구역 안에서만 다시 배치한다. `Forum.inl`의 132개 경간 중 다섯 번째마다 빠지는 세 석재 블록과 양옆의 신발 여유를 제외한다. `Tests/crowd_integration.cpp`에서 12줄의 좌석, 흔들림 양 끝과 중간, 각 좌우 25cm를 실제 계단 폭에 대조한다.
 
-```sh
-zig c++ -std=c++17 -Wall -Wextra -Werror -pedantic -O2 -UNDEBUG Tests/crowd_wave.cpp -o Saved/crowd_wave.exe
-./Saved/crowd_wave.exe
-```
-
-Windows에서 Zig 0.14.1로 통과했다. 30·60·120Hz에서 네 반응의 칸별 최초 도착, 공통 시점의 강도, 최종 진정, 양방향 경계, 반복 제한, 날씨, 초기화와 긴 프레임을 확인했다. `Terraces.h` 및 `ArenaAudio.h`와 함께 컴파일했고, 단언 검사를 켠 `Scripts/test.sh` 4종도 통과했다. 에셋 변경과 미해결 충돌은 없다. UE 5.9 빌드와 PIE의 화면·음향 검증은 남아 있다.
+- 저장소 루트에서 `bash Scripts/test.sh`로 기존 4종과 `Tests/crowd_wave.cpp`, `Tests/crowd_integration.cpp`를 실행한다. 독립 검사에는 UE나 에셋이 필요 없다.
+- UE 5.9 개발 PC에서는 로컬 에셋을 준비한 뒤 `Scripts/Package.ps1`로 Development 빌드를 만든다. `BuildGallery.py`는 기존 재질을 덮어쓰지 않고 `M_GalleryWave`를 만든다. 생성물과 개인 자료는 저장소에 넣지 않는다.
+- `Scripts/VerifyArena.ps1`은 `ArenaTour`의 48프레임에서 환호·꽃, 268프레임에서 기립, 300프레임에서 초기화를 검사한다. 오프스크린 로그는 실제 화면과 스피커 검사를 대체하지 않는다. PIE에서 구역 경계, 발 접지, 투척 궤적, 재질 반응, 일시정지·음소거와 재시작을 확인한다.

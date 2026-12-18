@@ -53,17 +53,23 @@ struct FFrontRow {
             V Radial=dir(Seat*Tau/840);
             V Place=Radial*122.24f+Up*.005f;
             float T=Clock*(.83f+.047f*(I%8))+I*3.17f;
-            float Joy=cap(S.cheer*1.5f),Anger=cap(S.boo*1.24f);
+            // The 28 pooled actors move between seats. Sample by the physical
+            // angle, including negative seat numbers at the 21/0 seam.
+            const int Sector=((Seat%840+840)%840)*CrowdWave::Sectors/840;
+            const auto Levels=S.wave.at(Sector,0).level;
+            const float Joy=cap(Levels[CrowdWave::Cheer]*1.5f);
+            const float Anger=cap(Levels[CrowdWave::Boo]*1.24f);
+            const float Toss=Levels[CrowdWave::Flowers], Rise=Levels[CrowdWave::Rise];
             V Watch=(G.a.p-Place).unit();
-            Figure->SetWorldLocationAndRotation(WorldPoint(Place)+FVector(0,0,Joy*8*cap(sinf(9*T))),
+            Figure->SetWorldLocationAndRotation(WorldPoint(Place),
                 WorldPoint(mix(Radial*(-1),Watch,.48f)).Rotation());
             auto* P=Cast.Pose;
             P->At=fmodf(T,P->Takes[0]->GetPlayLength());
             P->Crowd=1;
             P->Drag=sinf(T*6.7f);
-            P->Lean=Joy*(.46f+.54f*cap(.5f+.5f*sinf(T*4.1f)));
+            P->Lean=fmaxf(Joy*(.46f+.54f*cap(.5f+.5f*sinf(T*4.1f))),fmaxf(Toss,.72f*Rise));
             P->Labor=Anger*(.69f+.31f*cosf(T*4.3f));
-            P->Flinch=.3f+.27f*sinf(T);
+            P->Flinch=cap(.3f+.27f*sinf(T)+.6f*Rise);
             P->Beat=T;
         }
     }

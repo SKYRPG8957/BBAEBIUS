@@ -1,10 +1,15 @@
 // Indexed geometry per seating sector. The shader moves shoulders, hands and
 // heads at independent phases. Upper terraces use the same portrait atlas.
 struct FGallery{
-    UMaterialInstanceDynamic* Fabric=nullptr;
+    using Wave=Sand::CrowdWave;
+    UMaterialInstanceDynamic* Fabric[Wave::Sectors]={};
+    using Pose=std::array<float,Wave::KindCount>;
+    Pose Applied[Wave::Sectors][Wave::Tiers]{},Prior[Wave::Sectors][Wave::Tiers]{};
+    float LastSeconds=-1;
     TArray<FVector> P,N;
     TArray<int32> Index;
-    TArray<FVector2D> Motion,UV;
+    TArray<FVector2D> Motion,UV,Seating;
+    int Tier=0;
     TArray<FColor> Palette;
     FVector Origin,F,R;
     double Scale=1,Phase=0;
@@ -12,6 +17,8 @@ struct FGallery{
         P.Add(Origin+(F*Local.X+R*Local.Y+FVector::UpVector*Local.Z)*Scale);
         N.Add(F*Normal.X+R*Normal.Y+FVector::UpVector*Normal.Z);
         Palette.Add(Tone);Motion.Emplace(Flex,Phase);UV.Add(Map);
+        // UV2.x selects the tier. UV2.y pins feet when the upper body rises.
+        Seating.Emplace(double(Tier),FMath::Clamp((Local.Z-7.)/95.,0.,1.));
     }
     void Ring(FVector A,FVector B,double Low,double High,FColor Tone,int Count,double Start,double End,double Ratio=1){
         FVector Axis=(B-A).GetSafeNormal();
@@ -91,36 +98,68 @@ struct FGallery{
     }
     void Build(AActor* Stage){
         using namespace Sand;
-        auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_Gallery.M_Gallery"));
-        check(Mat);
-        Fabric=UMaterialInstanceDynamic::Create(Mat,Stage);
+        auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_GalleryWave.M_GalleryWave"));
+        if(!Mat){
+            UE_LOG(LogTemp,Error,TEXT("Missing M_GalleryWave. Run Scripts/BuildGallery.py in the UE editor."));
+            return;
+        }
         Dice D;int Total=0;
-        for(int Sector=0;Sector<22;Sector++){
+        for(int Sector=0;Sector<Wave::Sectors;Sector++){
+            Fabric[Sector]=UMaterialInstanceDynamic::Create(Mat,Stage);
             for(int Row=0;Row<12;Row++)for(int Seat=0;Seat<38;Seat++){
-                double Angle=Tau*(Sector*38+Seat+(Row%2)*.43+D.roll()*.21)/836.;
-                if(D.roll()<.21f||FMath::Abs(FMath::Sin(Angle*13))<.13)continue;
+                // Preserve the original occupancy and random stream, then
+                // fit the occupied seats to the actual stonework in Forum.
+                const double Slot=Seat+(Row%2)*.43+D.roll()*.21;
+                const double Layout=Tau*(Sector*38+Slot)/836.;
+                if(D.roll()<.21f||FMath::Abs(FMath::Sin(Layout*13))<.13)continue;
+                const double Angle=gallerySeatAngle(Sector,Slot/38.);
                 FVector Out(FMath::Cos(Angle),FMath::Sin(Angle),0);
                 Origin=Out*(12300+Row*74)+FVector(0,0,20+Row*46);
                 Phase=FMath::FloorToDouble(Angle*1000)+D.roll()*.99;
                 F=(-Out).RotateAngleAxis(43*D.roll()-21,FVector::UpVector);
                 R=FVector::UpVector^F;
                 Scale=.865+D.roll()*.225;
+                Tier=Wave::tierForRow(Row);
                 Person(D,int(D.roll()*6));++Total;
             }
             auto* Part=NewObject<UProceduralMeshComponent>(Stage);
             Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-            Part->SetMaterial(0,Fabric);Part->SetCastShadow(false);
+            Part->SetMaterial(0,Fabric[Sector]);Part->SetCastShadow(false);
             Part->SetBoundsScale(1.08f);
-            Part->CreateMeshSection(0,P,Index,N,Motion,UV,TArray<FVector2D>(),TArray<FVector2D>(),Palette,TArray<FProcMeshTangent>(),false);
+            Part->CreateMeshSection(0,P,Index,N,Motion,UV,Seating,TArray<FVector2D>(),Palette,TArray<FProcMeshTangent>(),false);
             Part->RegisterComponent();
-            P.Reset();N.Reset();Index.Reset();Motion.Reset();UV.Reset();Palette.Reset();
+            P.Reset();N.Reset();Index.Reset();Motion.Reset();UV.Reset();Seating.Reset();Palette.Reset();
         }
-        P.Empty();N.Empty();Index.Empty();Motion.Empty();UV.Empty();Palette.Empty();
-        UE_LOG(LogTemp,Display,TEXT("GALLERY spectators=%d sectors=22"),Total);
+        P.Empty();N.Empty();Index.Empty();Motion.Empty();UV.Empty();Seating.Empty();Palette.Empty();
+        UE_LOG(LogTemp,Display,TEXT("GALLERY spectators=%d sectors=%d tiers=%d"),Total,Wave::Sectors,Wave::Tiers);
     }
     void React(float Seconds,const Sand::Spectacle& S){
-        Fabric->SetScalarParameterValue("Seconds",Seconds);
-        Fabric->SetScalarParameterValue("Cheering",S.cheer);
-        Fabric->SetScalarParameterValue("Jeering",S.boo);
+        static const FName Names[Wave::Tiers]={TEXT("Tier0"),TEXT("Tier1"),TEXT("Tier2"),TEXT("Tier3"),TEXT("Tier4")};
+        static const FName PrevNames[Wave::Tiers]={TEXT("PrevTier0"),TEXT("PrevTier1"),TEXT("PrevTier2"),TEXT("PrevTier3"),TEXT("PrevTier4")};
+        auto Color=[](const Pose& L){
+            return FLinearColor(L[Wave::Cheer],L[Wave::Boo],L[Wave::Flowers],L[Wave::Rise]);
+        };
+        const bool First=LastSeconds<0;
+        for(int Sector=0;Sector<Wave::Sectors;++Sector){
+            auto* Material=Fabric[Sector];
+            if(!Material)continue;
+            Material->SetScalarParameterValue(TEXT("PrevSeconds"),First ? Seconds : LastSeconds);
+            Material->SetScalarParameterValue(TEXT("Seconds"),Seconds);
+            for(int T=0;T<Wave::Tiers;++T){
+                const auto L=S.wave.at(Sector,T).level;
+                auto& Last=Applied[Sector][T];
+                auto& Prev=Prior[Sector][T];
+                const auto& Before=First ? L : Last;
+                // Also settle the history on the first frame of a held pose.
+                if(Prev!=Before){
+                    Material->SetVectorParameterValue(PrevNames[T],Color(Before));
+                    Prev=Before;
+                }
+                if(Last==L)continue;
+                Material->SetVectorParameterValue(Names[T],Color(L));
+                Last=L;
+            }
+        }
+        LastSeconds=Seconds;
     }
 };

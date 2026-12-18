@@ -161,7 +161,7 @@ struct FArenaRuntime
             G.b.p={-71,40};G.b.root=90;G.think=98;
             if(N>=300){G.a.p={0,0};G.b.p={2.7f,0};G.b.skill=.93f;}
         }
-        if(N==32||N==227){Spectators.cheer=1;Spectators.cast(G.a.p,35);}
+        if(N==32||N==227)Spectators.applaud(G.a.p,CrowdWave::Reach::Local);
         if(N==239)G.climate.flash(G.a,G.b,{-96,3});
         if(N==452){G.b.push={-1,0};G.b.loseFoot(true);}
         if(N==560){
@@ -502,7 +502,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(Runtime->Paused)MotionRate=.0001f;
     }
     UGameplayStatics::SetGlobalTimeDilation(GetWorld(),MotionRate);
-    if(Runtime->Paused){Runtime->Audio(CrowdSound);return;}
+    if(Runtime->Paused){
+        // The clock is frozen. Match both shader poses to clear motion vectors.
+        Runtime->Gallery.React(Runtime->Clock,Runtime->Spectators);
+        Runtime->Audio(CrowdSound);
+        return;
+    }
     float Dt=Runtime->Verify?1.f/60:DeltaSeconds;
     auto& Hero=Runtime->Hero;
     auto& Rival=Runtime->Rival;
@@ -517,14 +522,27 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Rival.Weapons(Game.b,Game.a,Game.debris[7]);
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
-    Runtime->Spectators.step(Game,Dt,Runtime->Title);
+    Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title);
     Runtime->Gallery.React(Runtime->Clock,Runtime->Spectators);
     Runtime->FrontRow.Update(GetWorld(),Game,Runtime->Spectators,Runtime->Clock,Runtime->Title);
-    if(Runtime->Spectators.thrown){
+    if(Runtime->Spectators.activeFlowers){
         Runtime->Spectators.petals(Runtime->Petals,Runtime->Clock);
         Runtime->Upload(Geometry,3,Runtime->Petals);
         if(Geometry->GetMaterial(3)!=Geometry->GetMaterial(0))Geometry->SetMaterial(3,Geometry->GetMaterial(0));
+    }else if(Runtime->Petals.size){
+        Geometry->ClearMeshSection(3);
+        Runtime->Petals.size=0;
     }
+#if !UE_BUILD_SHIPPING
+    if(Runtime->Tour && (Runtime->CheckFrame==48 || Runtime->CheckFrame==268 || Runtime->CheckFrame==300)){
+        const auto& S=Runtime->Spectators;
+        bool Rising=false;
+        for(int Sector=0;Sector<Sand::CrowdWave::Sectors;++Sector)
+            Rising=Rising || S.wave.at(Sector,0).level[Sand::CrowdWave::Rise]>0;
+        UE_LOG(LogTemp,Display,TEXT("D2_WAVE frame=%d cheer=%d flowers=%d rise=%d"),
+            Runtime->CheckFrame,int(S.cheer>0),int(Runtime->Petals.size>0),int(Rising));
+    }
+#endif
     if(Runtime->Clock>=Runtime->NextCloth){
         Runtime->NextCloth=Runtime->Clock+.0416f;
         Sand::standards(Runtime->Flags,Runtime->Clock);

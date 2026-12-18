@@ -37,7 +37,8 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
         throw 'Controller test failed'
     }
     if ($Mode -eq 'ArenaTour') {
-        foreach ($Flag in 'COURSE linked=1','GALLERY spectators=[1-9][0-9]{3} sectors=22','COAT roots=15430 wet=1 tail=1','SEPARATE bone=foot_r'){
+        foreach ($Flag in 'COURSE linked=1','GALLERY spectators=[1-9][0-9]{3} sectors=22 tiers=5','COAT roots=15430 wet=1 tail=1','SEPARATE bone=foot_r',
+            'D2_WAVE frame=48 cheer=1 flowers=1','D2_WAVE frame=268 .*rise=1','D2_WAVE frame=300 cheer=0 flowers=0 rise=0'){
             if ($Data -notmatch $Flag){throw "Field test missing $Flag"}
         }
         foreach ($Frame in 20,48,87,134,173,214,240,268,337,375,435,472,540){
