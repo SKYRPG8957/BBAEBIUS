@@ -1,30 +1,36 @@
 // Included in FArenaRuntime before Verify in Development only. Drive the
 // existing 60 Hz verification clock. Never author crowd counters or damage.
 #if defined(BBAEBIUS_STAND_CHECK_NATIVE)
-bool StandCheck=true,StandFilm=false;
+bool StandCheck=true,StandFilm=false,StandEncore=false;
 #else
-bool StandCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandCheck"));
+bool StandEncore=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandEncore"));
+bool StandCheck=StandEncore||FParse::Param(FCommandLine::Get(),TEXT("ArenaStandCheck"));
 bool StandFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandFilm"));
 #endif
 static constexpr int StandNear=91,StandCentre=1261,StandBout=2131,StandLast=2463;
+// Victory is earned on 2415. Keep the original 525-frame verification
+// intact. The extended film ends just before the 2.65 s room transition.
+int StandEnd()const{return StandEncore?2574:StandLast;}
 int StandFaults=0,StandPictures=0,StandSamples=0;
 unsigned StandCursor=0;
 struct FStandMetrics {
     int Jeers=0,Kings=0,Throws=0,Landings=0,Counters=0,Streaks=0,Wins=0;
-    int PeakFlowers=0,Stopped=0;
+    int PeakFlowers=0,Stopped=0,Gold=0,WinFrame=0;
     bool OverWall=false,Turned=false,Settled=false,NearText=false,FarText=false;
     Sand::V Land{},Rest{};
     float LandAngle=0;
 } StandStats;
 static Sand::V StandOut(){return Sand::dir(.72f);}
-static bool StandWindow(int N){
+bool StandWindow(int N)const{
     // Even, half-open intervals. Each pair of simulation frames produces one
     // image and 1,600 stereo samples at 48 kHz. Skip long, uneventful holds.
     return (N>=24&&N<72)||(N>=120&&N<180)||(N>=484&&N<568)||
         (N>=686&&N<910)||(N>=920&&N<1088)||(N>=1184&&N<1230)||
-        (N>=1540&&N<1588)||(N>=2084&&N<2126)||(N>=2132&&N<2462);
+        (N>=1540&&N<1588)||(N>=2084&&N<2126)||(N>=2132&&N<(StandEncore?2574:2462));
 }
-static bool StandStill(int N){
+bool StandStill(int N)const{
+    if(StandEncore)for(int Shot:{2464,2480,2496,2512,2532,2556,2566,2572})
+        if(N==Shot)return true;
     for(int Shot:{48,138,500,538,700,721,737,752,774,791,794,803,837,889,
                   922,954,1010,1210,1290,1708,1960,2118,2136,2184,
                   2204,2220,2280,2347,2370,2416,2430,2448})
@@ -63,7 +69,9 @@ int StandKeys(){
         if(N==StandBout){G.b.hp=G.b.maxHp=42;G.b.armor=0;}
 #if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
         if(N==1){
-            const FString Directory=FPaths::ProjectSavedDir()/(StandFilm?TEXT("StandFilm"):TEXT("StandCheck"));
+            const FString Directory=FPaths::ProjectSavedDir()/(StandEncore?
+                (StandFilm?TEXT("StandEncoreFilm"):TEXT("StandEncore")):
+                (StandFilm?TEXT("StandFilm"):TEXT("StandCheck")));
             StandRequire(IFileManager::Get().DirectoryExists(*Directory)||
                 IFileManager::Get().MakeDirectory(*Directory,true),"capture directory");
             if(StandFilm)ProofAudio.Reset();
@@ -105,7 +113,9 @@ void StandObserve(bool KingVisible,int Rendered){
             StandRequire(Near&&std::abs(E.point.z)<.12f&&E.strength>0,"first landing");
         }else if(E.kind==R::Counter)++Stats.Counters;
         else if(E.kind==R::Streak)++Stats.Streaks;
-        else if(E.kind==R::Victory)++Stats.Wins;
+        else if(E.kind==R::Victory){
+            ++Stats.Wins;Stats.Gold=G.purse.gold;Stats.WinFrame=N;
+        }
         else StandRequire(false,"unexpected event");
 #if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
         UE_LOG(LogTemp,Display,TEXT("STAND_EVENT frame=%d serial=%u bout=%u kind=%d at=%.3f point=%.3f,%.3f,%.3f zone=%d side=%d"),
@@ -162,20 +172,42 @@ void StandObserve(bool KingVisible,int Rendered){
     if(N==StandBout+60)StandRequire(G.roundParries==1&&Crowd.thrown==23,"parry wave");
     if(N==StandBout+232)StandRequire(G.hits==3&&Stats.Counters==1&&Stats.Streaks==1&&Crowd.thrown==35,"combat flowers");
 
+    if(StandEncore&&Stats.Wins){
+        StandRequire(Stats.Wins==1&&Stats.WinFrame==2415&&G.phase==Sand::Reward&&
+            G.purse.paidBout==G.boutId&&G.purse.boughtBout!=G.boutId&&
+            G.purse.gold==Stats.Gold&&Stats.Gold==G.purse.earned,"duplicate award or early purchase");
+        if(N==2556||N==2572){
+            int Rest=0,Hoops=0;
+            for(int Slot=0;Slot<Crowd.MaxFlowers;++Slot){
+                const auto& Rose=Crowd.flowers.at(Slot);
+                if(!Rose.active||!Rose.landed||Rose.age>G.wait+.002f||
+                   (Rose.p-G.a.p).len()>4.5f)continue;
+                ++Rest;
+                if(Crowd.stems[Slot].wreath)++Hoops;
+            }
+            StandRequire(Rest>=6&&Hoops>=1&&Crowd.launched<=Crowd.thrown,"bouquets near winner");
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+            UE_LOG(LogTemp,Display,TEXT("STAND_ENCORE frame=%d wait=%.3f landed=%d wreaths=%d gold=%d"),
+                N,G.wait,Rest,Hoops,G.purse.gold);
+#endif
+        }
+    }
     const bool Save=StandFilm?(StandWindow(N)&&N%2==0):StandStill(N);
     if(Save){
 #if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
-        const FString File=StandFilm?FString::Printf(TEXT("StandFilm/%04d.png"),StandPictures):
-            FString::Printf(TEXT("StandCheck/%04d.png"),N);
+        const FString File=StandFilm?
+            FString::Printf(TEXT("%s/%04d.png"),StandEncore?TEXT("StandEncoreFilm"):TEXT("StandFilm"),StandPictures):
+            FString::Printf(TEXT("%s/%04d.png"),StandEncore?TEXT("StandEncore"):TEXT("StandCheck"),N);
         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/File,false,false);
 #endif
         ++StandPictures;
     }
-    if(N<StandLast&&!(G.phase==Sand::Reward&&G.wait>.83f))return;
-    StandRequire(N==StandLast,"early award");
+    if(N<StandEnd()&&!(G.phase==Sand::Reward&&G.wait>(StandEncore?2.66f:.83f)))return;
+    StandRequire(N==StandEnd(),"early award");
+    if(StandEncore)StandRequire(std::abs(G.wait-2.65f)<.01f,"encore duration");
     StandRequire(Stats.Kings==2&&Stats.Jeers==2&&Stats.Landings==1&&Stats.Throws==1,"pressure counts");
     StandRequire(G.hits==4&&G.phase==Sand::Reward&&Stats.Wins==1&&Stats.PeakFlowers>0&&Crowd.thrown==111,"victory wave");
-    StandRequire(StandPictures==(StandFilm?525:32),"capture count");
+    StandRequire(StandPictures==(StandEncore?(StandFilm?581:40):(StandFilm?525:32)),"capture count");
     if(StandFilm)StandRequire(StandSamples==StandPictures*1600,"film samples");
 #if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
     UE_LOG(LogTemp,Display,TEXT("ARENA_STAND_END failures=%d png=%d samples=%d jeer=%d king=%d throw=%d landing=%d wall=%d roll=%d rest=%d hits=%d parry=%u counter=%d streak=%d win=%d peak=%d"),
@@ -224,6 +256,16 @@ FStandShot StandLens(int N)const{
     }
     if(N>=StandBout+32){
         const auto Centre=mix(Duel.a.p,Duel.b.p,.5f);
+        if(StandEncore&&N>=2400){
+            // Follow the throw up, then follow the roses back to the sand.
+            // Stay on the same side of the duel and keep the HUD above it.
+            const float Open=RailAct::smooth((N-2400)/53.f);
+            const float Follow=RailAct::smooth((N-2450)/86.f);
+            const V Eye=Centre-Out*(4.1f+4.54f*Open-3.42f*Follow)-
+                Side*(.52f+.34f*Open+1.52f*Follow)+Up*(1.22f+.92f*Open-.79f*Follow);
+            const V Aim=Centre+Up*(1.35f+.89f*Open-1.22f*Follow)-Side*(.32f*Follow);
+            return {Eye,Aim,48+13*Open-8*Follow,10};
+        }
         const float Open=RailAct::smooth((N-2400)/57.f);
         return {Centre-Out*(4.1f+3.4f*Open)-Side*.52f+Up*(1.22f+.24f*Open),
             Centre+Up*(1.35f+1.48f*Open),48+9*Open};
@@ -252,7 +294,7 @@ bool StandMix(){
             StandSamples+=N;
         }
     }
-    if(CheckFrame==StandLast-1)SaveProofAudio(TEXT("StandFilm"));
+    if(CheckFrame==StandEnd()-1)SaveProofAudio(StandEncore?TEXT("StandEncoreFilm"):TEXT("StandFilm"));
     return true;
 }
 #endif
