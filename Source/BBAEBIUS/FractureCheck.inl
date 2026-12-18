@@ -11,10 +11,13 @@ struct FFractureScenario {
     };
     enum Event : unsigned {
         Guarded=1,Loaded=2,Snapped=4,Published=8,Landed=16,Follow=32,
-        Deformed=64,BlockedAgain=128,Recovered=256,Unarmed=512
+        Deformed=64,BlockedAgain=128,Recovered=256,Unarmed=512,FarAttack=1024,FarMiss=2048
     };
-    static constexpr int MaxTicks=1740,MaxAttempts=15,After=314;
-    bool sword=false;
+    static constexpr int MaxTicks=1740,MaxAttempts=15,After=392;
+    bool sword=false,eyes=false,probeHit=false;
+    unsigned probeSwing=0;
+    int missAt=0;
+    float probeRange=1.82f;
     int age=0,attempts=0,charge=0,button=0,settled=0,errors=0;
     int contactAt=0,breakAt=0,landAt=0,shownAt=0,followAt=0,startAt=0;
     int guardHits=0,firstPass=0,plan=0;
@@ -25,14 +28,14 @@ struct FFractureScenario {
     Gear::Result result{};
     Line line=Line::Free;
     Sand::DirectionInput::Axis mouse{};
-    void Begin(Sand::Game& g,bool blade,int seed=0){
+    void Begin(Sand::Game& g,bool blade,int seed=2,bool first=false){
         *this=FFractureScenario{};
-        sword=blade;plan=seed>=0&&seed<6?seed:0;
+        sword=blade;eyes=first;plan=seed>=0&&seed<6?seed:2;
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=1;g.purse.mace=!sword;
         g.climate.forced=Sand::Climate::Clear;g.round();
-        g.firstView=g.freeLook=false;g.prev=0;g.yaw=g.horseYaw=0;
+        g.firstView=eyes;g.freeLook=false;g.prev=0;g.yaw=g.horseYaw=0;
         g.a.p={-.7f,0};g.a.face={1,0};
         g.b.p={-.7f+Range(),0};g.b.face={-1,0};
         g.parked=g.a.p;g.think=g.b.root=95;g.orbit=0;
@@ -41,10 +44,10 @@ struct FFractureScenario {
         round=g.boutId;owner=1;enemy=2+unsigned(g.b.slot);
     }
     float Range()const{
-        if(breakAt)return sword?1.054f:1.15f;
+        if(breakAt)return sword?(missAt?1.054f:probeRange):1.15f;
         // When a line finds resistance, repeat it on the same part of the
         // shield. Otherwise vary only stance distance and steering input.
-        constexpr float stand[6]={1.39f,1.54f,1.72f,1.29f,1.88f,1.46f};
+        constexpr float stand[6]={1.80f,1.83f,1.72f,1.77f,1.88f,1.80f};
         return stand[plan]+(sword?.1f:0);
     }
     int Keys(Sand::Game& g){
@@ -60,8 +63,9 @@ struct FFractureScenario {
         b.block=raise&&b.canBlock()&&b.freeToAct();
         if(raise&&!b.broken&&!b.severed&&b.shieldDelay<=0&&!b.canBlock()&&breakAt&&!sword)
             events|=Unarmed;
-        if(charge){--charge;return Focus|button;}
-        if(a.held)return Focus;
+        const int capture=eyes?0:Focus;
+        if(charge){--charge;return capture|button;}
+        if(a.held)return capture;
         if(!a.freeToAct()||a.cool||age<52||b.broken||b.stun||b.knock||b.prone())return 0;
         if(breakAt){
             if(age-breakAt<114||followAt||age-breakAt>After-36)return 0;
@@ -80,7 +84,7 @@ struct FFractureScenario {
         charge=breakAt?12:sword?14:22;
         startAt=age;
         if(!breakAt)++attempts;
-        return Focus|button;
+        return capture|button;
     }
     void Watch(const Gear::Input& in,const Gear::Result& out){
         if(!out.accepted)return;
@@ -123,9 +127,13 @@ struct FFractureScenario {
                 if(breakAt||result.weaponBroke!=sword||result.shieldBroke==sword||
                    attack.weaponBroken!=sword||guard.shieldBroken==sword||current<.9999f)++errors;
                 events|=Snapped;breakAt=age;priorBreak=sample.swing;
+                probeRange=fmaxf(1.72f,g.distance());
             }
         }else if(fresh&&t.guarded&&!breakAt)++errors;
-        if(!breakAt&&startAt&&age-startAt==73&&attempts!=firstPass)plan=(plan+1)%6;
+        if(!breakAt&&startAt&&age-startAt==73&&attempts!=firstPass){
+            constexpr int next[6]={1,5,4,2,0,3};
+            plan=next[plan];
+        }
         if(!breakAt&&view.bend>.20f){
             maxBend=fmaxf(maxBend,view.bend);
             if(!(seen&Deformed))events|=Deformed;
@@ -133,7 +141,25 @@ struct FFractureScenario {
         if(breakAt){
             if((sword&&!attack.weaponBroken)||(!sword&&(!guard.shieldBroken||b.canBlock())))++errors;
             if(!sword&&b.block)events|=BlockedAgain;
-            if(fresh&&age>breakAt&&g.a.swingSerial>priorBreak&&!t.guarded&&t.depth>0&&
+            if(sword&&g.a.swingSerial>priorBreak&&!missAt){
+                // A real follow-up at the old separation must complete an
+                // active C09a swing without touching the opponent. A missing
+                // input, idle frame or cancelled wind-up is not a miss.
+                if(!probeSwing&&g.a.swing&&g.a.edgeDriven&&g.a.move==Sand::Thrust){
+                    probeSwing=g.a.swingSerial;
+                    events|=FarAttack;
+                }
+                if(fresh){probeHit=true;++errors;}
+                if(probeSwing&&probeSwing==g.a.swingSerial){
+                    if(!g.traceMelee||g.distance()<1.66f||!view.grip||view.reach>51.f)++errors;
+                    if(g.a.edgeDriven&&g.a.edgeClosed&&!g.a.swing&&g.a.freeToAct()){
+                        missAt=age;
+                        if(!probeHit)events|=FarMiss;
+                    }
+                }
+            }
+            if(fresh&&age>breakAt&&g.a.swingSerial>(sword?probeSwing:priorBreak)&&
+               (!sword||(missAt&&age>missAt&&g.distance()<1.20f))&&!t.guarded&&t.depth>0&&
                t.measured.valid()&&!t.measured.shield&&t.measured.closing>0&&!followAt){
                 if(!shownAt||!g.a.edgeDriven||!g.a.edgeClosed||b.hp>=b.maxHp||
                    (sword&&(!view.grip||view.reach>51.f))||(!sword&&!((seen|events)&Unarmed)))++errors;
@@ -161,7 +187,7 @@ struct FFractureScenario {
     }
     bool Passed()const{
         const unsigned required=Guarded|Loaded|Snapped|Published|Landed|Follow|Recovered|
-                                (sword?Deformed:Unarmed);
+                                (sword?(Deformed|FarAttack|FarMiss):Unarmed);
         return !errors&&!pending&&!(seen&BlockedAgain)&&(seen&required)==required&&
             guardHits>=2&&shownAt>=breakAt&&shownAt-breakAt<=16&&landAt>shownAt&&
             launch>26.f&&top>10.f&&settled>=12;
@@ -171,9 +197,10 @@ struct FFractureScenario {
 bool FractureCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaFractureCheck"));
 bool FractureFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaFractureFilm"));
 bool FracturePOV=FParse::Param(FCommandLine::Get(),TEXT("ArenaFracturePOV"));
+bool FractureFirst=FParse::Param(FCommandLine::Get(),TEXT("ArenaFractureFirstPerson"));
 FFractureScenario Fracture;
 FString FractureDir,FractureFile,FractureRows;
-int FractureCase=0,FractureFaults=0,FractureShots=0,FractureWrites=0,FracturePlan=0;
+int FractureCase=0,FractureFaults=0,FractureShots=0,FractureWrites=0,FracturePlan=2;
 int FractureWait=0,FractureStart=0,FracturePeak=0;
 bool FractureNext=false,FractureDone=false,FractureSkip=false,FractureTake=false;
 FVector FractureEye=FVector::ZeroVector,FractureAim=FVector::ZeroVector;
@@ -217,8 +244,8 @@ int FractureKeys(){
             TEXT("shield_wear,weapon_wear,normal_mps,speed_mps,incidence_deg,energy_index,rim,side_load,")
             TEXT("lever_m,local_x,local_y,local_z,bend_cm,original,grip_cm,pieces,physical,visible,")
             TEXT("min_floor_gap_cm,max_floor_gap_cm,max_speed_cmps,body_hit,body_zone,body_closing_mps\n");
-        UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_BEGIN scripted_inputs=1 forced_break=0 film=%d pov=%d plan=%d dir=%s"),
-            int(FractureFilm),int(FracturePOV),FracturePlan,*FractureDir);
+        UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_BEGIN scripted_inputs=1 forced_break=0 film=%d pov=%d first=%d plan=%d dir=%s"),
+            int(FractureFilm),int(FracturePOV),int(FractureFirst),FracturePlan,*FractureDir);
         if(!IFileManager::Get().MakeDirectory(*FractureDir,true)){
             ++FractureFaults;FractureEnd();return 0;
         }
@@ -228,15 +255,15 @@ int FractureKeys(){
         if(++FractureCase==2){FractureEnd();return 0;}
     }
     if(!CheckFrame||FractureCase!=int(Fracture.sword)){
-        Fracture.Begin(Duel,FractureCase==1,FracturePlan);
-        Director.First=false;Director.Fresh=true;
+        Fracture.Begin(Duel,FractureCase==1,FracturePlan,FractureFirst);
+        Director.First=FractureFirst;Director.Fresh=true;
         FractureStart=FractureShots;
     }
     ++CheckFrame;
     return Fracture.Keys(Duel);
 }
 void FractureMouse(float& X,float& Y){
-    Duel.freeLook=Duel.firstView=Director.First=false;
+    Duel.freeLook=false;Duel.firstView=Director.First=FractureFirst;
     X=Fracture.mouse.x*34.f;Y=Fracture.mouse.y*34.f;
 }
 // Sample the actual published components. Collision hull bounds can hide a
@@ -302,7 +329,7 @@ void FractureView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPo
     R.Read(Duel,Duel.a.gear,Duel.b.gear,V);
     const int Since=R.breakAt?R.age-R.breakAt:-1;
     const bool Flying=V.count&&Since>=0&&Since<91;
-    if(!FracturePOV){
+    if(!FracturePOV&&!FractureFirst){
         const FVector Mid=(WorldPoint(Duel.a.p)+WorldPoint(Duel.b.p))*.5;
         FVector FocusPoint=Mid+FVector(0,0,120);
         FVector Offset(-65.,323.,53.);
@@ -332,7 +359,7 @@ void FractureView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPo
             CheckFrame,FractureCase,R.sample.swing,R.result.local.closing,S::Incidence(R.result),
             R.result.energy,R.result.rim,R.result.sideLoad,Duel.b.gear.shieldWear,Duel.a.gear.weaponWear);
     }
-    const bool Marker=(R.events&(S::Guarded|S::Snapped|S::Published|S::Landed|S::Follow|S::Deformed))!=0;
+    const bool Marker=(R.events&(S::Guarded|S::Snapped|S::Published|S::Landed|S::Follow|S::Deformed|S::FarAttack|S::FarMiss))!=0;
     const bool Still=Marker||R.age==44||Since==9||Since==24||Since==49||Since==87||
         (R.followAt&&R.age==R.followAt+14)||(R.contactAt&&R.age==R.contactAt+9)||
         (R.startAt&&R.age==R.startAt+30);
@@ -377,9 +404,9 @@ void FractureView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPo
     if(!R.Complete()&&Duel.phase==Sand::Fight&&Duel.a.hp>0&&Duel.b.hp>0)return;
     const bool Pass=R.Passed()&&FractureShots-FractureStart>=6;
     if(!Pass)++FractureFaults;
-    UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_CASE case=%d passed=%d errors=%d attempts=%d guards=%d mask=%u break=%d published=%d landed=%d follow=%d max_wear=%.4f bend_cm=%.2f floor_cm=%.2f speed_cmps=%.2f"),
+    UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_CASE case=%d passed=%d errors=%d attempts=%d guards=%d mask=%u break=%d published=%d landed=%d miss=%d follow=%d max_wear=%.4f bend_cm=%.2f floor_cm=%.2f speed_cmps=%.2f"),
         FractureCase,int(Pass),R.errors,R.attempts,R.guardHits,R.seen,R.breakAt,R.shownAt,
-        R.landAt,R.followAt,R.best,R.maxBend,R.shownAt?R.lowest:0.f,R.launch);
+        R.landAt,R.missAt,R.followAt,R.best,R.maxBend,R.shownAt?R.lowest:0.f,R.launch);
     FractureNext=true;
 }
 void FractureMix(){

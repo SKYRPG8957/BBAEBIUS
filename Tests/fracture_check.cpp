@@ -28,7 +28,7 @@ struct Rig {
     G::Result response{};
     StrikePath::Hit hit{};
     const G::Frame shield{{0,0,1.4f},{1,0,0},{0,0,1},{0,-1,0}};
-    bool collide(Game& g,bool sword,unsigned serial,int hz,bool body=false){
+    bool collide(Game& g,bool sword,unsigned serial,int hz,bool body=false,bool distant=false,bool full=false){
         const float dt=1.f/hz;
         auto owner=g.a;
         owner.face={1,0};owner.start(sword?Slash:Swing,.51f,false,BladeLine::FromRight);
@@ -50,10 +50,10 @@ struct Rig {
             p.frame.hand=hand;
             auto& r=p.frame.rig;
             FallingBlade::weapon(r,School::Open,!sword);
-            if(body&&sword)assert(WeaponRemnant::trim(r,School::Open,false,true));
+            if(body&&sword&&!full)assert(WeaponRemnant::trim(r,School::Open,false,true));
             r.blade={hand+axis*r.blade.a.z,hand+axis*r.blade.b.z,r.blade.radius};
             if(body){
-                const V q=body&&!sword?hand+V{.83f,0,0}:world({0,side,.135f});
+                const V q=(!sword||distant)?hand+V{.83f,0,0}:world({0,side,.135f});
                 r.body[r.count++]={{q,q,.067f},3,Chest,false,false,false};
             }else for(int i=0;i<9;++i){
                 auto strip=FallingBlade::guard(School::Open,i);
@@ -97,13 +97,14 @@ void sweep(bool sword,int hz){
     assert(rig.tool.weaponBroken==sword&&rig.board.shieldBroken!=sword);
     assert(rig.collide(g,sword,contacts+1,hz,true));
 }
-void noContact(bool sword,int seed){
-    S s;Game g;s.Begin(g,sword,seed);
+void noContact(bool sword,int seed,bool first){
+    S s;Game g;s.Begin(g,sword,seed,first);
     Rig rig;rig.init(g);
     DirectionLive blade;CameraTuning tune;
     int launched=0;
     for(int i=0;!s.Complete()&&i<S::MaxTicks+1;++i){
         int keys=s.Keys(g);
+        if(keys&(Light|Heavy))assert(bool(keys&Focus)!=first);
         const auto delta=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
         blade.input(g,keys,Hz60,delta.yaw,-delta.pitch,true);
         g.tick(Hz60,keys);
@@ -123,8 +124,8 @@ template<class T>auto install(T& f,const G& actual,int)->decltype(f.gear=actual,
     f.gear=actual;return true;
 }
 template<class T>bool install(T&,const G&,long){return false;}
-void calibratedSequence(bool sword){
-    S s;Game g;s.Begin(g,sword);
+void calibratedSequence(bool sword,bool first){
+    S s;Game g;s.Begin(g,sword,2,first);
     Rig rig;rig.init(g);
     const bool integrated=install(g.b,rig.board,0);
     install(g.a,rig.tool,0);
@@ -132,26 +133,36 @@ void calibratedSequence(bool sword){
     unsigned serial=0;
     for(int i=0;!s.Complete()&&i<=S::MaxTicks+S::After;++i){
         int keys=s.Keys(g);
+        if(keys&(Light|Heavy))assert(bool(keys&Focus)!=first);
         const auto delta=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
         blade.input(g,keys,Hz60,delta.yaw,-delta.pitch,true);
         g.tick(Hz60,keys);
         if(g.a.swing&&g.a.swing<=.38f&&g.a.swingSerial>serial){
             serial=g.a.swingSerial;
             const bool body=s.breakAt!=0;
-            assert(rig.collide(g,sword,serial,60,body));
-            const auto before=g.b.hp;
-            // Mechanical fixture supplies only the swept contact. The actual
-            // melee resolver owns guard loss, the injury ledger and damage.
-            assert(g.measuredHit(g.a,g.b,g.boutId,serial,rig.hit.touch));
-            if(body){
-                assert(g.b.hp<before);
+            if(body&&sword&&!s.missAt){
+                // The same mechanically swept capsule reaches the stationary
+                // target only with the former full length. Neither observation
+                // is injected into gameplay, which must close the empty swing.
+                assert(g.a.move==Thrust&&g.distance()>=1.66f);
+                assert(rig.collide(g,true,serial,60,true,true,true));
+                assert(!rig.collide(g,true,serial,60,true,true));
             }else{
-                assert(g.b.hp==before&&rig.response.accepted);
-                install(g.a,rig.tool,0);install(g.b,rig.board,0);
-                if(rig.response.shieldBroke)g.b.block=false;
-                s.Watch(rig.at,rig.response);
+                assert(rig.collide(g,sword,serial,60,body));
+                const auto before=g.b.hp;
+                // Mechanical fixture supplies only the swept contact. The actual
+                // melee resolver owns guard loss, the injury ledger and damage.
+                assert(g.measuredHit(g.a,g.b,g.boutId,serial,rig.hit.touch));
+                if(body){
+                    assert(g.b.hp<before);
+                }else{
+                    assert(g.b.hp==before&&rig.response.accepted);
+                    install(g.a,rig.tool,0);install(g.b,rig.board,0);
+                    if(rig.response.shieldBroke)g.b.block=false;
+                    s.Watch(rig.at,rig.response);
+                }
+                assert(!g.measuredHit(g.a,g.b,g.boutId,serial,rig.hit.touch));
             }
-            assert(!g.measuredHit(g.a,g.b,g.boutId,serial,rig.hit.touch));
         }
         S::Parts v;
         // These stand-ins exercise the verdict logic only. No claim of
@@ -171,6 +182,10 @@ void calibratedSequence(bool sword){
         }
     }
     assert(s.Passed()&&s.followAt>s.breakAt&&s.landAt>s.shownAt&&s.guardHits>=2);
+    if(sword){
+        assert(s.missAt>s.breakAt&&s.followAt>s.missAt&&s.probeSwing<g.a.swingSerial);
+        auto badProbe=s;badProbe.seen&=~S::FarMiss;assert(!badProbe.Passed());
+    }
     auto copy=s;copy.seen&=~S::Follow;assert(!copy.Passed());
     copy=s;copy.seen&=~(sword?S::Deformed:S::Unarmed);assert(!copy.Passed());
     copy=s;copy.seen|=S::BlockedAgain;assert(!copy.Passed());
@@ -190,7 +205,9 @@ void calibratedSequence(bool sword){
 int main(){
     for(bool sword:{false,true}){
         for(int hz:{30,60,90,120,144,240})sweep(sword,hz);
-        for(int seed=0;seed<6;++seed)noContact(sword,seed);
-        calibratedSequence(sword);
+        for(bool first:{false,true}){
+            for(int seed=0;seed<6;++seed)noContact(sword,seed,first);
+            calibratedSequence(sword,first);
+        }
     }
 }
