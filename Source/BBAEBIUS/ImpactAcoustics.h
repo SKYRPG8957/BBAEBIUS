@@ -61,24 +61,46 @@ struct ImpactAcoustics {
             a.add(18+int(n%2),n%2?57:36,235,.32f,pitch*(p.action==Thrust?1.22f:low),.54f*high);
             a.add(cloth,folds[cloth-12],148,.067f,.83f*pitch,.29f,13);
             break;
-        case Surface::Wood:
-            // A short board knock, flex below it and a loose strap. The
-            // iron rim gets its own overtone from the measured contact.
-            a.add(24,28,108,.57f+.14f*fracture,pitch*(n%2?.78f:.89f),.74f);
-            a.add(31,10,120,.51f,pitch*.88f,.36f,2);
-            a.add(25,113,147,.35f*low,pitch*.97f,.21f,4);
+        case Surface::Wood:{
+            // Take 31 opens at 8 ms. Keep its leading hit under the board
+            // knock, with the low flex following the bite of the edge.
+            const bool both=p.gear.shieldBroke&&p.gear.weaponBroke;
+            const float mass=p.heavy?.77f:.91f;
+            a.add(24,28,104,.53f+.14f*fracture,pitch*mass,.72f*high);
+            a.add(31,7,126,.49f,pitch*mass,.34f,1);
+            a.add(25,113,p.heavy?162:135,p.heavy?.48f:.31f,pitch*mass,.24f,3);
+            // A double break needs all four remaining layers. Keep the
+            // splinter and the snapped blade ahead of ornamental tails.
+            if(both)break;
+            if(p.parry)a.add(metal,0,155,.36f,pitch,.80f*high,4);
+            else a.add(metal,0,123,.20f*p.gear.ring+.11f*p.gear.rim,pitch*.94f,.51f*high,4);
             a.add(cloth,folds[cloth-12],118,.085f+.16f*fracture,pitch,.44f,16);
-            if(p.parry)a.add(metal,0,208,.44f,pitch,.84f*high,4);
-            else a.add(metal,0,162,.25f*p.gear.ring+.14f*p.gear.rim,pitch*.94f,.49f*high,3);
-            if(!p.breaks())
-                a.add(20,66,145,.26f+.16f*drag,pitch*.67f,.65f*high,26);
+            if(!p.breaks()&&drag>.10f)
+                a.add(20,66,136,.38f*drag,pitch*.71f,.63f*high,7);
             break;
-        case Surface::Metal:
-            a.add(metal,0,227,.38f+.12f*p.gear.ring,pitch*(p.parry?1.08f:.84f),.66f*high);
-            a.add(24,28,87,.38f,pitch*1.08f,.56f,1);
-            a.add(25,110,165,.37f,pitch*.91f,.23f,3);
-            a.add(26,30,128,.11f+.16f*drag,pitch*.82f,.67f*high,p.parry?24:8);
+        }
+        case Surface::Metal:{
+            // The recorded dings start within 1 ms. The brighter second
+            // take rings longer, so level it against the others. Return a
+            // short rattle on the rebound, not a second full strike.
+            const float level=metal==22?.86f:1.f;
+            const float tone=p.parry?1.09f:p.heavy?.81f:.96f;
+            const float ring=cap(.66f*p.gear.ring+.22f*p.force+.12f*p.parry);
+            a.add(metal,0,194,level*(.41f+.15f*ring),pitch*tone,.79f*high);
+            a.add(24,28,86,.31f+.08f*p.force,pitch*1.08f,.56f,1);
+            a.add(25,113,p.heavy?164:134,p.heavy?.42f:.28f,pitch*(p.heavy?.77f:.92f),.25f,3);
+            if(!p.breaks()){
+                const float release=p.parry?22.f:p.heavy?42.f:32.f;
+                a.add(26,30,99,(.09f+.20f*ring)*(1-.68f*drag),pitch*.89f,.76f*high,release);
+                if(drag>.10f)a.add(20,66,141,.39f*drag,pitch*.88f,.78f*high,5);
+                // Start past the other take's attack so sympathetic steel
+                // rings without suggesting another damage event.
+                if(ring>.35f||p.parry)
+                    a.add(21+int((n+1)%3),17,137,(.07f+.16f*ring)*(1-.6f*drag),
+                          pitch*(p.parry?.98f:.78f),.68f*high,release+2);
+            }
             break;
+        }
         case Surface::Armor:
             // A short plate chatter, distinct from a freely ringing shield.
             a.add(24,28,91,.31f,pitch*1.18f,.59f);
