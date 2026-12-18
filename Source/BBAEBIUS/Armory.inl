@@ -54,6 +54,7 @@ struct BladeMount {
         // the shoulder, keep the point in front without reversing the haft.
         FallingBlade::Frame local;
         FallingBlade::weapon(local,kit,f.weapon!=0);
+        WeaponRemnant::trim(local,kit,f.weapon!=0,f.gear.weaponBroken);
         if(!(local.blade.radius>0))return {};
         const float grip=dot(pivot-f.p,front);
         float minimum=-.32f;
@@ -143,6 +144,7 @@ struct BladeMount {
         out.x=(lateral-out.z*dot(lateral,out.z)).unit();
         FallingBlade::Frame blade;
         FallingBlade::weapon(blade,f.school,f.weapon!=0);
+        WeaponRemnant::trim(blade,f.school,f.weapon!=0,f.gear.weaponBroken);
         if(!(out.x.len()>.99f&&out.z.len()>.99f)||!out.clear(blade,other))return {};
         return out;
     }
@@ -154,11 +156,12 @@ struct BladeMount {
         const V front=look.len()>.001f?look.unit():V{1,0,0};
         FallingBlade::Frame local;
         FallingBlade::weapon(local,f.school,blunt);
+        WeaponRemnant::trim(local,f.school,blunt,f.gear.weaponBroken);
         if(!(local.blade.radius>0))return {};
         BladeMount out;
         out.origin=pivot;out.z=motion.axis.unit();
         if(f.mounted)out.z=flankCut(f,front,pivot,out.z,local);
-        const bool club=f.school==School::Open&&blunt;
+        const bool club=f.school==School::Open&&blunt&&!f.gear.weaponBroken;
         if(!f.severed&&!out.avoid(local,other,front,club))return {};
         if(!out.align(front)||(!f.severed&&!out.clear(local,other)))return {};
         out.ready=true;
@@ -210,6 +213,7 @@ struct BladeMount {
     static V clearTip(const Fighter& f,bool blunt,float height,V axis){
         FallingBlade::Frame shape;
         FallingBlade::weapon(shape,f.school,blunt);
+        WeaponRemnant::trim(shape,f.school,blunt,f.gear.weaponBroken);
         if(!(shape.blade.radius>0))return axis;
         axis=axis.unit();
         float minimum=-1.f;
