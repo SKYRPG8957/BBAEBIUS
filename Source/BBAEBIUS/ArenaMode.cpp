@@ -489,6 +489,8 @@ void AArenaHUD::BeginPlay()
     Super::BeginPlay();
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
+    BookCanvasFont=NewObject<UFont>(this);
+    BookCanvasFont->FontCacheType=EFontCacheType::Runtime;
     const FString Pages=FPaths::ProjectContentDir()/TEXT("Manuscript");
     Pigments=FImageUtils::ImportFileAsTexture2D(Pages/TEXT("Pigments.png"));
     const FString FontFile=Pages/TEXT("Chronicle.ttf");

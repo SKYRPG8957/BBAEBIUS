@@ -1,0 +1,67 @@
+--- a/Source/BBAEBIUS/Manuscript.inl
++++ b/Source/BBAEBIUS/Manuscript.inl
+@@ -163,4 +163,13 @@
+         const float Top=-Y0/S;
+         const float Spread=FMath::Min(210.f,X0/S*.75f);
++        if(G.entry.holding()){
++            if(!G.entry.moving){
++                Ribbon(Art::Band,720,Bottom-103,394,58);
++                Lit(TEXT("서쪽 문   ·   W 를 눌러 입장"),720,Bottom-106,17,Ivory,318);
++                Lit(TEXT("V  시점 전환      휠  거리      F1  조작법"),720,Bottom-43,14,Gold);
++            }
++            return;
++        }
++        const bool Details=!G.playerView||PlayerOwner->IsInputKeyDown(EKeys::Tab);
+         Paint(Art::Standard,672,Top-3,96,99);
+         const TCHAR* Numerals[]={TEXT("I"),TEXT("II"),TEXT("III"),TEXT("IV"),TEXT("V")};
+@@ -190,5 +199,5 @@
+             const float NameX=Edge+Sign*92;
+             Lit(Right?Names[G.style()]:TEXT("배민우"),NameX,Y-22,17,Ivory,272,Right?1:-1);
+-            Lit(FString::Printf(TEXT("%d / %d"),FMath::CeilToInt(FMath::Max(0.f,F.hp)),FMath::CeilToInt(F.maxHp)),Edge+Sign*448,Y-21,13,Gold,91,Right?-1:1);
++            if(Details)Lit(FString::Printf(TEXT("%d / %d"),FMath::CeilToInt(FMath::Max(0.f,F.hp)),FMath::CeilToInt(F.maxHp)),Edge+Sign*448,Y-21,13,Gold,91,Right?-1:1);
+             TArray<FString,TInlineAllocator<12>> States;
+             if(F.crawling())States.Add(TEXT("포복"));
+@@ -230,5 +239,5 @@
+             const float X=OnRight?1385+Spread:55-Spread;
+             Paint(Art::Mark,X-13,355,26,33);
+-            Lit(TEXT("F  주시"),X,405,14,Gold);
++            Lit(TEXT("휠 클릭"),X,405,14,Gold);
+         }
+         // A single timing cue sits below the line of attack, above the permanent gauges.
+@@ -265,9 +274,10 @@
+         const bool Warn=G.b.swing>.38f||G.countered>0||G.perfect>0;
+         if(G.level==1&&!Warn&&G.roundTime<7&&Distance>5)
+-            Lit(TEXT("좌클릭  베기      우클릭  찌르기      Space  방어"),720,Bottom-90,13,Soft,384);
++            Lit(TEXT("좌클릭  베기     우클릭  찌르기     F  방어"),720,Bottom-90,13,Soft,384);
+         Lit(FString::Printf(TEXT("Q   %s"),Zones[G.a.target]),630,Bottom-42,14,Ivory,143);
+         Paint(Art::Pin,708,Bottom-54,24,24);
+-        Lit(G.focused?TEXT("F   적 주시 중"):TEXT("F   자유 시점"),812,Bottom-42,14,Ivory,155);
+-        Lit(FString::Printf(TEXT("%.1f m"),Distance),720,Bottom-11,14,Gold);
++        Lit(G.focused?TEXT("휠   주시 중"):TEXT("휠   자유 시점"),812,Bottom-42,14,Ivory,155);
++        if(Details)Lit(FString::Printf(TEXT("%.1f m     ·     V  %s"),Distance,R.Director.First?TEXT("1인칭"):TEXT("3인칭")),720,Bottom-11,13,Gold);
++        else if(G.level==1&&G.roundTime<7) Lit(TEXT("Tab   전투 정보"),720,Bottom-11,12,Gold);
+         if(G.a.flash>0){
+             const float Alpha=Sand::cap(G.a.flash*1.9f);
+@@ -339,6 +349,6 @@
+         Paint(Art::Pin,710,448,21,21);
+         Row(TEXT("W A S D"),TEXT("이동"),319,254);
+-        Row(TEXT("마우스"),TEXT("시점 회전"),319,300);
+-        Row(TEXT("F   /   Q"),TEXT("주시 / 공격 부위"),319,346);
++        Row(TEXT("마우스   /   V"),TEXT("시점 회전 / 전환"),319,300);
++        Row(TEXT("휠 클릭   /   Q"),TEXT("주시 / 공격 부위"),319,346);
+         Row(TEXT("Shift   /   Ctrl"),TEXT("회피 / 걷기"),319,392);
+         Row(TEXT("H"),TEXT("군마 호출 · 승하마"),319,438);
+@@ -346,5 +356,5 @@
+         Row(TEXT("우클릭  ·  K"),TEXT("찌르기"),760,300);
+         Row(TEXT("길게 누르기"),TEXT("힘 모으기"),760,346);
+-        Row(TEXT("Space"),TEXT("방어 · 받아치기"),760,392);
++        Row(TEXT("F   /   Space"),TEXT("방어 · 받아치기"),760,392);
+         Row(TEXT("E"),TEXT("방패 밀기"),760,438);
+         Inscribe(TEXT("체력"),499,489,14,Rubric);
+@@ -355,5 +365,5 @@
+         Paint(Art::Breath,876,485,54,9);
+         Inscribe(FString::Printf(TEXT("M   %s        ‹  감도 %d  ›        F5   %s        F6   날씨 %s"),SoundText,R.Sens,*R.Video.Label,WeatherText),720,539,14,Ink,759);
+-        Inscribe(TEXT("F1   조작법       ·       P   일시정지       ·       F3   전투 정보"),720,572,12,Brown);
++        Inscribe(TEXT("휠   거리 조절     ·     Alt   둘러보기     ·     P   일시정지     ·     Tab   전투 정보"),720,572,12,Brown);
+         if(R.Help){
+             Button(Folio::Close,Link::Resume,TEXT("Enter   닫기"));

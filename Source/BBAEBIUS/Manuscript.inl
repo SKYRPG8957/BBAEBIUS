@@ -54,6 +54,8 @@ void AArenaHUD::DrawHUD()
             if(Align==1)PX-=Extent;
         }
         FCanvasTextItem Item(FVector2D(roundf(PX),roundf(Y0+Y*S)),FText::FromString(Label),Font,Col);
+        // UE 5.9 checks UFont even with an explicit Slate composite font.
+        Item.Font=BookCanvasFont;
         Item.bCentreX=Align==0;
         Item.bCentreY=true;
         if(Shadow)Item.EnableShadow(C(0,0,0,.94f),FVector2D(1,FMath::Max(1.f,S*1.45f)));
@@ -154,7 +156,7 @@ void AArenaHUD::DrawHUD()
         if(R.Story.stage==Stage::LeaveTitle)DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
     }
 
-else if(G.phase==Sand::Fight&&!R.Paused){
+    else if(G.phase==Sand::Fight&&!R.Paused){
         // The fighting space, especially hands and weapon contact, stays clear.
         Wash(false,188+Y0/S,1.f);
         const float Bottom=780+Y0/S*.65f;

@@ -34,6 +34,7 @@ private:
     UPROPERTY(Transient) TObjectPtr<class UMediaTexture> StoryTexture;
     UPROPERTY(Transient) TObjectPtr<class UMediaSoundComponent> StoryAudio;
     UPROPERTY(Transient) TObjectPtr<class UTexture2D> Pigments;
+    UPROPERTY(Transient) TObjectPtr<class UFont> BookCanvasFont;
     FArenaRuntime* Runtime = nullptr;
     UPROPERTY() TObjectPtr<class ACameraActor> ViewCamera;
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Geometry;
