@@ -547,7 +547,6 @@ struct FArenaRuntime
 #include "TeamCheck.inl"
 #include "ReplayCheck.inl"
     bool Reel=FParse::Param(FCommandLine::Get(),TEXT("ArenaReel"));
-    Sand::ArenaAudio Recorded;
     TArray<uint8> Soundtrack;
     int ReelKeys(){
         using namespace Sand;
@@ -561,11 +560,22 @@ struct FArenaRuntime
         if(CheckFrame==46)IFileManager::Get().MakeDirectory(*Dir,true);
         FString File=Dir/FString::Printf(TEXT("%05d.png"),CheckFrame-46);
         if(!Replay.Request(File,CheckFrame-46,Duel,CheckFrame,true))return;
-        Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
-        Recorded.trigger(Duel.sounds,Duel.impact,Transition);
-        int16 Samples[800];
-        Recorded.render(Samples,800,Duel.cheer,Title,Duel.phase,false,false);
-        Soundtrack.Append(reinterpret_cast<uint8*>(Samples),sizeof(Samples));
+    }
+    void CaptureSound(){
+        if(CheckFrame<46||Replay.Done||Replay.Shots!=CheckFrame-45)return;
+        const FString Dir=FPaths::ProjectSavedDir()/TEXT("Reel");
+        // Preserve the legacy 24 kHz mono film format, but downsample the
+        // same 1,600 stereo frames the live game would have played.
+        int16 Stereo[1024],Mono[800];
+        int Written=0;
+        for(int Left=1600;Left>0;Left-=512){
+            const int N=FMath::Min(Left,512);
+            Mixer.render(Stereo,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
+            MixVoices(Stereo,N);
+            for(int J=0;J<N*2;J+=4)
+                Mono[Written++]=int16((int32(Stereo[J])+Stereo[J+1]+Stereo[J+2]+Stereo[J+3])/4);
+        }
+        Soundtrack.Append(reinterpret_cast<const uint8*>(Mono),sizeof(Mono));
         if(Duel.phase!=Sand::Fight&&Duel.wait>2.6f){
             if(!InArmory()||!Replay.Complete(Duel,true,CheckFrame)){
                 Replay.Fail("reel_outcome",Duel,CheckFrame,true);
@@ -732,6 +742,12 @@ struct FArenaRuntime
         if(G.level==1 && G.phase==Reward && G.wait>.69f && G.wait<.71f && LastShot==2){
             UE_LOG(LogTemp,Display,TEXT("CHAOS DROP hip=%.1f head=%.1f"),Rival.Skin->GetSocketLocation("pelvis").Z,Rival.Skin->GetSocketLocation("head").Z);
             FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Fall.png"),false,false);
+        }
+        // Verify submits deterministic purchases directly. Still let the
+        // room animate before recording it, including after the champion.
+        if(InArmory()){
+            Visit.advance(G,1.f/60,0);
+            if(Visit.age<.45f)return 0;
         }
         if(G.phase==Reward && G.wait>1){
             if(G.level==1)Snap(3);
@@ -1456,6 +1472,7 @@ struct FArenaRuntime
         }
         Transition=false;
 #if !UE_BUILD_SHIPPING
+        if(Reel){CaptureSound();return;}
         if(StandMix())return;
         if(RideFilm){RideMix();return;}
         const bool ImpactMovie=ImpactCheck&&ImpactFilm&&CheckFrame>0&&CheckFrame<=3*ImpactFrames;
@@ -1899,7 +1916,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Rival.Update(GetWorld(),King,5,Runtime->Clock,Dt,true,8);
     }else{
         Rival.Update(GetWorld(),ShownRival,Game.card.teams()?Runtime->Team.Costume(Game.b.slot):Game.style(),
-            Runtime->Clock,Dt,Runtime->Title,0);
+            Runtime->Clock,Dt,Runtime->Title,
+            Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0);
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
     if(!Runtime->Title&&!Runtime->Arrival.active()&&!ShowingBoss&&Game.phase==Sand::Fight){

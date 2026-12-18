@@ -27,7 +27,13 @@ def wiring():
     assert "FReplayCheck::VerifyKeys(G)" in mode
     assert "FReplayCheck::ReelKeys(Duel)" in mode
     assert "Replay.Request(File,CheckFrame-46" in mode
-    assert "Recorded.render(Samples,800" in mode and "Replay.Shots*1600" in mode
+    assert "void CaptureSound()" in mode and "Replay.Shots*1600" in mode
+    audio=mode.split("void CaptureSound()",1)[1].split("bool Injury=",1)[0]
+    assert "MixVoices(Stereo,N)" in audio and "Mixer.render(Stereo,N" in audio
+    assert "Recorded.render" not in mode
+    assert "if(Reel){CaptureSound();return;}" in mode
+    assert "if(Visit.age<.45f)return 0" in mode
+    assert "Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0" in mode
     assert "ARENA_REPLAY_FAIL" in replay and "RequestExitWithStatus(false,7)" in replay
     assert "CheckFrame>14000" not in mode and "CheckFrame>985" not in mode
     for flag in ("ARENA_VERIFY_END", "ARENA_CAPTURE_END"):
@@ -73,7 +79,11 @@ def results(logs, saved):
     fall = re.search(r"CHAOS DROP hip=([\d.]+)", verify)
     assert fall and float(fall[1]) <= 60
     for index in range(9):
-        png(saved / f"Arena{index:02d}.png")
+        capture = saved / f"Arena{index:02d}.png"
+        png(capture)
+        if index in (3,6):
+            # Black cuts compress to a single colour (under 16 KiB at 1080p).
+            assert capture.stat().st_size > 100_000, "verify captured the fade"
     end = re.search(r"ARENA_CAPTURE_END frames=(\d+) phase=1 parries=([1-9]\d*)", movie)
     assert end and int(end[1]) > 0
     count = int(end[1])
