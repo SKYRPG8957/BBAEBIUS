@@ -1,0 +1,63 @@
+#include "../Source/BBAEBIUS/DirectionLive.h"
+#include "../Source/BBAEBIUS/BleedTrace.h"
+#define BBAEBIUS_SURFACE_SCENARIO_ONLY
+#include "../Source/BBAEBIUS/SurfaceCheck.inl"
+#undef BBAEBIUS_SURFACE_SCENARIO_ONLY
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+
+using namespace Sand;
+
+int main(){
+    Game g;
+    DirectionLive blade;
+    FSurfaceScenario s;
+    int cases=0;
+    for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
+        s.begin(g,spear,i);
+        assert(!g.b.touchSerial&&g.phase==Fight&&!g.b.block&&!g.a.mounted);
+        assert(g.a.school==(spear?School::Hoplomachus:School::Open));
+        assert(g.a.weapon==int(!spear)&&g.b.school==School::Open);
+        assert(fabsf((g.a.p-g.b.p).len()-s.setup.range)<.001f);
+        const auto before=g.b;
+        const auto initialHP=g.b.hp;
+        int frame=0;
+        while(!s.expired()){
+            int keys=s.keys();
+            blade.input(g,keys,1.f/60,0,0,true);
+            g.tick(1.f/60,keys);
+            assert(g.traceMelee&&!g.b.touchSerial&&g.b.hp==initialHP);
+            if(!g.a.edgeDriven||!g.a.swing)continue;
+            ++frame;
+            assert(g.a.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
+            assert(!s.matches(g,{},1,1,.001f)); // a timed attack alone is never proof
+        }
+        assert(frame>0&&g.a.swingSerial==1&&!s.complete());
+        // Exercise the verdict with a controlled data sample. Only the UE
+        // run obtains a real sweep, a rendered section and capture files.
+        auto& hit=g.b.note(Chest,g.a.move,false,false,.9f);
+        hit.measured.time=.42f;hit.measured.zone=Chest;hit.depth=.73f;
+        hit.measured.bone=2;hit.measured.relative={8,0,0};hit.measured.normal={-1,0,0};
+        BleedTrace trace;trace.reset(g.boutId);
+        auto m=trace.record(g,g.boutId,hit.serial,before,g.b,hit.measured,
+                            Move(hit.action),hit.depth,hit.load,hit.protection).resolved(g.b);
+        assert(!s.matches(g,m,1,2,.001f));
+        m.layer=WoundLayer::Plate;
+        assert(!s.matches(g,m,1,2,.001f)); // expired
+        s.age=s.Ready+s.Hold+13;
+        assert(s.matches(g,m,1,2,.001f));
+        assert(!s.matches(g,m,0,2,.001f)&&!s.matches(g,m,2,2,.001f));
+        assert(!s.matches(g,m,1,0,.001f)&&!s.matches(g,m,1,2,.003f));
+        assert(!s.matches(g,m,1,2,0));
+        hit.guarded=true;assert(!s.matches(g,m,1,2,.001f));hit.guarded=false;
+        hit.measured.shield=true;assert(!s.matches(g,m,1,2,.001f));hit.measured.shield=false;
+        hit.measured.time=2;assert(!s.matches(g,m,1,2,.001f));hit.measured.time=.42f;
+        s.accepted=s.age;
+        assert(!s.complete()&&!s.expired()&&!s.matches(g,m,1,2,.001f));
+        for(int n=0;n<s.Settle;++n)s.keys();
+        assert(s.complete());
+        ++cases;
+    }
+    std::printf("%d input runs and verdicts, no synthetic damage from schedule\n",cases);
+}
