@@ -16,7 +16,8 @@ void launch(int sample,float angle,int sign){
     Track review;
     FootTrip sensor;
     review.keys(g,sensor,sample,0);
-    const bool deck=(sample&2)!=0;
+    const bool deck=sample>=2;
+    const bool crossDeck=deck&&sample<4;
     const V center{.16f,-.74f,(deck?DeckZ:0)+.07f},side=dir(angle),span=side*.16f;
     const V shield=center+side.right()*(.56f*sign);
     const FootTrip::Piece piece{137,{center-span,center+span,.07f},center.z-.07f,3.8f};
@@ -32,8 +33,9 @@ void launch(int sample,float angle,int sign){
     }
     assert((object.before.axis.a-piece.axis.a).len()==0);
     assert((object.before.axis.b-piece.axis.b).len()==0);
-    assert(fabsf(dot(center-g.a.p,review.route)-4.20f)<.0001f);
-    assert(fabsf(dot(g.a.p-center,review.route.right())-.11f)<.0001f);
+    assert(fabsf(dot(center-g.a.p,review.route)-(crossDeck?3.96f:4.20f))<.0001f);
+    assert(fabsf(dot(g.a.p-center,review.route.right())-(crossDeck?-.04f:.11f))<.0001f);
+    assert(review.control==(sample>=4?sample-3:0));
     assert((dir(g.yaw)-review.route).len()<.0001f&&g.a.p.z==(deck?DeckZ:0));
     for(int n=Track::Stage+1;n<Track::Start+60;++n){
         const int keys=review.keys(g,sensor,sample,n,&shield);
@@ -68,8 +70,15 @@ void drift(){
 }
 }
 int main(){
-    for(int sample=0;sample<4;++sample)for(int step=0;step<48;++step)
+    Track control;
+    control.control=1;control.ready=true;control.contacts=1;control.travel=.02f;
+    assert(!control.passed());control.stumbled=true;assert(control.passed());
+    control.fall=true;assert(!control.passed());
+    control={};control.ready=true;control.control=2;control.observed=72;control.minGap=.01f;
+    assert(control.passed());control.contacts=1;assert(!control.passed());
+    control.contacts=0;control.minGap=-.001f;assert(!control.passed());
+    for(int sample=0;sample<6;++sample)for(int step=0;step<48;++step)
         for(int side:{-1,1})launch(sample,Tau*step/48,side);
     drift();
-    std::puts("FootTripRoute: 384 real input paths. Pre-impact drift cannot pass the impulse check.");
+    std::puts("FootTripRoute: 576 real input paths. Pre-impact drift cannot pass the impulse check.");
 }

@@ -4,7 +4,8 @@ struct FTripReview {
     using Sensor=Sand::FootTrip;
     static constexpr int Stage=175,Start=205,Span=427;
     int owner=-1,slot=-1,contacts=0,first=-1,rose=-1;
-    int walker=0,chase=-1;
+    int walker=0,chase=-1,control=0;
+    bool stumbled=false;
     Sand::V roseAt{};
     unsigned id=0,heroSerial=0,otherSerial=0;
     Sand::V start{},atCatch{},route{1,0,0};
@@ -29,7 +30,8 @@ struct FTripReview {
         const bool other=npc||(sample&1);
         if(!n){
             *this={};
-            const bool deck=!npc&&(sample&2)!=0;
+            const bool deck=!npc&&sample>=2;
+            if(deck&&sample>=4)control=sample-3;
             g.playerView=g.field=true;g.requestEntry=false;
             g.series=deck?Series::Story:Series::Classic;g.level=deck?8:(npc&&sample?4:1);
             g.climate.forced=Climate::Clear;g.round();g.think=99;
@@ -67,7 +69,10 @@ struct FTripReview {
                 g.b.p=line-route*4.20f;g.b.p.z=floor;g.b.face=route;
                 g.a.p=line+route*8.f;g.a.p.z=floor;g.a.face=route*(-1);g.a.root=99;
             }else{
-                g.a.p=start-route*4.20f+route.right()*.11f;
+                // Cross the same resting shape on a committed step. The older
+                // bridge path is retained for glancing and no-contact controls.
+                const bool crossDeck=g.card.bridge()&&!control;
+                g.a.p=start-route*(crossDeck?3.96f:4.20f)+route.right()*(crossDeck?-.04f:.11f);
                 g.a.p.z=floor;g.b.p={8,0,floor};g.a.face=route;
             }
             g.yaw=atan2f(g.a.face.y,g.a.face.x);
@@ -95,8 +100,9 @@ struct FTripReview {
             drift=fmaxf(drift,(center-start).len());
             if(leg.before.id){
                 ++observed;
-                for(const auto& sole:leg.before.sole){
-                    const float gap=sqrtf(Sand::closest(sole,arm.axis).dist2)-sole.radius-arm.axis.radius;
+                for(const auto& sole:leg.before.sole)for(int k=0;k<=arm.count;++k){
+                    const auto& shape=arm.section(k);
+                    const float gap=sqrtf(Sand::closest(sole,shape).dist2)-sole.radius-shape.radius;
                     if(gap<minGap){minGap=gap;nearest=n;}
                 }
             }
@@ -107,6 +113,7 @@ struct FTripReview {
                 first=n;atCatch=arm.axis.at(.5f);
                 ahead=Sand::dot(f.p-atCatch,route);arrivalSpeed=f.speed;
                 fall=arm.id==id&&f.trauma.falling()&&f.knock>0;
+                stumbled=arm.id==id&&!fall&&f.slow>0&&f.stun>0;
             }
         }
         previous=leg.delay;
@@ -119,6 +126,8 @@ struct FTripReview {
         if(walker&&recovered&&chase<0&&f.speed>1.f&&Sand::dot(f.p-roseAt,route)>.10f)chase=n;
     }
     bool passed()const{
+        if(control==1)return ready&&clean&&contacts==1&&stumbled&&!fall&&!down&&travel>.008f;
+        if(control==2)return ready&&clean&&!contacts&&first<0&&observed>60&&minGap>0&&minGap<.15f;
         return ready&&clean&&contacts==1&&fall&&down&&recovered&&travel>.008f&&(!walker||chase>rose);
     }
 } TripReview;
@@ -194,7 +203,12 @@ void TripView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
         UE_LOG(LogTemp,Display,TEXT("ARENA_RIVAL_TRIP case=%d walker=%d owner=%d first=%d rose=%d chase=%d passed=%d"),
             Case,Crossing.walker,Crossing.owner,Crossing.first,Crossing.rose,Crossing.chase,int(Crossing.passed()));
     }
-    if(Case==(RivalTripCheck?1:3)){
+    if(Crossing.control){
+        UE_LOG(LogTemp,Display,TEXT("ARENA_TRIP_CONTROL case=%d stumble=%d no_touch=%d passed=%d"),
+            Case,int(Crossing.stumbled),int(!Crossing.contacts),int(Crossing.passed()));
+    }
+    const bool Compare=FParse::Param(FCommandLine::Get(),TEXT("ArenaTripControls"));
+    if(Case==(RivalTripCheck?1:Compare?5:3)){
         UE_LOG(LogTemp,Display,TEXT("ARENA_TRIP_END failures=%d"),TripFaults);
         FPlatformMisc::RequestExitWithStatus(false,TripFaults?5:0);
     }
