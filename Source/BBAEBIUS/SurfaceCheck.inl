@@ -118,9 +118,9 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     const auto& Victim=Duel.b;
     const int32 Owner=FCuirassContact::Owner(Duel,Victim);
     if(Owner==INDEX_NONE||!Opponent.Skin){++SurfaceFaults;SurfaceFinish();return;}
-    const auto& Track=Cuirass.Tracks[Owner];
+    const auto& PlateState=Cuirass.Tracks[Owner];
     if(SurfaceRun.age==1){
-        if(Visible||Track.Count||Track.Surface.damage.count||Victim.touchSerial)++SurfaceFaults;
+        if(Visible||PlateState.Count||PlateState.Surface.damage.count||Victim.touchSerial)++SurfaceFaults;
         if(SurfaceIndex!=INDEX_NONE){
             auto* Part=SurfacePiece.Get();
             if(!Part||Part->GetAttachParent()!=Opponent.Skin)Part=FCuirassContact::Find(Opponent);
@@ -145,12 +145,12 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
        SurfaceRun.age<FSurfaceScenario::Timeout){
         int32 Changed=0,Peak=INDEX_NONE;
         float Maximum=0;
-        auto* Part=Track.Part.Get();
+        auto* Part=PlateState.Part.Get();
         const auto* Section=Part?Part->GetProcMeshSection(0):nullptr;
-        if(Section&&Track.Rest.size==Section->ProcVertexBuffer.Num()){
-            for(int32 I=0;I<Track.Rest.size;++I){
+        if(Section&&PlateState.Rest.size==Section->ProcVertexBuffer.Num()){
+            for(int32 I=0;I<PlateState.Rest.size;++I){
                 const auto P=FCuirassContact::Metres(Section->ProcVertexBuffer[I].Position);
-                const float D=(P-Track.Rest.data[I].p).len();
+                const float D=(P-PlateState.Rest.data[I].p).len();
                 if(D>1.e-6f)++Changed;
                 if(D>Maximum){Maximum=D;Peak=I;}
             }
@@ -162,7 +162,7 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             Visible,Hit.depth,Hit.measured.closing,Changed,Maximum*1000,int(Pass));
         if(Pass){
             SurfaceRun.accepted=SurfaceRun.age;
-            SurfaceIndex=Peak;SurfacePiece=Part;SurfaceRest=Track.Rest.data[Peak].p;
+            SurfaceIndex=Peak;SurfacePiece=Part;SurfaceRest=PlateState.Rest.data[Peak].p;
         }else SurfaceRun.age=FSurfaceScenario::Timeout;
     }
     // Use one frontal lens before and after contact. The final frame
@@ -184,7 +184,7 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     if(SurfaceRun.complete()){
         SurfaceShot(2);
         if(Visible!=1||Seen.layer!=Sand::WoundLayer::Plate||
-           Victim.touchSerial!=1||Track.Surface.damage.count!=1)++SurfaceFaults;
+           Victim.touchSerial!=1||PlateState.Surface.damage.count!=1)++SurfaceFaults;
         ++SurfacePasses;++SurfaceCase;SurfaceTrial=0;SurfaceNext=true;
     }else if(SurfaceRun.expired()){
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_RETRY case=%d attempt=%d distance=%.3f yaw=%.3f swings=%u contacts=%u"),

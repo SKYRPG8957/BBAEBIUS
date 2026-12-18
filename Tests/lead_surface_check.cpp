@@ -50,6 +50,7 @@ int main(){
         assert(!s.matches(g,m,0,2,.001f)&&!s.matches(g,m,2,2,.001f));
         assert(!s.matches(g,m,1,0,.001f)&&!s.matches(g,m,1,2,.003f));
         assert(!s.matches(g,m,1,2,0));
+        assert(!s.matches(g,m,1,2,-.0001f));
         hit.guarded=true;assert(!s.matches(g,m,1,2,.001f));hit.guarded=false;
         hit.measured.shield=true;assert(!s.matches(g,m,1,2,.001f));hit.measured.shield=false;
         hit.measured.time=2;assert(!s.matches(g,m,1,2,.001f));hit.measured.time=.42f;
