@@ -84,8 +84,7 @@ void FPerformer::Equip(){
         using namespace Sand;
         for(FName FootSocket:{FName("foot_l"),FName("foot_r")}){
             M.size=0;
-            M.rod({.068f,0,-.113f},{.068f,0,-.092f},.148f,.147f,Leather,36,{1,0,0},.445f);
-            M.rod({.068f,0,-.107f},{.068f,0,-.103f},.149f,.149f,Gilt,36,{1,0,0},.45f);
+            // The socket's flexible leather tread is built by FLeatherSole.
             for(int Strap=0;Strap<4;Strap++){
                 float X=.052f+Strap*.033f;
                 for(float Side:{-1.f,1.f}){
@@ -149,7 +148,6 @@ void FPerformer::Equip(){
             M.band(shin*.18f,shin,.93f,.064f,Leather,.022f);
             ForgePiece(Skin,J?"calf_r":"calf_l",M);
             M.size=0;
-            M.rod({.064f,0,-.112f},{.064f,0,-.087f},.142f,.139f,Leather,36,{1,0,0},.43f);
             M.box({.096f,0,-.056f},{.024f,0,0},{0,.06f,0},{0,0,.04f},Leather);
             M.rod({.006f,0,-.061f},{0,0,.017f},.067f,.062f,Leather,32);
             ForgePiece(Skin,J?"foot_r":"foot_l",M);
@@ -219,6 +217,11 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     auto Bones=Skin->GetBoneSpaceTransforms();
     if(!Bones.IsValidIndex(Index))return;
     const FTransform Pivot=Skin->GetSocketTransform(Bone);
+    if(LeftArm||(!Arm&&!Crown)){
+        // Store the cut point relative to the surviving parent before hiding the child.
+        WoundParent=Skin->GetParentBone(Bone);
+        WoundOffset=Skin->GetSocketTransform(WoundParent).InverseTransformPosition(Pivot.GetLocation());
+    }
     const FName End=LeftArm?"hand_l":Index==9?"foot_r":"foot_l";
     FVector Link=Crown?Pivot.GetUnitAxis(EAxis::Z)*16:Skin->GetSocketLocation(End)-Pivot.GetLocation();
     if(Index==11||Index==18)Link=Pivot.GetUnitAxis(EAxis::X)*18;

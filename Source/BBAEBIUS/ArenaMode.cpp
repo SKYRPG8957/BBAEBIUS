@@ -1,5 +1,6 @@
 #include "ArenaMode.h"
 #include "Scene.h"
+#include "ContactDrops.h"
 #include "Standards.h"
 #include "Terraces.h"
 #include "ArenaAudio.h"
@@ -47,7 +48,9 @@ int ReadButtons(APlayerController* PC)
 
 #include "Performer.inl"
 #include "Armory.inl"
+#include "GroundContact.inl"
 #include "Forum.inl"
+#include "MotionLab.inl"
 #include "Afterglow.inl"
 #include "Stable.inl"
 #include "Host.inl"
@@ -82,6 +85,11 @@ struct FArenaRuntime
         }
     } EdgeA,EdgeB;
     FPerformer Hero, Rival;
+    Sand::Footing::Terrain Terrain;
+    FGroundContact Footwork[2];
+#if WITH_EDITOR
+    TUniquePtr<FMotionLab> Lab;
+#endif
     FFrontRow FrontRow;
     FGallery Gallery;
     FAfterglow FX;
@@ -96,6 +104,7 @@ struct FArenaRuntime
     bool ShowDebug=false;
     Sand::Game Duel;
     Sand::Mesh Characters, Flags;
+    Sand::ContactDrops Drops;
     float NextCloth=0,Entrance=0,Slow=0;
     TArray<FVector> Points,Normals;
     TArray<FColor> Colors;
@@ -444,8 +453,18 @@ void AArenaHUD::BeginPlay()
     PlayerOwner->bAutoManageActiveCameraTarget=false;
     PlayerOwner->SetViewTarget(ViewCamera);
     PlayerOwner->SetInputMode(FInputModeGameOnly());
+#if WITH_EDITOR
+    if(FParse::Param(FCommandLine::Get(),TEXT("ArenaMotionLab"))){
+        Runtime->Lab=MakeUnique<FMotionLab>();
+        if(!Runtime->Lab->Start(World,ViewCamera)){
+            UE_LOG(LogTemp,Error,TEXT("MOTION_LAB requires the UE 5.9 high quality third person template."));
+            FPlatformMisc::RequestExitWithStatus(false,2);
+        }
+        return;
+    }
+#endif
     AActor* Stage=World->SpawnActor<AActor>();
-    BuildForum(Stage);
+    BuildForum(Stage,Runtime->Terrain);
     Runtime->Weather.Link(Stage);
     Geometry=NewObject<UProceduralMeshComponent>(Stage);
     Geometry->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -493,6 +512,9 @@ void AArenaHUD::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
     if(!Runtime || !PlayerOwner)return;
+#if WITH_EDITOR
+    if(Runtime->Lab){Runtime->Lab->Step();return;}
+#endif
     auto& Game=Runtime->Duel;
     Runtime->Play(PlayerOwner,DeltaSeconds);
     float MotionRate=1;
@@ -512,6 +534,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Host.Update(GetWorld(),Game,Runtime->Clock,Dt,Runtime->Title);
     Hero.Update(GetWorld(),Game.a,-1,Runtime->Clock,Dt,Runtime->Title,Gear);
     Rival.Update(GetWorld(),Game.b,Game.style(),Runtime->Clock,Dt,Runtime->Title,0);
+    Runtime->Footwork[0].Update(Hero,Game.a,Rival,Game.b,Runtime->Terrain,Game,Dt,Runtime->Title);
+    Runtime->Footwork[1].Update(Rival,Game.b,Hero,Game.a,Runtime->Terrain,Game,Dt,Runtime->Title);
     Rival.Skin->GetOwner()->SetActorHiddenInGame(Runtime->Title);
     Hero.Weapons(Game.a,Game.b,Game.debris[3]);
     Rival.Weapons(Game.b,Game.a,Game.debris[7]);
@@ -540,7 +564,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
             }
         }
     }
-    Sand::spray(Runtime->Characters,Game);
+    auto Wound=[](const FPerformer& Who){
+        const FVector W=Who.DripLocation()*.01;
+        return Sand::V{float(W.X),float(W.Y),float(W.Z)};
+    };
+    Runtime->Drops.frame(Game,Wound(Hero),Wound(Rival),Dt,Game.a.p.z);
+    Runtime->Drops.draw(Runtime->Characters,Game);
     Runtime->Upload(Geometry,0,Runtime->Characters);
     Sand::Camera Cam(Game);
     auto* Camera=ViewCamera->GetCameraComponent();
@@ -630,6 +659,9 @@ void AArenaHUD::DrawHUD()
 {
     Super::DrawHUD();
     if(!Canvas || !Runtime)return;
+#if WITH_EDITOR
+    if(Runtime->Lab)return;
+#endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
     if(R.Tour)return;

@@ -2,7 +2,26 @@
 #include "CoreMinimal.h"
 #include "Engine/AssetUserData.h"
 #include "Animation/AnimInstance.h"
+#include "Footing.h"
+#include "BodyReaction.h"
 #include "CastMotion.generated.h"
+
+// Filled on the game thread. The proxy takes a value copy before evaluation.
+struct FArenaGroundFrame {
+    Sand::Footing::Patch Stones;
+    Sand::Footing::Balance Balance;
+    bool Active=false;
+    bool ShowSoles=false;
+    bool Shuffle=false;
+    bool ShieldArm=true;
+    float Speed=0;
+};
+
+struct FArenaGroundResult {
+    FVector Forefoot[2]{};
+    float Load[2]{},Dent[2]{},Side=0;
+    bool Evaluated=false;
+};
 
 // Serialized by Headland's guide builder. Preserve this block when cooking the groom.
 UCLASS()
@@ -24,6 +43,9 @@ class UCastMotion final : public UAnimInstance
 public:
     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Takes;
     int32 Current=0,Previous=0;
+    FArenaGroundFrame Ground;
+    FArenaGroundResult GroundResult;
+    Sand::BodyReaction Body;
     // Snapshot of the last evaluated pose for a loose body segment.
     int32 Branch=INDEX_NONE;
     TArray<FTransform> Snapshot;

@@ -209,7 +209,10 @@ struct Relic {
         return bounce;
     }
 };
-struct Particle {V p,v;float life=0,size=0;int type=0;};
+struct Particle {
+    V p,v;float life=0,size=0;int type=0;
+    int dripOwner=0; // One-shot socket alignment in the rendering layer.
+};
 struct Climate {
     Dice random;
     enum Sky{Clear,Storm,Winter};
@@ -616,7 +619,7 @@ struct Game {
                         else if(f->legLost||f->lastZone==Leg)wound=f->p-f->face.right()*.14f+Up*.59f;
                         else if(f->lastZone==Head)wound=wound+Up*.42f;
                         auto& drop=dust[(count++)%360];
-                        drop={wound,dir(rng.roll()*Tau)*.12f-Up*.18f,.75f,.017f,1};
+                        drop={wound,dir(rng.roll()*Tau)*.12f-Up*.18f,.75f,.017f,1,f==&a?1:2};
                     }
                 }
                 if(f->lung && int(time*2)!=int((time-dt)*2))sounds|=Gasp;

@@ -2,8 +2,19 @@
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimationPoseData.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/SkeletalMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
+#include "ProceduralMeshComponent.h"
+#include "TwoBoneIK.h"
+#include "Sandal.inl"
+#include "GroundPose.inl"
 
 struct FCastProxy final : FAnimInstanceProxy {
+    TUniquePtr<FGroundPose> Footwork;
+    Sand::BodyReaction Body;
     int32 Branch=INDEX_NONE;
     TArray<FTransform> Frozen;
     UAnimSequence* A=nullptr;
@@ -18,8 +29,18 @@ struct FCastProxy final : FAnimInstanceProxy {
             return;
         }
         if(!State->Takes.IsValidIndex(State->Current))return;
+        Body=State->Body;
+        if(State->Ground.ShowSoles&&!Footwork)Footwork=MakeUnique<FGroundPose>();
+        if(Footwork)Footwork->Prepare(State->GetSkelMeshComponent(),State->Ground,Dt);
         A=State->Takes[State->Current];B=State->Takes[State->Previous];
         TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
+    }
+    virtual void PostEvaluate(UAnimInstance* In) override{
+        FAnimInstanceProxy::PostEvaluate(In);
+        if(Footwork&&Branch==INDEX_NONE){
+            Footwork->Finish(In->GetSkelMeshComponent());
+            CastChecked<UCastMotion>(In)->GroundResult=Footwork->Result;
+        }
     }
     static void Sample(FPoseContext& Pose,UAnimSequence* Seq,float Time){
         Pose.ResetToRefPose();
@@ -85,9 +106,9 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         if(Ready>.001f){
             Reach(Out,6,FVector(31,36,103),Ready,1);
-            Reach(Out,13,FVector(36,-31,116),Ready,-1);
+            if(!Body.active||Body.shieldArm)Reach(Out,13,FVector(36,-31,116),Ready,-1);
         }
-        Reach(Out,13,FVector(46,-10,135),Brace,-1);
+        if(!Body.active||Body.shieldArm)Reach(Out,13,FVector(46,-10,135),Brace,-1);
         if((Labor>0||Flinch>0) && Out.Pose.GetNumBones()==65){
             auto& Chest=Out.Pose[FCompactPoseBoneIndex(2)];
             auto& Neck=Out.Pose[FCompactPoseBoneIndex(3)];
@@ -113,7 +134,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             };
             Curl(2,-.24);Curl(3,-.78);
             Curl(9,.14*Drag);Curl(16,-.14*Drag);
-            Reach(Out,13,FVector(49+16*Drag,-23,9),Crawl,-1);
+            if(!Body.active||Body.shieldArm)Reach(Out,13,FVector(49+16*Drag,-23,9),Crawl,-1);
             Reach(Out,6,FVector(45-14*Drag,26,16),Crawl*(1-Ready*.2f),1);
         }
         if(Seat>0 && Out.Pose.GetNumBones()==65){
@@ -141,6 +162,29 @@ struct FCastProxy final : FAnimInstanceProxy {
                 Calf.SetRotation(FQuat(FVector::RightVector,1.44*Down)*Calf.GetRotation());
             }
         }
+        if(Body.active&&Out.Pose.GetNumBones()==65){
+            auto Twist=[&](int I,FVector Axis,float Angle){
+                auto& Part=Out.Pose[FCompactPoseBoneIndex(I)];
+                Part.SetRotation((FQuat(Axis,Angle)*Part.GetRotation()).GetNormalized());
+            };
+            auto& Hip=Out.Pose[FCompactPoseBoneIndex(1)];
+            Hip.AddToTranslation(FVector(0,Body.oneLeg?6.:0.,(Body.hop*12-Body.drop)*(1-Crawl)*(1-Seat)));
+            Twist(2,FVector::RightVector,Body.chestPitch);
+            Twist(2,FVector::ForwardVector,Body.chestRoll+Body.shake);
+            Twist(2,FVector::UpVector,Body.turn);
+            Twist(3,FVector::RightVector,Body.head-Body.chestPitch*.37f);
+            Twist(6,FVector::ForwardVector,-2*Body.shake);
+            if(Body.oneLeg){
+                Twist(9,FVector::RightVector,-.38f+.26f*Body.hop);
+                Twist(10,FVector::RightVector,.77f-.53f*Body.hop);
+                Twist(11,FVector::RightVector,-.39f+.27f*Body.hop);
+                Twist(6,FVector::ForwardVector,.64f-.22f*Body.hop);
+            }
+            const double HandX=FMath::Cos(Tilt)*38;
+            if(Body.shieldArm)Reach(Out,13,FVector(HandX,-36,8),Body.braceLeft,-1);
+            Reach(Out,6,FVector(HandX,34,9),Body.braceRight,1);
+        }
+        if(Footwork)Footwork->Apply(Out.Pose);
         return true;
     }
 };

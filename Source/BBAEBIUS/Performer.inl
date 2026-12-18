@@ -19,6 +19,12 @@ struct FPerformer {
     USkeletalMeshComponent* Skin=nullptr;
     UGroomComponent* Hair=nullptr;
     UCastMotion* Pose=nullptr;
+    FName WoundParent;
+    FVector WoundOffset=FVector::ZeroVector;
+    FVector DripLocation() const {
+        if(!WoundParent.IsNone())return Skin->GetSocketTransform(WoundParent).TransformPosition(WoundOffset);
+        return Skin->GetSocketLocation(TEXT("spine_01"))+Skin->GetForwardVector()*14;
+    }
     bool Extra=false,Foot=false;
     float Saddle=0;
     bool Fallen=false,Arm=false,Leg=false,OtherLeg=false,Head=false;
@@ -122,6 +128,8 @@ struct FPerformer {
         Lose(F.bothLegsLost,OtherLeg,"thigh_r");Lose(F.headLost,Head,"head");
         if(F.hp<=0){
             Fallen=true;
+            Pose->Body={};
+            Pose->Weight=Pose->Stride=Pose->Flinch=0;
             Skin->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
             Skin->SetAllBodiesSimulatePhysics(true);
             Skin->SetSimulatePhysics(true);
@@ -138,11 +146,18 @@ struct FPerformer {
             Skin->SetAllPhysicsLinearVelocity(Push*(1.65*Drive)+Carry*.65+FVector(0,0,38));
             FName Bone=F.lastZone==Sand::Head&&!Head?"head":F.lastZone==Sand::Leg&&!OtherLeg?"thigh_r":"spine_01";
             Skin->AddImpulse(Push*(2.8*Drive)+FVector(0,0,40),Bone,true);
+            if(F.headLost||F.bothLegsLost){
+                // The pelvis drops first. Preserve momentum without driving missing joints.
+                Skin->AddImpulse(FVector(0,0,-145),TEXT("pelvis"),true);
+                if(!Leg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_l"),true);
+                if(!OtherLeg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_r"),true);
+            }
             UE_LOG(LogTemp,Display,TEXT("IMPACT bodies=%d sim=%d hip=%.2f"),Skin->Bodies.Num(),Skin->IsSimulatingPhysics("pelvis"),Skin->GetSocketLocation("pelvis").Z);
             return;
         }
         if(F.flash>LastFlash)Pain=.36f;
         LastFlash=F.flash;Pain=FMath::Max(0.f,Pain-Dt);
+        if(!Extra)Pose->Body=Sand::BodyReaction::derive(F,Time,Pain);
         float T=Time+(Style>=0?1.32f:0);
         int Act=Idle;
         float U=-1;
@@ -173,6 +188,8 @@ struct FPerformer {
         const bool Brace=!Arm && (F.block || F.recoil>.02f || (F.move==Bash && F.swing>.27f));
         Pose->Weight=FMath::FInterpConstantTo(Pose->Weight,Brace?1.f-.24f*F.trauma.grip:0.f,Dt,Brace?18:6);
         Pose->Down=F.prone()?0:F.legLost?.43f:.23f*F.trauma.limp*(.5f+.5f*sinf(F.step));
+        if(Arm)Pose->Weight=0;
+        if(Pose->Body.oneLeg)Pose->Down=0;
         if(Extra)return;
         float Grit=cap(Pain*3.4f+F.charging*.6f+F.swing*.32f),Blink=cap(1-fabsf(fmodf(T,3.78f)-2.21f)*13);
         Skin->SetMorphTarget("BlinkR",cap(Blink+Grit*.65f));

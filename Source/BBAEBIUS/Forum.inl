@@ -38,7 +38,7 @@ struct FMasonry {
     }
 };
 
-static void BuildForum(AActor* Stage){
+static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
     auto* Ground=NewObject<UBoxComponent>(Stage);
     Stage->SetRootComponent(Ground);
     Ground->SetMobility(EComponentMobility::Static);
@@ -66,6 +66,10 @@ static void BuildForum(AActor* Stage){
         FVector Anchor=B.GetCenter();Anchor.Z=B.Min.Z;
         FQuat Q(Z,Angle);
         Batch->AddInstance(FTransform(Q,Foot-Q.RotateVector(Anchor*S),S));
+        if(Name==TEXT("Fieldstone1")||Name==TEXT("Fieldstone2")){
+            Terrain.add({float(Foot.X),float(Foot.Y),cosf(Angle),sinf(Angle),
+                float(Size.X*Scale*.5),float(Size.Y*Scale*.5),float(Foot.Z)+Height});
+        }
     };
     FMasonry Steps,Stone,Track;
     Track.Face({-16200,-16200,0},{16200,-16200,0},{16200,16200,0},{-16200,16200,0},385);
