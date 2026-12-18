@@ -3,6 +3,12 @@
 #include "Standards.h"
 #include "Terraces.h"
 #include "ArenaAudio.h"
+#include "Prologue.h"
+#include "MediaPlayer.h"
+#include "MediaTexture.h"
+#include "MediaSoundComponent.h"
+#include "Misc/Paths.h"
+#include "HAL/FileManager.h"
 #include "CanvasItem.h"
 #include "Engine/Engine.h"
 #include "Engine/Font.h"
@@ -105,6 +111,14 @@ struct FArenaRuntime
     bool Transition=false;
 
     bool Title=true, Paused=false, Muted=false, Help=false, Confirm=false;
+    Sand::Prologue Story;
+    bool OverStory=false;
+    int BlockedButtons=0;
+    void EnterDuel(int Held){
+        Title=Paused=false;
+        Intro=1.5f;Transition=true;Entrance=InputTest?0.f:2.35f;
+        Duel.prev=Held;
+    }
     int Best[2]={}, Sens=3;
     float Clock=0, Intro=0;
     FString Record[2]={FPaths::ProjectSavedDir()/TEXT("ArenaRecord.txt"),
@@ -287,6 +301,8 @@ struct FArenaRuntime
 #endif
         auto Press=[&](const FKey& Key){return PC->WasInputKeyJustPressed(Key);};
         int Keys=ReadButtons(PC);
+        BlockedButtons&=Keys;
+        Keys&=~BlockedButtons;
         if(!Video.Set||Press(EKeys::F5)){
             if(Video.Set)Video.Mode=(Video.Mode+1)%4;
             int32 Width,Height; PC->GetViewportSize(Width,Height);
@@ -326,9 +342,8 @@ struct FArenaRuntime
                         Duel.restart();Title=true;Paused=Confirm=false;
                     }else if(Help)Help=false;
                     else{
-                        if(Title){Intro=1.5f;Transition=true;Entrance=InputTest?0.f:2.35f;}
-                        Title=Paused=false;
-                        Duel.prev=Keys;
+                        if(Title)EnterDuel(Keys);
+                        else{Paused=false;Duel.prev=Keys;}
                     }
                 }
             }
@@ -443,7 +458,7 @@ void AArenaHUD::BeginPlay()
     ViewCamera=World->SpawnActor<ACameraActor>();
     PlayerOwner->bAutoManageActiveCameraTarget=false;
     PlayerOwner->SetViewTarget(ViewCamera);
-    PlayerOwner->SetInputMode(FInputModeGameOnly());
+    TitleCursor(!Runtime->Verify&&!Runtime->InputTest&&!Runtime->Reel);
     AActor* Stage=World->SpawnActor<AActor>();
     BuildForum(Stage);
     Runtime->Weather.Link(Stage);
@@ -481,8 +496,120 @@ void AArenaHUD::BeginPlay()
     Runtime->Output=UGameplayStatics::SpawnSound2D(this,CrowdSound);
 }
 
+void AArenaHUD::TitleCursor(bool Visible)
+{
+    PlayerOwner->bShowMouseCursor=Visible;
+    if(Visible){
+        FInputModeGameAndUI Mode;
+        Mode.SetHideCursorDuringCapture(false);
+        PlayerOwner->SetInputMode(Mode);
+    }else PlayerOwner->SetInputMode(FInputModeGameOnly());
+}
+
+void AArenaHUD::OpenPrologue()
+{
+    const FString Movie=FPaths::ConvertRelativePathToFull(
+        FPaths::ProjectContentDir()/TEXT("Movies/BbaebiusPrologue.mp4"));
+    if(IFileManager::Get().FileSize(*Movie)<1024){
+        // An unhydrated LFS pointer isn't a playable movie.
+        Runtime->Story.failed=true;
+        return;
+    }
+    StoryPlayer=NewObject<UMediaPlayer>(this);
+    StoryPlayer->SetDesiredPlayerName(FName(TEXT("ElectraPlayer")));
+    StoryPlayer->PlayOnOpen=true;
+    StoryPlayer->OnEndReached.AddDynamic(this,&AArenaHUD::PrologueEnded);
+    StoryTexture=NewObject<UMediaTexture>(this);
+    StoryTexture->NewStyleOutput=true;
+    StoryTexture->AutoClear=true;
+    StoryTexture->ClearColor=FLinearColor::Black;
+    StoryTexture->SetMediaPlayer(StoryPlayer);
+    StoryTexture->UpdateResource();
+    StoryAudio=NewObject<UMediaSoundComponent>(this);
+    StoryAudio->SetMediaPlayer(StoryPlayer);
+    StoryAudio->RegisterComponent();
+    StoryAudio->SetVolumeMultiplier(Runtime->Muted?0.f:1.f);
+    StoryAudio->Start();
+    Runtime->Story.failed=!StoryPlayer->OpenFile(Movie);
+}
+
+void AArenaHUD::PrologueEnded()
+{
+    if(Runtime)Runtime->Story.ended=true;
+}
+
+void AArenaHUD::ClosePrologue()
+{
+    if(StoryAudio){
+        StoryAudio->Stop();
+        StoryAudio->SetMediaPlayer(nullptr);
+        StoryAudio->DestroyComponent();
+        StoryAudio=nullptr;
+    }
+    if(StoryTexture){
+        StoryTexture->SetMediaPlayer(nullptr);
+        StoryTexture=nullptr;
+    }
+    if(StoryPlayer){
+        StoryPlayer->OnEndReached.RemoveDynamic(this,&AArenaHUD::PrologueEnded);
+        StoryPlayer->Close();
+        StoryPlayer=nullptr;
+    }
+}
+
+bool AArenaHUD::TickPrologue(float DeltaSeconds)
+{
+    using StoryFlow=Sand::Prologue;
+    auto& R=*Runtime;
+    auto& Book=R.Story;
+    const bool Automated=R.Verify||R.Reel||R.InputTest;
+    const auto Press=[this](FKey Key){return PlayerOwner->WasInputKeyJustPressed(Key);};
+    if(!Book.active()){
+        if(!R.Title||Automated)return false;
+        int32 ScreenW=0,ScreenH=0;
+        float MouseX=0,MouseY=0;
+        PlayerOwner->GetViewportSize(ScreenW,ScreenH);
+        R.OverStory=!R.Help&&!R.Confirm&&PlayerOwner->GetMousePosition(MouseX,MouseY)
+            &&StoryFlow::hit(MouseX,MouseY,ScreenW,ScreenH);
+        bool Chosen=Press(EKeys::Enter)||(R.OverStory&&Press(EKeys::LeftMouseButton));
+        if(!Book.start(R.Title,R.Help||R.Confirm,Automated,Chosen))return false;
+        R.OverStory=false;
+        TitleCursor(false);
+        UGameplayStatics::SetGlobalTimeDilation(GetWorld(),1.f);
+    }
+    if(Press(EKeys::M))R.Muted=!R.Muted;
+    if(StoryPlayer&&StoryPlayer->HasError())Book.failed=true;
+    const double Position=StoryPlayer?StoryPlayer->GetTime().GetTotalSeconds():0.;
+    const bool Skip=Press(EKeys::Enter)||Press(EKeys::Escape);
+    const auto Event=Book.step(FMath::Clamp(DeltaSeconds,0.f,.25f),Position,Skip);
+    if(Event==StoryFlow::Event::OpenMovie){
+        if(R.Output.IsValid())R.Output->SetPaused(true);
+        OpenPrologue();
+    }else if(Event==StoryFlow::Event::BeginDuel){
+        if(Book.failed)UE_LOG(LogTemp,Warning,TEXT("Prologue missing, failed or stalled at %.2fs. Starting duel."),Position);
+        ClosePrologue();
+        R.EnterDuel(0);
+        CrowdSound->ResetAudio();
+        if(R.Output.IsValid())R.Output->SetPaused(false);
+    }
+    float Gain=R.Muted?0.f:1.f-Book.darkness();
+    if(StoryAudio)StoryAudio->SetVolumeMultiplier(Gain);
+    if(Book.stage==StoryFlow::Stage::LeaveTitle){
+        if(R.Output.IsValid())R.Output->SetVolumeMultiplier(Gain);
+        R.Audio(CrowdSound);
+    }
+    // Rebuild both fighters and the entrance camera behind the fade from black.
+    if(!Book.active()||Book.stage==StoryFlow::Stage::EnterArena){
+        R.BlockedButtons=ReadButtons(PlayerOwner);
+        if(R.Output.IsValid())R.Output->SetVolumeMultiplier(1.f-Book.darkness());
+        return false;
+    }
+    return true;
+}
+
 void AArenaHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
+    ClosePrologue();
     if(Runtime && Runtime->Output.IsValid())Runtime->Output->Stop();
     delete Runtime;
     Runtime=nullptr;
@@ -494,7 +621,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if(!Runtime || !PlayerOwner)return;
     auto& Game=Runtime->Duel;
-    Runtime->Play(PlayerOwner,DeltaSeconds);
+    bool WasTitle=Runtime->Title;
+    if(TickPrologue(DeltaSeconds))return;
+    if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
+    if(!WasTitle&&Runtime->Title&&!Runtime->InputTest)TitleCursor(true);
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
         if(Runtime->Slow>0)MotionRate=.26f;
@@ -679,6 +809,23 @@ void AArenaHUD::DrawHUD()
         Text(FString::Printf(TEXT("M   소리 %s       ◀  감도 %d  ▶       F1   조작법"),R.Muted?TEXT("꺼짐"):TEXT("켜짐"),R.Sens),X,Y,13,Ash);
     };
     const TCHAR* Names[]={TEXT("마르쿠스 아틸리우스"),TEXT("켈라두스"),TEXT("우르비쿠스"),TEXT("힐라루스"),TEXT("플람마")};
+    using StoryStage=Sand::Prologue::Stage;
+    if(R.Story.stage==StoryStage::Playing||R.Story.stage==StoryStage::FadeOut){
+        DrawRect(C::Black,0,0,W,H);
+        if(StoryTexture&&R.Story.position>0.){
+            DrawTexture(StoryTexture,X0,Y0,1440*S,810*S,0,0,1,1,C::White,BLEND_Opaque);
+        }
+        if(R.Story.position>.5&&R.Story.position<4.5)
+            Text(TEXT("ENTER   건너뛰기"),1322,774,13,Paper);
+        DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
+        return;
+    }
+    if(R.Story.stage==StoryStage::EnterArena){
+        DrawRect(C::Black,0,0,W,H*.087f);
+        DrawRect(C::Black,0,H*.913f,W,H*.087f);
+        DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
+        return;
+    }
     if(R.ShowDebug||R.Paused){
         Text(FString::Printf(TEXT("F5  %s  %.0f%%     F6  %s     %.1f m/s"),*R.Video.Label,R.Video.Percent,
             G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음"),G.a.speed),720,792,12,Paper);
@@ -706,13 +853,17 @@ void AArenaHUD::DrawHUD()
         Line(126,366,604,366,Gold);
         Text(TEXT("배 민 우 의    콜 로 세 움"),365,405,21,Paper);
         Text(G.veteran?TEXT("같은 부위를 반복해서 노리면 반격당합니다"):TEXT("다섯 검투사를 꺾고 월계관을 차지하라"),365,465,15,Ash);
-        Box(168,530,394,66,C(.045f,.036f,.029f,.63f));
+        using StoryButton=Sand::Prologue;
+        Box(StoryButton::X,StoryButton::Y,StoryButton::W,StoryButton::H,
+            R.OverStory?C(.27f,.115f,.037f,.82f):C(.045f,.036f,.029f,.63f));
         Line(168,529,562,529,Gold,1);Line(168,596,562,596,Gold,1);
-        Text(TEXT("ENTER     결투 시작"),365,562,20,Paper);
+        Text(TEXT("ENTER     스토리 시작"),365,562,20,R.OverStory?Gold:Paper);
         Text(FString::Printf(TEXT("TAB   %s        /        최고 기록   %02d 연승"),G.veteran?TEXT("상급"):TEXT("일반"),R.Best[G.veteran]),365,639,15,Gold);
         Settings(365,735);
         Text(TEXT("ESC    종료"),1330,762,13,Paper);
         Text(FString::Printf(TEXT("F5   %s     /     F6   날씨"),*R.Video.Label),365,773,11,Ash);
+        if(R.Story.stage==StoryStage::LeaveTitle)
+            DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
     }else{
         for(int I=0;I<42;I++){
             float Top=roundf(Y0+I*4*S);
