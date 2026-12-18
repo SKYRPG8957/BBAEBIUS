@@ -17,6 +17,8 @@ for child in ('calf_r','calf_l','lowerarm_l'):
 calls=['Skin->GetParentBone(Bone)','Shape->SetWorldTransform(Frame)',
        'Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle)',
        'Shape->RegisterComponent()', 'Piece->SetupAttachment(Shape)', 'Shape->SetSimulatePhysics(true)']
+assert 'Axis=LeftArm?Segment.GetSafeNormal()*.61+Axis.GetSafeNormal()*.52:Segment;' in armory
+assert armory.index(calls[2]) < armory.index('if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(') < armory.index(calls[3])
 steps=[armory.index(pattern) for pattern in calls]
 assert steps==sorted(steps)
 print('Six cut joints, proximal axis and pre-physics socket binding verified')

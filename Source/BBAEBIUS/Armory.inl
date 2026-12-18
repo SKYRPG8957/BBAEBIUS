@@ -735,9 +735,15 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     FVector Axis=Pivot.GetLocation()-SocketParent.GetLocation();
     if(!Crown&&!IsAnkle){
         const FName Next(LeftArm?TEXT("lowerarm_l"):Index==9?TEXT("calf_r"):TEXT("calf_l"));
-        if(Skin->GetBoneIndex(Next)!=INDEX_NONE)Axis=Skin->GetSocketLocation(Next)-Pivot.GetLocation();
+        if(Skin->GetBoneIndex(Next)!=INDEX_NONE){
+            const FVector Segment=Skin->GetSocketLocation(Next)-Pivot.GetLocation();
+            // The humeral head sits inside the socket. Angle its exposed
+            // rim partly towards the clavicle's lateral direction.
+            Axis=LeftArm?Segment.GetSafeNormal()*.61+Axis.GetSafeNormal()*.52:Segment;
+        }
     }
     Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle);
+    if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*2.35);
     float Radius=Crown?13:LeftArm?7:9;
     Shape->InitBoxExtent({Radius,Radius,Crown?14.:Link.Size()*.5+4});
     Shape->SetCollisionProfileName("PhysicsActor");
