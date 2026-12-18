@@ -508,6 +508,48 @@ struct GripFit {
             else hi=mid;
         }
     }
+    // The palm and the wrist (including the anti-snag limit) are final.
+    // Only swivel the elbow on the shoulder-to-wrist circle. Positive depth
+    // runs from the grip towards the opponent, in component centimetres.
+    void shelter(V shoulder,V elbow,V wrist,V offset,V normal,float halfHeight){
+        const V from=ready?joint:elbow,tip=ready?end:wrist;
+        if(!(halfHeight>20&&halfHeight<65&&normal.len()>.99f&&normal.len()<1.01f&&
+             offset.len()>7&&offset.len()<10))return;
+        const V span=tip-shoulder,grip=wrist+offset;
+        const float upper=(from-shoulder).len(),lower=(tip-from).len();
+        if(!(span.len()>1&&upper>12&&upper<52&&lower>12&&lower<52))return;
+        normal=normal.unit();
+        // Harness::shieldArm has its widest band 38% down the forearm.
+        // At radius 29 the back of a 35 cm round board leaves 7.2 cm,
+        // the compressed parma 5 cm. The tall guard curls along its sides.
+        const float band=.38f,outer=7.732f;
+        const float back=halfHeight<30?5.f:halfHeight<42?7.2f:6.f;
+        const float hand=dot(tip-grip,normal);
+        // The elbow can reach the rim even when the cuff is well clear.
+        // Round rim starts at 5 cm. The tower's 1.4 cm lip curls back
+        // from 3 cm. Keep a 7 cm elbow envelope behind that edge.
+        const float rim=halfHeight<42?5.f:1.6f;
+        // Allow for a rolled rim and the brass strap fasteners. The round
+        // board has a 5 mm rear rivet in addition to the curved wood.
+        const float margin=halfHeight>=30&&halfHeight<42?.9f:.4f;
+        const float limit=fminf(rim-7.f-margin,(back-margin-outer-band*hand)/(1-band));
+        const float depth=dot(from-grip,normal);
+        if(!(depth>limit))return;
+        const V line=span.unit(),base=shoulder+line*dot(line,from-shoulder);
+        const V pole=from-base,side=cross(line,pole);
+        const float x=dot(pole,normal),y=dot(side,normal);
+        const float radius=sqrtf(x*x+y*y);
+        if(!(radius>.1f))return;
+        // Project the first contact with the back plane onto the circle.
+        // Stop at the nearest reachable point for an extended arm.
+        const float arc=atan2f(fabsf(y),-x);
+        const float remaining=acosf(cap((dot(base-grip,normal)-limit)/radius,-1,1));
+        const float turnBy=cap(arc-remaining,0,1.32f)*(y>0?-1.f:1.f);
+        const V next=base+pole*cosf(turnBy)+side*sinf(turnBy);
+        if(!(dot(next-from,normal)<-.0001f))return;
+        if(!ready){axis=palm=offset.unit();end=tip;sweep=roll=0;}
+        joint=next;ready=true;
+    }
 };
 // The game thread owns the attached components. Only this small value crosses
 // into Evaluate. The contact frame and the shield normal stay with Weapons.
@@ -515,6 +557,8 @@ struct GripAim {
     V offset{},axis{};
     float weight=0;
     bool cutting=false,braced=false;
+    V normal{};
+    float halfHeight=0;
     static GripAim read(V local,V direction,bool left,const PerformanceCue& cue,
                         int current,int previous,float blend,float stride){
         using B=BossEntrance;
@@ -717,10 +761,15 @@ struct FCastProxy final : FAnimInstanceProxy {
         Crawl*=Free;Ready*=Free;Down*=Free;
         LowArm=Sand::CrawlArm::sample(Cue,Body.active&&Body.low&&Body.support.grounded&&
             Crawl>.5f&&Seat<=0&&SealHand<=0,Body.shieldArm);
-        if(!Body.active||Body.low||Body.oneLeg||Body.reaction.active||Hurt.entering||Hurt.leaving||
+        if(!Body.active||Body.low||Body.oneLeg||
            State->Drive.mounted||Seat>0||Crowd>0||Crawl>0||Oath>0||SealHand>0||
-           State->Current>Sand::BossEntrance::Guard||!Skin->GetSkeletalMeshAsset()||
+           (State->Current>Sand::BossEntrance::Guard&&State->Current!=Sand::HurtBlend::Hurt)||!Skin->GetSkeletalMeshAsset()||
            Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()!=65)return;
+        // A standing chest hit still carries the board. Preserve the hurt
+        // take and both wrists. The struck shield arm keeps its own recoil.
+        const bool ElbowOnly=Body.reaction.active||Hurt.entering||Hurt.leaving||State->Current==Sand::HurtBlend::Hurt;
+        if(ElbowOnly&&(Cue.recovery()||Cue.gesture()||Cue.crawlStrike||Cue.lostShieldArm||
+           (Body.reaction.arm&&Body.reaction.side==0)))return;
         // Read the actual C12 attachments on the game thread. A hidden,
         // detached, flexibly mounted or untagged prop has no grip target.
         auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
@@ -728,15 +777,21 @@ struct FCastProxy final : FAnimInstanceProxy {
             if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||!Item->IsUsingAbsoluteRotation())continue;
             const FName Socket=Item->GetAttachSocketName();
             const bool Left=Socket==TEXT("hand_l");
-            if((!Left&&Socket!=TEXT("hand_r"))||
+            if((!Left&&(ElbowOnly||Socket!=TEXT("hand_r")))||
                !Item->ComponentHasTag(Left?TEXT("ArenaShieldGrip"):TEXT("ArenaWeaponGrip"))||
                (Left&&(!Body.shieldArm||Body.release>.001f))||SupportPose.side[Left?0:1].reach>.001f||
                Skin->IsBoneHiddenByName(Socket)||Skin->IsBoneHiddenByName(Left?TEXT("lowerarm_l"):TEXT("lowerarm_r"))||
                Skin->IsBoneHiddenByName(Left?TEXT("upperarm_l"):TEXT("upperarm_r")))continue;
             const auto Along=Left?-Item->GetRightVector():Item->GetUpVector();
             const auto Axis=Skin->GetComponentTransform().InverseTransformVectorNoScale(Along);
-            (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
+            if(ElbowOnly)ShieldHand.offset=Point(Item->GetRelativeLocation());
+            else (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
                 Left,Cue,State->Current,State->Previous,State->Mix,State->Stride);
+            if(Left&&ShieldHand.offset.len()>7){
+                const auto Face=Skin->GetComponentTransform().InverseTransformVectorNoScale(Item->GetUpVector());
+                ShieldHand.normal=Point(Face);
+                ShieldHand.halfHeight=float(Item->CalcBounds(FTransform::Identity).BoxExtent.X);
+            }
         }
     }
     virtual void PostEvaluate(UAnimInstance* In) override{
@@ -819,7 +874,8 @@ struct FCastProxy final : FAnimInstanceProxy {
         const auto Fingers=Point(Hand.TransformVectorNoScale(FVector::ForwardVector));
         auto Fit=Sand::GripFit::fit(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),
             Fingers,Aim.axis,Weight,Aim.braced);
-        History.Current=Hand.GetRotation();History.Sampled=true;
+        const bool ElbowOnly=Root==13&&Aim.weight==0;
+        History.Current=Hand.GetRotation();History.Sampled=!ElbowOnly;
         auto RotateHand=[&](const Sand::GripFit& Q){
             return (FQuat(Vector(Q.palm),Q.roll)*FQuat(Vector(Q.axis),Q.sweep)).GetNormalized();
         };
@@ -842,7 +898,9 @@ struct FCastProxy final : FAnimInstanceProxy {
                 }
             }
         }
-        Fit.tuck(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Root==13?-1.f:1.f);
+        if(!ElbowOnly)Fit.tuck(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Root==13?-1.f:1.f);
+        if(Root==13)
+            Fit.shelter(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Aim.normal,Aim.halfHeight);
         if(!Fit.ready)return;
         const auto NewUpper=(Vector(Fit.joint)-Shoulder).GetSafeNormal();
         const auto NewLower=(Vector(Fit.end)-Vector(Fit.joint)).GetSafeNormal();
