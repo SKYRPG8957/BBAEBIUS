@@ -49,6 +49,83 @@ struct FShieldSupport {
     }
 };
 
+// A living character still has an animation-driven skeleton while falling.
+// Transfer a bounded horizontal impulse to loose shields only, once per
+// board and fall. Chaos keeps ownership of rotation and deck contact.
+struct FShieldLanding {
+    using Point=Sand::V;
+    static constexpr int Sites=6;
+    struct Pose { Point joint[Sites]{};unsigned mask=0; };
+    struct Surface { float gap=-1;Point point{},velocity{}; };
+    struct Hit { int site=-1;float t=2;Point point{},impulse{}; };
+    Pose last{};
+    unsigned touched[10]{};
+    int serial=0,count=0;
+    float age=-1;
+    static bool active(const Sand::Fighter& f,float dt){
+        return f.hp>0&&!f.mounted&&!f.headLost&&dt>=.0001f&&dt<=.1f&&
+            f.trauma.falling()&&f.trauma.fallTime<=f.trauma.contact+.08f;
+    }
+    static unsigned mask(const Sand::Fighter& f){
+        unsigned allowed=3; // pelvis and chest
+        for(int i=0;i<2;++i){
+            if(f.bothLegsLost||(!i&&f.legLost))continue;
+            allowed|=1u<<(2+i);
+            if(!f.ankle||int(f.rightFoot)!=i)allowed|=1u<<(4+i);
+        }
+        return allowed;
+    }
+    static bool finite(Point p){return std::isfinite(Sand::dot(p,p));}
+    bool follow(const Sand::Fighter& f,const Pose& now,float dt){
+        if(!active(f,dt)){*this={};return false;}
+        if(serial==f.trauma.sequence&&age==f.trauma.fallTime)return false;
+        if(serial!=f.trauma.sequence||age>f.trauma.fallTime||age<0){
+            *this={};serial=f.trauma.sequence;age=f.trauma.fallTime;last=now;return false;
+        }
+        age=f.trauma.fallTime;
+        return true;
+    }
+    template<class Query>
+    Hit collide(unsigned id,const Pose& now,Point center,float mass,float dt,Query&& query){
+        Hit earliest;
+        if(!id||count>=10||!(mass>.5f&&mass<24.f&&dt>=.0001f&&dt<=.1f)||!finite(center))return earliest;
+        for(int i=0;i<count;++i)if(touched[i]==id)return earliest;
+        // Radii are the same as the impact rig. Mass is the effective
+        // contribution of the approaching region, never the entire body.
+        constexpr float radii[Sites]={.12f,.15f,.084f,.084f,.065f,.065f};
+        constexpr float weight[Sites]={12,15,5,5,3.2f,3.2f};
+        for(int i=0;i<Sites;++i)if(last.mask&now.mask&(1u<<i)){
+            const auto start=last.joint[i],stop=now.joint[i],delta=stop-start;
+            if(!finite(start)||!finite(stop)||(center-stop).len()>1.61f)continue;
+            const float length=delta.len();
+            if(length<.0001f||length>.75f||length>dt*18.f)continue;
+            const auto velocity=delta*(1.f/dt);
+            const int segments=int(ceilf(length/(radii[i]*.40f)));
+            for(int j=0;j<=segments;++j){
+                const float t=float(j)/segments;
+                if(t>=earliest.t)break;
+                const auto sample=start+delta*t;
+                const Surface s=query(sample);
+                if(!(s.gap>0&&s.gap<=radii[i])||!finite(s.point)||!finite(s.velocity))continue;
+                const Point normal=(s.point-sample).unit(),relative=velocity-s.velocity;
+                const float closing=Sand::dot(relative,normal);
+                if(!(closing>.15f)||normal.z>.55f)continue;
+                // Only the share of tangential momentum supported by the
+                // existing shield material's friction can move a flat board.
+                const Point shear=relative-normal*closing;
+                Point drive=normal*closing+shear*fminf(1,.64f*closing/fmaxf(.0001f,shear.len()));
+                drive.z=0;
+                if(!(drive.len()>.12f&&Sand::dot(drive.unit(),relative)>.10f))continue;
+                const float reduced=mass*weight[i]/(mass+weight[i]);
+                earliest={i,t,s.point,drive.unit()*fminf(mass*1.75f,reduced*drive.len())};
+                break;
+            }
+        }
+        if(earliest.site>=0)touched[count++]=id;
+        return earliest;
+    }
+};
+
 #ifndef BBAEBIUS_SHIELD_SUPPORT_ONLY
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsSettingsCore.h"
@@ -153,6 +230,44 @@ struct FGearFeet {
     } Feet[2][2]{};
     float Recovery[2]{};
     int Pushes=0;
+    FShieldLanding Landing;
+    void Land(const Sand::Fighter& F,const FLooseGuards& Free,float Dt,USkeletalMeshComponent* Skin){
+        using L=FShieldLanding;
+        if(!Skin||!Free.Count||!L::active(F,Dt)){Landing={};return;}
+        auto Point=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
+        auto Socket=[&](FName Bone){return Point(Skin->GetSocketLocation(Bone));};
+        L::Pose Now;
+        Now.mask=L::mask(F);
+        Now.joint[0]=Socket(TEXT("pelvis"));
+        Now.joint[1]=Sand::mix(Socket(TEXT("spine_01")),Socket(TEXT("neck_01")),.5f);
+        for(int I=0;I<2;++I){
+            if(Now.mask&(1u<<(2+I)))Now.joint[2+I]=Socket(I?TEXT("calf_r"):TEXT("calf_l"));
+            if(Now.mask&(1u<<(4+I)))Now.joint[4+I]=Sand::mix(Now.joint[2+I],
+                Socket(I?TEXT("foot_r"):TEXT("foot_l")),.5f);
+        }
+        if(!Landing.follow(F,Now,Dt))return;
+        for(int K=0;K<Free.Count;++K){
+            auto* ShieldBody=Free.Pieces[K];
+            if(!ShieldBody||!ShieldBody->IsSimulatingPhysics())continue;
+            const auto Center=Point(ShieldBody->GetComponentLocation());
+            if((Center-F.p).len()>2.8f)continue;
+            const auto Touch=Landing.collide(ShieldBody->GetUniqueID(),Now,Center,ShieldBody->GetMass(),Dt,
+                [&](Sand::V P){
+                    FVector Surface=WorldPoint(P);
+                    const float Gap=ShieldBody->GetClosestPointOnCollision(WorldPoint(P),Surface);
+                    if(Gap<=0.f||Gap>15.f)return L::Surface{};
+                    return L::Surface{Gap*.01f,Point(Surface),Point(ShieldBody->GetPhysicsLinearVelocityAtPoint(Surface))};
+                });
+            if(Touch.site<0)continue;
+            ShieldBody->WakeAllRigidBodies();
+            ShieldBody->AddImpulseAtLocation(WorldPoint(Touch.impulse),WorldPoint(Touch.point));
+#if !UE_BUILD_SHIPPING
+            UE_LOG(LogTemp,Display,TEXT("SHIELD_LANDING drop=%d site=%d impulse=%.3f"),
+                Landing.serial,Touch.site,Touch.impulse.len());
+#endif
+        }
+        Landing.last=Now;
+    }
     // Use finite foot mass and the actual free hull. An infinite mass proxy
     // crossing the rim can launch a shield several metres from a walking step.
     static bool Nudge(UPrimitiveComponent* Body,const FProbe& Foot,FVector Goal,float Dt){
@@ -179,7 +294,9 @@ struct FGearFeet {
         }
         return false;
     }
-    void Step(const Sand::Fighter& F,const FArenaGroundResult& Pose,const FLooseGuards& Free,float Dt){
+    void Step(const Sand::Fighter& F,const FArenaGroundResult& Pose,const FLooseGuards& Free,float Dt,
+              USkeletalMeshComponent* Skin=nullptr){
+        Land(F,Free,Dt,Skin);
         for(int I=0;I<2;++I){
             Recovery[I]=FMath::Max(0.f,Recovery[I]-Dt);
             const bool Absent=F.hp<=0||F.mounted||F.bothLegsLost||(!I&&F.legLost)||
