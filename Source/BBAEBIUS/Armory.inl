@@ -1,4 +1,79 @@
 #include "GladiatorGear.h"
+#include "Performance.h"
+#include "FallingBlade.h"
+
+namespace Sand {
+// World metres, local +Z along the weapon. The origin is the component
+// attached to hand_r, including its authored socket offset.
+struct WeaponGrip {
+    V origin{},x{},z{};
+    bool ready=false;
+    static bool mace(int gear,int style){return (gear&16)||style==1||style==4;}
+    static AttackMotion motion(const Fighter& f,int style,const PerformanceCue& cue){
+        // C02 slide cuts use Low. A stationary Trip and prone cuts share
+        // that line but keep their own pitch.
+        const bool slide=cue.attack==AttackMotion::Line::Low&&f.move!=Trip&&!f.prone();
+        return AttackMotion::pose(f,style<0?0:style,slide,cue.kick);
+    }
+    V world(V p)const{return origin+x*p.x+cross(z,x)*p.y+z*p.z;}
+    static constexpr float Palm=.048f+.005f;
+    static WeaponGrip solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other){
+        if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
+           !finite(pivot)||(!f.severed&&!finite(other))||!finite(motion.axis)||
+           !(motion.axis.len()>.99f&&motion.axis.len()<1.01f))return {};
+        const V look{f.face.x,f.face.y,0};
+        const V front=look.len()>.001f?look.unit():V{1,0,0};
+        FallingBlade::Frame local;
+        FallingBlade::weapon(local,f.school,blunt);
+        if(!(local.blade.radius>0))return {};
+        WeaponGrip out;
+        out.origin=pivot;out.z=motion.axis.unit();
+        float radius=local.blade.radius;
+        if(f.school==School::Open&&blunt&&!f.severed){
+            // A wrist beside the 25 mm haft cannot reach the head that starts
+            // at 69 cm. Ease up to the full rib width before it can overlap.
+            const float t=cap(((other-pivot).len()-.25f)/.24f);
+            radius=.025f+.112f*t*t*(3-2*t);
+        }
+        if(!f.severed&&!AttackMotion::clearHand(pivot,other,Palm+radius+.0001f,out.z))return {};
+        if(!out.align(front))return {};
+        if(!f.severed&&!out.clear(local,other)){
+            // A curved tip or outer tine can still touch the hand when the
+            // centre ray is clear. Only widen the exclusion cone in that case.
+            float width=0;
+            for(int i=0;i<local.extras;++i){
+                const auto& e=local.extra[i];
+                width=fmaxf(width,fmaxf(fabsf(e.a.y),fabsf(e.b.y))+e.radius);
+            }
+            if(!AttackMotion::clearHand(pivot,other,Palm+width+.0001f,out.z)||
+               !out.align(front)||!out.clear(local,other))return {};
+        }
+        out.ready=true;
+        return out;
+    }
+private:
+    static bool finite(V p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
+    bool align(V front){
+        // Carry the lateral axis by the shortest rotation from forward to
+        // the cut. Projecting the old side onto a sideways cut can flip it.
+        const V side=front.right();
+        const float d=1+dot(front,z);
+        if(!(d>.001f))return false;
+        x=(side-(front+z)*(dot(side,z)/d)).unit();
+        return finite(x)&&x.len()>.99f;
+    }
+    bool clear(const FallingBlade::Frame& local,V other)const{
+        for(int i=0;i<=local.extras;++i){
+            const auto e=local.edge(i);
+            const Segment edge{world(e.a),world(e.b),e.radius};
+            if(closest(edge,{other,other,0}).dist2<sq(Palm+e.radius))return false;
+        }
+        return true;
+    }
+};
+} // namespace Sand
+
+#ifndef BBAEBIUS_GRIP_TEST
 #include "Caliga.h"
 #include "Harness.h"
 #include "Serialization/MemoryReader.h"
@@ -56,7 +131,7 @@ void FPerformer::Equip(){
         CastHead=FPortrait::For(Style).Spawn(Skin);
         return;
     }
-    Sand::primaryGear(M,Kit,(Equipment&16)||Style==1||Style==4);
+    Sand::primaryGear(M,Kit,Sand::WeaponGrip::mace(Equipment,Style));
     if(Equipment&1){
         using namespace Sand;
         for(float Sign:{-1.f,1.f}){
@@ -215,7 +290,7 @@ void FPerformer::Equip(){
         }
     }
 }
-void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& Drop){
+void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand::Relic& Drop){
     const FVector Front=WorldPoint(F.face)*.01;
     const FVector Side=WorldPoint(F.face.right())*.01;
     const FVector Up=FVector::UpVector;
@@ -256,19 +331,20 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
     if(Pole)Axis=Front*.75+Side*.3+Up*.36;
     if(F.block)Axis=Up+Front*.22-Side*.3;
     if(F.charging)Axis=Front*(.8-F.charging)+Up*F.charging+Side*.54;
-    if(F.swing){
-        float T=F.swing>.38f?-(F.swing-.38f)/F.wind:1-F.swing/.38f;
-        float H=F.target==Sand::Head?157:F.target==Sand::Leg?58:119;
-        FVector Goal=WorldPoint(Enemy.p)+Up*H-Sword->GetComponentLocation();
-        if((Goal|Front)<0)Goal=Front*150;
-        FVector Hit=Goal.GetSafeNormal();
-        if(fabsf(T)>.54f && F.move!=Sand::Thrust){
-            float Return=Sand::cap((fabsf(T)-.54f)*2.175f);
-            Hit=FMath::Lerp(Hit,Front+Up*.3,double(Return)).GetSafeNormal();
+    if(Sword->GetAttachParent()!=Skin)return;
+    FVector Lateral=Side;
+    if(F.swing>0&&!(Equipment&8)){
+        const auto Motion=Sand::WeaponGrip::motion(F,Style,Pose->Cue);
+        if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
+            auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
+            if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l")))return;
+            const auto Other=F.severed?Sand::V{}:Metres(Skin->GetSocketLocation(TEXT("hand_l")));
+            const auto Grip=Sand::WeaponGrip::solve(F,Motion,Sand::WeaponGrip::mace(Equipment,Style),
+                                                    Metres(Sword->GetComponentLocation()),Other);
+            if(!Grip.ready)return; // Keep the attached orientation. C09 must skip this sample.
+            Axis=WorldPoint(Grip.z)*.01;
+            Lateral=WorldPoint(Grip.x)*.01;
         }
-        if(F.move==Sand::Thrust)Axis=Hit+Up*(T*T*.38);
-        else if(F.weapon||F.force>.48f)Axis=Hit*cosf(T*1.62f)-Up*sinf(T*1.62f);
-        else Axis=Hit*cosf(T*1.79f)-Side*sinf(T*1.79f)-Up*(T*.34);
     }
     if(F.throwing==Sand::Throw::Stone){
         const double Spin=F.progress()*UE_DOUBLE_PI*2;
@@ -278,7 +354,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
         double U=F.trauma.low;
         Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
     }
-    Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Side).Rotator());
+    Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Lateral).Rotator());
 }
 
 void FPerformer::Separate(FName Bone,Sand::V Push){
@@ -355,3 +431,4 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     UE_LOG(LogTemp,Display,TEXT("SEPARATE bone=%s count=%d body=%d length=%.1f"),
         *Bone.ToString(),Pieces,Shape->IsSimulatingPhysics(),Link.Size());
 }
+#endif // BBAEBIUS_GRIP_TEST
