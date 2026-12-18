@@ -1,6 +1,6 @@
 #pragma once
 #include "ArmorResponse.h"
-#include "WoundResponse.h"
+#include "WoundPaint.h"
 #include "ContactDrops.h"
 
 namespace Sand {
@@ -51,6 +51,69 @@ struct CuirassSurface {
         mark.tangent=t.unit();
         mark.incidence=cap(-dot(axis,velocity));
         return true;
+    }
+
+    // Wear lives on the forged vertices. A flat tangent patch can float well
+    // above the shoulder curves or slice through the embossed crest. Evaluate
+    // each impression once in the same undeformed frame as ArmorResponse.
+    static Tint mixColor(Tint base,Tint finish,float amount){
+        const float w=cap(amount);
+        auto channel=[&](int shift){
+            const float a=float((base>>shift)&255),b=float((finish>>shift)&255);
+            return unsigned(a+(b-a)*w+.5f)<<shift;
+        };
+        return channel(16)|channel(8)|channel(0);
+    }
+    static int imprint(const Mesh& rest,Mesh& bent,const WoundMark& hit,Tint* pigment,int count){
+        if(!pigment||!hit.valid()||hit.zone!=Chest||!hit.serial||&rest==&bent||
+           rest.size!=bent.size||count!=rest.size||!std::isfinite(hit.point.len())||
+           !(hit.normal.len()>.99f&&hit.normal.len()<1.01f)||
+           !(hit.tangent.len()>.99f&&hit.tangent.len()<1.01f)||
+           !(hit.incidence>=0&&hit.incidence<=1&&hit.severity>=0&&hit.severity<=1&&
+             hit.depth>=0&&hit.depth<=1))return 0;
+        const V side=cross(hit.normal,hit.tangent);
+        if(!(side.len()>.99f))return 0;
+        const bool leather=hit.layer==WoundLayer::Leather;
+        const bool crush=hit.kind==WoundKind::Bruise,point=hit.kind==WoundKind::Puncture;
+        const bool graze=hit.kind==WoundKind::Graze;
+        const float load=hit.pressure(),slant=1-hit.incidence;
+        const float along=crush?.036f+.032f*load:
+                          point?.019f+.013f*load+.017f*slant:.035f+.053f*load;
+        const float across=crush?.028f+.023f*load:
+                           point?.012f+.010f*load:graze?.007f:.012f+.006f*load;
+        const float depth=crush?.046f:.030f;
+        const float extent=sq(fmaxf(along,fmaxf(across,depth)));
+        int covered=0;
+        for(int i=0;i<count;++i){
+            const auto& source=rest.data[i];
+            auto& color=bent.data[i].color;
+            Tint& paint=pigment[i];
+            if(paint!=source.color)color=paint;
+            const V delta=source.p-hit.point;
+            if(dot(delta,delta)>extent)continue;
+            const float x=dot(delta,hit.tangent)/along;
+            const float y=dot(delta,side)/across;
+            const float z=dot(delta,hit.normal)/depth;
+            const float radial=sq(x)+sq(y)+sq(z);
+            if(!(radial<1))continue;
+            const float r=sqrtf(radial);
+            const float signedEdge=crush||point?x:y;
+            const float scrape=crush||point?r:fabsf(y);
+            const float ridge=sq(cap(1-sq((scrape-.61f)/.32f)));
+            const float feather=cap((1-r)*4);
+            const float pressure=cap(1-sq(scrape/.54f));
+            const float grain=.88f+.12f*sinf(19*x+7*y+3*z);
+            const float shadeIn=(graze?.32f:.81f)*pressure+.17f;
+            const float catchLight=ridge*cap(.51f+signedEdge*(.27f+.32f*slant))*(leather?.56f:.83f);
+            // ForgePart stores linear RGB bytes, with material identity in A.
+            const bool warm=leather||((source.color>>16)>(source.color&255)*1.2f);
+            const Tint edge=leather?0x613014:warm?0xbe7738:0x919dac;
+            const Tint dark=leather?0x080301:0x020204;
+            const Tint base=mixColor(paint,dark,shadeIn);
+            paint=mixColor(paint,mixColor(base,edge,catchLight),feather*grain*(.49f+.51f*load));
+            if(paint!=source.color){color=paint;++covered;}
+        }
+        return covered;
     }
 
     // Always rebuild from the retained, unworn plate. An inverted triangle
@@ -120,13 +183,15 @@ struct FCuirassContact {
         TWeakObjectPtr<USkeletalMeshComponent> Skin;
         TWeakObjectPtr<UProceduralMeshComponent> Part;
         Sand::Mesh Rest;
+        TArray<Sand::Tint> Pigment;
+        bool Printed=false;
         Sand::CuirassSurface Surface;
         Sand::WoundMark Raw[Sand::WoundResponse::Capacity]{};
         Sand::WoundMark Seen[Sand::WoundResponse::Capacity]{};
         int32 Count=0;
         void Reset(){
-            if(Surface.damage.count)FCuirassContact::Upload(Part.Get(),Rest);
-            Rest.size=0;Part.Reset();Skin.Reset();Count=0;
+            if(Printed||Surface.damage.count)FCuirassContact::Upload(Part.Get(),Rest);
+            Rest.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
             Surface.damage=Sand::ArmorResponse{};
         }
         void Remember(const Sand::WoundMark& Original,const Sand::WoundMark& Corrected){
@@ -172,7 +237,13 @@ struct FCuirassContact {
             (Actor.Kit!=Sand::School::Retiarius&&Actor.Kit!=Sand::School::Slinger):(Actor.Equipment&2)!=0;
         Local.layer=Plated?Sand::WoundLayer::Plate:Sand::WoundLayer::Leather;
         Sand::Mesh Bent;
-        if(Track.Surface.dent(Track.Rest,Bent,Local))Upload(Part,Bent);
+        if(!Track.Surface.dent(Track.Rest,Bent,Local)&&
+           !Track.Surface.damage.rebuild(Track.Rest,Bent,Sand::CuirassSurface::Travel))return false;
+        const int32 Painted=Sand::CuirassSurface::imprint(Track.Rest,Bent,Local,
+            Track.Pigment.GetData(),Track.Pigment.Num());
+        if(!Painted&&!Track.Surface.damage.count)return false;
+        Upload(Part,Bent);
+        Track.Printed=true;
         const auto Wear=Track.Surface.damage.sample(Local.point,Sand::CuirassSurface::Travel);
         Mark.point=Metres(Target.InverseTransformPositionNoScale(
             Frame.TransformPosition(WorldPoint(Local.point+Wear.offset))));
@@ -198,18 +269,28 @@ struct FCuirassContact {
         if(Mark.zone==Sand::Chest){
             if(!Track.Part.IsValid()){
                 if(auto* Part=Find(Actor)){
-                    Track.Part=Part;Track.Rest.size=0;
+                    Track.Part=Part;Track.Rest.size=0;Track.Pigment.Reset();
                     const auto* Section=Part->GetProcMeshSection(0);
+                    Track.Pigment.Reserve(Section->ProcVertexBuffer.Num());
                     for(const auto& V:Section->ProcVertexBuffer){
                         const FColor C=V.Color;
-                        Track.Rest.put(Metres(V.Position),Metres(V.Normal*100.),
-                                       (unsigned(C.R)<<16)|(unsigned(C.G)<<8)|C.B);
+                        const Sand::Tint Color=(unsigned(C.R)<<16)|(unsigned(C.G)<<8)|C.B;
+                        Track.Pigment.Add(Color);
+                        Track.Rest.put(Metres(V.Position),Metres(V.Normal*100.),Color);
                     }
                 }
             }
             if(!Fit(Track,Actor,Mark))Mark.layer=Sand::WoundLayer::Exposed;
         }
         Track.Remember(Raw,Mark);
+    }
+    // A fitted plate already carries the mark in its actual rendered
+    // section. Only uncovered sites need a separate bone-local relief.
+    static bool Append(Sand::Mesh& Mesh,const Sand::WoundMark& Mark,Sand::V P,Sand::V N,
+                       Sand::V Tangent,bool Covered){
+        if(Mark.layer==Sand::WoundLayer::Plate||Mark.layer==Sand::WoundLayer::Leather)
+            return Mark.valid();
+        return Sand::WoundPaint::append(Mesh,Mark,P,N,Tangent,Covered);
     }
     Sand::WoundMark View(const Sand::Game& Game,const FPerformer& Actor,const Sand::Fighter& Victim,
                          const Sand::WoundMark& Raw)const{
