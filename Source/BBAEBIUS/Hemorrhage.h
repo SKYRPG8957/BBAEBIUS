@@ -9,11 +9,13 @@ struct Hemorrhage {
     float deep = 0;
     float shallow = 0;
     float secondsLeft = 0;
+    float recordedBleed = 0;
 };
 
 inline Hemorrhage afterSlash(Hemorrhage state, float depth, float bleed) {
     if (depth <= .56f || bleed <= 0) return state;
     const float limit = std::fmin(11.f, bleed);
+    state.recordedBleed = limit;
     constexpr float increment = .65f; // CP01 slash, including hits at the cap
     if (depth > .70f) {
         state.deep = std::fmin(limit, state.deep + increment);
@@ -37,6 +39,9 @@ inline HemorrhageStep advanceHemorrhage(Hemorrhage state, float bleed, float dt,
     if (!(dt > 0)) return {state, 0, 0};
     if (!(bleed > 0)) return {};
     const float rate = std::fmin(11.f, bleed);
+    // Legacy state and scripted encounters can assign bleed without a slash.
+    // A fully faded cut still remembers its visual rate and stays harmless.
+    if (rate != state.recordedBleed) state = {rate, 0, 0, rate};
     float loss = rate * dt;
     if (!limbLost) {
         // Integrate a linear fade exactly, including a step across its end.

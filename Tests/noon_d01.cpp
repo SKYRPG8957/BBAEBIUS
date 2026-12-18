@@ -85,9 +85,23 @@ static void mixedHits(int hz) {
     assert(advanceHemorrhage({}, 3.75f, 1, true).hpLoss == 3.75f);
 }
 
+static void directBleed(int hz) {
+    // CP01 Tests/duel.cpp also sets both rates directly after a prior hit.
+    Hemorrhage states[] = {{}, afterSlash({}, .6f, .65f)};
+    for (const auto& state : states) {
+        const auto loss = advanceHemorrhage(state, 8, 1.f / hz, false);
+        assert(loss.hpLoss > .01f && std::abs(loss.hpLoss * hz - 8) < .00001f);
+        assert(std::abs(loss.warmthLoss * hz - 7.36f) < .00001f);
+        assert(advanceHemorrhage(loss.next, 8, 1, false).hpLoss == 8);
+    }
+    const auto faded = advanceHemorrhage(states[1], .65f, 9, false);
+    assert(advanceHemorrhage(faded.next, .65f, 1, false).hpLoss == 0);
+}
+
 int main() {
     for (int hz : {30, 60, 120}) {
         for (auto c : cases) compare(c, hz);
         mixedHits(hz);
+        directBleed(hz);
     }
 }
