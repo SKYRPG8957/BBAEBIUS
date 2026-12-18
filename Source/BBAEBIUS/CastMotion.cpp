@@ -1,3 +1,4 @@
+#ifndef BBAEBIUS_STRIDE_TEST
 #include "CastMotion.h"
 #include "Animation/AnimInstanceProxy.h"
 #include "Animation/AnimSequence.h"
@@ -15,6 +16,119 @@
 #include "LandingPose.h"
 #include "PerformancePose.inl"
 
+#endif
+
+// One clock for the authored UE take and its BMC1 overlay. Coordinates are
+// world cm except for the rig-local pelvis. Each proxy owns its two anchors.
+namespace Sand {
+struct StrideWarp {
+    struct Support {
+        V pin{},offset{};
+        bool down=false;
+    } feet[2];
+    V origin{},face{1,0,0},axis{1,0,0},filtered{},lag{};
+    float cycle=0,dt=0,stop=0,speed=0,stride=1.f;
+    bool seeded=false,live=false,reverse=false,haveHip=false;
+
+    void step(bool enabled,V root,V forward,PerformanceCue& cue,float pace,float seconds){
+        const bool gait=cue.clip==7||cue.clip==9;
+        const bool braking=cue.clip<0&&pace<=.12f&&seeded&&stop<.18f;
+        if(!enabled||(!gait&&!braking)||!(seconds>0&&seconds<=.1f)){
+            *this={};return;
+        }
+        V delta=root-origin;delta.z=0;
+        const float cm=delta.len();
+        if(!seeded||cm>fmaxf(45.f,seconds*1050.f)){
+            *this={};seeded=true;origin=root;axis=face=forward;
+            cycle=cue.phase;return;
+        }
+        origin=root;face=forward;dt=seconds;live=true;
+        stop=braking?stop+dt:0;
+        // Measure displacement after the arena and wall constraints. A blocked
+        // actor must not keep advancing at the requested run speed.
+        speed=fminf(7.2f,.01f*cm/dt);
+        if(gait&&cm>.001f){
+            const V along=delta*(1/cm);
+            const float alignment=dot(face,along);
+            if(fabsf(alignment)>.26f)reverse=alignment<0;
+            const V goal=along*(reverse?-1.f:1.f);
+            const V blend=mix(axis,goal,1-expf(-21*dt));
+            axis=blend.len()>.1f?blend.unit():goal;
+            // 1.28 m/s walk, 3.28 jog, 6.44 sprint. Blend across clip
+            // boundaries without restarting the supporting leg.
+            stride=cap(.89f+.31f*speed,1.03f,2.96f);
+            cycle+=(reverse?-1.f:1.f)*speed*dt/stride;
+            cycle-=floorf(cycle);
+        }
+        if(gait)cue.phase=cycle;
+    }
+    V pelvis(V local){
+        if(!live)return local;
+        // The actor already follows the root. Retain the small weight shift
+        // instead of replaying the capture's full horizontal surge twice.
+        const float moving=cap(speed/2.f)*(1-cap(stop/.18f));
+        local.x*=1-.68f*moving;
+        local.z-=moving*2.8f;
+        if(!haveHip){lag=filtered=local;haveHip=true;}
+        // Two time-based poles attenuate the position seam between clips.
+        const float gain=1-expf(-34*dt);
+        lag=mix(lag,local,gain);
+        filtered=mix(filtered,lag,gain);
+        return filtered;
+    }
+    // A flat landing takes priority over stride length. Clamp in the
+    // horizontal plane before IK so an unreachable pin does not lift a boot.
+    static V reach(V delta,float length){
+        const float horizontal=sqrtf(sq(delta.x)+sq(delta.y));
+        const float allowed=sqrtf(fmaxf(0.f,sq(length)-sq(delta.z)));
+        if(horizontal<=allowed)return delta;
+        const float ratio=allowed/horizontal;
+        return {delta.x*ratio,delta.y*ratio,cap(delta.z,-length,length)};
+    }
+    V correction(int side,V sole,float gap){
+        if(!live)return {};
+        Support& s=feet[side];
+        const float sign=side?1.f:-1.f;
+        const V across=face.right();
+        const float x=dot(sole-origin,face);
+        const float y=dot(sole-origin,across);
+        const float fade=1-cap(stop/.18f);
+        // Estimate the middle of support from clips 7 and 9. Blend towards
+        // a constant-speed backswing only near the floor. Preserve the high
+        // knee and the original toe rotation during the airborne arc.
+        const float run=cap((speed-1.6f)*.5f);
+        const float center=side?.21f-.11f*run:.78f-.15f*run;
+        float u=cycle-center;
+        u-=floorf(u+.5f);
+        const float step=cap(-u*100*stride,-34.f,29.f);
+        const float contact=Footing::smooth((10-gap)/8)*Footing::smooth((.45f-fabsf(u))/.15f);
+        const float sideways=dot(axis,across);
+        const float stagger=sideways*sign*15;
+        const V track=axis*(x+(step-x)*contact)+face*stagger;
+        const float lane=4-11*sq(sideways);
+        V steer=(track-face*x)*(cap(speed/1.1f)*fade);
+        // Retain separate foot lanes when facing a target during a strafe.
+        steer=steer+across*(sign*fmaxf(0,lane-sign*(y+dot(steer,across))));
+        const V nominal=sole+steer;
+        if(gap>3.25f||stop>.07f)s.down=false;
+        if(!s.down&&gap<1.65f&&stop==0){
+            s.pin=nominal+s.offset;
+            s.down=true;
+        }
+        if(s.down){
+            V drift=s.pin-nominal;drift.z=0;
+            const float range=cap(13.f+speed*2.2f,13.f,26.f);
+            s.offset=drift*(range/fmaxf(range,drift.len()));
+            s.pin=nominal+s.offset;
+        }else s.offset=s.offset*expf(-30*dt);
+        V offset=(steer+s.offset)*fade;
+        offset=offset+across*(sign*fmaxf(0,lane-1-sign*(y+dot(offset,across))));
+        return offset;
+    }
+};
+} // namespace Sand
+
+#ifndef BBAEBIUS_STRIDE_TEST
 void FTreadBinding::Set(USkeletalMeshComponent* Rider,USkeletalMeshComponent* Source,float Heading){
     check(IsInGameThread());
 #if !UE_BUILD_SHIPPING
@@ -96,6 +210,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::LandingMotion Landing;
     Sand::LandingPose SupportPose;
     FMeasuredPose Measured;
+    Sand::StrideWarp Gait;
     FReinPose Rein;
     FTreadPose Treads;
     Sand::RiderBalance Balance;
@@ -126,13 +241,24 @@ struct FCastProxy final : FAnimInstanceProxy {
 #endif
         Rider=State->Drive.evaluate(Balance,Treads.Valid?&Treads.Support:nullptr);
         Oath=State->Oath;SealHand=State->SealHand;SealLift=State->SealLift;
-        Measured.Update(State->Cue,Dt);
+        auto Cue=State->Cue;
+        const auto* Skin=State->GetSkelMeshComponent();
+        const auto Root=Skin->GetComponentLocation(),Forward=Skin->GetForwardVector();
+        Gait.step(State->Ground.Active&&State->Ground.Shuffle&&State->Current<=3&&
+            Skin->GetSkeletalMeshAsset()&&Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()==65,
+            {float(Root.X),float(Root.Y),float(Root.Z)}, {float(Forward.X),float(Forward.Y),0},
+            Cue,State->Ground.Speed,Dt);
+        Measured.Update(Cue,Dt);
         ShieldStep=State->Cue.guard;
         GuardTake=State->Takes.IsValidIndex(ShieldStep.take)?State->Takes[ShieldStep.take].Get():nullptr;
         if(State->Ground.ShowSoles&&!Footwork)Footwork=MakeUnique<FGroundPose>();
         if(Footwork)Footwork->Prepare(State->GetSkelMeshComponent(),State->Ground,Dt);
         A=State->Takes[State->Current];B=State->Takes[State->Previous];
         TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;GuardLift=State->GuardLift;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
+        if(Gait.live&&Cue.move()){
+            if(A)TimeA=Gait.cycle*A->GetPlayLength();
+            if(B&&T<1&&State->Previous>=1&&State->Previous<=3)TimeB=Gait.cycle*B->GetPlayLength();
+        }
         SupportPose=Landing.sample(Body,Measured.Recovery());
         const float Free=1-Measured.Recovery();
         Crawl*=Free;Ready*=Free;Down*=Free;
@@ -142,6 +268,16 @@ struct FCastProxy final : FAnimInstanceProxy {
         if(Footwork&&Branch==INDEX_NONE){
             Footwork->Finish(In->GetSkelMeshComponent());
             CastChecked<UCastMotion>(In)->GroundResult=Footwork->Result;
+#if !UE_BUILD_SHIPPING
+            static const bool InspectStride=FParse::Param(FCommandLine::Get(),TEXT("ArenaStrideCheck"));
+            if(InspectStride&&Gait.live&&Footwork->Result.Evaluated){
+                const auto& Result=Footwork->Result;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_STRIDE actor=%u dt=%.4f clip=%d phase=%.4f speed=%.3f hip=%.2f %.2f %.2f left=%.2f %.2f %.2f right=%.2f %.2f %.2f"),
+                    uint32(In->GetUniqueID()),Gait.dt,Measured.Active.clip,Gait.cycle,Gait.speed,
+                    Gait.filtered.x,Gait.filtered.y,Gait.filtered.z,
+                    Result.Load[0],Result.Heel[0].X,Result.Heel[0].Y,Result.Load[1],Result.Heel[1].X,Result.Heel[1].Y);
+            }
+#endif
         }
     }
     static void Sample(FPoseContext& Pose,UAnimSequence* Seq,float Time){
@@ -204,6 +340,48 @@ struct FCastProxy final : FAnimInstanceProxy {
         Lower.SetRotation((FQuat::FindBetweenNormals(Source.GetSafeNormal(),Dest.GetSafeNormal())*Lower.GetRotation()).GetNormalized());
         Local(N+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
         Local(N+2).SetRotation(Stirrup.GetRelativeTransform(Lower).GetRotation().GetNormalized());
+    }
+    // Apply stride warping before the regular GroundPose pass. It still owns
+    // gravel height, leather deformation, balance, and the final socket samples.
+    void WarpStride(FCompactPose& Bones){
+        if(!Gait.live||!Footwork||!Footwork->Bound||Bones.GetNumBones()!=65)return;
+        using Index=FCompactPoseBoneIndex;
+        const FTransform& World=Footwork->World;
+        const FTransform Hips=Bones[Index(1)]*Bones[Index(0)];
+        const auto Local=Hips.GetLocation();
+        const auto P=Gait.pelvis({float(Local.X),float(Local.Y),float(Local.Z)});
+        FTransform Shifted=Hips;
+        Shifted.SetLocation(FVector(P.x,P.y,P.z));
+        Bones[Index(1)]=Shifted.GetRelativeTransform(Bones[Index(0)]);
+        for(int I=0;I<2;I++){
+            const Index Upper(I?9:16),Lower(I?10:17),End(I?11:18);
+            FTransform Thigh=Bones[Upper]*Hips,Knee=Bones[Lower]*Thigh,Foot=Bones[End]*Knee;
+            const auto& Leg=Footwork->Legs[I];
+            const FTransform Base=Leg.Offset*Foot*World;
+            const FVector Origin=Base.GetLocation(),Toe=Base.GetUnitAxis(EAxis::X);
+            const float Gap=float(Origin.Z-World.GetLocation().Z+FMath::Min(-2.*Toe.Z,11.*Toe.Z))-
+                Footwork->Frame.Stones.height(float(Origin.X),float(Origin.Y));
+            const auto D=Gait.correction(I,{float(Origin.X),float(Origin.Y),float(Origin.Z)},Gap);
+            const FVector Wanted=Foot.GetLocation()+World.InverseTransformVectorNoScale(FVector(D.x,D.y,0));
+            const FQuat Rotation=Foot.GetRotation();
+            const FVector Line=(Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal();
+            FVector Pole=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),Line);
+            if(Pole.SizeSquared()<1.)Pole=Footwork->Facing.GetForwardVector();
+            const FVector Shift=Shifted.GetLocation()-Hips.GetLocation();
+            Thigh.AddToTranslation(Shift);Knee.AddToTranslation(Shift);Foot.AddToTranslation(Shift);
+            const FVector Span=Wanted-Thigh.GetLocation();
+            const double Length=(Thigh.GetLocation()-Knee.GetLocation()).Size()+
+                (Knee.GetLocation()-Foot.GetLocation()).Size();
+            if(Length<1.)continue;
+            const auto Aim=Sand::StrideWarp::reach({float(Span.X),float(Span.Y),float(Span.Z)},float(Length-.12));
+            const FVector Goal=Thigh.GetLocation()+FVector(Aim.x,Aim.y,Aim.z);
+            const FVector Bend=Knee.GetLocation()+Pole.GetSafeNormal()*45.;
+            AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Bend,Goal,false,1.,1.);
+            Foot.SetRotation(Rotation);
+            Bones[Upper]=Thigh.GetRelativeTransform(Shifted);
+            Bones[Lower]=Knee.GetRelativeTransform(Thigh);
+            Bones[End]=Foot.GetRelativeTransform(Knee);
+        }
     }
     virtual bool Evaluate(FPoseContext& Out) override{
         if(Branch!=INDEX_NONE){
@@ -417,6 +595,7 @@ struct FCastProxy final : FAnimInstanceProxy {
                 Reach(Out,I?6:13,FVector(Arm.wrist.x,Arm.wrist.y,Arm.wrist.z),Arm.reach,I?1:-1);
             }
         }
+        WarpStride(Out.Pose);
         if(Footwork)Footwork->Apply(Out.Pose);
         if(SealHand>0&&Out.Pose.GetNumBones()==65){
             // ClaspR closes around local +X. Constrain the centre of that
@@ -435,3 +614,4 @@ struct FCastProxy final : FAnimInstanceProxy {
 };
 FAnimInstanceProxy* UCastMotion::CreateAnimInstanceProxy(){return new FCastProxy(this);}
 void UCastMotion::DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy){delete static_cast<FCastProxy*>(Proxy);}
+#endif
