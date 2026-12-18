@@ -291,6 +291,12 @@
       "state": "active",
       "branch": "work/u1/arena-01-ecdf2e0ad2",
       "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+    },
+    "U2": {
+      "ticket": "19eb0db2a8970ab69bf7d716",
+      "state": "active",
+      "branch": "work/u2/arena-01-19eb0db2a8",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
     }
   }
 }
