@@ -253,9 +253,10 @@
     },
     "R2": {
       "ticket": "d7d7afceb6c22447a3e7770e",
-      "state": "active",
+      "state": "review",
       "branch": "work/r2/arena-01-d7d7afceb6",
-      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "716d92540a90acfd09bae237e5c6b9e7cb496e5ca5c584866ff863599db6733c"
     },
     "S1": {
       "ticket": "136ecdd32b75ecd0bbf2bc74",
