@@ -1,6 +1,7 @@
 #pragma once
 #include "ImpactRoute.h"
 #include "Performance.h"
+#include "SteelContact.h"
 
 namespace Sand {
 // Presentation only. The committed attack can briefly resist the contact;
@@ -42,6 +43,171 @@ struct ImpactCadence {
             pose->Cue.kick=fmaxf(pose->Cue.kick,AttackMotion::rebound(age,force,guard));
         }
     };
+    // The wrist has already advanced past the exact sweep time on the
+    // contact frame. Stop the held edge at the measured point, then let
+    // it glance off the nearest free side of the board. No second strike.
+    struct Deflection {
+        using Frame=GearStress::Frame;
+        unsigned serial=0,weapon=0,shield=0;
+        int slot=-1;
+        float age=0,dt=0,force=0,bounce=0,slide=0,ring=0;
+        V point{},normal{},tangent{},last{},start{},arm{};
+        bool parry=false;
+        static bool standing(const Fighter& f){
+            return f.hp>0&&!f.headLost&&!f.mounted&&!f.prone()&&!f.evading()&&!f.trauma.falling();
+        }
+        bool active(const Game& g,const Fighter& a,const Fighter& b)const{
+            return serial&&age<.29f&&a.swingSerial==serial&&a.edgeDriven&&a.edgeClosed&&
+                (a.swing>0||(parry&&a.stun>0))&&g.b.slot==slot&&g.edgePair(a,b)&&
+                a.gear.weaponId==weapon&&b.gear.shieldId==shield&&
+                !a.gear.weaponBroken&&b.hasShield()&&standing(a)&&standing(b);
+        }
+        void begin(const Game& g,const Fighter& a,const Fighter& b,const ImpactRoute::Pulse& p,
+                   const Contact& c,float seconds){
+            *this={};
+            if(!p.guarded||!c.valid()||!c.shield||!(c.closing>0)||p.breaks()||!ImpactRoute::valid(c.point)||
+               !ImpactRoute::valid(c.relative)||!ImpactRoute::valid(c.normal)||c.normal.len()<.5f)return;
+            serial=a.swingSerial;slot=g.b.slot;parry=p.parry;
+            weapon=a.gear.weaponId;shield=b.gear.shieldId;
+            if(!active(g,a,b)){reset();return;}
+            using Part=SteelContact::Part;
+            using Material=SteelContact::Surface;
+            const bool metal=p.surface==ImpactRoute::Surface::Metal;
+            const bool pole=a.school==School::Hoplomachus||a.school==School::Retiarius;
+            const auto r=SteelContact{}.touch(seconds,c.point,c.normal,
+                {pole?Part::Spear:Part::Sword,Material::Steel,c.relative},
+                {Part::Rim,metal?Material::Bronze:Material::Wood,{}},g.climate.rain);
+            dt=seconds;point=c.point;normal=c.normal.unit();tangent=r.slideDirection;
+            force=cap(.72f*p.force+.23f*p.gear.recoil+.18f*parry);
+            bounce=cap(r.bounce+.18f*parry);ring=r.vibration;
+            slide=fmaxf(r.slide,p.slide);
+        }
+        void reset(){*this={};}
+        static Frame turn(Frame f,V z){
+            // Parallel transport avoids a half-turn of the edge on lateral cuts.
+            const float d=1+dot(f.z,z);
+            if(d>.001f){
+                f.x=(f.x-(f.z+z)*(dot(f.x,z)/d)).unit();
+                f.y=cross(z,f.x);f.z=z;
+            }
+            return f;
+        }
+        static Segment world(const Frame& f,Segment s){
+            auto at=[&](V q){return f.origin+f.x*q.x+f.y*q.y+f.z*q.z;};
+            return {at(s.a),at(s.b),s.radius};
+        }
+        bool solve(const Game& g,const Fighter& a,const Fighter& b,bool mace,V off,Frame& blade,Frame& board){
+            if(!active(g,a,b)||!(dt>0&&dt<=.125f)||!blade.valid()||!board.valid()||!ImpactRoute::valid(blade.origin)||
+               !ImpactRoute::valid(board.origin)||(!a.severed&&!ImpactRoute::valid(off)))return false;
+            FallingBlade::Frame shape;
+            FallingBlade::weapon(shape,a.school,mace);
+            if(!shape.blade.radius)return false;
+            const bool heavy=mace&&a.school==School::Open;
+            const float pulse=AttackMotion::rebound(age,1,true);
+            const float tremor=age<.175f?ring*expf(-age*27)*sinf(Tau*12*age):0;
+            if(last.len()<.5f){
+                const V offset=point-board.origin;
+                if(offset.len()>.83f)return false;
+                arm=(offset-board.z*dot(offset,board.z))*(1.f/.35f);
+                start=(point+normal*shape.blade.radius-blade.origin).unit();
+                if(start.len()<.99f)return false;
+                last=start;
+            }
+            // A central hit still loads the wrist just below the boss.
+            const V lever=arm+board.x*.13f;
+            const V torque=lever*(1/fmaxf(1,lever.len()));
+            const float tilt=(heavy?.132f:.094f)*force*pulse+.022f*tremor;
+            const Frame tilted=turn(board,(board.z+torque*tilt).unit());
+            Segment strips[9];
+            for(int i=0;i<9;++i)strips[i]=world(tilted,FallingBlade::guard(b.school,i));
+            auto clears=[&](V z){
+                if(!(dot(z,blade.z)>-.8f&&z.len()>.999f))return false;
+                const Frame candidate=turn(blade,z);
+                const Segment hand{off,off,0};
+                if(!a.severed&&closest({blade.origin,blade.origin+z*shape.blade.b.z,0},hand).dist2<
+                   sq(heavy?.079f:.075f))return false;
+                for(int i=0;i<=shape.extras;++i){
+                    const Segment edge=world(candidate,shape.edge(i));
+                    if(fminf(edge.a.z,edge.b.z)<a.p.z+edge.radius+.012f)return false;
+                    if(!a.severed&&closest(edge,hand).dist2<sq(.054f+edge.radius))return false;
+                    for(const auto& s:strips)
+                        if(closest(edge,s).dist2<sq(edge.radius+s.radius+.001f))return false;
+                }
+                return true;
+            };
+            // Keep the first pressure on the contact. Glancing cuts travel
+            // along the rim, a square hit lifts and returns toward the wrist.
+            const float u=cap((age-.012f)/.143f);
+            const float rebound=pulse*(.045f+.19f*bounce)*(heavy?.59f:1.f)+.013f*tremor;
+            const V kick=(normal+Up*.67f)*rebound+tangent*(.24f*pulse*slide);
+            V aim=(mix(start,blade.z,u*u*(3-2*u))+kick).unit();
+            if(aim.len()<.99f)aim=blade.z;
+            const V travel=aim-last;
+            const float reach=dt*(heavy?10.f:14.f);
+            if(travel.len()>reach)aim=(last+travel.unit()*reach).unit();
+            if(aim.len()<.99f)return false;
+            V best=aim;
+            if(!clears(aim)){
+                // Bounded search around the wrist. A point projected onto an
+                // infinite plane would reject a legitimate slide past the rim.
+                const V x=cross(fabsf(aim.z)<.92f?Up:V{1,0,0},aim).unit();
+                const V y=cross(aim,x);
+                float cost=100;
+                for(int i=0;i<12;++i){
+                    const float angle=i*(Tau/12);
+                    const V side=x*cosf(angle)+y*sinf(angle);
+                    auto at=[&](float t){return aim*cosf(t)+side*sinf(t);};
+                    for(int j=1;j<=13;++j){
+                        float hi=j*.12f,lo=hi-.12f;
+                        if(lo*lo>=cost)break;
+                        if(!clears(at(hi)))continue;
+                        for(int k=0;k<4;++k){
+                            const float mid=(lo+hi)*.5f;
+                            if(clears(at(mid)))hi=mid;else lo=mid;
+                        }
+                        const V candidate=at(hi);
+                        const float score=hi*hi+.36f*sq((candidate-last).len());
+                        if(score<cost){best=candidate;cost=score;}
+                        break;
+                    }
+                }
+                if(cost==100)return false;
+            }
+            if(age>=.175f&&dot(best,blade.z)>.999999f)return false;
+            blade=turn(blade,best);board=tilted;last=best;
+            return true;
+        }
+    };
+    Deflection guards[2]{};
+#if defined(UE_BUILD_SHIPPING)
+    // After the normal and falling edge passes. Weapons() supplies fresh
+    // socket transforms before the next sample. Never rotate a loose prop.
+    template<class Edge,class Grip,class Actor>
+    void apply(const Game& g,Actor& hero,Actor& rival){
+        auto show=[&](Deflection& recoil,const Fighter& a,const Fighter& b,Actor& source,Actor& target){
+            if(!recoil.serial)return;
+            auto* sword=source.Sword;
+            auto* board=target.Shield;
+            if(!source.Skin||!target.Skin||!sword||sword->GetAttachParent()!=source.Skin||
+               !sword->IsVisible()||!sword->IsUsingAbsoluteRotation()||!Edge::ShieldVisible(target,b)||
+               !board->IsUsingAbsoluteRotation()||(!a.severed&&!source.Skin->DoesSocketExist(TEXT("hand_l")))){
+                recoil.reset();return;
+            }
+            auto blade=Edge::Attachment(sword),shield=Edge::Attachment(board);
+            const V off=a.severed?V{}:Edge::Point(source.Skin->GetSocketLocation(TEXT("hand_l")));
+            if(!recoil.solve(g,a,b,Grip::mace(source.Equipment,source.Style),off,blade,shield)){
+                recoil.reset();return;
+            }
+            auto orient=[](auto* item,const GearStress::Frame& f){
+                auto axis=[](V v){return FVector(v.x,v.y,v.z);};
+                item->SetWorldRotation(FRotationMatrix::MakeFromZX(axis(f.z),axis(f.x)).ToQuat());
+            };
+            orient(sword,blade);orient(board,shield);
+        };
+        show(guards[0],g.a,g.b,hero,rival);
+        show(guards[1],g.b,g.a,rival,hero);
+    }
+#endif
     Hold wind[2]{};
     ImpactRoute contact;
     V shift{},direction{};
@@ -64,6 +230,12 @@ struct ImpactCadence {
             reset();mode=selected;
         }
         for(auto& w:wind)w.age+=dt;
+        for(int i=0;i<2;++i){
+            auto& r=guards[i];
+            if(!r.serial)continue;
+            r.dt=dt;r.age+=dt;
+            if(!r.active(g,i?g.b:g.a,i?g.a:g.b))r.reset();
+        }
         elapsed+=dt;
         float strongest=0;
         const auto batch=contact.read(g,gear);
@@ -76,8 +248,11 @@ struct ImpactCadence {
             const auto& victim=hurt?g.a:g.b;
             // A measured sweep has already closed. Never move a live blade
             // into a different line, or hold a fall, evade, walk or next swing.
-            if(p.serial&&victim.touch(p.serial).measured.valid())
+            const auto& measured=victim.touch(p.serial).measured;
+            if(p.serial&&measured.valid()){
                 wind[hurt?1:0].begin(actor,hurt?other:hero,p,selected==1);
+                guards[hurt?1:0].begin(g,actor,victim,p,measured,dt);
+            }
             const float strength=cap((p.force+.14f*p.parry+.18f*p.breaks())*(1-.4f*p.slide));
             if(strength<=strongest)continue;
             strongest=weight=strength;
