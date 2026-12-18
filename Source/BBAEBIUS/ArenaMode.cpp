@@ -856,6 +856,20 @@ struct FArenaRuntime
             UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_HIT c=%d f=%d serial=%u measured=%d zone=%d bone=%d shield=%d height=%.3f"),
                 Test,N,StepLast,int(Touch.measured.valid()),Touch.zone,Touch.measured.bone,int(Touch.measured.shield),Touch.measured.point.z);
         }
+        if(StepLast){
+            const auto& Touch=Duel.b.touch(StepLast);
+            const auto At=Touch.measured.point;
+            int Active=0;
+            float Spread=0;
+            for(const auto& Drop:Flow.arcs){
+                if(Drop.owner!=Duel.b.slot||!(Drop.width>0&&Drop.age>=0))continue;
+                ++Active;
+                Spread=FMath::Max(Spread,(Drop.point(Drop.age)-At).len());
+            }
+            UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_RESPONSE c=%d f=%d slot=%d zone=%d right=%d guarded=%d action=%d load=%.4f depth=%.4f plate=%.3f slow=%.3f flash=%.4f events=%u emission=%u drops=%d reach_cm=%.3f landed=%u"),
+                Test,N,Duel.b.slot,Touch.zone,int(Touch.right),int(Touch.guarded),Touch.action,Touch.load,Touch.depth,
+                Touch.protection,Duel.b.slow,Duel.b.flash,Flow.events,Flow.emitted,Active,100.f*Spread,Flow.landed);
+        }
         const bool Slide=Test==1||Test==2;
         const bool Observe=Slide?(N>=62&&N<=110&&N%6==2):
             !Test?(N==8||N==31||N==60||N==71||N==79||N==86||N==99||N==124):
