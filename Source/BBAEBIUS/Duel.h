@@ -55,6 +55,30 @@ struct Fighter {
     // equipment. A right-side graze must not finish a left-arm cut.
     float shieldDelay=0,armPain=0,hitAge=10,rightArmInjury=0;
     int lastSide=-1;
+    // Short, per-body history. Render/audio clients consume each serial once,
+    // even across substeps, multiple opponents and changes of camera target.
+    // Contact::valid() is reserved for measured sweeps, not pose estimates.
+    struct Touch {
+        unsigned serial=0;
+        int zone=Chest, action=Slash;
+        bool right=false,foot=false,detached=false,guarded=false,parried=false,finalBlow=false;
+        float depth=0,load=0,protection=0;
+        V incoming{};
+        Contact measured{};
+    };
+    static constexpr unsigned TouchCount=4;
+    Touch touches[TouchCount]{};
+    unsigned touchSerial=0;
+    bool bleedRight=false;
+    const Touch& touch(unsigned serial)const{return touches[serial%TouchCount];}
+    Touch& note(int zone,int action,bool right,bool foot,float strength){
+        Touch& hit=touches[(++touchSerial)%TouchCount];
+        hit=Touch{};
+        hit.serial=touchSerial;hit.zone=zone;hit.action=action;
+        hit.right=right;hit.foot=foot;hit.load=cap(strength);hit.protection=cap(armor);
+        hit.incoming=push.len()>.001f?push.unit():face*(-1);
+        return hit;
+    }
     bool canBlock()const{return usesShield(school)&&!severed&&shieldDelay<=0&&hp>0;}
     Trauma trauma;
     Hemorrhage wounds{};
@@ -76,6 +100,11 @@ struct Fighter {
     void loseFoot(bool right){
         if(ankle||legLost||hp<=0)return;
         ankle=true;rightFoot=right;interrupt();collapse=0;
+        auto& last=touches[touchSerial%TouchCount];
+        Touch& lost=last.serial&&last.zone==Leg&&hitAge<.001f&&!last.guarded?
+            last:note(Leg,Slash,right,true,1.f);
+        lost.foot=lost.detached=true;lost.right=bleedRight=right;
+        lost.depth=fmaxf(.74f,lost.depth);bleedingZone=Leg;
         bleed=fmaxf(bleed,3.75f);
         trauma.record(InjuryKind::Amputation,Leg);topple(.85f);
         stun=.74f;flash=.19f;lastZone=Leg;
@@ -160,7 +189,11 @@ struct Fighter {
         if(zone==Leg && bothLegsLost)zone=Chest;
         bool guarded=frontal && block && canBlock() && !broken;
         auto rule=Rules[action][guarded?0:broken>0?2:1];
+        const bool right=side==1||(zone==Leg&&legLost&&side<0);
+        const float incomingLoad=(.34f+charge*.66f)*strength;
         if(guarded){
+            auto& hit=note(zone,action,right,foot,incomingLoad);
+            hit.guarded=true;hit.parried=parry>0;
             recoil=.18f;
             if(parry>0){parry=0;guard=cap(guard+12,0,100);return 0;}
             guard=fmaxf(0,guard-rule.guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*blockCost(school));
@@ -171,10 +204,23 @@ struct Fighter {
         float damage=rule.hp*(1+charge*.85f)*strength*(1-armor)*(zone==Head?1.38f:1);
         hp=fmaxf(0,hp-damage);
         if(action==Net){root=rule.duration;return depth;}
+        auto& hit=note(zone,action,right,foot,incomingLoad);
+        hit.depth=depth;
+        const bool armBefore=severed,legBefore=legLost,secondBefore=bothLegsLost;
         if(zone==Leg && legLost)remainingLegInjury+=depth;
         else if(zone==Arm&&side==1)rightArmInjury+=depth;
         else injury[zone]+=depth;
-        lastZone=zone;lastSide=side;hitAge=0;
+        lastZone=zone;lastSide=right?1:side;hitAge=0;
+        // A wound on the weapon side affects the wind-up, not the other
+        // hand's shield. Keep the ordinary health and bleed ledger unchanged.
+        if(zone==Arm&&right){
+            const float shock=cap((depth-.24f)*1.32f);
+            trauma.grip=fmaxf(trauma.grip,shock);
+            if(shock>.51f){
+                if((swing||held)&&move!=Bash)interrupt();
+                cool=fmaxf(cool,.14f+.31f*shock);
+            }
+        }
         if(zone==Arm&&side!=1){
             const float sharp=action==Slash||action==Thrust?1.f:.72f;
             const float weakness=cap((.83f*depth+.17f*injury[Arm]-.30f)*1.55f)*sharp;
@@ -226,7 +272,7 @@ struct Fighter {
             severed=true;bleed=8;block=false;armPain=shieldDelay=0;trauma.record(InjuryKind::Amputation,Arm);
         }else if(action==Slash && depth>.56f)bleed=fminf(11,bleed+.65f);
         if(action==Slash&&depth>.56f){
-            bleedingZone=zone;
+            bleedingZone=zone;bleedRight=right;
             wounds=afterSlash(wounds,depth,bleed);
         }
         // Both the fall sweep and ordinary strikes come through here, after guard.
@@ -240,6 +286,10 @@ struct Fighter {
         if(zone==Leg)slow=fmaxf(slow,1+depth*3);
         if(zone==Head && depth>.73f)stun=fmaxf(stun,.48f);
         if(!hp)finish((trauma.evidence&16u)&&load>.87f?Condition::Immediate:Condition::Incapacitated);
+        hit.detached=(zone==Arm&&severed&&!armBefore)||
+            (zone==Leg&&((legLost&&!legBefore)||(bothLegsLost&&!secondBefore)))||
+            (zone==Head&&headLost);
+        hit.finalBlow=hp<=0;
         if(stun || knock || !hp || (severed && move==Bash))interrupt();
         return depth;
     }
@@ -504,7 +554,7 @@ struct Game {
         if(f.severed)emit(Arm);
         if(f.legLost||(f.ankle&&!f.rightFoot))emit(Leg);
         if(f.bothLegsLost||(f.ankle&&f.rightFoot))emit(Leg,true);
-        if(!f.severed&&!f.legLost&&!f.ankle&&!f.bothLegsLost)emit(f.bleedingZone);
+        if(!f.severed&&!f.legLost&&!f.ankle&&!f.bothLegsLost)emit(f.bleedingZone,f.bleedRight);
     }
     void strike(Fighter& f,Fighter& t,float dt){
         if(f.swing<=0||!f.hp||!t.hp)return;
@@ -574,7 +624,7 @@ struct Game {
                     if(j>=(lastContact.drops?lastContact.drops:7)){particle.life=0;continue;}
                     if(!lastContact.drops)continue;
                     particle.hitOwner=owner;particle.hitZone=zone;
-                    particle.rightSide=zone==Leg&&(rightLeg||(t.ankle&&t.rightFoot));
+                    particle.rightSide=t.lastSide==1||(zone==Leg&&(rightLeg||(t.ankle&&t.rightFoot)));
                     particle.v=particle.v*lastContact.scatter+
                         (toward*.58f+f.face.right()*(f.move==Slash?.75f:.12f))*d;
                     particle.size*=lastContact.scale;
