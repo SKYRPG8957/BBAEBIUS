@@ -17,11 +17,32 @@ int main(){
     assert(fabsf(s.gap(edge,{.06f,0,.6f})-.02f)<1.e-6f);
     assert(fabsf(s.gap(edge,{0,0,1.12f})-.08f)<1.e-6f);
     assert(fabsf(s.gap(edge,{0,0,-.01f})+.03f)<1.e-6f);
+    // A spear dropping over the upper chest can close on the capsule
+    // while moving backwards along its own axis. Do not certify this as
+    // the demonstration of a through-going forward thrust.
+    Contact touch;
+    touch.time=.4f;touch.blade=1;
+    const V outside{-1,0,0};
+    Segment before{{1.787f,-.078f,1.381f},{2.247f,-.078f,1.381f},.042f};
+    Segment down{{1.782f,-.067f,1.324f},{2.242f,-.067f,1.324f},.042f};
+    touch.relative=(down.b-before.b)*60;
+    const auto glance=s.approach(before,down,touch,outside);
+    assert(glance.along<0&&!glance.thrust(touch));
+    const Segment drive{before.a+V{.031f,0,.006f},before.b+V{.031f,0,.006f},.042f};
+    touch.relative=(drive.b-before.b)*60;
+    const auto forward=s.approach(before,drive,touch,outside);
+    assert(forward.thrust(touch)&&forward.normal>1.8f&&forward.axial>.95f);
+    assert(!s.approach(before,drive,touch,outside*(-1)).thrust(touch));
+    assert(!s.approach(before,drive,touch,Up).thrust(touch));
+    assert(!s.approach({},drive,touch,outside).thrust(touch));
+    touch.blade=.5f;
+    assert(!s.approach(before,drive,touch,outside).thrust(touch));
     int cases=0;
     for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
         s.begin(g,spear,i);
         auto& target=spear?g.b:g.a;
         auto& striker=spear?g.a:g.b;
+        assert(!s.lastAge&&!s.lastBlade.radius);
         assert(!target.touchSerial&&g.phase==Fight&&!target.block&&!striker.mounted);
         assert(&s.wielder(g)==&striker&& &s.victim(g)==&target);
         assert(g.a.school==(spear?School::Hoplomachus:School::Open));

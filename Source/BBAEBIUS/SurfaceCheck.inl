@@ -7,6 +7,25 @@ struct FSurfaceScenario {
     bool pole=false;
     unsigned round=0;
     Plan setup{};
+    Sand::Segment lastBlade{};
+    int lastAge=0;
+    struct Drive {
+        float along=0, normal=0, axial=0, incidence=0;
+        bool thrust(const Sand::Contact& touch)const{
+            // StrikePath's tip and travel criteria plus a direct entry
+            // into the visible shell. The combat verdict is untouched.
+            return touch.blade>.65f&&axial>.55f&&incidence>.50f;
+        }
+    };
+    static Drive approach(Sand::Segment before,Sand::Segment blade,
+                          const Sand::Contact& touch,Sand::V surface){
+        if(!(before.radius>0&&blade.radius>0&&touch.valid()&&
+             touch.blade>=0&&touch.blade<=1&&surface.len()>.9f))return {};
+        const auto velocity=(blade.at(touch.blade)-before.at(touch.blade))*60;
+        const auto axis=(blade.b-blade.a).unit(),outward=surface.unit();
+        return {Sand::dot(velocity,axis),-Sand::dot(touch.relative,outward),
+                Sand::dot(velocity.unit(),axis),-Sand::dot(touch.relative.unit(),outward)};
+    }
     static Plan placement(bool spear,int index){
         // An idle rival always turns to face the hero. Reverse the roles
         // for a rear hit, leaving both forearms intact and fully collidable.
@@ -16,22 +35,21 @@ struct FSurfaceScenario {
             {1.87f,.32f},{1.86f,.30f},{1.87f,.29f},{1.88f,.33f},
             {1.87f,.28f},{1.86f,.34f},{1.88f,.30f},{1.89f,.31f}
         };
-        // A point starting too close travels over the shoulder before
-        // the opening of its strike window. Step into the thrust from
-        // beyond the chest, then try short steps and planted attacks.
+        // Reach the breastplate as the point travels forward. At shorter
+        // ranges the tip can be dropping past the top of the chest instead.
         constexpr Plan point[Attempts]={
-            {3.10f,-.078f,16},{3.12f,-.076f,16},{3.09f,-.080f,16},
-            {3.08f,-.064f,16},{3.11f,-.090f,16},{3.13f,-.088f,16},
-            {3.07f,-.081f,16},{3.14f,-.077f,16},
-            {2.77f,-.065f,6},{2.81f,-.070f,6},{2.84f,-.075f,6},
-            {2.59f,-.055f},{2.57f,-.067f},{2.58f,-.080f},
-            {2.54f,-.060f},{2.61f,-.066f}
+            {3.13f,-.088f,16},{3.14f,-.084f,16},{3.12f,-.092f,16},
+            {3.13f,-.080f,16},{3.14f,-.074f,16},{3.12f,-.095f,16},
+            {3.11f,-.090f,16},{3.15f,-.080f,16},{3.13f,-.095f,16},
+            {3.14f,-.089f,16},{3.11f,-.099f,16},{3.12f,-.087f,16},
+            {3.10f,-.098f,16},{3.13f,-.074f,16},{3.12f,-.100f,16},
+            {3.15f,-.088f,16}
         };
         return spear?point[index]:club[index];
     }
     void begin(Sand::Game& g,bool spear,int index){
         age=accepted=0;pole=spear;trial=index;
-        setup=placement(pole,trial);
+        setup=placement(pole,trial);lastAge=0;lastBlade={};
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=pole?1:2;g.purse.mace=false;
@@ -225,7 +243,22 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
                 if(D>Maximum){Maximum=D;Peak=I;}
             }
         }
-        const bool Pass=SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum);
+        FSurfaceScenario::Drive MotionAtPlate{};
+        if(SurfaceRun.lastAge+1==SurfaceRun.age&&Seen.bone>0&&Seen.layer==Sand::WoundLayer::Plate){
+            const auto AnchorPose=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
+            const auto Outer=FCuirassContact::Metres(AnchorPose.TransformVectorNoScale(WorldPoint(Seen.normal)));
+            MotionAtPlate=FSurfaceScenario::approach(SurfaceRun.lastBlade,CurrentBlade,Hit.measured,Outer);
+        }
+        if(PlateState.Surface.damage.count==1&&Peak!=INDEX_NONE){
+            const auto& Dent=PlateState.Surface.damage.dents[0];
+            const float Ideal=Dent.load*Sand::CuirassSurface::Travel;
+            const float Facing=Sand::dot(PlateState.Rest.data[Peak].n.unit(),Dent.outward);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_LOAD case=%d attempt=%d blade=%.3f step_mps=%.3f axial=%.3f shell_mps=%.3f incidence=%.3f ideal_mm=%.4f sampled=%.3f facing=%.3f"),
+                SurfaceCase,SurfaceRun.trial,Hit.measured.blade,MotionAtPlate.along,MotionAtPlate.axial,
+                MotionAtPlate.normal,MotionAtPlate.incidence,Ideal*1000,Ideal>0?Maximum/Ideal:0.f,Facing);
+        }
+        const bool Pass=SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum)&&
+            (!SurfaceRun.pole||MotionAtPlate.thrust(Hit.measured));
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_HIT case=%d attempt=%d age=%d range=%.3f yaw=%.3f action=%d bone=%d zone=%d layer=%d kind=%d visible=%d depth=%.3f closing=%.3f changed=%d max_mm=%.4f pass=%d"),
             SurfaceCase,SurfaceRun.trial,SurfaceRun.age,SurfaceRun.setup.range,SurfaceRun.setup.yaw,
             Hit.action,Hit.measured.bone,Hit.measured.zone,int(Seen.layer),int(Seen.kind),
@@ -240,6 +273,7 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             SurfaceIndex=Peak;SurfacePiece=Part;SurfaceRest=PlateState.Rest.data[Peak].p;
         }else SurfaceRun.age=FSurfaceScenario::Timeout;
     }
+    SurfaceRun.lastBlade=CurrentBlade;SurfaceRun.lastAge=SurfaceRun.age;
     // Use one frontal lens before and after contact. The final frame
     // follows the struck socket through the follow-through.
     const auto Pose=Subject.Skin->GetSocketTransform(TEXT("spine_01"));
