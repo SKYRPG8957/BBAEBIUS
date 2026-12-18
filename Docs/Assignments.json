@@ -280,9 +280,10 @@
     },
     "T2": {
       "ticket": "3a3d27dc0b61e3c118522fe8",
-      "state": "active",
+      "state": "review",
       "branch": "work/t2/arena-01-3a3d27dc0b",
-      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "de6face9ffe38024fa1f87a20d89c20c25dadfce643f599e10aaf46d910c6808"
     }
   }
 }
