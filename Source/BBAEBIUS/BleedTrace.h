@@ -63,6 +63,22 @@ public:
         return mark;
     }
 
+    // Marks belong to the roster, not to the two camera targets. Lose a
+    // mark immediately when its socket no longer exists, even after a KO
+    // where the ordinary drip outlet was already turned off.
+    template<class Visitor>
+    void visible(const Game& game,const Fighter& f,Visitor&& draw) const {
+        const int index=slot(game,f);
+        if(index<0)return;
+        const auto& history=tracks[index].history;
+        if(history.bout!=game.boutId)return;
+        for(int i=history.count-1;i>=0;--i){
+            const auto& mark=history.marks[i];
+            if(mark.valid()&&mark.bone>=1&&Game::fallPartPresent(f,mark.zone,mark.right,mark.foot))
+                draw(mark);
+        }
+    }
+
     template<class Socket>
     void align(ContactDrops& drops, Game& game, float dt, float floor, Socket position) const {
         drops.align(game, dt, floor, [&](const Fighter& f, int zone, bool right) {
