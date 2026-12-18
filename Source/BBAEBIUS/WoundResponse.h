@@ -25,8 +25,10 @@ struct WoundResponse {
     unsigned bout = 0, lastContact = 0;
 
     void reset(unsigned newBout) {
-        *this = {};
-        bout = newBout;
+        // Use a named object for the array aggregate on GCC 13.
+        WoundResponse fresh;
+        fresh.bout = newBout;
+        *this = fresh;
     }
 
     // Reuse a nearby mark only on the same face of the same body part.

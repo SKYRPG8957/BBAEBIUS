@@ -96,7 +96,18 @@ static void latch(int hz) {
         assert(wounds.record(2, i+2, f, c, Bash, .7f, 0).valid());
     }
     assert(wounds.count == WoundResponse::Capacity);
-    std::printf("%d Hz: 1 event from %d callbacks, %d marks max\n", hz, 2*hz, wounds.count);
+    const int peak = wounds.count;
+    // A full history must not carry over a point, serial, or hit strength.
+    wounds.reset(3);
+    assert(wounds.bout == 3 && !wounds.count && !wounds.lastContact);
+    for (const auto& mark : wounds.marks) {
+        assert(!mark.valid() && mark.bone == -1 && !mark.right && !mark.foot);
+        assert(!mark.severity && !mark.swelling && !mark.reopened);
+    }
+    assert(!wounds.record(2, 102, f, c, Bash, .7f, 0).valid());
+    const auto next = wounds.record(3, 1, f, c, Slash, .7f, 0);
+    assert(next.valid() && !next.reopened && wounds.count == 1);
+    std::printf("%d Hz: 1 event from %d callbacks, %d marks max, reset OK\n", hz, 2*hz, peak);
 }
 
 int main() {
