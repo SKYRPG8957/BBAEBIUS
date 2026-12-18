@@ -4,6 +4,8 @@
 #include "RivalRhythm.h"
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
+#include "WoundSurface.h"
+#include "BleedTrace.h"
 #include "Standards.h"
 #include "Terraces.h"
 #include "ArenaAudio.h"
@@ -478,6 +480,8 @@ struct FArenaRuntime
     Sand::Mesh Characters;
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
+    Sand::BleedTrace Trace;
+    unsigned TraceBout=0;
     float Entrance=0,Slow=0;
     TArray<FVector> Points,Normals;
     TArray<FColor> Colors;
@@ -2020,12 +2024,44 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Snare.reset();
         Runtime->Flight.size=0;Geometry->ClearMeshSection(6);
     }
+    if(Runtime->TraceBout!=Game.boutId){
+        Runtime->Trace.reset(Game.boutId);
+        Runtime->TraceBout=Game.boutId;
+    }
+    // Right here both live sockets and pre-hit armour are available. The
+    // blade and the accidental falling-edge checks below share one ledger.
+    const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
         const float PoseDt=Runtime->DirectionTest?1.f/60:Dt;
         Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
     }else Runtime->Blade.cancel();
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+    auto RecordContact=[&](FPerformer& Actor,const Sand::Fighter& Before,const Sand::Fighter& After){
+        if(!Actor.Skin||Before.slot!=After.slot||After.touchSerial==Before.touchSerial)return;
+        const auto& Hit=After.touch(After.touchSerial);
+        auto Local=Hit.measured;
+        if(!Local.valid())return;
+        if(!Local.shield){
+            if(Local.bone<1||Local.bone>=Actor.Skin->GetNumBones())return;
+            const auto Frame=Actor.Skin->GetSocketTransform(Actor.Skin->GetBoneName(Local.bone));
+            auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
+            Local.point=Metres(Frame.InverseTransformPositionNoScale(WorldPoint(Local.point)));
+            Local.normal=Metres(Frame.InverseTransformVectorNoScale(WorldPoint(Local.normal)));
+            Local.relative=Metres(Frame.InverseTransformVectorNoScale(WorldPoint(Local.relative)));
+        }
+        const auto Mark=Runtime->Trace.record(Game,Game.boutId,Hit.serial,Before,After,Local,
+            Sand::Move(Hit.action),Hit.depth,Hit.load,Hit.protection);
+#if !UE_BUILD_SHIPPING
+        if(Runtime->DirectionTest||Runtime->ImpactCheck)
+            UE_LOG(LogTemp,Display,TEXT("ARENA_MARK hero=%d serial=%u bone=%d shield=%d type=%d exposed=%d"),
+                int(&After==&Game.a),Hit.serial,Local.bone,int(Local.shield),int(Mark.kind),int(Hit.detached));
+#else
+        (void)Mark;
+#endif
+    };
+    RecordContact(Hero,PreHero,Game.a);
+    RecordContact(Rival,PreRival,Game.b);
     Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title,
         !Runtime->Arrival.active()&&!ShowingBoss,&Runtime->Gravel.Floor);
     Runtime->CrowdStones.Update(Runtime->Spectators,Runtime->Gravel);
@@ -2069,11 +2105,39 @@ void AArenaHUD::Tick(float DeltaSeconds)
         auto& Actor=&Victim==&Game.a?Hero:Game.card.teams()?Runtime->Team.Member[Victim.slot]:Rival;
         return Meters(Actor.ImpactLocation(Zone,Victim,Right));
     };
-    Runtime->Drops.align(Game,Dt,ArenaFloor,WoundPoint);
+    auto MarkPoint=[&](const Sand::Fighter& Victim,const Sand::WoundMark& Mark){
+        auto& Actor=&Victim==&Game.a?Hero:Game.card.teams()?Runtime->Team.Member[Victim.slot]:Rival;
+        if(Mark.valid()&&Actor.Skin&&Mark.bone>0&&Mark.bone<Actor.Skin->GetNumBones()){
+            const FName Bone=Actor.Skin->GetBoneName(Mark.bone);
+            if(!Actor.Skin->IsBoneHiddenByName(Bone)){
+                const auto Frame=Actor.Skin->GetSocketTransform(Bone);
+                return Meters(Frame.TransformPositionNoScale(WorldPoint(Mark.point)));
+            }
+        }
+        return WoundPoint(Victim,Mark.zone,Mark.right);
+    };
+    Runtime->Trace.align(Runtime->Drops,Game,Dt,ArenaFloor,MarkPoint);
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
     Runtime->Drops.draw(Runtime->Characters,Game);
     Runtime->Flow.draw(Runtime->Characters);
+    // Drop geometry clears section 0 once. Both socket ends and all the
+    // ballistic droplets must be appended afterwards and uploaded together.
+    int Joined=0,Loose=0;
+    auto AppendCut=[&](FVector At,FVector Out,FVector Along,int Zone,float Seconds,bool Ankle,bool Detached){
+        if(Sand::WoundSurface::append(Runtime->Characters,Meters(At),Meters(Out).unit(),Meters(Along).unit(),
+            Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached)){
+            if(Detached)++Loose;else ++Joined;
+        }
+    };
+    Hero.VisitCuts(Dt,AppendCut);
+    if(Game.card.teams()){
+        for(auto& Member:Runtime->Team.Member)Member.VisitCuts(Dt,AppendCut);
+    }else Rival.VisitCuts(Dt,AppendCut);
 #if !UE_BUILD_SHIPPING
+    if((Runtime->ImpactCheck||Runtime->Reel)&&Joined&&
+       (Runtime->CheckFrame%12==0||Game.contacts))
+        UE_LOG(LogTemp,Display,TEXT("ARENA_WOUND frame=%d parent=%d part=%d jets=%u floor=%u"),
+            Runtime->CheckFrame,Joined,Loose,Runtime->Flow.emitted,Runtime->Flow.landed);
     if(Runtime->ImpactCheck&&Game.contacts)
         UE_LOG(LogTemp,Display,TEXT("ARENA_FLOW frame=%d hits=%u jets=%u landed=%u verts=%d"),
             Runtime->CheckFrame,Runtime->Flow.events,Runtime->Flow.emitted,Runtime->Flow.landed,Runtime->Characters.size);
