@@ -22,7 +22,9 @@ struct FCrowdStoneView {
         Rendered=0;
         for(int I=0;I<Sand::StandStones::Capacity;++I){
             auto& Slot=Slots[I];
-            const auto& Shot=Crowd.stones.shots[I];
+            // The same component follows the grasp and then the flight. The
+            // reservation already names the eventual mesh, radius and serial.
+            const auto& Shot=Crowd.stones.visible(I);
             if(!Shot.serial){Slot.Hide();continue;}
             auto* Source=Gravel.Batch[Shot.model];
             if(!Source||!Source->GetOwner()||!Source->GetStaticMesh()){Slot.Hide();continue;}

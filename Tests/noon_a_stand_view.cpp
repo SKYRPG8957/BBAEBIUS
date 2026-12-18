@@ -90,11 +90,25 @@ int main(){
     }
     view.Update(audience,gravel);assert(!allocations&&!view.Rendered);
     auto& stones=audience.stones;
-    const auto* shot=stones.cast(Sand::dir(.7f)*114,60,0);
-    assert(shot);
+    assert(stones.prepare(Sand::dir(.7f)*114,60,0,.95f));
+    view.Update(audience,gravel);
+    assert(!allocations&&!view.Rendered);
+    for(int n=0;n<24;n++)stones.advanceAct(1.f/60);
+    view.Update(audience,gravel);
+    auto* held=view.Slots[0].Part.Get();
+    assert(view.Rendered==1&&held&&held->visible&&allocations==1);
+    assert((held->pose.centre-stones.act.pose().centre).len()<.001f);
+    const auto model=held->model;
+    for(int n=0;n<33;n++){
+        stones.advanceAct(1.f/60);view.Update(audience,gravel);
+        assert(view.Rendered==1&&allocations==1&&held->model==model);
+        assert((held->pose.centre-stones.act.pose().centre).len()<.001f);
+    }
+    const auto* shot=stones.release();
+    assert(shot&&held->model==model&&(held->pose.centre-shot->hand).len()<.001f);
     view.Update(audience,gravel);
     auto* body=view.Slots[0].Part.Get();
-    assert(view.Rendered==1&&body&&body->visible&&body->registered);
+    assert(view.Rendered==1&&body&&body==held&&body->visible&&body->registered);
     assert(!body->overlaps&&!body->colliding&&!body->navigates);
     assert(body->material==21+shot->model&&body->model==&assets[shot->model]);
     assert(std::abs(view.Slots[0].Shape.Scale.x-218*shot->rock.radius/40)<.00001);
