@@ -306,14 +306,14 @@ int FractureKeys(){
     }
     if(!CheckFrame||FractureCase!=int(Fracture.sword)){
         FFractureScenario::Setup Preset;
-        const bool Blade=FractureCase==1;
+        const bool SwordCase=FractureCase==1;
         const TCHAR* Cmd=FCommandLine::Get();
-        const bool HasRange=FParse::Value(Cmd,Blade?TEXT("ArenaSwordRange="):TEXT("ArenaMaceRange="),Preset.range);
-        const bool HasYaw=FParse::Value(Cmd,Blade?TEXT("ArenaSwordYaw="):TEXT("ArenaMaceYaw="),Preset.yaw);
-        const bool HasHold=FParse::Value(Cmd,Blade?TEXT("ArenaSwordHold="):TEXT("ArenaMaceHold="),Preset.hold);
-        const bool HasLine=FParse::Value(Cmd,Blade?TEXT("ArenaSwordLine="):TEXT("ArenaMaceLine="),Preset.cut);
+        const bool HasRange=FParse::Value(Cmd,SwordCase?TEXT("ArenaSwordRange="):TEXT("ArenaMaceRange="),Preset.range);
+        const bool HasYaw=FParse::Value(Cmd,SwordCase?TEXT("ArenaSwordYaw="):TEXT("ArenaMaceYaw="),Preset.yaw);
+        const bool HasHold=FParse::Value(Cmd,SwordCase?TEXT("ArenaSwordHold="):TEXT("ArenaMaceHold="),Preset.hold);
+        const bool HasLine=FParse::Value(Cmd,SwordCase?TEXT("ArenaSwordLine="):TEXT("ArenaMaceLine="),Preset.cut);
         const bool Custom=HasRange||HasYaw||HasHold||HasLine;
-        Fracture.Begin(Duel,Blade,FracturePlan,FractureFirst,Custom?&Preset:nullptr);
+        Fracture.Begin(Duel,SwordCase,FracturePlan,FractureFirst,Custom?&Preset:nullptr);
         if(Custom){
             UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_INPUT case=%d valid=%d range_m=%.4f yaw_rad=%.4f hold=%d line=%d"),
                 FractureCase,int(Preset.valid()),Preset.range,Preset.yaw,Preset.hold,Preset.cut);

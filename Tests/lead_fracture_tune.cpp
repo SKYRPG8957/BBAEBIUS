@@ -48,6 +48,14 @@ int main(){
             ++conditions;
         }
     }
+    for(bool sword:{false,true}){
+        for(auto limit:{Setup{1.08f,-.35f,4,1},Setup{2.65f,.35f,36,5}}){
+            Scenario s;Game game;
+            s.Begin(game,sword,6,false,&limit);
+            assert(!s.errors&&s.sword==sword&&s.setup.valid());
+            assert(game.a.weapon==int(!sword)&&s.Range()==limit.range&&game.yaw==limit.yaw);
+        }
+    }
     for(auto invalid:{Setup{},Setup{1.07f,0,4,1},Setup{2.66f,0,4,1},Setup{2,.36f,4,1},
                      Setup{2,-.36f,4,1},Setup{2,0,3,1},Setup{2,0,37,1},Setup{2,0,4,0},Setup{2,0,4,6}}){
         Scenario s;Game game;
