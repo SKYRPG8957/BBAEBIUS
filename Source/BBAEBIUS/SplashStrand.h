@@ -10,6 +10,16 @@ struct SplashStrand {
     using Arc=ImpactFlow::Arc;
     struct Sample {V p,axis;float radius;};
     static float ease(float t){t=cap(t);return t*t*(3-2*t);}
+    // The same launch always tears in the same place, even if the game
+    // replays at another frame rate. No simulation RNG is consumed here.
+    static float shape(const Arc& a){
+        return .5f+.5f*sinf(a.tail*735.f+a.width*413.f+dot(a.speed,{.9f,1.7f,2.1f}));
+    }
+    static float strain(const Arc& a,float seed){
+        const float release=(a.tail>=.036f?.039f:.021f)+.027f*seed
+            -.017f*cap((a.speed.len()-2.1f)/3.f);
+        return ease((a.age-release+.012f)/.024f);
+    }
     static bool path(const Arc& a,Sample (&out)[Rings]){
         // ImpactFlow distinguishes the first sheet and the smaller
         // companions from later, slow drops by their tail interval.
@@ -23,23 +33,34 @@ struct SplashStrand {
         const float lift=a.speed.z-9.81f*a.age;
         const float rate=sqrtf(sq(a.speed.x)+sq(a.speed.y)+sq(lift));
         if(!(rate>.72f))return false;
-        const float drawn=ease((a.age-.004f)/.025f);
-        const float tension=1.f-ease(sheet?(a.age-.078f)/.096f:(a.age-.035f)/.087f);
-        const float length=fminf((sheet?.19f:.092f)/speed,a.tail*(sheet?2.02f:2.45f));
+        const float seed=shape(a),split=strain(a,seed);
+        const float drawn=ease((a.age-.004f)/.021f);
+        const float tension=1.f-ease(sheet?(a.age-.070f)/.094f:(a.age-.036f)/.073f);
+        const float length=fminf((sheet?.063f+.047f*seed:.026f+.031f*seed)/speed,
+                                  a.tail*(sheet?1.20f:1.75f));
         const float start=fmaxf(a.age*.12f,a.age-length*tension);
         const float end=a.age-.24f*a.width/rate;
         if(!(end-start>.004f))return false;
-        const float pressure=.64f+.36f*cap((speed-1.35f)/2.f);
-        // Offset the rupture along the path, not toward the camera. The
-        // early wide neck contracts into two narrow lobes as it stretches.
-        constexpr float taper[Rings]={.16f,.59f,.84f,.66f,.78f,.38f};
+        const float pressure=.72f+.28f*cap((speed-1.35f)/1.9f);
+        // Widen the initial fan at the wound. Thinner filaments separate
+        // first. Collapse the centre before putting air between the lobes.
+        const float crown=sheet?fminf(.0167f,.004f+1.82f*a.width):fminf(.0073f,1.12f*a.width);
+        const float narrow=cap((a.width-.0085f)/.005f);
+        const float scale=crown*drawn*pressure*tension*(1.f-.32f*narrow)*(1.f-.43f*split);
+        const float opening=ease((split-.48f)/.52f);
+        const float neck=.49f-.42f*ease(split*2.f)+opening*.36f;
+        const float center=.38f+seed*.20f;
+        const float gap=.06f+opening*(.11f+.075f*seed);
+        const float left=center-gap,right=center+gap;
+        const float positions[Rings]={0,.64f*left,left,right,right+.52f*(1-right),1};
+        const float taper[Rings]={.16f+.05f*seed,.73f+.17f*seed,neck,
+                                  neck*.83f,.93f-.11f*seed,.37f+.12f*opening};
         for(int i=0;i<Rings;++i){
-            const float u=float(i)/(Rings-1),t=start+u*(end-start);
-            const V center=a.point(t),v=a.speed-Up*(t*9.81f);
-            const float width=sheet?fminf(.019f,.002f+2.16f*a.width):fminf(.0074f,1.09f*a.width);
-            const float radius=width*pressure*taper[i]*drawn*tension;
-            if(!(v.len()>.42f&&radius>.00006f&&center.z>a.floor+radius+.001f))return false;
-            out[i]={center,v.unit(),radius};
+            const float t=start+positions[i]*(end-start);
+            const V centerline=a.point(t),v=a.speed-Up*(t*9.81f);
+            const float radius=scale*taper[i];
+            if(!(v.len()>.42f&&radius>.00004f&&centerline.z>a.floor+radius+.001f))return false;
+            out[i]={centerline,v.unit(),radius};
         }
         return true;
     }
@@ -49,6 +70,8 @@ struct SplashStrand {
         constexpr float c[6]={1,.5f,-.5f,-1,-.5f,.5f};
         constexpr float k=.8660254f,s[6]={0,k,k,0,-k,-k};
         const bool sheet=a.tail>=.036f;
+        const float split=strain(a,shape(a));
+        const bool separate=split>=.5f;
         // A liquid sheet is widest across the release, then contracts
         // towards the head. Vary its roll with the original discharge,
         // never with the camera or a new random draw.
@@ -62,19 +85,32 @@ struct SplashStrand {
             const V axis=row.axis;
             edge=(edge-axis*dot(edge,axis)).unit();
             const auto side=cross(axis,edge);
-            const float ratio=sheet?.51f+.061f*i:.77f;
+            const float ratio=sheet?.54f+.044f*i+.21f*split:.77f+.16f*split;
+            const int lo=(i==0||(separate&&i==3))?i:i-1;
+            const int hi=(i==Rings-1||(separate&&i==2))?i:i+1;
+            const float slope=cap((line[lo].radius-line[hi].radius)/
+                                fmaxf(.0001f,(line[hi].p-line[lo].p).len()),-1.6f,1.6f);
             Vertex ring[Sides];
             for(int j=0;j<Sides;++j){
                 const V offset=edge*c[j]+side*(s[j]*ratio);
-                const V n=(edge*c[j]+side*(s[j]/ratio)).unit();
-                const float light=.93f+.17f*n.z+.10f*i/(Rings-1);
-                ring[j]={row.p+offset*row.radius,n,shade(j==1?0xfb4034u:j==5?0x900918u:0xd5121cu,light)};
+                const V n=(edge*c[j]+side*(s[j]/ratio)+axis*slope).unit();
+                const float light=.86f+.18f*n.z+.18f*i/(Rings-1);
+                ring[j]={row.p+offset*row.radius,n,shade(j==1?0xf24337u:j==5?0x790817u:0xcf101au,light)};
             }
             auto put=[&](const Vertex& p){m.put(p.p,p.n,p.color);};
             for(int j=0;j<Sides;++j){
                 const int n=(j+1)%Sides;
                 if(!i){
                     m.put(row.p,axis*(-1),0x790814);put(ring[n]);put(ring[j]);
+                }else if(i==3&&separate){
+                    // Two closed ends cost exactly as much as the old
+                    // connecting quad. Their tips stay inside the free gap.
+                    const auto& a2=line[2];
+                    const float d=(row.p-a2.p).len()*.21f;
+                    const V tail=a2.p+a2.axis*fminf(d,a2.radius*.68f);
+                    const V tip=row.p-axis*fminf(d,row.radius*.68f);
+                    put(prev[j]);put(prev[n]);m.put(tail,a2.axis,0xc4131d);
+                    m.put(tip,axis*(-1),0x850916);put(ring[n]);put(ring[j]);
                 }else{
                     put(prev[j]);put(prev[n]);put(ring[n]);
                     put(prev[j]);put(ring[n]);put(ring[j]);
