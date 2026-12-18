@@ -746,10 +746,32 @@ struct FArenaRuntime
     // Inputs travel through APlayerController and the measured blade. Never synthesize a hit.
     const bool StepFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaStepFilm"));
     const bool TripFilm=TestTrips&&RivalTripCheck&&FParse::Param(FCommandLine::Get(),TEXT("ArenaTripFilm"));
+    const bool ContactFilm=(PoleCheck!=SurfaceCheck)&&FParse::Param(FCommandLine::Get(),TEXT("ArenaContactFilm"));
+    int ContactFrame=0;
+    const TCHAR* ContactFolder()const{return PoleCheck?TEXT("PoleFilm"):TEXT("SurfaceFilm");}
     static void PhysicsShot(const TCHAR* Series,int Frame){
         const auto Dir=FPaths::ProjectSavedDir()/Series;
         if(!Frame)IFileManager::Get().MakeDirectory(*Dir,true);
         FScreenshotRequest::RequestScreenshot(Dir/FString::Printf(TEXT("Frame%05d.png"),Frame),false,false);
+    }
+    void FilmContact(bool Finished,FString& Pending,int CaseIndex,int Age){
+        if(!ContactFilm)return;
+        // The last reset is consumed by the scenario validator. Never append
+        // an audio-only frame after RequestExitWithStatus.
+        if(Finished){
+            SaveProofAudio(ContactFolder());
+            UE_LOG(LogTemp,Display,TEXT("ARENA_CONTACT_FILM frames=%d bytes=%d"),ContactFrame,ProofAudio.Num());
+            return;
+        }
+        if(ContactFrame>=4800){FPlatformMisc::RequestExitWithStatus(false,7);return;}
+        if(!Pending.IsEmpty()){
+            UE_LOG(LogTemp,Display,TEXT("ARENA_CONTACT_KEY index=%d case=%d age=%d name=%s"),
+                ContactFrame,CaseIndex,Age,*FPaths::GetCleanFilename(Pending));
+            // UE has a single screenshot queue. Keep validating the actual
+            // file on disk, with the sequential name the movie will use.
+            Pending=FPaths::ProjectSavedDir()/ContactFolder()/FString::Printf(TEXT("Frame%05d.png"),ContactFrame);
+        }
+        PhysicsShot(ContactFolder(),ContactFrame++);
     }
     bool FootActionCheck=StepFilm||FParse::Param(FCommandLine::Get(),TEXT("ArenaFootActionCheck"));
     static constexpr int StepSpan=146;
@@ -1734,7 +1756,9 @@ struct FArenaRuntime
         const bool ShopMovie=ShopTest&&ShopFilm&&CheckFrame>0&&CheckFrame<=840;
         const bool StepMovie=StepFilm&&CheckFrame>=23&&CheckFrame<23+5*StepSpan;
         const bool TripMovie=TripFilm&&CheckFrame>0&&CheckFrame<=2*FTripReview::Span;
-        if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie){
+        const bool FilmMix=ContactFilm&&ContactFrame>0&&!PoleDone&&!SurfaceDone&&
+            ProofAudio.Num()==(ContactFrame-1)*3200;
+        if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix){
             // -nosound has no device pulling the queue. Run the same stereo
             // mixer into a bounded buffer and verify the horn has a signal.
             int16 ProbePCM[1024];
@@ -1745,7 +1769,7 @@ struct FArenaRuntime
                 const int N=FMath::Min(Remain,512);
                 Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
                 MixVoices(ProbePCM,N);
-                if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie)
+                if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix)
                     ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
                 if(Arrival.shot==Sand::StoryEntrance::Shot::Horn){
                     TeamSamples+=N;
@@ -2647,10 +2671,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->PoleCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->PoleView(Rival,Eye,Aim,Lens,Post);
+        Runtime->FilmContact(Runtime->PoleDone,Runtime->PoleFile,Runtime->PoleCase,Runtime->PoleRun.run.age);
     }
     if(Runtime->SurfaceCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->SurfaceView(Rival,SurfaceMarks,Eye,Aim,Lens,Post);
+        Runtime->FilmContact(Runtime->SurfaceDone,Runtime->SurfaceFile,Runtime->SurfaceCase,Runtime->SurfaceRun.age);
     }
     if(Runtime->FootActionCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
