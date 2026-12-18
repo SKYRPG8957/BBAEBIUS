@@ -55,7 +55,10 @@ struct FArenaTracks {
             const auto& Toe=Contact.Forefoot[I];const auto& Heel=Contact.Heel[I];
             // A tilted sliding shoe rests on its front or heel, never
             // on the midpoint suspended between both samples.
-            Slip[I]=FRollingStones::Metric(Toe.Z<Heel.Z?Toe:Heel);
+            // Forefoot is 11 cm along the sole. Reach 16.4 cm
+            // toward the toe cap while the shoe pitches down.
+            const auto Tip=Toe+(Toe-Heel)*.42;
+            Slip[I]=FRollingStones::Metric(Tip.Z<Heel.Z?Tip:Heel);
             Pressure[I]=Contact.Load[I];
             const bool Down=Sliding?Pressure[I]>.15f&&Slip[I].z<=.054f:
                 Pressure[I]>.55f&&FMath::Min(Toe.Z,Heel.Z)<2.6;

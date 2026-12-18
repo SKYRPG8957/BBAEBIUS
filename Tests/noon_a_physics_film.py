@@ -12,7 +12,7 @@ assert 'constexpr int StepSpan=146' in native
 assert 'Span=427;' in (src/'FootTripCheck.inl').read_text(encoding='utf-8')
 for j in range(1,len(sys.argv)):
     path=Path(sys.argv[j])
-    expected={'StepFilm':4*146,'TripFilm':2*427}[path.name]
+    expected={'StepFilm':5*146,'TripFilm':2*427}[path.name]
     files=sorted(path.glob('Frame*.png'))
     assert len(files)==expected, (path,len(files),expected)
     for i,f in enumerate(files):
