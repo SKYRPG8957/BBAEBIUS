@@ -8,9 +8,14 @@ enum class ArmorPart { Shield, Cuirass };
 
 // One instance per physical item. Local positions and free travel are metres.
 struct ArmorResponse {
+    enum class Profile { Broad, Point };
     struct Dent {
         V center, outward;
         float load = 0;
+        // Squared radii in local metres. A broad blow or shield contact
+        // keeps the existing radial response with no directional term.
+        V draw{};
+        float across2 = 0, ahead2 = 0, behind2 = 0;
     };
     struct Sample {
         V offset{};
@@ -34,7 +39,7 @@ struct ArmorResponse {
     }
 
     bool strike(unsigned round, unsigned identity, unsigned serial,
-                const Contact& local, float strength) {
+                const Contact& local, float strength, Profile profile = Profile::Broad) {
         if (round != bout || identity != item || serial <= lastContact) return false;
         lastContact = serial;
         if (!local.valid() || local.shield != (part == ArmorPart::Shield) ||
@@ -48,15 +53,30 @@ struct ArmorResponse {
         if (part == ArmorPart::Shield && normal.z <= 0) return false;
 
         const float load = .55f * cap(strength) * cap(closing / 7.f);
+        Dent next{local.point, normal, load};
+        if (profile == Profile::Point && part == ArmorPart::Cuirass) {
+            const V velocity = local.relative.unit();
+            const V slide = velocity - normal*dot(velocity, normal);
+            const float slope = cap(slide.len());
+            if (slope > .001f) next.draw = slide.unit();
+            const float radius = .015f + .004f*cap(strength);
+            next.across2 = sq(radius);
+            next.ahead2 = sq(radius + .023f*slope);
+            next.behind2 = sq(radius + .006f*slope);
+        }
         for (int i = 0; i < count; ++i) {
             auto& dent = dents[i];
+            // A small entry over a broad dent, or a point dragged in
+            // another direction, must preserve the earlier crease.
+            if ((dent.across2 > 0) != (next.across2 > 0) ||
+                (next.across2 > 0 && (dent.draw-next.draw).len() > .55f)) continue;
             if ((local.point-dent.center).len() < .012f && dot(normal,dent.outward) > .9f) {
                 dent.load += (1-dent.load)*load;
                 return true;
             }
         }
         if (count == Capacity) return false;
-        dents[count++] = {local.point, normal, load};
+        dents[count++] = next;
         return true;
     }
 
@@ -73,8 +93,15 @@ struct ArmorResponse {
         for (int i = 0; i < count; ++i) {
             const auto& dent = dents[i];
             const V delta = p-dent.center;
-            const float weight = 1-dot(delta,delta)/sq(width);
+            const float distance2 = dot(delta,delta);
+            float weight = 1-distance2/sq(width);
             if (weight <= 0) continue;
+            if (dent.across2 > 0) {
+                const float along = dot(delta,dent.draw);
+                const float across2 = fmaxf(0, distance2-sq(along));
+                weight = 1-across2/dent.across2-sq(along)/(along > 0 ? dent.ahead2 : dent.behind2);
+                if (weight <= 0) continue;
+            }
             const float influence = mask * dent.load * sq(weight);
             inward = inward - dent.outward * influence;
             wear += (1-wear)*influence;
@@ -82,6 +109,20 @@ struct ArmorResponse {
         const float depth = shield ? .005f : .0018f;
         const float travel = std::isfinite(clearance) ? cap(clearance,0,depth) : 0;
         return {inward * (travel / fmaxf(1,inward.len())), wear};
+    }
+
+    // Differentiate the same displacement on both sides of a vertex.
+    // Preserve the forged surface's smooth normals and hard seams
+    // independent of which triangles share that vertex.
+    V bentNormal(V p, V n, float clearance) const {
+        const V tx = cross(fabsf(n.z) > .9f ? V{1,0,0} : Up, n).unit();
+        const V ty = cross(n, tx);
+        auto slope = [&](V axis) {
+            const V half = axis*.0005f;
+            return axis + (sample(p+half,clearance).offset-sample(p-half,clearance).offset)*1000.f;
+        };
+        const V normal = cross(slope(tx),slope(ty)).unit();
+        return dot(normal,n) > 0 ? normal : n;
     }
 
     // Rebuild only after a hit or mesh change, always from the undeformed mesh.
@@ -97,6 +138,8 @@ struct ArmorResponse {
                 v = rest.data[i+j];
                 const auto effect = sample(v.p, clearance);
                 if (effect.wear <= 0) continue;
+                if (part == ArmorPart::Cuirass && v.n.len() > .0001f)
+                    v.n = bentNormal(v.p,v.n.unit(),clearance);
                 v.p = v.p + effect.offset;
                 v.color = shade(v.color, 1-.32f*effect.wear);
                 moved |= dot(effect.offset,effect.offset) > 0;
@@ -110,7 +153,7 @@ struct ArmorResponse {
                     return false;
                 }
                 const float length = n.len();
-                if (length > 1.e-10f) {
+                if (part == ArmorPart::Shield && length > 1.e-10f) {
                     for (auto& v : triangle)
                         v.n = n * ((dot(n,v.n) < 0 ? -1.f : 1.f) / length);
                 }
