@@ -1,6 +1,8 @@
 #pragma once
 // Included inside Sand. Times in seconds. See Docs/IMPACT.md.
 #include "Response.inl"
+#include "BraceTrace.inl"
+#include "Fold.inl"
 enum class Condition { Active, Incapacitated, Immediate, Delayed };
 enum class InjuryKind { Cut, Puncture, Bruise, Fracture, Strain, Dislocation, Amputation, Internal };
 struct Trauma {
@@ -23,6 +25,25 @@ struct Trauma {
     }
     bool falling() const {return contact>0 && fallTime<contact+settle+rise;}
     bool descending() const {return contact>0 && fallTime<contact;}
+    float trace(int joint, bool after=false) const {
+        if(contact<=0)return 0;
+        float cursor=after?16+8*cap((fallTime-contact)/settle):16*cap(fallTime/contact);
+        int i=int(cursor);
+        const auto* samples=BraceTrace[orientation][joint];
+        int j=i<24?i+1:i;
+        return (samples[i]+(samples[j]-samples[i])*(cursor-i))/255.f;
+    }
+    float fold(int part) const {
+        if(!contact || fallTime>contact)return 0;
+        const int group=orientation==0?1:orientation==1?0:orientation==2?2:3;
+        return PostureFold[group][part]*sinf(Tau*.5f*trace(part==0?0:1));
+    }
+    float recovering() const { return contact>0?cap((fallTime-contact-settle)/rise):0; }
+    float bounce() const {
+        if(!contact || fallTime<contact || fallTime>=contact+settle)return 0;
+        float phase=cap((fallTime-contact)/settle);
+        return (.52f*trace(0,true)+.24f*(trace(1,true)+trace(2,true)))*sinf(phase*Tau*.86f)*(1-phase);
+    }
     void record(InjuryKind type,int zone){
         kind=type;evidence=Support[int(type)][zone];
     }
@@ -33,7 +54,7 @@ struct Trauma {
         const float* t=Timing[orientation];
         contact=cap(t[0]+(.58f-severity)*t[2],.24f,.98f);
         settle=t[1];
-        rise=.51f+.46f*severity-.29f*mastery;
+        rise=1.15f+.54f*severity-.43f*mastery;
         fallTime=0;low=0;impulse=direction*(1.4f+severity*1.6f);++sequence;
     }
     void step(float dt,bool stay){
@@ -43,8 +64,8 @@ struct Trauma {
         shock=fmaxf(0,shock-dt*.13f);
         if(!contact)return;
         fallTime+=dt;
-        low=cap(fallTime/contact);
-        if(!stay)low*=1-cap((fallTime-contact-settle)/rise);
+        low=trace(0);
+        if(!stay)low*=1-recovering();
         if(!falling()&&!stay){low=0;contact=0;}
     }
 };
