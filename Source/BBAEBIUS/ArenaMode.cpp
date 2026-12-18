@@ -75,6 +75,7 @@ int ReadButtons(APlayerController* PC)
 #include "Armory.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
+#include "DirectionLive.h"
 #include "ContractSet.inl"
 #include "ArmoryScene.inl"
 #include "BossEntrance.h"
@@ -437,6 +438,7 @@ struct FArenaRuntime
     FArenaPauseProbe Probe;
     FArenaMeter Meter;
     FFallingWeapon EdgeA,EdgeB;
+    Sand::DirectionLive Blade;
     FPerformer Hero, Rival;
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
@@ -639,7 +641,9 @@ struct FArenaRuntime
     }
     bool ViewTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaViewTest"));
     bool GateTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaGateTest"));
-    bool InputTest=GateTest||ViewTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
+    bool DirectionTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
+    bool InputTest=GateTest||ViewTest||DirectionTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
+    int DirectionFailures=0;
     int CheckFrame=0, LastShot=-1;
     void TestController(APlayerController* PC){
         ++CheckFrame;
@@ -650,6 +654,29 @@ struct FArenaRuntime
                     Key,Pressed?IE_Pressed:IE_Released,Pressed?1.f:0.f,false,FPlatformTime::Cycles64()));
             }
         };
+        if(DirectionTest){
+            Pulse(EKeys::Enter,20);
+            if(CheckFrame==23){
+                Tune.resetMouse();
+                Duel.a.p={-.69f,0,0};Duel.b.p={.69f,0,0};
+                Duel.a.face={1,0,0};Duel.b.face={-1,0,0};
+                Duel.yaw=.2f;Duel.orbit=0;Duel.think=120;
+                Duel.b.block=false;Duel.b.hp=Duel.b.maxHp=600;Duel.b.armor=.4f;
+                Duel.travel=Duel.drift={};Director.Fresh=true;Intro=0;
+            }
+            Pulse(EKeys::MiddleMouseButton,26);Pulse(EKeys::Q,35);
+            Pulse(EKeys::MiddleMouseButton,40,44);Pulse(EKeys::LeftMouseButton,52,16);
+            Pulse(EKeys::V,121);Pulse(EKeys::LeftMouseButton,134,16);
+            Pulse(EKeys::LeftMouseButton,218,16);Pulse(EKeys::LeftMouseButton,284,16);
+            Pulse(EKeys::RightMouseButton,354,14);
+            if(CheckFrame==430){
+                if(!Duel.hits||Duel.hits>5||Duel.a.swingSerial!=5)++DirectionFailures;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_DIRECTION_END swings=%u hits=%d failures=%d"),
+                    Duel.a.swingSerial,Duel.hits,DirectionFailures);
+                FPlatformMisc::RequestExitWithStatus(false,DirectionFailures?5:0);
+            }
+            return;
+        }
         if(GateTest){
             Pulse(EKeys::Enter,20);Pulse(EKeys::W,66,246);
             Pulse(EKeys::V,104);Pulse(EKeys::V,162);Pulse(EKeys::V,197);
@@ -734,7 +761,7 @@ struct FArenaRuntime
         return Keys;
     }
 #else
-    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false;
+    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
 #endif
     void WeatherStep(int Step){
         auto& Sky=Duel.climate;
@@ -1273,9 +1300,9 @@ struct FArenaRuntime
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
         Duel.clearAudioEvents();
-        if(Paused||Curtain.active()||Boss.active())return;
+        if(Paused||Curtain.active()||Boss.active()){Blade.cancel();return;}
         Clock+=Dt;
-        if(Title){Duel.time+=Dt;return;}
+        if(Title){Blade.cancel();Duel.time+=Dt;return;}
         if(Entrance>0){
             if(Keys)Entrance=0;
             else{
@@ -1286,10 +1313,20 @@ struct FArenaRuntime
         float MouseX=0,MouseY=0;
         PC->GetInputMouseDelta(MouseX,MouseY);
         if(Duel.playerView&&Duel.phase==Sand::Fight){
-            Director.Controls(Press(EKeys::V),int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown)));
+            Director.Controls(Press(EKeys::V),(Keys&Sand::Focus)?0:
+                int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown)));
             Duel.firstView=Director.First;
             Duel.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!Director.First;
 #if !UE_BUILD_SHIPPING
+            if(DirectionTest){
+                MouseX=MouseY=0;
+                if(CheckFrame==45)MouseX=24;
+                if(CheckFrame==60){MouseX=-18;MouseY=23;}
+                if(CheckFrame==131)MouseX=-22;
+                if(CheckFrame==144)MouseX=43;
+                if(CheckFrame==221){MouseX=-15;MouseY=-23;}
+                if(CheckFrame==287){MouseX=15;MouseY=-23;}
+            }
             if(ViewTest){
                 if(CheckFrame==94)MouseX=1.21f/(.003f);
                 if(CheckFrame==128)MouseY=-.44f/(.003f);
@@ -1298,9 +1335,12 @@ struct FArenaRuntime
 #endif
         }
         const auto Look=Tune.look(MouseX,MouseY,Duel.phase==Sand::Fight&&!!(Keys&Sand::Focus));
+        const bool LiveBlade=!Verify&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
+            !TeamTest&&!NoonCheck&&Probe.Frame<0;
+        const bool Selecting=Blade.input(Duel,Keys,Dt,Look.yaw,-Look.pitch,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
-            if(FMath::Abs(MouseX)+FMath::Abs(MouseY)>.1f)Director.Manual=.17f;
-            Duel.rotateView(Look.yaw,Look.pitch);
+            if(Selecting||FMath::Abs(MouseX)+FMath::Abs(MouseY)>.1f)Director.Manual=.17f;
+            if(!Selecting)Duel.rotateView(Look.yaw,Look.pitch);
         }
         const int Before=Duel.phase;
         const int PressedHere=Keys;
@@ -1319,6 +1359,29 @@ struct FArenaRuntime
             Keys=0;
         }
         Duel.tick(Dt,Keys);
+#if !UE_BUILD_SHIPPING
+        if(DirectionTest){
+            using L=Sand::BladeLine;
+            const int N=CheckFrame;
+            auto Expect=[&](L Expected,bool First){
+                const auto Choice=Blade.display(Duel.a);
+                if(Choice!=Expected||Director.First!=First)++DirectionFailures;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_DIRECTION frame=%d first=%d line=%d held=%d yaw=%.4f pitch=%.4f hits=%d"),
+                    N,int(Director.First),int(Choice),Duel.a.held,Duel.yaw,Duel.elevation,Duel.hits);
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+                    FString::Printf(TEXT("Direction%03d.png"),N),false,false);
+            };
+            if(N==39&&(Duel.a.target!=Sand::Chest||FMath::Abs(Duel.yaw)>.001f))++DirectionFailures;
+            if(N==54)Expect(L::FromRight,false);
+            if(N==65||N==79)Expect(L::High,false);
+            if(N==90&&(FMath::Abs(Duel.yaw)>.001f||FMath::Abs(Duel.elevation)>.001f))++DirectionFailures;
+            if(N==139)Expect(L::FromLeft,true);
+            if(N==147||N==161)Expect(L::FromRight,true);
+            if(N==230||N==245)Expect(L::LowLeft,true);
+            if(N==296||N==311)Expect(L::LowRight,true);
+            if(N==363||N==379)Expect(L::Point,true);
+        }
+#endif
         if(InArmory()&&Visit.bout!=Duel.boutId){
             Visit.begin(Duel,PressedHere);
             if(Duel.extendedStory){Visit.openCatalog(Duel);Visit.enterRoom(Duel);}
@@ -1471,11 +1534,11 @@ void AArenaHUD::BeginPlay()
         UE_LOG(LogTemp,Warning,TEXT("Manuscript art missing. Check Content/Manuscript staging."));
     Runtime->Duel.field=true;
 #if !UE_BUILD_SHIPPING
-    if((Runtime->InputTest&&!Runtime->ViewTest&&!Runtime->GateTest)||Runtime->Injury)Runtime->Duel.field=false;
+    if((Runtime->InputTest&&!Runtime->ViewTest&&!Runtime->GateTest&&!Runtime->DirectionTest)||Runtime->Injury)Runtime->Duel.field=false;
 #endif
     Runtime->Duel.climate.random.seed=Runtime->Verify||Runtime->Reel?1926:FPlatformTime::Cycles();
     Runtime->Duel.playerView=!Runtime->Verify&&!Runtime->Reel&&Runtime->Duel.field;
-    Runtime->Duel.requestEntry=Runtime->Duel.playerView&&!Runtime->ViewTest;
+    Runtime->Duel.requestEntry=Runtime->Duel.playerView&&!Runtime->ViewTest&&!Runtime->DirectionTest;
     if(!Runtime->Verify&&!Runtime->Reel&&!Runtime->InputTest)Runtime->Duel.series=Sand::Series::Story;
     Runtime->Duel.extendedStory=!Runtime->Verify&&!Runtime->Reel&&!Runtime->InputTest&&!Runtime->TeamTest&&
         !Runtime->Meter.Run&&Runtime->Probe.Frame<0;
@@ -1842,7 +1905,23 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Chamber.Room&&!AtCourt){
         Hero.Sword->SetVisibility(true);Hero.Shield->SetVisibility(true);
     }
+    if(Game.traceMelee&&!AtCourt&&!ShowingBoss&&!Runtime->Title){
+        if(Hero.Pose)Hero.Pose->Cue.kick=Runtime->Blade.kick(Game,Game.a);
+        if(Rival.Pose)Rival.Pose->Cue.kick=Runtime->Blade.kick(Game,Game.b);
+    }
     Hero.Weapons(Game.a,Game.b,Game.debris[3]);
+    // During the held pose C08a still owns the attachment. Turn the held
+    // weapon with the same C04 cue as the wrist. No sweep before release.
+    if(Game.traceMelee&&!Runtime->Title&&!AtCourt&&!ShowingBoss&&Game.a.held&&
+       Game.a.cut!=Sand::BladeLine::Free&&!Game.a.mounted&&Hero.Pose&&Hero.Skin&&
+       Hero.Sword&&Hero.Sword->IsVisible()&&Hero.Sword->GetAttachParent()==Hero.Skin&&
+       (Game.a.severed||Hero.Skin->DoesSocketExist(TEXT("hand_l")))){
+        const auto Motion=Sand::BladeMount::motion(Game.a,Hero.Style,Hero.Pose->Cue);
+        const auto Pivot=FFallingWeapon::Point(Hero.Sword->GetComponentLocation());
+        const auto Other=Game.a.severed?Sand::V{}:FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("hand_l")));
+        const auto Grip=Sand::BladeMount::solve(Game.a,Motion,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),Pivot,Other);
+        if(Grip.ready)Hero.Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(WorldPoint(Grip.z),WorldPoint(Grip.x)).Rotator());
+    }
     if(!AtCourt)Rival.Weapons(ShownRival,Game.a,Game.shieldFor(Game.b));
     Runtime->Chamber.Update(GetWorld(),Runtime->Arrival,Hero,Rival,Runtime->Paused?0.f:Dt);
     Runtime->HeroPerformance.Update(Hero,Game.a,Dt,Runtime->Arrival);
@@ -1875,6 +1954,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Snare.reset();
         Runtime->Flight.size=0;Geometry->ClearMeshSection(6);
     }
+    if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
+        const float PoseDt=Runtime->DirectionTest?1.f/60:Dt;
+        Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
+    }else Runtime->Blade.cancel();
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
     Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title);
@@ -1995,6 +2078,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
         int32 ViewWidth=0,ViewHeight=0;
         PlayerOwner->GetViewportSize(ViewWidth,ViewHeight);
         Runtime->Director.Correction(Game,Hero,Rival,GetWorld(),Dt,ViewHeight>0?float(ViewWidth)/ViewHeight:1.77778f,Eye,Aim,Lens);
+        const FVector ContactOffset=WorldPoint(Runtime->Blade.shift(Game));
+        Eye+=ContactOffset;Aim+=ContactOffset;
         ViewCamera->GateOffset=Runtime->Director.GateOffset;
         Post.DepthOfFieldFocalDistance=800.f;Post.DepthOfFieldFstop=16.f;
 #if !UE_BUILD_SHIPPING
@@ -2293,7 +2378,28 @@ void AArenaHUD::DrawHUD()
                 if(!Signs.IsEmpty())Text(Signs,50,710,13,Paper,false);
             }
             if(A.charging>0)Box(650,702,140*A.charging,3,Gold);
-            if(A.held||A.swing||(G.prev&Sand::Aim))Text(Zones[A.target],720,682,13,Paper);
+            if(G.traceMelee&&!G.entry.holding()&&A.hp>0&&
+               (R.Blade.cursor.show||((A.held||A.swing)&&A.cut!=Sand::BladeLine::Free))){
+                // One small notch indicates the start of travel. Keep the
+                // centre and the opponent's hands free of labels.
+                const auto Selected=R.Blade.display(A);
+                const auto Ray=Sand::DirectionInput::axis(Selected);
+                const float X=720+Ray.x*24,Y=405-Ray.y*24;
+                const C Mark=A.held||A.swing?Gold:Paper;
+                if(Selected==Sand::BladeLine::Point){
+                    for(int I:{-1,1})for(int J:{-1,1}){
+                        Line(X+6*I,Y,X,Y+6*J,Ink,4);
+                        Line(X+6*I,Y,X,Y+6*J,Mark,1.7f);
+                    }
+                }else if(Selected!=Sand::BladeLine::Free){
+                    for(int Sign:{-1,1}){
+                        const float U=X-Ray.x*6+Sign*Ray.y*5,V=Y+Ray.y*6+Sign*Ray.x*5;
+                        Line(U,V,X,Y,Ink,4.4f);Line(U,V,X,Y,Mark,2);
+                    }
+                }else if(A.held||R.Blade.cursor.capture){
+                    Box(717,402,6,6,Ink);Box(718.5f,403.5f,3,3,Mark);
+                }
+            }
             if(G.perfect>.25f)Text(TEXT("받아치기"),720,612,14,Gold);
             return;
         }
@@ -2352,7 +2458,7 @@ void AArenaHUD::DrawHUD()
             if(G.horseUnlocked())Text(G.a.mounted?TEXT("H   하마     Ctrl   천천히"):TEXT("H   군마 호출"),180,644,15,Gold);
             if(G.climate.thunder>0&&G.climate.struck)Text(G.climate.struck==3?TEXT("양측 낙뢰 피격"):G.climate.struck==1?TEXT("낙뢰 피격"):TEXT("상대 낙뢰 피격"),720,214,18,Paper);
             if(G.perfect>0)Text(TEXT("받아치기 성공"),720,175,20,Gold);
-            else if(G.countered>0)Text(TEXT("읽힌 공격   /   Q로 부위 변경"),720,175,18,Paper);
+            else if(G.countered>0)Text(TEXT("공격을 읽혔다   ·   방향을 바꿔라"),720,175,18,Paper);
             else if(G.missile.flying()){
                 Text(G.missile.type==Sand::Throw::Stone?TEXT("돌팔매   ·   회피"):TEXT("그물   ·   회피"),720,178,17,Paper);
             }else if(G.b.swing>.38f){
@@ -2379,7 +2485,7 @@ void AArenaHUD::DrawHUD()
             if(G.a.flash>0)DrawRect(C(.7f,.012f,0,G.a.flash*.59f),0,0,W,H);
             Box(42,708,294,65,Ink);
             Box(42,708,4,65,Gold);
-            Text(FString::Printf(TEXT("Q    %s"),Zones[G.a.target]),64,729,16,Paper,false);
+            Text(R.Director.First?TEXT("마우스   공격 방향"):TEXT("휠 홀드   공격 방향"),64,729,15,Paper,false);
             Text(R.Director.First?TEXT("V   1인칭     휠   거리"):TEXT("V   시점     휠   거리"),64,754,13,Ash,false);
             Text(FString::Printf(TEXT("%.1f m"),(G.a.p-G.b.p).len()),272,741,15,Gold);
             Box(521,735,398,40,Ink);
