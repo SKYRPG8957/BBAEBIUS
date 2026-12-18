@@ -97,7 +97,9 @@ struct FGroundPose {
         const float Stagger=FMath::Clamp(B.step,-10.f,10.f);
         const double Sway=1.26*Shift+.36*Stagger;
         const double Lower=.42*(L.lift+R.lift)-.22*FMath::Abs(Stagger)-.54*FMath::Abs(Shift);
-        Hips.AddToTranslation(Facing.RotateVector(FVector(-B.back*6,Sway,Lower)));
+        const auto& Action=Frame.Stance;
+        const double Fold=FMath::Clamp(double(Action.bend()+Action.slide+Action.jump),0.,1.);
+        Hips.AddToTranslation(Facing.RotateVector(FVector(-B.back*6+Action.back(),Sway,Lower-Action.drop())));
         Hips.SetRotation(FQuat(Facing.GetForwardVector(),-.026*Shift-.2*B.side)*Hips.GetRotation());
         Bones[Pelvis]=Hips.GetRelativeTransform(Bones[Root]);
         auto Turn=[&](Index Id,double Roll,double Pitch,double Yaw){
@@ -110,8 +112,8 @@ struct FGroundPose {
             const FQuat Basis=Parent.Inverse()*Facing;
             Bone.SetRotation((Basis*Q*Basis.Inverse()*Bone.GetRotation()).GetNormalized());
         };
-        Turn(Spine,.017*Shift-B.side,-B.back,B.twist);
-        Turn(Neck,B.side*.46,B.back*.38,-B.twist*.33);
+        Turn(Spine,.017*Shift-B.side,-B.back+Action.lean(),B.twist);
+        Turn(Neck,B.side*.46,B.back*.38-Action.lean()*.72,-B.twist*.33);
         for(int I=0;I<2;++I){
             FChain& C=Chain[I];
             FLeg& Leg=Legs[I];
@@ -129,23 +131,41 @@ struct FGroundPose {
             Target.Z+=P.lift;
             const double Catch=Frame.Shuffle?FMath::Max(0.,Stagger*Sign)*(1-P.load):0;
             Target+=Facing.RotateVector(FVector(0,Sign*Catch,.33*Catch));
+            FQuat FootAxis=C.Foot.GetRotation();
+            if(Fold>.00001){
+                // Keep the authored horizontal step for a crouching walk. A slide
+                // replaces the run with one heel leading and a bent support knee.
+                const double Sink=FMath::Clamp(Action.duck*(1.-Frame.Speed/1.05),0.,1.);
+                const double Plant=FMath::Clamp(Sink+Action.slide,0.,1.);
+                const FQuat Flat=Facing*Leg.Offset.GetRotation().Inverse();
+                const double Height=-Flat.RotateVector(Leg.Offset.GetTranslation()).Z;
+                FVector Local=Facing.UnrotateVector(Target);
+                Local.X=Local.X*(1.-Action.slide)+Action.reach(I);
+                Local.Y=FMath::Lerp(Local.Y+Sign*Action.duck*4.,Sign*15.,double(Action.slide));
+                Local.Z=FMath::Lerp(Local.Z,Height+P.lift,Plant)+Action.lift(I);
+                Target=Facing.RotateVector(Local);
+                FootAxis=FQuat::Slerp(FootAxis,Flat,Plant);
+            }
             FVector Axis=(Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal();
             FVector Bend=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),Axis);
             if(Bend.SizeSquared()<1.)Bend=Facing.RotateVector(FVector(1,Sign*.09,0));
-            const FVector Pole=Knee.GetLocation()+Bend.GetSafeNormal()*45.;
+            const FVector Open=Facing.RotateVector(FVector(1.,Sign*(.17+.26*Action.slide),0.));
+            const FVector Pole=FMath::Lerp(Knee.GetLocation()+Bend.GetSafeNormal()*45.,
+                Thigh.GetLocation()+Open*78.,Fold);
             AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Pole,Target,false,1.,1.);
             Foot.SetRotation((FQuat(Facing.GetForwardVector(),P.roll)*FQuat(Facing.GetRightVector(),-P.pitch)*
-                C.Foot.GetRotation()).GetNormalized());
+                FootAxis).GetNormalized());
             Bones[C.Thigh]=Thigh.GetRelativeTransform(Hips);
             Bones[C.Knee]=Knee.GetRelativeTransform(Thigh);
             Bones[C.Ankle]=Foot.GetRelativeTransform(Knee);
             const FTransform Base=Leg.Offset*Foot*World;
-            Leg.Sole.Sample(Frame.Stones,Base,World.GetLocation().Z,P.load);
+            const float Load=Frame.InAir?0.f:P.load;
+            Leg.Sole.Sample(Frame.Stones,Base,World.GetLocation().Z,Load);
             Result.Forefoot[I]=Base.TransformPosition(FVector(11,Sign*2,0));
             // Centre of the rounded toe cap, 4.6 cm behind the actual 17.65 cm tip.
             Result.ToeBox[I]=Base.TransformPosition(FVector(13.05,Sign*1.7,3.9));
             Result.Heel[I]=Base.TransformPosition(FVector(-1.9,0,0));
-            Result.Load[I]=P.load;
+            Result.Load[I]=Load;
             for(float D:Leg.Sole.Dent)Result.Dent[I]=FMath::Max(Result.Dent[I],D);
         }
         Result.Side=B.side;Result.Evaluated=true;
