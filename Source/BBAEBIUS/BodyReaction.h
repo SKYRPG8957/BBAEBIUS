@@ -3,6 +3,93 @@
 #include "RecoverySupport.h"
 
 namespace Sand {
+inline bool bodyActive(const Fighter& f){
+    return f.hp>0&&!f.headLost&&f.trauma.ending==Condition::Active;
+}
+
+// Physical requirements only. Keep freeToAct and the existing attack timers
+// at input time. Recheck the limb used by the move at contact or net release.
+struct BodyUse {
+    bool step[2]={},guard=false,weapon=false,net=false;
+    bool allows(int move)const{
+        if(move==Bash)return guard;
+        if(move==Net)return net;
+        if(move==Trip)return weapon&&step[0]&&step[1];
+        return weapon&&(move==Slash||move==Thrust||move==Swing||move==Smash);
+    }
+    static BodyUse from(const Fighter& f){
+        BodyUse out;
+        if(!bodyActive(f)||f.knock||f.trauma.falling()||(f.prone()&&!f.crawling()))return out;
+        if(!f.prone()&&!f.mounted){
+            const auto in=SupportInput::from(f);
+            for(int i=0;i<2;++i)out.step[i]=in.usable[i].sole;
+        }
+        out.guard=f.canBlock();
+        out.net=!f.severed; // Game::choose already selects the school and throw cooldown.
+        out.weapon=true; // CP01: severed is the left arm. Right-arm pain is not loss.
+        return out;
+    }
+};
+
+// Forward-declarable from Duel.h before the complete Game definition.
+inline bool bodyAllows(const Fighter& f,int move){
+    return BodyUse::from(f).allows(move);
+}
+
+// Per performer, keyed by stable slot rather than camera focus. Consume once
+// on the game thread, before the existing Fallen guard hands motion to Chaos.
+struct FallEdges {
+    struct Event {
+        bool start=false,dropLeft=false,dropWeapon=false;
+        float pelvisDown=0,back[2]={}; // velocity changes in cm/s, left then right
+    };
+    unsigned bout=0;
+    bool fallen=false,leftLost=false;
+    void reset(unsigned id){*this={};bout=id;}
+    Event take(unsigned id,const Fighter& f,bool leftAttached,bool weaponAttached){
+        Event out;
+        if(id!=bout||fallen)return out;
+        fallen=!bodyActive(f);
+        if(!leftLost&&(f.severed||fallen)){
+            leftLost=true;
+            out.dropLeft=leftAttached;
+        }
+        if(!fallen)return out;
+        out.start=true;
+        out.dropWeapon=weaponAttached;
+        // Preserve the rider's launch and an already grounded body's contact.
+        if(f.mounted||f.grounded)return out;
+        const auto in=SupportInput::from(f);
+        const float weight=1-cap(f.trauma.low);
+        const bool abrupt=f.headLost||f.bothLegsLost;
+        out.pelvisDown=(abrupt?145.f:78.f)*weight;
+        for(int i=0;i<2;++i)if(in.usable[i].knee)
+            out.back[i]=(abrupt?56.f:32.f)*weight;
+        return out;
+    }
+};
+
+// One consumer per Game, after tick has resolved simultaneous exits and
+// replaced fallen team rivals. Share this single value with the UI and E08.
+struct BoutResult {
+    struct Start {
+        unsigned bout=0;
+        int phase=Fight;
+        bool grandmother=false;
+        bool started()const{return phase!=Fight;}
+    };
+    unsigned bout=0;
+    bool sent=false;
+    void reset(unsigned id){bout=id;sent=false;}
+    Start take(const Game& g){
+        if(g.boutId!=bout||sent||g.phase==Fight)return {};
+        const auto cause=g.a.trauma.ending;
+        const bool died=cause==Condition::Immediate||cause==Condition::Delayed;
+        sent=true;
+        return {bout,g.phase,g.phase==Defeat&&died};
+    }
+};
+
 // Shared additive pose cues. All amplitudes are art direction in radians or cm.
 // The observed fall timing is already selected by Trauma::drop. Do not sample it twice.
 struct BodyReaction {
@@ -15,10 +102,15 @@ struct BodyReaction {
     SupportInput support;
     int sequence=0;
     float groundAge=0,pull=0,settled=0,leftHeight=9;
+    float buckle[2]={}; // additive knee flexion, handed off at ground contact
     bool low=false;
     static BodyReaction derive(const Fighter& f,float seconds,float flinch){
         BodyReaction out;
-        if(f.hp<=0||f.headLost||f.trauma.ending!=Condition::Active)return out;
+        if(!bodyActive(f)){
+            out.support.active=out.support.grounded=false;
+            for(auto& limb:out.support.usable)limb={false,false,false};
+            return out;
+        }
         out.active=true;out.shieldArm=!f.severed;
         const float deficit=cap(1-f.breath*.01f);
         const float effort=cap(.13f*f.speed+.45f*f.trauma.fatigue+deficit);
@@ -74,8 +166,16 @@ struct BodyReaction {
         if(out.oneLeg){
             // Same phase as Game::walk. The right leg is the only remaining support.
             out.hop=cap(sinf(f.hop*8.38f));
+            out.buckle[1]=.77f-.53f*out.hop; // existing CastMotion right knee
             out.chestRoll-=.22f-.08f*out.hop;
             out.drop+=6*(1-out.hop);
+        }
+        if(t.descending()){
+            // Peak before impact. LandingMotion owns the knees from contact on.
+            const float descent=cap(t.fallTime/t.contact);
+            const float fold=4*descent*(1-descent);
+            for(int i=0;i<2;++i)if(out.support.usable[i].knee)out.buckle[i]=.52f*fold;
+            out.drop+=(f.bothLegsLost?8.f:3.f)*fold;
         }
         if(out.low){
             if(out.support.grounded)out.groundAge=t.contact>0?t.fallTime-t.contact:f.collapse;
