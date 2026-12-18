@@ -720,7 +720,7 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     const int Site=Crown?Sand::Head:LeftArm?Sand::Arm:(Index==9||Index==11)?4:Sand::Leg;
     auto& Source=Wounds[Site];
     Source.Parent=Skin->GetParentBone(Bone);
-    Source.Offset=Skin->GetSocketTransform(Source.Parent).InverseTransformPosition(Pivot.GetLocation());
+    const auto SocketParent=Skin->GetSocketTransform(Source.Parent);
     const FName End=LeftArm?"hand_l":Index==9?"foot_r":"foot_l";
     FVector Link=Crown?Pivot.GetUnitAxis(EAxis::Z)*16:Skin->GetSocketLocation(End)-Pivot.GetLocation();
     if(Index==11||Index==18)Link=Pivot.GetUnitAxis(EAxis::X)*18;
@@ -729,6 +729,15 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     AActor* Owner=Skin->GetOwner();
     auto* Shape=NewObject<UBoxComponent>(Owner);
     Shape->SetWorldTransform(Frame);
+    // The hand/foot is the end of the whole limb. Use the first real
+    // segment for the cut plane so that bent elbows do not tilt the socket.
+    const bool IsAnkle=Index==11||Index==18;
+    FVector Axis=Pivot.GetLocation()-SocketParent.GetLocation();
+    if(!Crown&&!IsAnkle){
+        const FName Next(LeftArm?TEXT("lowerarm_l"):Index==9?TEXT("calf_r"):TEXT("calf_l"));
+        if(Skin->GetBoneIndex(Next)!=INDEX_NONE)Axis=Skin->GetSocketLocation(Next)-Pivot.GetLocation();
+    }
+    Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle);
     float Radius=Crown?13:LeftArm?7:9;
     Shape->InitBoxExtent({Radius,Radius,Crown?14.:Link.Size()*.5+4});
     Shape->SetCollisionProfileName("PhysicsActor");
