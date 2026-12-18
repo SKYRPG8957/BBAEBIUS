@@ -200,6 +200,21 @@ static void live(int hz){
     for(int n:{10,15,21}){
         Game master=arena(n,Series::Infinite);
         master.field=true;master.round();
+        if(master.a.mounted){
+            Game riding=master;RivalRhythm horseBrain;
+            bool snared=false;
+            for(int t=0;t<12*hz&&!riding.mount.fled;++t){
+                riding.tick(dt,0);horseBrain.step(riding,dt);
+                CHECK(riding.a.hp==riding.a.maxHp&&riding.a.root==0);
+                snared|=riding.mount.snare>0;
+                CHECK(horseBrain.mounted==riding.a.mounted);
+            }
+            CHECK(snared&&riding.mount.hits==3&&riding.mount.fled);
+            CHECK(!riding.a.mounted&&riding.a.knock>0);
+            CHECK(!riding.study.feet.closing&&!riding.study.feet.returnUntil);
+            // Same seed and opponent, with the player on foot from the start.
+            master.a.mounted=false;
+        }
         bool caught=false,finish=false;
         for(int t=0;t<12*hz&&!master.a.knock;++t){
             master.tick(dt,0);rhythm.step(master,dt);

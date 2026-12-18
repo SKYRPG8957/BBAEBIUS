@@ -9,6 +9,7 @@ struct RivalRhythm {
     DuelPacing pacing;
     unsigned bout=0;
     int focus=-1;
+    bool mounted=false;
     float last=-1;
 
     void step(Game& game,float dt){
@@ -18,7 +19,12 @@ struct RivalRhythm {
             study.events={};study.tendency=study.spacing=0;study.feet={};
             return;
         }
-        if(bout!=game.boutId||focus!=game.focusChanges||game.roundTime<last){
+        // Hoof speed is not footwork. A fall changes the engagement without
+        // necessarily changing the opponent, the bout or its decision timer.
+        const bool swap=mounted!=game.a.mounted;
+        if(swap||bout!=game.boutId||focus!=game.focusChanges||game.roundTime<last){
+            mounted=game.a.mounted;
+            if(swap)study.events={};
             pacing.reset();bout=game.boutId;focus=game.focusChanges;last=-1;
             study.tendency=study.spacing=0;study.feet={};
         }
