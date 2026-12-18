@@ -29,6 +29,11 @@ struct FFractureScenario {
     unsigned probeSwing=0;
     int missAt=0;
     float probeRange=1.82f;
+    // After a mace opens the guard the head must travel to the fighter,
+    // past the space previously occupied by the board. Change approach and
+    // attack line between misses instead of repeating the same empty arc.
+    int followTries=0;
+    float bodyRange()const{return followTries==0?1.51f:followTries==1?1.31f:1.13f;}
     int age=0,attempts=0,charge=0,button=0,settled=0,errors=0;
     int contactAt=0,breakAt=0,landAt=0,shownAt=0,followAt=0,startAt=0;
     int guardHits=0,firstPass=0,plan=0;
@@ -66,7 +71,7 @@ struct FFractureScenario {
         round=g.boutId;owner=1;enemy=2+unsigned(g.b.slot);
     }
     float Range()const{
-        if(breakAt)return sword?(missAt?1.054f:probeRange):1.15f;
+        if(breakAt)return sword?(missAt?1.054f:probeRange):bodyRange();
         if(setup.valid())return setup.range;
         // When a line finds resistance, repeat it on the same part of the
         // shield. Otherwise vary only stance distance and steering input.
@@ -113,8 +118,10 @@ struct FFractureScenario {
                                 Line::LowRight,Line::FromLeft,Line::High};
         button=breakAt&&sword?Heavy:Light;
         if(breakAt){
-            line=sword?Line::Point:Line::FromRight;
+            line=sword?Line::Point:followTries==0?Line::High:
+                followTries==1?Line::FromLeft:Line::LowRight;
             charge=12;
+            if(!sword)++followTries;
         }else if(setup.valid()){
             line=Line(setup.cut);charge=setup.hold;
         }else if(plan<6){
