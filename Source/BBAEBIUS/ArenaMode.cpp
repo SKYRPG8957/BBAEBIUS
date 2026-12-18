@@ -738,10 +738,15 @@ struct FArenaRuntime
         }
         if(!N){
             Tune.resetMouse();Duel.round();
-            constexpr float Distances[]={1.44f,7.51f,7.92f,1.40f,4.15f};
+            // Match the active frames, not the end of each skid. Wet sand
+            // limits sprint speed even though it extends the eventual stop.
+            constexpr float Distances[]={1.39f,7.44f,6.09f,1.39f,4.15f};
             float Gap=Distances[Test];
+            if(!Test)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepCrouch="),Gap);
+            if(Test==3)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepJump="),Gap);
             if(Test==1)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepDry="),Gap);
             if(Test==2)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepWet="),Gap);
+            if(FParse::Param(FCommandLine::Get(),TEXT("ArenaStepMiss")))Gap+=2.6f;
             Duel.a.p={-FMath::Clamp(Gap,1.1f,12.f),0,0};Duel.b.p={0,0,0};
             Duel.a.face={1,0,0};Duel.b.face={-1,0,0};
             Duel.yaw=Duel.elevation=Duel.orbit=0;Duel.think=90;
@@ -776,6 +781,21 @@ struct FArenaRuntime
             Stance.duck,Stance.slide,Player.posture.height,Ground.Load[0],Ground.Load[1],H.Z,L.X,L.Z,R.X,R.Z,
             Ground.Heel[0].Z,Ground.Heel[1].Z,Ground.ToeBox[0].Z,Ground.ToeBox[1].Z,
             int(Player.cut),float(Player.swing),int(Player.block),Player.posture.abrasions);
+        if(Hero.Sword&&Hero.Shield){
+            const auto Held=FFallingWeapon::Attachment(Hero.Sword);
+            Sand::FallingBlade::Frame Model;
+            Sand::MeasuredStrike::handShape(Model,Hero.Kit,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),
+                Player.gear.weaponBroken);
+            const auto Tip=Held.origin+Held.z*Model.blade.b.z;
+            double Rim=999.;
+            const auto Board=Hero.Shield->GetComponentTransform();
+            for(const FVector& Loc:Hero.GroundShield.Hull)
+                Rim=FMath::Min(Rim,Board.TransformPosition(Loc).Z-Player.p.z*100.);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_EDGE c=%d f=%d hand=%.3f,%.3f,%.3f tip=%.3f,%.3f,%.3f lower=%.3f rim=%.2f active=%d grounded=%d"),
+                Test,N,Held.origin.x,Held.origin.y,Held.origin.z,Tip.x,Tip.y,Tip.z,
+                Tip.z-Model.blade.radius-Player.p.z,Rim,int(Player.edgeDriven&&!Player.edgeClosed&&Player.swing>0),
+                int(EdgeA.Live.grounded()));
+        }
         if(Player.swing>0)StepMask|=1<<Test;
         const bool Fresh=StepLast!=Duel.b.touchSerial;
         if(Fresh){
@@ -792,7 +812,8 @@ struct FArenaRuntime
             (N>=20&&N<=100&&N%10==0);
         const FVector Focus=WorldPoint(Player.p)+FVector(58,0,Test==3?125.:88.);
         if(!FParse::Param(FCommandLine::Get(),TEXT("ArenaStepPOV"))){
-            Aim=Focus;Eye=Aim+FVector(-94,-434,30);Lens=55;
+            const double Side=FParse::Param(FCommandLine::Get(),TEXT("ArenaStepGrip"))?1.:-1.;
+            Aim=Focus;Eye=Aim+FVector(-94,Side*506,30);Lens=56;
         }
         if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
