@@ -10,6 +10,35 @@ struct FPoleScenario {
     }
     static constexpr int Ready=22,Hold=37,Fixture=12,Duration=156,Advance=5,Attempts=5;
     struct Record {V point{},axis{};float remaining=0;};
+    // Development observation only. The fixture, source pose, movement
+    // and verdict never depend on this independent projection.
+    struct Surface {
+        float mm[5]{};
+        int count=0,lowest=0;
+        template<class TFit>
+        static Surface measure(const TFit& shape,float floor){
+            static_assert(TFit::Limit==4);
+            Surface out;
+            if(!shape.box.valid()||shape.count<0||shape.count>TFit::Limit)return out;
+            const auto& frame=shape.box;
+            const auto& half=shape.half;
+            float base=0;
+            for(int corner=0;corner<8;++corner){
+                const V p{corner&1?half.x:-half.x,corner&2?half.y:-half.y,corner&4?half.z:-half.z};
+                const float z=TFit::place(frame,p).z;
+                if(!corner||z<base)base=z;
+            }
+            out.count=1+shape.count;out.mm[0]=1000*(base-floor);
+            for(int i=1;i<out.count;++i){
+                const auto& s=shape.caps[i-1];
+                const float z=TFit::place(frame,s.at(.5f)).z;
+                const float reach=fabsf(TFit::place(frame,s.b).z-TFit::place(frame,s.a).z)*.5f+s.radius;
+                out.mm[i]=1000*(z-reach-floor);
+                if(out.mm[i]<out.mm[out.lowest])out.lowest=i;
+            }
+            return out;
+        }
+    };
     static constexpr int Delay=84,GroundReady=Delay+Ready,GroundEnd=Delay+Duration+36;
     Record path[GroundEnd]{};
     static constexpr int Profiles=4;
@@ -312,6 +341,16 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         }
         T.observe(Held,float(Body->GetPhysicsAngularVelocityInRadians().Size()),
             float(Body->GetPhysicsLinearVelocity().Size()*.01),float(Position.Z*.01),Piece.bottom);
+        static const bool SurfaceProbe=FParse::Param(FCommandLine::Get(),TEXT("ArenaLooseProbe"));
+        if(SurfaceProbe&&(T.age==T.placed||T.age==T.first||T.age==T.released||
+           (T.ground()&&T.age==Scenario::GroundReady)||
+           (T.first&&!T.landingShot&&T.settled==(T.ground()?6:1))||
+           T.age==(T.ground()?Scenario::GroundEnd:Scenario::Duration))){
+            const auto Measurement=Scenario::Surface::measure(FLooseFit::Read(Body),0.f);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_SURFACE case=%d age=%d part=%u count=%d lowest=%d min_mm=%.2f sensor_mm=%.2f root_mm=%.2f caps_mm=(%.2f %.2f %.2f %.2f)"),
+                PoleCase,T.age,T.id,Measurement.count,Measurement.lowest,Measurement.mm[Measurement.lowest],
+                Piece.bottom*1000.,Measurement.mm[0],Measurement.mm[1],Measurement.mm[2],Measurement.mm[3],Measurement.mm[4]);
+        }
         if(T.first)Aim=FMath::Lerp(Aim,Position,T.released?.76:.40);
         if(T.ground()&&T.age==Scenario::GroundReady)PoleShot(TEXT("settled_before"));
         if((T.mode==Scenario::Miss||T.mode==Scenario::GroundMiss)&&T.age==PoleRun.at)PoleShot(TEXT("miss"));
