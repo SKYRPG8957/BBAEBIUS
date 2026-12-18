@@ -382,6 +382,8 @@ struct FFallingWeapon {
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true);
         Action.guarding=Held&&G.fallGuard(Victim);
         Action.parry=Action.guarding&&Victim.parry>0;
+        Action.slide=Owner.sliding();
+        Action.air=Owner.posture.airborne();
         Action.thrust=Sample.motion.line==Sand::AttackMotion::Line::Point;
         return Live.sample(Action,Tick,Sample,Dt,Hit);
     }
