@@ -459,7 +459,8 @@ struct FArenaRuntime
     FFootTrips Trips;
     FPoleHookView PoleHook;
 #if !UE_BUILD_SHIPPING
-    const bool TestTrips=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootTripCheck"));
+    const bool TestTrips=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootTripCheck"))||
+        FParse::Param(FCommandLine::Get(),TEXT("ArenaRivalTripCheck"));
 #else
     static constexpr bool TestTrips=false;
 #endif

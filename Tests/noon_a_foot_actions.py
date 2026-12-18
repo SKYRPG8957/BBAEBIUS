@@ -43,7 +43,17 @@ for c in range(5):
     if c==3:
         assert active[0]['cut']==1 and max(r['lift'] for r in seq)>.6 and seq[-1]['air']==0
         assert all(max(r['loads'])<.01 for r in seq if r['lift']>.15)
-assert slides[1]>slides[0]*1.2
 print('slide distances',slides,'measured contacts',[(r['c'],r['zone'],r['height']) for r in hits])
-assert all(any(r['c']==i and r['measured'] and not r['shield'] and r['zone']==(3 if i==3 else 2) for r in hits) for i in range(4))
-print('PASS low guard, contact regions, slide support, dry abrasion and landing')
+assert 'TEXT("ArenaRivalTripCheck")' in s
+if '-ArenaStepMiss' in log:
+    # In a clear lane, the wet skid outlasts the dry skid, without a phantom hit.
+    assert not hits and slides[1]>slides[0]*1.2 and slides[0]>1.5
+    assert 'ARENA_STEP_END actions=31 zones=0' in log
+else:
+    # In a close duel both skids end at the other body's clearance.
+    assert len(hits)==4 and 'ARENA_STEP_END actions=31 zones=15' in log
+    assert all(any(r['c']==i and r['measured'] and not r['shield'] and r['zone']==(3 if i==3 else 2) for r in hits) for i in range(4))
+    for i in (1,2):
+        part=[r for r in rows if r['c']==i and r['slide']]
+        assert -1.25<part[-1]['x']<-1.0 and part[-1]['speed']>1.0
+print('PASS low guard, contact or miss, slide support, dry abrasion and landing')
