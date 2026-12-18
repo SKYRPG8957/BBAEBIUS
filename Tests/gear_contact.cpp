@@ -53,8 +53,14 @@ void live(int hz){
         Hit h;
         if(!edge.sample(attack(),k+1,p,dt,h))continue;
         ++hits;
+        // Blade moves +16 m/s, shield +2 m/s. Debris inherits the world
+        // velocity, while wear correctly keeps the relative 14 m/s.
+        assert((edge.gearWorldVelocity-V{0,16,0}).len()<.001f);
+        assert((edge.gearWorldNormal-V{0,-1,0}).len()<.001f);
         assert(!edge.takeGear(k,11,22).touch.valid());
         const auto i=edge.takeGear(k+1,11,22);
+        assert((edge.gearWorldVelocity-h.bladeVelocity).len()<1.e-6f);
+        assert((edge.gearWorldNormal-h.touch.normal).len()<1.e-6f);
         assert(i.owner==1&&i.victim==6&&i.bout==7&&i.swing==4);
         assert(i.weaponId==11&&i.shieldId==22&&i.weapon==G::Weapon::Sword);
         assert(!edge.takeGear(k+1,11,22).touch.valid());
@@ -68,6 +74,7 @@ void live(int hz){
         assert(!pair.a.strike(pair.b,i).accepted);
     }
     assert(hits==1);
+    assert(!edge.gearWorldVelocity.len()&&!edge.gearWorldNormal.len());
     std::printf("C09a %d Hz moving guard, owner 1 to 6, blade %.3f shield %.3f\n",
         hz,pair.a.weaponWear,pair.b.shieldWear);
 }
@@ -88,6 +95,8 @@ void rotation(){
     assert((i.hand-x.point(y.origin)).len()<.0002f);
     assert((i.touch.point-x.point(h.touch.point)).len()<.0002f);
     assert((i.touch.relative-x.vector(h.touch.relative)).len()<.0002f);
+    assert((edge.gearWorldVelocity-h.bladeVelocity).len()<1.e-6f);
+    assert((edge.gearWorldNormal-h.touch.normal).len()<1.e-6f);
     assert((i.cutAxis-x.vector(y.y)).len()<.0002f);
     assert((i.hand-x.point(mix(p.frame.hand,q.frame.hand,u))).len()>.06f);
     Pair actual,end;
@@ -137,6 +146,7 @@ void invalid(){
         if(test==8)edge.cut();
         if(test==9)edge.reset();
         assert(!edge.takeGear(2,11,22).touch.valid());
+        assert(!edge.gearWorldVelocity.len()&&!edge.gearWorldNormal.len());
     }
     MeasuredStrike edge;Hit h;auto a=attack();a.parry=true;
     assert(sweep(edge,pose(.50f,-.593f,0),pose(.40f,.807f,0),h,a));

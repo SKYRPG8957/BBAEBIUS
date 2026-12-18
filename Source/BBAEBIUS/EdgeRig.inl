@@ -31,7 +31,11 @@ public:
                owner.throwing==Throw::None&&owner.move!=Bash&&owner.move!=Net;
     }
     void reset(){*this=MeasuredStrike{};}
-    void cut(){have=false;pending={};}
+    // At the accepted sweep, before gearAt projects the contact into the
+    // moving shield frame. World metres/second and outward unit normal.
+    // takeGear consumes only the logical contact. Read before the next pose.
+    V gearWorldVelocity{},gearWorldNormal{};
+    void cut(){have=false;pending={};gearWorldVelocity={};gearWorldNormal={};}
     // Consume only after the gameplay side accepted this pair and pose.
     // Logical inventory IDs are independent of transient component IDs.
     GearStress::Input takeGear(std::uint64_t tick,unsigned primary,unsigned secondary,
@@ -49,7 +53,7 @@ public:
         hit={};
         if(seen&&(action.bout<last.bout||(action.bout==last.bout&&
             (tick<=step||action.swing<last.swing))))return false;
-        pending={};
+        pending={};gearWorldVelocity={};gearWorldNormal={};
         const bool next=!seen||action.bout!=last.bout||action.swing!=last.swing;
         if(next)stopped=false;
         const bool adjacent=have&&!next&&tick==step+1&&action.owner==last.owner&&action.victim==last.victim;
@@ -66,7 +70,13 @@ public:
             if(span.valid()&&dt*(span.to-span.from)>=.000001f)
                 found=trace(action,now,span,dt,hit);
         }
-        if(found&&hit.touch.shield)pending=gearAt(prior,now,hit);
+        if(found&&hit.touch.shield){
+            pending=gearAt(prior,now,hit);
+            if(pending.touch.valid()){
+                gearWorldVelocity=hit.bladeVelocity;
+                gearWorldNormal=hit.touch.normal;
+            }
+        }
         prior=now;
         return found;
     }
@@ -121,7 +131,7 @@ private:
         float gap(float t)const{return at(t).z-ground-rise*t;}
         bool floor(float lo,float hi,float a,float b)const{
             // Linear floor and hand motion. For the remaining rotating
-            // offset the maximum deviation from a chord is |p''| dt²/8.
+            // offset the maximum deviation from a chord is |p''| dt짼/8.
             const float least=fminf(a,b),error=bend*sq(hi-lo)*.125f;
             if(least>.00002f+error)return false;
             if(least<=.00002f||error<.000005f)return true;
