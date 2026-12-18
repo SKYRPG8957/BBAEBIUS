@@ -193,21 +193,26 @@ public:
 };
 
 // A mark is evaluated on the original curved face, in the same local frame
-// as the dent. Its fine grid only interpolates that face's existing bent
-// positions. No second displaced skin, new collision or independent decal.
+// as the dent. Metal retains the exact forged triangle. On coarse leather,
+// the existing displacement field is sampled inside the contact instead.
+// No second displaced skin, new collision or independent decal.
 struct CuirassFinish {
     static constexpr int Limit=12288;
     V center{},normal{},tangent{},side{};
     float length=0,width=0,depth=0,power=0,slide=0;
-    bool point=false;
+    bool point=false,hide=false;
+    static constexpr float HideRadius=.032f;
 
-    bool begin(const WoundMark& hit){
-        if(!hit.serial||hit.zone!=Chest||hit.layer!=WoundLayer::Plate||
+    bool begin(const WoundMark& hit,WoundLayer layer=WoundLayer::Plate){
+        const bool puncturedHide=layer==WoundLayer::Leather&&hit.kind==WoundKind::Puncture;
+        if(!hit.serial||hit.zone!=Chest||hit.layer!=layer||
+           (layer!=WoundLayer::Plate&&!puncturedHide)||
            (hit.kind!=WoundKind::Puncture&&hit.kind!=WoundKind::Bruise)||
            !std::isfinite(hit.point.len())||!(fabsf(hit.normal.len()-1)<.01f)||
            !(fabsf(hit.tangent.len()-1)<.01f)||!(fabsf(dot(hit.tangent,hit.normal))<.01f)||
            !(hit.incidence>=0&&hit.incidence<=1&&hit.severity>=0&&hit.severity<=1&&
              hit.depth>=0&&hit.depth<=1&&hit.pressure()>0))return false;
+        hide=puncturedHide;
         center=hit.point;normal=hit.normal;tangent=hit.tangent;
         side=cross(normal,tangent);power=hit.pressure();slide=1-hit.incidence;
         point=hit.kind==WoundKind::Puncture;
@@ -224,15 +229,28 @@ struct CuirassFinish {
     // inside a triangle while all three corners miss the narrow entry.
     int divisions(const Vertex* face)const{
         const V a=face[0].p,b=face[1].p,c=face[2].p;
-        if(dot(a-center,a-center)>.18f*.18f||
-           dot(face[0].n+face[1].n+face[2].n,normal)<1.15f)return 0;
-        const V u=local(a),v=local(b),w=local(c);
+        if(!hide&&(dot(a-center,a-center)>.18f*.18f||
+           dot(face[0].n+face[1].n+face[2].n,normal)<1.15f))return 0;
+        const V u=hide?a-center:local(a),v=hide?b-center:local(b),w=hide?c-center:local(c);
         auto gap=[](float x,float y,float z){
             return fmaxf(0,fmaxf(fminf(x,fminf(y,z)),-fmaxf(x,fmaxf(y,z))));
         };
-        if(sq(gap(u.x,v.x,w.x))+sq(gap(u.y,v.y,w.y))+sq(gap(u.z,v.z,w.z))>=1)return 0;
+        const float distance=sq(gap(u.x,v.x,w.x))+sq(gap(u.y,v.y,w.y))+sq(gap(u.z,v.z,w.z));
+        // Include both sides of every shared edge in the affected sphere.
+        // Equal fractions and a zero correction at the border prevent gaps.
+        if(hide)return distance<sq(HideRadius)?6:0;
+        if(distance>=1)return 0;
         const float edge=fmaxf((a-b).len(),fmaxf((a-c).len(),(b-c).len()));
         return int(cap(ceilf(edge/(point?.0018f:.0034f)),1,14));
+    }
+    float correction(V p)const{
+        if(!hide)return 0;
+        return cap((sq(HideRadius)-dot(p-center,p-center))/(sq(HideRadius)-sq(.017f)));
+    }
+    static V flex(const ArmorResponse& damage,V rest,V coarse,float weight){
+        if(weight<=0)return coarse;
+        const V fine=rest+damage.sample(rest,CuirassSurface::Travel).offset;
+        return mix(coarse,fine,cap(weight));
     }
     static int samples(int steps){return (steps+1)*(steps+2)/2;}
     // Keep the source triangle's orientation. The UE adapter applies the
@@ -296,12 +314,13 @@ struct CuirassFinish {
             gx=-x*curve-.12f*fold;
             gy=-y*curve;
         }
-        const float polish=cap(lip*fade);
+        const bool fiber=hide&&coat.metal<.5f;
+        const float polish=cap(lip*fade*(fiber?.81f:1.f));
         const bool bronze=(coat.color>>16)>(coat.color&255)*1.2f;
-        const Tint clean=bronze?0xe7ac66:0xc9d3da;
+        const Tint clean=fiber?0x9e5930:bronze?0xe7ac66:0xc9d3da;
         coat.color=CuirassSurface::mixColor(coat.color,0x010102,shadeIn*fade);
         coat.color=CuirassSurface::mixColor(coat.color,clean,polish);
-        coat.metal+=(.91f-coat.metal)*polish;
+        if(!fiber)coat.metal+=(.91f-coat.metal)*polish;
         const V tilt=tangent*gx+side*gy;
         coat.direction=(coat.direction+(tilt-coat.direction*dot(tilt,coat.direction))*fade).unit();
     }
@@ -365,7 +384,7 @@ struct FCuirassContact {
 
         void Add(FProcMeshSection& Base,const Sand::Mesh& Rest,const Sand::WoundMark& Hit){
             Sand::CuirassFinish NewMark;
-            if(!NewMark.begin(Hit)||Marks.Num()>=Sand::WoundResponse::Capacity)return;
+            if(!NewMark.begin(Hit,Hit.layer)||Marks.Num()>=Sand::WoundResponse::Capacity)return;
             TArray<FFace> Pending;
             auto& Ids=Base.ProcIndexBuffer;
             int32 Need=0;
@@ -387,7 +406,8 @@ struct FCuirassContact {
             Marks.Add(NewMark);
             Total+=Need;
         }
-        void Draw(UProceduralMeshComponent* Part,const FProcMeshSection& Base,const Sand::Mesh& Rest){
+        void Draw(UProceduralMeshComponent* Part,const FProcMeshSection& Base,const Sand::Mesh& Rest,
+                  const Sand::ArmorResponse& Damage){
             FProcMeshSection Detail;
             Detail.ProcVertexBuffer.Reserve(Total);
             Detail.ProcIndexBuffer.Reserve(Total*5);
@@ -410,7 +430,13 @@ struct FCuirassContact {
                     Sand::CuirassFinish::Finish Coat{Color,Metres(Normal*100.),
                         float(Blend(U.A,Y.A,Z.A)/255.)};
                     const Sand::V Point=R[0].p*W.x+R[1].p*W.y+R[2].p*W.z;
-                    for(const auto& Mark:Marks)Mark.apply(Point,Coat);
+                    float Weight=0;
+                    for(const auto& Mark:Marks){
+                        Mark.apply(Point,Coat);
+                        Weight=fmaxf(Weight,Mark.correction(Point));
+                    }
+                    if(Weight>0)Q.Position=WorldPoint(Sand::CuirassFinish::flex(
+                        Damage,Point,Metres(Q.Position),Weight));
                     Q.Normal=WorldPoint(Coat.direction)*.01;
                     const auto Axis=Blend(V[0].Tangent.TangentX,V[1].Tangent.TangentX,V[2].Tangent.TangentX);
                     Q.Tangent.TangentX=(Axis-Q.Normal*(Axis|Q.Normal)).GetSafeNormal();
@@ -430,7 +456,8 @@ struct FCuirassContact {
         // A section change rebuilds the component's render proxy. Update
         // the original face array in place to avoid a second full upload.
         bool Publish(UProceduralMeshComponent* Part,const Sand::Mesh& Rest,
-                     const Sand::Mesh& Shape,const Sand::WoundMark* Hit){
+                     const Sand::Mesh& Shape,const Sand::WoundMark* Hit,
+                     const Sand::ArmorResponse& Damage){
             if(!Part||!Part->IsRegistered())return false;
             auto* Base=Part->GetProcMeshSection(0);
             if(!Base||Base->bEnableCollision||Base->ProcVertexBuffer.Num()!=Shape.size||
@@ -449,7 +476,7 @@ struct FCuirassContact {
                 Dest.Color=FColor(uint8(Source.color>>16),uint8(Source.color>>8),
                                   uint8(Source.color),Dest.Color.A);
             }
-            if(Hit)Draw(Part,*Base,Rest);
+            if(Hit)Draw(Part,*Base,Rest,Damage);
             else{
                 for(const auto& Face:Faces){
                     Base->ProcIndexBuffer[Face.First+1]=Face.First+2;
@@ -473,7 +500,7 @@ struct FCuirassContact {
         Sand::WoundMark Seen[Sand::WoundResponse::Capacity]{};
         int32 Count=0;
         void Reset(){
-            if((Printed||Surface.damage.count)&&!Finish.Publish(Part.Get(),Rest,Rest,nullptr))
+            if((Printed||Surface.damage.count)&&!Finish.Publish(Part.Get(),Rest,Rest,nullptr,Surface.damage))
                 FCuirassContact::Upload(Part.Get(),Rest);
             Finish.Clear();
             Rest.size=Bent.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
@@ -542,7 +569,7 @@ struct FCuirassContact {
         const int32 Painted=Sand::CuirassSurface::imprint(Track.Rest,Bent,Local,
             Track.Pigment.GetData(),Track.Pigment.Num());
         if(!Painted&&!Track.Surface.damage.count)return false;
-        if(!Track.Finish.Publish(Part,Track.Rest,Bent,&Local))Upload(Part,Bent);
+        if(!Track.Finish.Publish(Part,Track.Rest,Bent,&Local,Track.Surface.damage))Upload(Part,Bent);
         Track.Printed=true;
         const auto Wear=Track.Surface.damage.sample(Local.point,Sand::CuirassSurface::Travel);
         Mark.point=Metres(Target.InverseTransformPositionNoScale(
@@ -569,6 +596,7 @@ struct FCuirassContact {
         if(Mark.zone==Sand::Chest){
             if(!Track.Part.IsValid()){
                 if(auto* Part=Find(Actor)){
+                    Track.Finish.Clear();
                     Track.Part=Part;Track.Rest.size=Track.Bent.size=0;Track.Pigment.Reset();
                     const auto* Section=Part->GetProcMeshSection(0);
                     Track.Pigment.Reserve(Section->ProcVertexBuffer.Num());
