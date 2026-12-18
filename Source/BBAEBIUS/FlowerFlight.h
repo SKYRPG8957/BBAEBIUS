@@ -12,6 +12,8 @@ public:
 	static constexpr std::size_t Capacity=96;
 	static constexpr float Radius=.06f;
 	struct Wall { float radius=Game::FieldRadius, height=1.35f; };
+	// A presentation-only exclusion area. No game references or contact events.
+	struct DuelSpace {V player{},rival{};};
 	struct Flower {
 		V p{}, v{}, aim{};
 		float spin=0, angle=0, age=0, rest=0;
@@ -26,7 +28,7 @@ public:
 	void reset() { flowers={}; }
 	const Flower& at(std::size_t slot) const { return flowers[slot]; }
 
-	int cast(V hand,V bout,V wind,unsigned eventId) {
+	int cast(V hand,V bout,V wind,unsigned eventId,const DuelSpace* duel=nullptr) {
 		std::size_t slot=0;
 		while(slot<Capacity && flowers[slot].active) ++slot;
 		if(slot==Capacity || hand.z<=Radius) return -1;
@@ -40,12 +42,25 @@ public:
 		V target=horizontal(bout)+dir(theta)*(.45f+1.15f*rng.roll());
 		if(target.len()>wall.radius-1) target=target.unit()*(wall.radius-1);
 		wind=horizontal(wind);
-		if(!launch(f,target,wind)) {
+		// The nearest seats fan out around the duel. Keep the same drag,
+		// spin and seat positions as the ordinary crowd wave.
+		const float pitch=duel?(.32f+.30f*rng.roll()):0;
+		bool thrown=launch(f,target,wind,duel,pitch);
+		if(!thrown&&duel){
+			// Try alternatives on both sides of the original ray. Do not
+			// lift or redirect the flower after it leaves a hand.
+			for(float dx:{1.35f,-1.35f,2.7f,-2.7f}){
+				V offset=target+outward.right()*dx+outward*(.45f*fabsf(dx));
+				if(offset.len()>wall.radius-1)offset=offset.unit()*(wall.radius-1);
+				if(launch(f,offset,wind,duel,pitch)){thrown=true;break;}
+			}
+		}
+		if(!thrown) {
 			f.diverted=true;
 			// Try the infield skirt first, then the apron on the thrower's side.
-			if(!launch(f,outward*(wall.radius-1.5f),wind) &&
-			   !launch(f,outward*(wall.radius+1.5f),wind) &&
-			   !launch(f,horizontal(hand)-outward,wind)) return -1;
+			if(!launch(f,outward*(wall.radius-1.5f),wind,duel,pitch) &&
+			   !launch(f,outward*(wall.radius+1.5f),wind,duel,pitch) &&
+			   !launch(f,horizontal(hand)-outward,wind,duel,pitch)) return -1;
 		}
 		flowers[slot]=f;
 		return int(slot);
@@ -92,16 +107,24 @@ private:
 
 	// Invert the same linear-drag trajectory used by step, selecting the
 	// lowest-speed feasible arc that clears the rail at the predicted wind.
-	bool launch(Flower& f,V target,V wind) const {
+	bool launch(Flower& f,V target,V wind,const DuelSpace* duel,float pitch) const {
 		target.z=Radius;
-		float best=19.5f;
+		float best=duel?100.f:19.5f;
+		if(duel&&(target-f.p).len()>26)return false;
 		bool ok=false;
 		const V end=terminal(wind);
 		for(int k=8;k<=84;++k) {
 			const float time=.05f*k, integral=travel(time);
 			const V v=(target-f.p-end*(time-integral))*(1/integral);
 			const float speed=v.len();
-			if(v.z<1 || speed>=best) continue;
+			if(v.z<1||speed>=19.5f)continue;
+			float cost=speed;
+			if(duel){
+				const float angle=atan2f(v.z,horizontal(v).len());
+				if(angle<.14f||angle>1.1f)continue;
+				cost+=12.f*sq(angle-pitch);
+			}
+			if(cost>=best)continue;
 			Flower probe;
 			probe.p=f.p;
 			for(int j=1;j<=k && !probe.touched;++j) {
@@ -109,11 +132,25 @@ private:
 				const V before=probe.p;
 				probe.p=f.p+end*t+(v-end)*travel(t);
 				fenceHit(probe,before);
+				if(duel&&(intersects(before,probe.p,duel->player)||
+				          intersects(before,probe.p,duel->rival)))probe.touched=true;
 			}
 			if(probe.touched) continue;
-			best=speed; f.v=v; f.aim=target; ok=true;
+			best=cost; f.v=v; f.aim=target; ok=true;
 		}
 		return ok;
+	}
+
+	// Sweep the entire segment below helmet height, including the final
+	// approach to a downed fighter. The headroom also covers the wreath.
+	static bool intersects(V a,V b,V actor){
+		const float top=actor.z+2.26f;
+		if(fminf(a.z,b.z)>top)return false;
+		if(a.z>top)a=mix(a,b,(top-a.z)/(b.z-a.z));
+		if(b.z>top)b=mix(b,a,(top-b.z)/(a.z-b.z));
+		const V d=horizontal(b-a),v=horizontal(actor-a);
+		const float t=cap(dot(v,d)/fmaxf(.000001f,dot(d,d)));
+		return (v-d*t).len()<.88f;
 	}
 
 	// Sweep the horizontal chord against both sides of a thin cylindrical wall.
