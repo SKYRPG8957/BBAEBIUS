@@ -32,6 +32,8 @@ struct Dice {
 };
 enum Zone { Chest, Arm, Leg, Head };
 #include "Contact.h"
+#include "GearStress.h"
+#include "WeaponRemnant.h"
 enum Move { Slash, Thrust, Swing, Smash, Bash, Trip, Net };
 constexpr int FinalRound=5;
 enum Phase { Fight, Reward, Defeat, Champion };
@@ -80,7 +82,23 @@ struct Fighter {
         hit.incoming=push.len()>.001f?push.unit():face*(-1);
         return hit;
     }
-    bool canBlock()const{return usesShield(school)&&!severed&&shieldDelay<=0&&hp>0;}
+    // The gear ledger travels with this body across focus swaps. IDs remain
+    // valid after a break so visual fragments retain their original owner.
+    GearStress gear{};
+    WeaponRemnant::Kind issuedPrimary=WeaponRemnant::Kind::None;
+    School issuedBoard=School::Open;
+    bool shieldIntact()const{
+        return usesShield(school)&&!gear.shieldBroken&&(!gear.bout||gear.shieldId!=0);
+    }
+    bool hasShield()const{return !severed&&shieldIntact();}
+    bool canBlock()const{return hasShield()&&shieldDelay<=0&&hp>0;}
+    // Call after the accepted guard contact has resolved. A broken shield
+    // invalidates a buffered bash and guard, never a right-handed attack.
+    void applyGearDamage(){
+        if(hasShield())return;
+        block=false;parry=0;
+        if(move==Bash&&swing>0)interrupt();
+    }
     Trauma trauma;
     Hemorrhage wounds{};
     HeadImpactClock headClock{};
@@ -192,6 +210,7 @@ struct Fighter {
     bool block=false,severed=false;
     int guardZone=Chest;
     void decay(float dt){
+        if(gear.shieldBroken)applyGearDamage();
         throwWait=fmaxf(0,throwWait-dt);
         hitAge=fminf(10,hitAge+dt);
         shieldDelay=fmaxf(0,shieldDelay-dt);
@@ -232,13 +251,33 @@ struct Fighter {
         if(!block && !broken && !winded)guard=cap(guard+dt*12,0,100);
     }
     bool freeToAct()const{return (!prone()||crawling()) && hp>0 && !stun && !broken && !swing && !dodge && !knock;}
-    float reach()const{return (prone()?-.34f:0.f)+(mounted?1.03f:0.f)+(move==Bash?1.48f:(move==Thrust?2.35f:2.06f)+weaponLength(school))+force*.24f;}
+    float weaponLoss()const{
+        return gear.weaponBroken?WeaponRemnant::profile(school,weapon!=0).loss():0.f;
+    }
+    float weaponBonus()const{return weaponLength(school)-weaponLoss();}
+    float classicPace(float range)const{
+        const float lost=weaponLoss();
+        return range>fmaxf(1.20f,1.72f-lost)?2.12f:range<fmaxf(1.05f,1.36f-lost)?-1.f:0;
+    }
+    bool usingRemnant()const{
+        return gear.weaponBroken&&move!=Bash&&move!=Net&&throwing==Throw::None;
+    }
+    int contactMove()const{
+        if(usingRemnant()&&WeaponRemnant::profile(school,weapon!=0).blunt&&
+           (move==Slash||move==Thrust))return Swing;
+        return move;
+    }
+    float reach()const{
+        const float blade=(move==Thrust?2.35f:2.06f)+weaponLength(school)-(usingRemnant()?weaponLoss():0.f);
+        return (prone()?-.34f:0.f)+(mounted?1.03f:0.f)+(move==Bash?1.48f:blade)+force*.24f;
+    }
     // The mounted-vs-mounted allowance includes both horses. Against a
     // pedestrian the arm reaches down the flank, not past a second saddle.
     float strikeReach(const Fighter& victim)const{
         if(!mounted||victim.mounted||move==Bash||move==Net)return reach();
         const float hand=move==Thrust?2.31f:2.19f;
-        return fminf(reach(),hand+weaponLength(school)+.19f*cap(force));
+        const float bonus=usingRemnant()?weaponBonus():weaponLength(school);
+        return fminf(reach(),hand+bonus+.19f*cap(force));
     }
     // Snapshot at release. The displayed primary opponent may be elsewhere
     // when the rider cuts at a fighter in one of the four neighbouring lanes.
@@ -246,6 +285,7 @@ struct Fighter {
     float exhaustion()const{return cap((28.f-breath)/28.f);}
     float progress()const{return swing>0?1-swing/(wind+.38f):0;}
     void start(int action,float charge,bool npc,BladeLine line=BladeLine::Free){
+        if(action==Bash&&!canBlock())return;
         ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
         if(cut==BladeLine::Free)chamber=0;
@@ -769,7 +809,7 @@ struct Game {
         const float creep=cap((5.6f-dot(a.stride,a.face)*a.speed)/2.f);
         const float lateral=dot(line,a.face.right());
         const float front=cap(1-sq(lateral/1.05f));
-        const bool shield=usesShield(foe.school)&&!foe.severed;
+        const bool shield=foe.hasShield();
         const float reach=shield?cap((foe.reach()-.02f-2.05f)/.24f):0;
         const float arm=foe.swing>0?cap((foe.wind+.38f-foe.swing)/.26f)*cap(foe.swing/.24f):0;
         const float thrust=foe.move==Thrust?arm*reach:0;
@@ -813,17 +853,32 @@ struct Game {
     void detach(const Fighter& f,V impulse){
         if(card.teams() && &f!=&a){
             Relic& shield=shieldFor(f);
-            if(f.severed&&!shield.active)shield.drop(f,3,impulse);
+            if(f.severed&&f.shieldIntact()&&!shield.active)shield.drop(f,3,impulse);
             return;
         }
         int base=&f==&a?0:4;
         auto& rightLeg=debris[base==0?8:9];
         if(f.bothLegsLost&&!rightLeg.active)rightLeg.drop(f,4,impulse);
-        bool lost[]={f.severed,f.legLost,f.headLost,f.severed};
+        bool lost[]={f.severed,f.legLost,f.headLost,f.severed&&f.shieldIntact()};
         for(int i=0;i<4;++i){
             auto& item=debris[base+i];
             if(lost[i]&&!item.active)item.drop(f,i,impulse);
         }
+    }
+    // Issue opaque item serials once per physical item. The shield alone
+    // changes when the merchant fits a tower shield to the same gladius.
+    unsigned lastGearId=0;
+    unsigned issueGear(){if(++lastGearId==0)++lastGearId;return lastGearId;}
+    void equipGear(Fighter& f,unsigned actor){
+        const bool same=f.gear.bout==boutId&&f.gear.owner==actor;
+        const auto kind=WeaponRemnant::profile(f.school,f.weapon!=0).kind;
+        const unsigned primary=same&&kind==f.issuedPrimary&&f.gear.weaponId?
+            f.gear.weaponId:issueGear();
+        const unsigned board=!usesShield(f.school)?0u:
+            same&&f.issuedBoard==f.school&&f.gear.shieldId?f.gear.shieldId:issueGear();
+        f.gear.equip(boutId,actor,primary,board);
+        f.issuedPrimary=kind;f.issuedBoard=f.school;
+        f.applyGearDamage();
     }
     Game(){round();}
     void round(){
@@ -867,8 +922,11 @@ struct Game {
         for(auto& p:dust)p={};
         for(auto& item:debris)item={};
         prepareCard();
+        equipGear(a,1);equipGear(b,2+unsigned(b.slot));
         a.headClock.reset(boutId);b.headClock.reset(boutId);
         if(card.teams())for(auto& lane:lanes){
+            equipGear(lane.ally,2+unsigned(lane.ally.slot));
+            equipGear(lane.rival,2+unsigned(lane.rival.slot));
             lane.ally.headClock.reset(boutId);lane.rival.headClock.reset(boutId);
         }
     }
@@ -962,18 +1020,19 @@ struct Game {
         }
     }
     void resolveMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
-            const bool timed=t.parry>0 && t.block && frontal;
+            const bool timed=t.parry>0&&t.guarding(frontal);
+            const int action=f.contactMove();
             const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
             const bool rightLeg=zone==Leg&&(edge?edge->right:t.legLost);
             const int side=edge&&(zone==Arm||zone==Leg)?int(edge->right):-1;
-            if(mountHit(t,toward,frontal,f.move))return;
+            if(mountHit(t,toward,frontal,action))return;
             t.push=toward;
-            t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,f.move==Smash||f.move==Swing);
-            float d=t.receive(f.move,zone,mountedPower(f,toward),f.force,frontal,side,edge&&edge->foot);
+            t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,action==Smash||action==Swing);
+            float d=t.receive(action,zone,mountedPower(f,toward),f.force,frontal,side,edge&&edge->foot);
             if(edge&&d>=0&&t.touchSerial)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
             observeMelee(f,t,d,timed);
             if(d>0&&f.finisher&&t.hp>0&&!t.trauma.falling())t.topple(.96f);
-            if(field && zone==Leg && f.move==Slash && d>.68f && !t.legLost && !t.ankle &&
+            if(field && zone==Leg && action==Slash && d>.68f && !t.legLost && !t.ankle &&
                 (edge?edge->foot:f.ankle||f.force>.92f))t.loseFoot(edge?edge->right:dot(t.face.right(),toward)<0);
             if(d<0)return;
             detach(t,toward*((.7f+.7f*f.force)*t.trauma.kick));
@@ -1002,7 +1061,7 @@ struct Game {
             if(edge)hit=edge->point;
             if(d>0)contact(t);
             const bool now=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
-            lastContact=impactLook(f.move,zone,d,(!separated&&now)||
+            lastContact=impactLook(action,zone,d,(!separated&&now)||
                 (zone==Leg&&rightLeg&&t.bothLegsLost),t.injury[zone]);
             // Keep the classic seed sequence independent of visual density.
             const int first=count;
@@ -1245,7 +1304,7 @@ struct Game {
                 float chance=style()==2?.44f:style()==3?.16f:.28f;
                 b.block=b.canBlock() && rng.roll()<chance;
                 think=.34f+rng.roll()*.43f;
-                if(dist<2.26f && !b.block && b.cool<=0){
+                if(dist<2.26f-b.weaponLoss() && !b.block && b.cool<=0){
                     b.target=int(rng.roll()*4);
                     if(a.severed && b.target==Arm)b.target=Chest;
                     int act=b.weapon?Swing:Slash;
@@ -1283,8 +1342,8 @@ struct Game {
                     walk(a,travel*(1-.162f*climate.water-.04f*climate.ice),dt);
                 }
                 float Rush=cap((dist-3.8f)/7);
-                float Enemy=dist>1.72f?2.12f:dist<1.36f?-1.f:0;
-                if(b.prone())Enemy=dist>1.42f?1.f:0.f;
+                float Enemy=b.classicPace(dist);
+                if(b.prone())Enemy=dist>fmaxf(1.10f,1.42f-b.weaponLoss())?1.f:0.f;
                 if(dist>6)Enemy=roundTime<1.15f?1.05f:(style()==3?5.62f:4.39f);
                 if(card.ranked())Enemy=pace(b,dist);
                 float Flank=orbit*(style()==3?1.05f:.52f)*(1-Rush)+sinf(roundTime*1.37f)*.57f*Rush;
@@ -1296,7 +1355,7 @@ struct Game {
                 engage=cap(engage+dt*(dist<5?2.3f:-.96f));
             }else{
                 walk(a,wish*3.55f,dt);
-                walk(b,b.face*(card.ranked()?pace(b,dist):(dist>1.72f?2.12f:dist<1.36f?-1.f:0))+b.face.right()*(orbit*(style()==3?1.05f:.52f)),dt);
+                walk(b,b.face*(card.ranked()?pace(b,dist):(b.classicPace(dist)))+b.face.right()*(orbit*(style()==3?1.05f:.52f)),dt);
             }
             if(a.mounted){
                 rideContact(b);
