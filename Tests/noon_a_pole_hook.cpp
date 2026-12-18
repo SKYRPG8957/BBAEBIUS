@@ -26,8 +26,8 @@ Sample start(School kit=School::Hoplomachus,float mass=3.8f){
 // Isolated rigid-box integration in SI units. UE drives its own body.
 void integrate(Hook::Part& p,const Hook::Pull& pin,float dt){
     if(pin.id){
-        assert(pin.id==p.id&&Hook::finite(pin.impulse));
-        const V moment=p.box.vector(cross(pin.point-p.box.origin,pin.impulse));
+        assert(pin.id==p.id&&Hook::finite(pin.impulse)&&Hook::finite(pin.moment));
+        const V moment=p.box.vector(cross(pin.point-p.box.origin,pin.impulse)+pin.moment);
         V h=p.half;
         const V delta={moment.x/(sq(h.y)+sq(h.z)),moment.y/(sq(h.z)+sq(h.x)),moment.z/(sq(h.x)+sq(h.y))};
         p.spin=p.spin+(p.box.x*delta.x+p.box.y*delta.y+p.box.z*delta.z)*(3/p.mass);
@@ -59,7 +59,7 @@ void simulate(int hz,float mass){
         if(pull.id){
             catches+=pull.caught;++frames;
             omega=fmaxf(omega,p.spin.len());velocity=fmaxf(velocity,p.velocity.len());
-            gap=fmaxf(gap,(pull.point-(s.grip.origin+Front*(1.88f-hook.depth))).len());
+            gap=fmaxf(gap,(Hook::world(p.box,hook.anchor)-(s.grip.origin+Front*(1.88f-hook.depth))).len());
             largest=fmaxf(largest,pull.impulse.len()/dt);
         }
         const V v=p.velocity;
@@ -71,6 +71,59 @@ void simulate(int hz,float mass){
     }
     assert(catches==1&&frames*dt>.11f&&frames*dt<.28f&&freeFlight&&!hook.held);
     assert(omega>.4f&&omega<18&&velocity>.2f&&velocity<4&&gap<.065f&&largest<=470.01f);
+}
+void skim(){
+    constexpr float dt=1.f/60;
+    for(int i=0;i<4;++i){
+        Hook hook;auto s=start();
+        assert(!hook.step(s,dt).id);
+        s.remaining-=dt;s.grip.origin.x=.064f; // 4 mm inside the near face
+        assert(!hook.step(s,dt).id&&hook.pending&&!hook.held);
+        s.remaining-=dt;
+        if(i==0)s.grip.origin.x-=.01f;
+        if(i==1)s.grip.origin.z+=.09f;
+        if(i==2)s.grip.origin.x+=.018f;
+        const auto pin=hook.step(s,dt);
+        if(i!=2){assert(!pin.id&&!hook.pending&&!hook.held);continue;}
+        assert(pin.caught&&pin.id==11&&pin.seated>.018f);
+        s.remaining-=dt;s.grip.origin.z+=.095f; // clear the shaft sideways
+        assert(!hook.step(s,dt).id&&!hook.held&&!hook.pending);
+    }
+}
+void lifted(School kit){
+    // Short arm with a rising tip, then a gentle retract. This checks
+    // contact duration and the free swing about the weapon independently.
+    Hook hook;auto s=start(kit);
+    const float dt=1.f/60;
+    const float length=kit==School::Retiarius?1.794f:1.88f;
+    auto& p=s.parts[0];
+    p.half.z=.23f;p.box={{1.98f,.053f,1.10f},Front,Up*(-1),Side};
+    int frames=0;float tilt=0,peak=0,seated=0,drop=0;
+    for(int i=0;i<42;++i){
+        Fighter actor;actor.move=Thrust;actor.school=kit;actor.wind=.23f;
+        s.remaining=actor.swing=.372f-i*dt;
+        s.motion=AttackMotion::pose(actor,0);
+        const V axis=s.motion.axis;
+        const V tip={1.9f+fminf(i,6)*.026f-fmaxf(i-9,0)*.009f,0,
+                     1.10f+.021f*i-.016f*fminf(i,2)};
+        const V lateral=cross(Up,axis).unit();
+        s.grip={tip-axis*length,lateral,cross(axis,lateral),axis};
+        const auto pin=hook.step(s,dt);
+        if(pin.id){
+            ++frames;
+            const float couple=pin.seated>.00001f?2*pin.moment.len()/pin.seated:0;
+            assert(pin.impulse.len()+couple<=fminf(470.f,p.mass*83.f)*dt+.0001f);
+            assert(pin.seated<=hook.depth+.0001f&&pin.seated<=.0931f);
+            assert(fabsf(dot(p.box.vector(pin.moment),hook.bore))<.00001f);
+            assert((tip-axis*hook.depth-Hook::world(p.box,hook.anchor)).len()<=.1451f);
+            tilt=fmaxf(tilt,fabsf(p.box.z.z));peak=fmaxf(peak,p.spin.len());
+            seated=fmaxf(seated,pin.seated);drop=p.box.origin.z;
+        }
+        integrate(p,pin,dt);
+    }
+    std::printf("Rising %d frames %d spin %.2f tilt %.2f seated %.3f descent %.2f\n",
+        int(kit),frames,peak,tilt,seated,drop-p.box.origin.z);
+    assert(frames>=10&&frames<=14&&peak<20&&tilt>.15f&&seated>.05f&&!hook.held&&drop-p.box.origin.z>.20f);
 }
 void tines(){
     constexpr float dt=1.f/60;
@@ -178,7 +231,8 @@ void disconnect(){
 }
 }
 int main(){
-    tines();reject();disconnect();
+    tines();reject();disconnect();skim();
+    lifted(School::Hoplomachus);lifted(School::Retiarius);
     for(int hz:{30,60,100,120,144})
         for(float mass:{3.8f,8.8f,1.25f})simulate(hz,mass);
     std::puts("Pole contact, three tines, 15 rigid-body trials, identity, floor and release passed");

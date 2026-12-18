@@ -4,7 +4,7 @@
 
 namespace Sand {
 // The simulated piece keeps control of its pose, inertia and velocity. A
-// short-lived pin applies one bounded impulse at a material point in metres.
+// bounded force and pressure couple act only on the immersed shaft.
 struct PoleHook {
     using Frame=GearStress::Frame;
     static constexpr int RightLeg=4;
@@ -43,12 +43,27 @@ struct PoleHook {
         unsigned id=0;
         V point{},impulse{};  // world metres, kg m/s
         bool caught=false;
+        V moment{}; // angular impulse in kg m²/s
+        float seated=0;
     };
     Sample prior{};
-    V anchor{};
-    unsigned held=0,usedBout=0,usedSwing=0,usedSource=0;
+    V anchor{},bore{};
+    unsigned held=0,pending=0,usedBout=0,usedSwing=0,usedSource=0;
     float age=0,depth=0;
     int tine=0;
+    // Intersect the last 14 cm of the shaft with the oriented box.
+    // Keep the original discrete release check as well.
+    static float immersed(const Part& part,V end,V axis){
+        const V p=part.box.point(end),d=part.box.vector(axis);
+        float lo=0,hi=.14f;
+        auto trim=[&](float at,float along,float radius){
+            if(fabsf(along)<.00001f){if(fabsf(at)>radius)hi=0;return;}
+            const float a=(at-radius)/along,b=(at+radius)/along;
+            lo=fmaxf(lo,fminf(a,b));hi=fminf(hi,fmaxf(a,b));
+        };
+        trim(p.x,d.x,part.half.x);trim(p.y,d.y,part.half.y);trim(p.z,d.z,part.half.z);
+        return fmaxf(0,hi-lo);
+    }
     static bool pole(School kit){return kit==School::Hoplomachus||kit==School::Retiarius;}
     static bool loose(const Fighter& f,int site,bool ankle){
         if(site==Arm)return !ankle&&f.severed;
@@ -78,7 +93,7 @@ struct PoleHook {
     static bool adjacent(const Frame& a,const Frame& b){
         return (a.origin-b.origin).len()<.43f&&dot(a.x,b.x)>.78f&&dot(a.z,b.z)>.78f;
     }
-    void release(){held=0;age=depth=0;anchor={};tine=0;}
+    void release(){pending=held=0;age=depth=0;anchor=bore={};tine=0;}
     void cut(){release();prior={};} // preserve the spent swing through a pause
     Pull step(const Sample& now,float dt){
         const auto old=prior;
@@ -102,6 +117,15 @@ struct PoleHook {
         }
         const auto window=now.motion.window(old.remaining,now.remaining);
         const bool spent=usedBout==now.bout&&usedSwing==now.swing&&usedSource==now.source;
+        bool caught=false;
+        if(pending){
+            const V tip=weapon.edge(tine).b;
+            const V travel=world(now.grip,tip)-world(old.grip,tip);
+            if(!window.valid()||dot(travel,now.grip.z)<.30f*dt||travel.len()>fminf(.45f,dt*14)){
+                release();return {};
+            }
+            held=pending;pending=0;caught=true;
+        }
         if(!held&&(spent||!window.valid()))return {};
         auto follows=[&](const Part& part){
             const auto* was=old.find(part.id);
@@ -109,7 +133,6 @@ struct PoleHook {
                 was->ankle==part.ankle&&adjacent(was->box,part.box)&&
                 (was->half-part.half).len()<.001f&&fabsf(was->mass-part.mass)<.01f;
         };
-        bool caught=false;
         if(!held){
             float earliest=2;
             for(int k=0;k<=weapon.extras;++k){
@@ -139,7 +162,8 @@ struct PoleHook {
                         }
                         if(hi<earliest){
                             earliest=hi;held=part.id;tine=k;anchor=local(hi);
-                            depth=cap(dot(end-world(part.box,anchor),now.grip.z),.008f,.065f);
+                            bore=part.box.vector(now.grip.z);
+                            depth=cap(dot(end-world(part.box,anchor),now.grip.z),0,.065f);
                         }
                         break;
                     }
@@ -154,12 +178,19 @@ struct PoleHook {
         const V point=world(part->box,anchor),end=world(now.grip,tip);
         // Let the point run in only as far as the real forward travel
         // warrants. Lose a piece as soon as the last 14 cm clear it.
-        const float previous=depth;
-        if(age<.06f)depth=cap(dot(end-point,now.grip.z)+.010f,depth,.093f);
-        bool touching=false;
+        const float previous=caught?0:depth;
+        const float axial=dot(end-point,now.grip.z);
+        if(age<.06f)depth=cap(axial,depth,.093f);
+        int touching=0;
         for(int i=0;i<=7;++i)
-            touching|=part->inside(part->box.point(end-now.grip.z*(i*.02f)));
+            touching+=part->inside(part->box.point(end-now.grip.z*(i*.02f)));
         if(!touching){release();return {};}
+        // A shallow crossing is not yet pinned. Keep only its material
+        // coordinate for the next advancing sample in this attack window.
+        if(caught&&axial<.008f){
+            if(axial<=0){release();return {};}
+            pending=held;held=0;return {};
+        }
         const V localPin=tip-Up*depth;
         const V target=world(now.grip,localPin);
         const V travel=target-world(old.grip,tip-Up*previous);
@@ -168,26 +199,55 @@ struct PoleHook {
         const V relative=speed-(part->velocity+cross(part->spin,lever));
         const float mass=part->mass;
         age+=dt;
-        const float gripTime=.273f-.008f*mass+(tine?.046f:0);
+        const float maximum=.273f-.008f*mass+(tine?.046f:0);
+        const float gripTime=.048f+(maximum-.048f)*cap((depth-.012f)/.04f);
         if(age>gripTime||travel.len()>.45f||speed.len()>14||relative.len()>13||
            error.len()>.145f||target.z<now.floor+.012f||
            (part->bottom()<now.floor+.016f&&(error.z<-.004f||speed.z<-.08f))){
             release();return {};
         }
-        // Implicit spring at the contact. An off-centre pull has less
-        // effective mass and produces torque. Gravity swings the free end.
-        const float damping=86.f*sqrtf(mass)+4900.f*dt;
-        const V drive=error*4900.f+(relative+Up*(9.81f*dt))*damping;
-        const V torque=cross(anchor,part->box.vector(drive.unit()));
+        // The shaft supports an increasing fraction of the load as it
+        // enters. Keep the original displacement check at the entry too.
+        const float seated=cap(fminf(axial,immersed(*part,end,now.grip.z)),0,depth);
+        const float load=cap((seated-.008f)/.034f);
+        const float distance=seated*.70f*load;
+        const V local=anchor+bore*distance;
+        if(!part->inside(local)){release();return {};}
+        const V support=world(part->box,local);
+        const V offset=target+now.grip.z*distance-support;
+        const V move=speed+(now.grip.z-old.grip.z)*(distance/dt);
+        const V drift=move-(part->velocity+cross(part->spin,support-part->box.origin));
+        if(offset.len()>.145f||drift.len()>13){release();return {};}
+        // Implicit spring, including effective mass at the loaded point.
+        const float damping=86.f*sqrtf(mass)+3500.f*dt;
+        const V drive=offset*3500.f+(drift+Up*(9.81f*dt))*damping;
+        const V torque=cross(local,part->box.vector(drive.unit()));
         const V h=part->half;
         const float spin=3*(sq(torque.x)/(sq(h.y)+sq(h.z))+sq(torque.y)/(sq(h.x)+sq(h.z))+
                             sq(torque.z)/(sq(h.x)+sq(h.y)));
         const float effective=mass/(1+spin);
         const float gain=dt/(1+dt*damping/effective);
         const float limit=fminf(470.f,mass*83.f)*dt;
-        V impulse=drive.unit()*fminf(drive.len()*gain,limit);
+        V impulse=drive.unit()*fminf(drive.len()*gain,limit*(1-.32f*load));
         if(part->bottom()<now.floor+.016f)impulse.z=fmaxf(0,impulse.z);
-        return {held,point,impulse,caught};
+        // Predict rotation from the point impulse before damping yaw and
+        // pitch across the shaft. Keep the free pendulum motion about it.
+        const V inertia=V{sq(h.y)+sq(h.z),sq(h.z)+sq(h.x),sq(h.x)+sq(h.y)}*(mass/3);
+        const V momentum=cross(local,part->box.vector(impulse));
+        const V omega=part->box.vector(part->spin)+V{momentum.x/inertia.x,momentum.y/inertia.y,momentum.z/inertia.z};
+        const V desired=part->box.vector(cross(old.grip.z,now.grip.z))*(1/dt)+
+                        cross(bore,part->box.vector(now.grip.z))*14.f;
+        const V relativeSpin=desired-omega;
+        const V drag=relativeSpin-bore*dot(relativeSpin,bore);
+        V couple=V{drag.x*inertia.x,drag.y*inertia.y,drag.z*inertia.z}*(1-expf(-dt*40*load));
+        couple=couple-bore*dot(couple,bore);
+        // Two opposing transverse forces share the remaining impulse
+        // budget. Their maximum separation is the submerged length.
+        const float available=fmaxf(0,limit-impulse.len())*.5f*seated;
+        if(couple.len()>available)couple=couple.unit()*available;
+        const auto& box=part->box;
+        const V moment=box.x*couple.x+box.y*couple.y+box.z*couple.z;
+        return {held,support,impulse,caught,moment,seated};
     }
 };
 } // namespace Sand
@@ -271,6 +331,14 @@ struct FPoleHookView {
 #endif
                 }
                 Body->AddImpulseAtLocation(WorldPoint(Pull.impulse),WorldPoint(Pull.point));
+                // kg m²/s -> kg cm²/s. Chaos applies its own inertia tensor.
+                if(Pull.moment.len()>.000001f)
+                    Body->AddAngularImpulseInRadians(WorldPoint(Pull.moment)*100.);
+#if !UE_BUILD_SHIPPING
+                if(FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleCheck")))
+                    UE_LOG(LogTemp,Display,TEXT("POLE_HOOK_LOAD part=%u age_ms=%.1f depth_mm=%.1f seated_mm=%.1f spin=%.2f"),
+                        Pull.id,State.age*1000,State.depth*1000,Pull.seated*1000,Now.parts[I].spin.len());
+#endif
                 return;
             }
             Cut();
