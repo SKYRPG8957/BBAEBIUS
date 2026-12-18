@@ -30,6 +30,8 @@ static void conditions(){
     assert(action.landing()&&test());
     assert(fit.wrist.z>47&&fit.wrist.y<-54);
     const V target=fit.wrist;
+    // Computing the projected grip must not change the airborne state.
+    assert(action.landing()&&test()&&(fit.wrist-target).len()<.0001f);
     assert(!test(0)&&test(.35f));
     assert((fit.wrist-mix(V{-10,-38,8},target,.5f)).len()<.001f);
     body.support.usable[0].palm=false;assert(!test());

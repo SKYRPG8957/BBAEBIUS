@@ -180,16 +180,16 @@ struct SaddleAction {
         if(!landing()||!body.active||!body.low||!body.shieldArm||!left.palm||!left.knee||
            !left.sole||body.leftHeight!=28.f||body.settled>0||!(capture>.05f))return false;
         const V out=V{.49f,-1,0}.unit(),across=out.right(); // Armory's unbraced normal
-        const V lifted=grip+Up*fmaxf(0,42-grip.z);
+        const V safeGrip=grip+Up*fmaxf(0,42-grip.z);
         float push=0;
         auto clear=[&](V site,float margin){
-            const auto delta=lifted-site;
+            const auto delta=safeGrip-site;
             // 35 cm rim. Ease out the constraint as the rim passes a joint.
             const float radius=std::hypot(delta.z,dot(delta,across));
             push=fmaxf(push,(margin-dot(delta,out))*ease((35+margin+14-radius)/21));
         };
         clear(pelvis,24);clear(chest,26);clear(shoulder,8);clear(knee,19);clear(boot,15);
-        const V shift=(lifted-grip+out*push)*ease((capture-.05f)/.60f);
+        const V shift=(safeGrip-grip+out*push)*ease((capture-.05f)/.60f);
         if(!(shift.len()>.01f))return false;
         const float range=(elbow-shoulder).len()+(wrist-elbow).len()-.3f;
         if(!(range>2&&range<170))return false;
