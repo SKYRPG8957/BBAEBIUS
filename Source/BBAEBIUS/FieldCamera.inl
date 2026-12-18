@@ -32,7 +32,10 @@ struct FFieldCamera{
             const FVector Pivot=WorldPoint(A.p)+FVector::UpVector*(Height+13.);
             const FVector ToPivot=Pivot-Eye;
             const double Depth=FMath::Max(90.,ToPivot|Ray)+FMath::Clamp(.70*Boom,120.,230.);
-            const double Across=.87*(ToPivot|Right);
+            // Shorten convergence along the player's own aim line while
+            // peeking past the wrist. A blocked boom receives less adjustment.
+            const double LowBlend=FMath::Clamp(LowDrop/13.,0.,1.);
+            const double Across=(.87+.32*LowBlend)*(ToPivot|Right);
             const double Lower=FMath::Min(74.,.30*Boom)*FMath::Clamp(1.-FMath::Square(Ray.Z/.42),0.,1.);
             const double Vertical=(ToPivot|Up)-Lower-LowDrop;
             const FVector Direction=(Depth*Ray+Across*Right+Vertical*Up).GetSafeNormal();

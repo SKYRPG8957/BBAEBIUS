@@ -8,6 +8,18 @@ assert correction.index('Offset+=Right*Shift.across')<correction.index('Room(Eye
 assert 'MakeRoom(FVector::ZeroVector,false)' in correction
 assert 'MakeRoom(Offset,InFront&&!A.mounted&&!A.prone()' in correction
 assert 'G.elevation=' not in correction and 'G.yaw=' not in correction
+assert 'LowDrop/13.' in correction and '(.87+.32*LowBlend)*(ToPivot|Right)' in correction
+from math import atan2, tan, radians
+# Rectilinear reference. At 1 m in front of the hero in a 16:9 frame the
+# target axis stays close to centre without using any opponent coordinates.
+for sign in (-1,1):
+    for boom in (248,385,515):
+        side=sign*195
+        depth=boom+min(.70*boom,230)
+        axis=atan2(side,boom+100)
+        def centre(weight):
+            return 800+800*tan(atan2(weight*side,depth)-axis)/tan(radians(40))
+        assert abs(centre(1.19)-800)<35 and abs(centre(1.19)-800)<abs(centre(.87)-800)
 def strikes(p):
     lines=Path(p).read_text('utf-8-sig',errors='ignore')
     assert 'ARENA_STEP_END actions=31' in lines
