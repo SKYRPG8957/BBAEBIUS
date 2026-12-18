@@ -467,6 +467,7 @@ struct FArenaRuntime
     Sand::ImpactAcoustics Impacts;
     Sand::ImpactCadence Cadence;
     FPerformer Hero, Rival;
+    TWeakObjectPtr<USkeletalMeshComponent> PoseSources[2];
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
     FFootTrips Trips;
@@ -2160,6 +2161,17 @@ void AArenaHUD::Tick(float DeltaSeconds)
             Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0);
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
+    // A mesh can finish its parallel pose after TG_DuringPhysics. Wait on the
+    // two combatants only, otherwise consecutive sweeps can read the same
+    // bone buffer twice. Keep the horse -> rider prerequisite intact.
+    auto WaitForPose=[&](int Lane,USkeletalMeshComponent* Mesh){
+        auto& Previous=Runtime->PoseSources[Lane];
+        if(Previous.Get()==Mesh)return;
+        if(auto* Old=Previous.Get())RemoveTickPrerequisiteComponent(Old);
+        if(Mesh)AddTickPrerequisiteComponent(Mesh);
+        Previous=Mesh;
+    };
+    WaitForPose(0,Hero.Skin);WaitForPose(1,Rival.Skin);
     if(!Runtime->Title&&!Runtime->Arrival.active()&&!ShowingBoss&&Game.phase==Sand::Fight){
         auto RefineContact=[](FPerformer& Actor,const Sand::Fighter& F){
             if(!Actor.Pose||Actor.Fallen||!F.touchSerial||F.hp<=0)return;
