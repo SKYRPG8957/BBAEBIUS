@@ -83,9 +83,10 @@
     },
     "F2": {
       "ticket": "8d1a0e93e09c0d1894ebffe6",
-      "state": "active",
+      "state": "review",
       "branch": "work/f2/arena-01-8d1a0e93e0",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "4a753f0ac24d5986b361aca3a8374654267cd032379cc6da54a6607f7e985d7e"
     }
   }
 }
