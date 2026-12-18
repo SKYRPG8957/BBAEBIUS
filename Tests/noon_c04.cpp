@@ -144,13 +144,137 @@ void afterBreak(int hz){
     f.recoil=.18f;g.update(f,dt,1,7,false,0);
     assert(g.freeArm()==1); // An unrelated later bump cannot replay this loss.
 }
+// CP05. Hold S+F for 56 ticks at 60 Hz, keep S, count the first
+// released sample as F0. At F9 brace ended on the jog -> run switch.
+// Inspect what the two UE solves receive, before skinning and grip fit.
+void lowerGuard(const Performance& bank,int hz,bool half,int direction,bool first){
+    Game g;g.field=g.playerView=true;g.requestEntry=false;g.round();
+    g.think=g.b.root=99;g.firstView=first;
+    auto& f=g.a;f.face={1,0};g.yaw=0;g.b.p=f.p+V{19,0,0};
+    f.school=School::Open;g.equipGear(f,f.gear.owner);
+    GuardStride guard;FootCadence cadence;
+    float phase=0,alpha=0,brace=0,ready=0,take=0,upper=0;
+    int clip=-1;
+    bool opened=false,switched=false,settled=false;
+    const bool repro=first&&direction==Back&&hz==60&&!half;
+    for(int i=-int(roundf(hz*.93f));i<hz*3/5;++i){
+        const float dt=(half&&i==0?.5f:1.f)/hz;
+        g.tick(dt,direction|(i<0?Guard:0));
+        assert(f.block==(i<0)&&f.hasShield()&&f.canBlock());
+        guard.update(f,dt,1.340948f,7,f.block||guard.weight>0,0);
+        take=cap(take+dt*(i<0?16.f:-10.f));
+        assert(guard.weight==take&&guard.moving==(i<0&&f.speed>.12f));
+        assert((guard.take==7)==(take>0));
+        const float previous=brace;
+        brace=cap(brace+dt*(f.block?18.f:-6.f));
+        const bool moving=f.speed>.12f&&(!f.block||guard.moving);
+        if(!direction){
+            assert(!moving&&Cue::actor(f,0,false,phase).clip<0);
+            continue;
+        }
+        const float span=f.speed<1.6f?.763465f:f.speed<3.6f?.532982f:.491579f;
+        phase=FootCadence::advance(phase,dt*cadence.rate(f,dt,span,moving),f,moving);
+        auto c=Cue::actor(f,0,moving,phase);c.guard=guard;
+        if(!moving){alpha=fmaxf(0,alpha-9*dt);clip=-1;continue;}
+        assert(c.move()&&c.shield);
+        ready+=cap((f.block?0.f:f.speed<1.6f?.61f:f.speed<3.6f?.54f:.48f)-ready,-5*dt,5*dt);
+        alpha+=cap(c.weight-alpha,-6.5f*dt,6.5f*dt);
+        const float next=c.influence(2,alpha);
+        assert(c.influence(1,alpha)==alpha&&c.influence(10,alpha)==alpha);
+        if(i>=0&&clip==7&&c.clip==9&&i<hz*.48f){
+            switched=true;
+            if(repro){
+                assert(i==9&&f.speed>3.64f&&f.speed<3.65f);
+                std::printf("C04e retreat F8/F9 upper %.5f -> %.5f, brace %.4f\n",upper,next,brace);
+                std::fflush(stdout);
+            }
+            assert(fabsf(next-upper)<.02f);
+            auto plain=c;plain.guard={};
+            for(int id:{2,5,6,8,12,13,15})assert(c.follow(id,dt)<plain.follow(id,dt));
+            for(int id:{1,9,10,11,16,17,18})assert(c.follow(id,dt)==1);
+        }
+        upper=next;clip=c.clip;
+        if(i<0||brace>.001f||ready<=.001f)continue;
+        Performance::Pose sample;sample.translation[2]=84.5f;
+        if(bank.ready())assert(bank.sample(clip,phase,sample));
+        const auto& p=sample.translation;
+        auto normal=c;normal.guard={};
+        for(bool left:{false,true}){
+            const V at=c.carry(left,alpha,p[0],p[1],p[2])*ready;
+            const V full=normal.carry(left,alpha,p[0],p[1],p[2])*ready;
+            if(previous>.001f)assert(at.len()<.05f);
+            if(i>hz*.4f){assert((at-full).len()==0);settled=true;}
+        }
+        opened=true;
+    }
+    assert(!direction||(opened&&settled));
+    if(repro)assert(switched);
+}
+// Starting a new block, interrupting the pose and changing equipment
+// must not retain the last board's normal lowering motion.
+void interruptGuard(int hz){
+    const float dt=1.f/hz;
+    for(float grip:{0.f,.65f})for(bool tap:{false,true}){
+        Fighter f;f.school=School::Open;f.gear.equip(1,2,3,4);
+        f.trauma.grip=grip;f.speed=3.4f;f.block=true;
+        GuardStride g;g.update(f,tap?dt:.2f,1,7,true,0);
+        assert(g.take==7&&g.moving&&g.weight==(tap?cap(16*dt):1));
+        f.block=false;
+        float brace=fminf(1-.24f*grip,tap?18*dt:1.f);
+        float previous=0;
+        bool seen=false;
+        for(int i=0;i<hz/2;++i){
+            g.update(f,dt,1,7,g.weight>0,0);
+            brace=fmaxf(0,brace-6*dt);
+            assert(!g.moving&&g.freeArm()==1);
+            if(brace>.001f)continue;
+            auto cue=Cue::actor(f,0,true,.5f);cue.guard=g;
+            const float ratio=g.carryGain();
+            auto full=cue;full.guard={};
+            for(bool left:{false,true}){
+                const V goal=full.carry(left,.7f,0,0,84.5f);
+                assert(goal.len()>1);
+                assert((cue.carry(left,.7f,0,0,84.5f)-goal*ratio).len()<.0001f);
+            }
+            assert(ratio>=previous&&ratio<=1&&ratio-previous<9*dt);
+            if(!seen){assert(ratio==0);seen=true;}
+            previous=ratio;
+            if(ratio<=0||ratio>=1)continue;
+            auto paused=g;paused.update(f,0,1,7,false,0);
+            assert(paused.lowering==g.lowering&&paused.runBlend==g.runBlend);
+            auto reset=[&](Fighter changed,float pain=0){
+                auto state=g;
+                state.update(changed,dt,1,7,changed.block||state.weight>0,pain);
+                assert(!state.lowering&&!state.runBlend&&!state.brace&&!state.weight&&state.take<0);
+            };
+            auto a=f;a.dodge=.2f;reset(a);
+            a=f;a.hp=0;reset(a);
+            a=f;a.headLost=true;reset(a);
+            a=f;a.severed=true;reset(a);
+            a=f;a.gear.equip(1,2,3,6);reset(a);
+            a=f;a.gear.shieldBroken=true;reset(a);
+            a=f;a.school=School::Retiarius;reset(a);
+            a=f;a.start(Slash,.4f,false);reset(a);
+            reset(f,.2f);
+            a=f;a.block=true;
+            auto again=g;again.update(a,dt,1,7,true,0);
+            assert(again.weight==cap(dt*16)&&again.moving&&again.at==dt);
+            assert(!again.lowering&&!again.runBlend);
+        }
+        assert(seen&&previous==1);
+    }
+}
 void captures(){
     Performance bank;std::ifstream input("Content/Field/Movement.bin",std::ios::binary);
     if(input){
         std::vector<std::uint8_t> bytes(std::istreambuf_iterator<char>{input},{});
         assert(bank.load(bytes.data(),bytes.size()));
     }
-    for(int hz:{30,60,120})for(int divisor:{1,4})guardExit(bank,hz,divisor);
+    for(int hz:{24,30,60,120})interruptGuard(hz);
+    for(int hz:{60,24,30,48,120,240})for(bool half:{false,true})for(bool first:{true,false})
+        for(int direction:{int(Back),int(Forward),int(Left),int(Right),0})
+            lowerGuard(bank,hz,half,direction,first);
+    for(int hz:{24,30,60,120})for(int divisor:{1,2,4})guardExit(bank,hz,divisor);
     if(!bank.ready()){std::puts("C04 BMC1 unavailable, motion math only");return;}
     int frames=0;
     float minimum=1.e5f;

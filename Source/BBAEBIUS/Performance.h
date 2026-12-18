@@ -114,10 +114,18 @@ struct GuardStride {
     static constexpr float ArmSpan=.18f;
     unsigned brokenBoard=0;
     float remaining=0;
-    float freeArm()const{
-        const float t=cap(1-remaining/ArmSpan);
+    // Normal shield lowering follows Performer's independent 18/6 brace
+    // clock. These fields never keep a take, block or hit window alive.
+    unsigned board=0;
+    // Third-person backstepping can spend .40s turning even after a tap.
+    static constexpr float TurnSpan=.25f;
+    float brace=0,lowering=0,runBlend=0;
+    static float easeArm(float seconds){
+        const float t=cap(1-seconds/ArmSpan);
         return t*t*(3-2*t);
     }
+    float freeArm()const{return easeArm(remaining);}
+    float carryGain()const{return easeArm(lowering-TurnSpan);}
     void update(const Fighter& f,float dt,float span,int sequence,bool rig,float pain){
         const float elapsed=fmaxf(0,dt);
         if(f.gear.shieldBroken&&f.gear.shieldId&&!f.severed&&f.hp>0&&usesShield(f.school)){
@@ -131,13 +139,30 @@ struct GuardStride {
             if(!braced)remaining=fmaxf(0,remaining-elapsed);
             return;
         }
-        if(brokenBoard)*this={}; // Refit, different actor or missing arm.
-        const bool available=rig&&span>0&&f.canBlock()&&!f.headLost&&!f.prone()&&!f.hop&&
+        if(brokenBoard||(board&&board!=f.gear.shieldId))*this={}; // Refit or different actor.
+        // GuardRig goes false when the take is gone. The arm solve is
+        // still braced for a few ticks, so finish only an existing return.
+        const bool available=span>0&&f.canBlock()&&!f.headLost&&!f.prone()&&!f.hop&&
             !f.mounted&&!f.dodge&&!f.swing&&!f.charging&&!f.held&&!f.recoil&&
             !f.stun&&!f.knock&&!f.broken&&!f.trauma.falling()&&pain<=0;
-        if(!available||(!f.block&&weight<=0)){*this={};return;}
+        if(!available||(!rig&&(f.block||weight>0))){*this={};return;}
+        if(f.block){
+            board=f.gear.shieldId;
+            brace+=cap(1-.24f*f.trauma.grip-brace,-18*elapsed,18*elapsed);
+            lowering=runBlend=0;
+        }else if(brace>0||lowering>0||runBlend>0){
+            if(brace>0){
+                brace=fmaxf(0,brace-6*elapsed);
+                lowering=ArmSpan+TurnSpan;
+            }else lowering=fmaxf(0,lowering-elapsed);
+            // Only an actual jog can hand off its upper capture gain to
+            // the run. Give FMeasuredPose one full ramp (6.5/s) to catch up.
+            if(f.slow||f.trauma.limp>.3f||f.speed<=1.6f)runBlend=0;
+            else if(f.speed<3.6f)runBlend=lowering>0?1.f/6.5f:0;
+            else runBlend=fmaxf(0,runBlend-elapsed);
+        }else{*this={};return;}
         weight=cap(weight+elapsed*(f.block?16.f:-10.f));
-        if(weight<=0){*this={};return;}
+        if(weight<=0){take=-1;at=0;moving=false;return;}
         moving=f.block&&f.speed>.12f;
         take=sequence;
         at=fmodf(at+elapsed,span);
@@ -325,7 +350,8 @@ struct PerformanceCue {
             if(!upperJoint(id))return alpha;
             // The UE jog supplies the legs. Its smaller capture weight must
             // not also erase the rolling shoulders and opposing arm swing.
-            if(upperBlend())alpha=fmaxf(alpha,fminf(.78f,alpha*2.35f));
+            if(upperBlend()||(clip==9&&shield&&guard.runBlend>0))
+                alpha=fmaxf(alpha,fminf(.78f,alpha*2.35f));
             return arm?alpha*armCapture(id):alpha;
         }
         if(attack!=AttackMotion::Line::None){
@@ -353,18 +379,25 @@ struct PerformanceCue {
     // Only the carried weapon and shield trail the sampled shoulders.
     // Strikes, parries and get-ups read their authored pose immediately.
     float follow(int joint,float dt)const{
-        if(!move()||!((joint>=6&&joint<=8)||(joint>=13&&joint<=15)))return 1;
+        if(!move())return 1;
+        // A run sample enters at 31%. Ease the remaining gap above the
+        // pelvis so the shoulder cannot pull the palm ahead of the wrist.
+        const float catchUp=clip==9&&shield?fminf(.045f,.5f*guard.runBlend):0;
+        if(catchUp>0&&(joint==2||joint==5||joint==12))
+            return 1-expf(-fmaxf(0,dt)/catchUp);
+        if(!((joint>=6&&joint<=8)||(joint>=13&&joint<=15)))return 1;
         const bool left=joint>=13;
         const int link=joint-(left?13:6);
         const float inertia=left?(shield?.9f:.08f):mass+.28f*weak;
-        const float seconds=.009f+link*.009f+inertia*(.008f+.011f*link);
+        const float seconds=.009f+link*.009f+inertia*(.008f+.011f*link)+catchUp;
         return 1-expf(-fmaxf(0,dt)/seconds);
     }
     // Offsets in centimetres from the relaxed ready stance. Use the
     // captured weight shift, never a second free-running animation clock.
     V carry(bool left,float alpha,float forward,float side,float height)const{
         if(!move()||alpha<=0)return {};
-        const float t=cap(alpha*2.8f),x=cap(forward,-12,12),y=cap(side,-6,6);
+        const float t=cap(alpha*2.8f)*(shield?guard.carryGain():1.f);
+        const float x=cap(forward,-12,12),y=cap(side,-6,6);
         const float z=cap(height-(clip==6||clip==8?75.f:84.5f),-6,6);
         if(left){
             if(!shield)return V{-.22f*x-8,.6f*y-5,.54f*z-13}*(t*guard.freeArm());
