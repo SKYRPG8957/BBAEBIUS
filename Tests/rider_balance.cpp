@@ -101,22 +101,26 @@ static void interruptions() {
 	nearPose(step(rider, 0), {});
 }
 
-static void crossingAndDuel(int hz) {
-	// Same clear-weather course as field.cpp, with and without pose evaluation.
-	Game g;
-	g.level = 4;
-	g.field = true;
-	g.climate.forced = Climate::Clear;
-	g.round();
-	g.yaw = g.horseYaw = 0;
-	g.a.p = {-120, 0};
-	g.a.face = {1, 0};
-	g.b.p = {-57, 68};
-	g.b.root = g.think = 99;
-	Game control = g;
+// Run the same inputs with and without pose evaluation on field.cpp's course.
+struct RideTrial {
+	Game g, control;
 	RiderBalance rider;
-	const float dt = 1.f / hz;
-	auto tick = [&](int keys) {
+	float dt;
+
+	explicit RideTrial(int hz) : dt(1.f / hz) {
+		g.level = 4;
+		g.field = true;
+		g.climate.forced = Climate::Clear;
+		g.round();
+		g.yaw = g.horseYaw = 0;
+		g.a.p = {-120, 0};
+		g.a.face = {1, 0};
+		g.b.p = {-57, 68};
+		g.b.root = g.think = 99;
+		control = g;
+	}
+
+	RiderPose tick(int keys) {
 		const float before = g.a.speed;
 		const V face = g.a.face;
 		control.tick(dt, keys);
@@ -125,29 +129,93 @@ static void crossingAndDuel(int hz) {
 		auto p = rider.update(g.a.mounted, dt, g.a.speed, turn / dt, (g.a.speed - before) / dt, g.time * 2);
 		assert(g.a.p.x == control.a.p.x && g.a.p.y == control.a.p.y && g.a.speed == control.a.speed);
 		assert(g.a.hp == control.a.hp && g.b.hp == control.b.hp);
-		assert(g.phase == control.phase);
+		assert(g.a.mounted == control.a.mounted && g.parkedHorse == control.parkedHorse);
+		assert(g.phase == control.phase && g.wins() == control.wins());
 		return p;
-	};
+	}
+};
+
+// Replay the same moving pose with manual dismount, a miss and a hit.
+static void checkExits(const RideTrial& start, int side, int keys) {
+	assert(start.g.a.mounted && start.g.a.speed > 0);
+	RideTrial uninterrupted = start;
+	const auto expected = uninterrupted.tick(keys);
+	assert(expected.back.bank * side > 0);
+	RideTrial manual = start;
+	const auto pose = manual.tick(keys | Ride);
+	if (start.g.a.swing > 0) {
+		assert(manual.g.a.mounted && !manual.g.parkedHorse);
+		nearPose(pose, expected);
+	} else {
+		assert(!manual.g.a.mounted && manual.g.parkedHorse);
+		nearPose(pose, {});
+	}
+
+	for (bool inRange : {false, true}) {
+		const float distance = inRange ? 1.9f : 3.2f;
+		RideTrial trial = start;
+		for (Game* game : {&trial.g, &trial.control}) {
+			// Stage the last wind-up frame. Game::strike resolves contact and side.
+			game->b.p = game->a.p + game->a.face.right() * (distance * side);
+			game->b.target = Leg;
+			game->b.start(Slash, 1, true);
+			game->b.swing = .38f + trial.dt * .5f;
+		}
+		const auto after = trial.tick(keys);
+		const Fighter& a = trial.g.a;
+		assert(trial.g.sounds & Whoosh);
+		if (!inRange) {
+			assert(a.mounted && !a.ankle && a.hp == start.g.a.hp);
+			nearPose(after, expected);
+			continue;
+		}
+		assert(a.ankle && a.rightFoot == (side > 0));
+		assert(!a.mounted && trial.g.parkedHorse && !a.held && !a.swing);
+		nearPose(after, {});
+		nearPose(trial.tick(Ride), {});
+		assert(!a.mounted);
+	}
+}
+
+static void turningDismounts(int hz, int side) {
+	RideTrial run(hz);
+	const int steer = Forward | (side > 0 ? TurnRight : TurnLeft);
+	for (int i = 0; i < hz; ++i) run.tick(Forward);
+	RiderPose pose;
+	for (int i = 0; i < hz / 3; ++i) pose = run.tick(steer);
+	assert(pose.back.bank * side > .1f);
+	checkExits(run, side, steer);
+	for (int i = 0; i < hz / 2; ++i) pose = run.tick(steer | Light);
+	assert(run.g.a.held == Light && run.g.a.charging > .6f && pose.back.bank * side > 0);
+	checkExits(run, side, steer | Light);
+	run.tick(steer);
+	assert(run.g.a.move == Slash && run.g.a.swing > 0 && run.g.a.force > .6f);
+	checkExits(run, side, steer);
+}
+
+static void crossingAndDuel(int hz) {
+	RideTrial run(hz);
+	Game& g = run.g;
 	int frames = 0;
 	float lean = 0;
 	while (g.a.p.x < 119.99f && frames < 20 * hz) {
-		lean = std::fmax(lean, tick(Forward).back.pitch);
+		lean = std::fmax(lean, run.tick(Forward).back.pitch);
 		++frames;
 	}
-	assert(lean > .15f && std::fabs(frames * dt - 15.f) < .065f);
+	assert(lean > .15f && std::fabs(frames * run.dt - 15.f) < .065f);
 
 	// Exercise real damage as well as the unobstructed crossing.
 	g.round();
-	control.round();
-	rider.reset();
+	run.control.round();
+	run.rider.reset();
 	for (int i = 0; i < 90 * hz && g.phase == Fight; ++i) {
 		int keys = g.focused ? 0 : Focus;
 		if (g.distance() > 1.7f) keys |= Forward;
 		if (g.distance() < 3.2f && g.a.freeToAct() && !g.a.cool) keys |= Light;
-		tick(keys);
+		run.tick(keys);
 	}
 	assert(g.phase != Fight && (g.a.hp == 0 || g.b.hp == 0));
-	std::printf("%d Hz 240 m %.4f s, duel HP %.0f / %.0f match control\n", hz, frames * dt, g.a.hp, g.b.hp);
+	std::printf("%d Hz 240 m %.4f s, duel HP %.0f / %.0f match control\n", hz, frames * run.dt, g.a.hp, g.b.hp);
 }
 
 int main() {
@@ -155,6 +223,8 @@ int main() {
 	interruptions();
 	for (int hz : {30, 60, 120}) {
 		reverseAndStop(hz);
+		for (int side : {-1, 1}) turningDismounts(hz, side);
+		std::printf("%d Hz both turns, charging and swinging: Ride, miss and forced dismount OK\n", hz);
 		crossingAndDuel(hz);
 	}
 }
