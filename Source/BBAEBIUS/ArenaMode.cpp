@@ -84,6 +84,7 @@ int ReadButtons(APlayerController* PC)
 #include "CuirassContact.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
+#include "GuardSurface.h"
 #include "PoleHookView.inl"
 #include "DirectionLive.h"
 #include "ContractSet.inl"
@@ -491,7 +492,13 @@ struct FArenaRuntime
         TargetCast.ShieldView.Contact(Guard.bout,Guard.shieldId,Serial,Result,0.f);
         Impacts.panels.set(Duel,Victim,GearHit.material==Sand::GearStress::Material::Metal?
                           Surface::Metal:Surface::Wood,Result);
+        FGuardSurface::Resolve(Impacts.panels,Duel,Victim,TargetCast,GearHit.touch.point);
 #if !UE_BUILD_SHIPPING
+        if(FractureCheck){
+            const auto Facing=Impacts.panels.get(Sand::ImpactRoute::owner(Duel,Victim),Duel.boutId,Victim.touchSerial);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_GUARD_SURFACE serial=%u fitted=%d material=%d at=%.3f,%.3f,%.3f"),
+                Victim.touchSerial,int(Facing.fitted),int(Facing.surface),Facing.point.x,Facing.point.y,Facing.point.z);
+        }
         if(FractureCheck && &Wielder==&Duel.a)Fracture.Watch(GearHit,Result);
 #endif
         if(Result.weaponBroke||Result.shieldBroke){Edge.Live.cut();Edge.Sweep.reset();}
