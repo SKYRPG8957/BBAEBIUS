@@ -29,7 +29,10 @@ bool fallHit(Fighter& source,Fighter& victim,const Contact& hit){
     if(hit.shield&&!fallGuard(victim))return false;
 
     const bool pole=source.school==School::Hoplomachus||source.school==School::Retiarius;
-    const int action=pole?Thrust:(source.weapon&&source.school==School::Open?Swing:Slash);
+    // A fall is independent of the last commanded move. A broken shaft
+    // can still hit, but there is no spear point to puncture with.
+    const bool shaft=source.gear.weaponBroken&&WeaponRemnant::profile(source.school,source.weapon!=0).blunt;
+    const int action=shaft?Swing:pole?Thrust:(source.weapon&&source.school==School::Open?Swing:Slash);
     const bool parried=hit.shield&&victim.parry>0;
     const float force=contactWeight(hit);
     const float entrySpeed=cap(hit.closing/3.f);
