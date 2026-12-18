@@ -6,12 +6,38 @@ namespace Sand {
 
 enum class WoundKind { None, Graze, Cut, Puncture, Bruise };
 
+enum class WoundLayer { Automatic, Exposed, Leather, Plate };
+
 struct WoundMark {
     WoundKind kind = WoundKind::None;
     int bone = -1, zone = Chest;
     bool right = false, foot = false, reopened = false;
     V point{}, normal{}, tangent{};
     float severity = 0, swelling = 0;
+
+    // Signed tangential motion locates the leading lip of an oblique mark.
+    // All source data is copied while the correct bone frame is available.
+    unsigned serial = 0;
+    Move action = Slash;
+    WoundLayer layer = WoundLayer::Automatic;
+    V relative{};
+    float incidence = 1, depth = 0;
+
+    float pressure() const {
+        return cap((.62f*severity+.38f*depth)*(.42f+.58f*cap(incidence)));
+    }
+
+    // Snapshot the resolved depth only for the exact contact. After the
+    // combat ring wraps, the frozen display mark keeps its original value.
+    WoundMark resolved(const Fighter& victim) const {
+        WoundMark result=*this;
+        if(!serial)return result;
+        const auto& hit=victim.touch(serial);
+        if(hit.serial==serial&&hit.zone==zone&&hit.action==action&&hit.right==right&&
+           hit.foot==foot&&!hit.guarded&&!hit.parried&&hit.depth>0&&hit.depth<=1)
+            result.depth=hit.depth;
+        return result;
+    }
 
     bool valid() const { return kind != WoundKind::None; }
 };
@@ -83,10 +109,15 @@ struct WoundResponse {
         const float alignment = cap(closing / speed);
         const float load = cap(strength) * (.3f + .7f * cap(speed / 7.f)) *
                            (.27f + .73f * alignment) * (1 - .8f * cap(armor));
+        mark.serial = serial;
+        mark.action = move;
+        mark.relative = hit.relative;
+        mark.incidence = alignment;
         const int previous = nearest(hit, normal);
         mark.reopened = previous >= 0;
         const float prior = mark.reopened ? marks[previous].severity : 0;
         mark.severity = cap(prior + (1 - prior) * load);
+        mark.depth = mark.severity;
         if (move != Slash && move != Thrust) {
             mark.kind = WoundKind::Bruise;
             mark.swelling = mark.severity * (move == Smash ? 1.f : .65f);
