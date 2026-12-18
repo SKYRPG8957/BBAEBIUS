@@ -1,5 +1,12 @@
 {
   "version": 1,
   "round": "arena-01",
-  "claims": {}
+  "claims": {
+    "B1": {
+      "ticket": "5f0227feede023c44d9234a7",
+      "state": "active",
+      "branch": "work/b1/arena-01-5f0227feed",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced"
+    }
+  }
 }
