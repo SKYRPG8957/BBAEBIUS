@@ -83,6 +83,31 @@ static void ownershipAndBudget() {
     for (const auto& particle : game.dust) assert(!particle.dripOwner);
 }
 
+static void resetHistory() {
+    Game game;
+    ContactDrops drops;
+    for (bool newBout : {false, true}) {
+        game.roundTime = 2;
+        drops.frame(game, {}, {}, 0, 0);
+        drops.cursor = 95;
+        for (auto& mark : drops.marks) mark.life = 6;
+        for (auto& outlet : drops.outlets) outlet = {8, Arm, true};
+        drops.frame(game, {}, {}, 0, 0);
+        assert(drops.cursor == 95 && drops.outlets[9].right && drops.marks[95].life == 6);
+        if (newBout) {
+            game.round();
+            game.roundTime = 2; // equal timestamps, different bout
+        } else {
+            game.roundTime = .5f; // rewind without a new bout
+        }
+        drops.align(game, 0, 0, [](const Fighter&, int, bool) { return Up; });
+        assert(drops.bout == game.boutId && drops.previous == game.roundTime && !drops.cursor);
+        for (const auto& mark : drops.marks) assert(!mark.life);
+        for (const auto& outlet : drops.outlets)
+            assert(!outlet.intensity && !outlet.right && outlet.zone == Chest);
+    }
+}
+
 static ContactDrops::Stain ground(float water, int hz) {
     Game game;
     ContactDrops drops;
@@ -108,6 +133,7 @@ static ContactDrops::Stain ground(float water, int hz) {
 
 int main() {
     ownershipAndBudget();
+    resetHistory();
     for (int hz : {30,60,120}) {
         for (bool player : {false,true}) {
             for (int zone : {Arm,Leg}) {

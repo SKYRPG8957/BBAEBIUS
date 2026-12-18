@@ -52,7 +52,11 @@ struct ContactDrops {
     }
     template<class Anchor>
     void align(Game& g,float dt,float floor,Anchor position){
-        if(g.boutId!=bout || g.roundTime<previous)*this={};
+        if(g.boutId!=bout || g.roundTime<previous){
+            // GCC 13 rejects braced assignment to this array aggregate.
+            ContactDrops fresh;
+            *this=fresh;
+        }
         bout=g.boutId;
         previous=g.roundTime;
         dt=fmaxf(0,dt);
