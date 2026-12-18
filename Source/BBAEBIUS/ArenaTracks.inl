@@ -57,7 +57,8 @@ struct FArenaTracks {
             // on the midpoint suspended between both samples.
             // Forefoot is 11 cm along the sole. Reach 16.4 cm
             // toward the toe cap while the shoe pitches down.
-            const auto Tip=Toe+(Toe-Heel)*.42;
+            constexpr double SoleExtension=(16.4-11.)/(11.+1.9);
+            const auto Tip=Toe+(Toe-Heel)*SoleExtension;
             Slip[I]=FRollingStones::Metric(Tip.Z<Heel.Z?Tip:Heel);
             Pressure[I]=Contact.Load[I];
             const bool Down=Sliding?Pressure[I]>.15f&&Slip[I].z<=.054f:
