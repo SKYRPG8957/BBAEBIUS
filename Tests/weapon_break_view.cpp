@@ -374,6 +374,117 @@ void bothHands(){
     f.View.Reset();assert(f.Owner.bodies()==3);
     other.Reset(ground);assert(!f.Owner.bodies()&&f.Owner.visible()==2);
 }
+void bend(School kit,bool mace=false){
+    Fixture f(kit,mace);
+    const auto original=f.Sword->Section;
+    const auto profile=WeaponRemnant::profile(kit,mace);
+    const double root=100*profile.length+4.;
+    const auto& source=original.ProcVertexBuffer;
+    auto verify=[&](bool straight){
+        const auto& displaced=f.Sword->Section.ProcVertexBuffer;
+        assert(source.Num()==displaced.Num()&&source.Num()>0);
+        double maxOffset=0;
+        int fixed=0,bent=0;
+        for(int i=0;i<source.Num();++i){
+            const auto& before=source[i];
+            const auto& after=displaced[i];
+            assert(after.Position.Z==before.Position.Z&&after.Position.Y==before.Position.Y);
+            assert(before.UV0.X==after.UV0.X&&before.UV0.Y==after.UV0.Y&&
+                   before.Color.r==after.Color.r&&before.Color.g==after.Color.g&&before.Color.b==after.Color.b);
+            const double dx=after.Position.X-before.Position.X;
+            maxOffset=fmax(maxOffset,fabs(dx));
+            if(before.Position.Z<=root||straight){
+                assert(dx==0&&(before.Normal-after.Normal).SizeSquared()==0);
+                ++fixed;
+            }else{
+                assert(dx>=0&&dx<3.5);
+                if(before.Normal.SizeSquared()>.7){
+                    assert(fabs(after.Normal.SizeSquared()-1.)<.001);
+                    assert(fabs(after.Normal|after.Tangent.TangentX)<.001);
+                }
+                ++bent;
+            }
+        }
+        assert(fixed>0&&f.Sword->Parent==&f.Hand);
+        assert(straight?(bent==0&&maxOffset==0):(bent>0&&maxOffset>.15));
+        assert(fabs(maxOffset-f.View.BendCm())<.001);
+    };
+    unsigned strikes=0;
+    double prior=0;
+    while(!f.Attacker.weaponBroken){
+        if(f.Defender.shieldBroken)f.Defender.equip(3,1,21,++f.Hit.shieldId);
+        f.Hit.swing=++strikes;
+        assert(strikes<13);
+        f.Event=f.Attacker.strike(f.Defender,f.Hit);
+        assert(f.Event.accepted&&f.Event.sideLoad>.1f);
+        if(!f.Event.weaponBroke){
+            assert(!f.View.Contact(3,12,strikes,f.Event,{0,0,-12},Up));
+            assert(!f.View.Contact(3,11,strikes,f.Event));
+            assert(!f.View.Contact(3,11,strikes,f.Event,{-12,0,0},{1,0,0}));
+        }
+        assert(f.View.Contact(3,11,strikes,f.Event,{0,0,-12},Up));
+        assert(!f.View.Contact(3,11,strikes,f.Event,{0,0,-12},Up));
+        if(f.Event.weaponBroke)break;
+        assert(!f.View.GripPart()&&!f.View.TipPart()&&!f.View.OwnsRelease());
+        assert(f.Owner.visible()==1&&!f.Owner.bodies());
+        const float high=f.View.BendCm();verify(false);
+        f.step();f.step();f.step();verify(false);
+        assert(f.View.BendCm()<=high&&f.View.BendCm()+.0001>=prior);
+        prior=f.View.BendCm();
+    }
+    // The CPU split job is still waiting. It owns a copy of the straight
+    // mesh, so publishing the bent section never races that worker.
+    f.step();assert(f.Owner.visible()==1&&!f.Owner.bodies());
+    complete();f.step();
+    auto* end=f.View.TipPart();
+    auto* held=f.View.GripPart();
+    assert(end&&held&&end->Physics&&!held->Physics&&f.View.BendCm()==0);
+    assert(f.Owner.visible()==2&&f.Owner.bodies()==1);
+    f.checkUV(*held,f.Ref.held);
+    const auto center=WorldPoint(f.Ref.free.center);
+    double freeOffset=0,hullOffset=0;
+    for(int i=0;i<f.Ref.free.mesh.size;++i){
+        const auto p=WorldPoint(f.Ref.free.mesh.data[i].p);
+        const auto now=end->Section.ProcVertexBuffer[i].Position+center;
+        assert(fabs(now.Z-p.Z)<1.e-6&&fabs(now.Y-p.Y)<1.e-6);
+        if(p.Z<=root)assert(fabs(now.X-p.X)<1.e-6);
+        freeOffset=fmax(freeOffset,now.X-p.X);
+    }
+    for(int i=0;i<f.Ref.free.groups;++i){
+        int j=0;
+        for(auto p:f.Ref.free.hull[i].points){
+            const auto before=WorldPoint(p);
+            const auto now=end->Hull[i][j++]+center;
+            assert(fabs(now.Z-before.Z)<1.e-6&&fabs(now.Y-before.Y)<1.e-6);
+            hullOffset=fmax(hullOffset,now.X-before.X);
+        }
+        assert(j==end->Hull[i].Num());
+    }
+    assert(fabs(freeOffset-prior)<.001&&hullOffset>.1&&hullOffset<=freeOffset+.001);
+    f.View.Reset();verify(true);
+    assert(f.Owner.visible()==1&&!f.Owner.bodies()&&!f.View.TipPart()&&!f.View.GripPart());
+    std::printf("flex kit=%d mace=%d hits=%u retained=%.3f cm hull=%.3f cm\n",
+                int(kit),int(mace),strikes,freeOffset,hullOffset);
+}
+void redirect(){
+    Fixture f(School::Open);complete();
+    ++f.Hit.swing;
+    auto event=f.Attacker.strike(f.Defender,f.Hit);
+    assert(event.accepted&&!event.weaponBroke);
+    assert(f.View.Contact(3,11,1,event,{0,0,12},Up)); // reversed reaction
+    const auto before=f.View.BendCm();
+    assert(before>.2f);
+    f.step();f.step();
+    const double after=f.View.BendCm();
+    assert(after>0&&after<before);
+    assert(!f.View.Contact(3,11,1,event,{0,0,-12},Up));
+    assert(f.View.Contact(3,11,2,event,{0,0,-12},Up));
+    f.step();f.step();
+    assert(f.View.BendCm()<.0001f); // symmetric opposite contact
+    f.Attacker.equip(3,0,42,12);f.step();
+    assert(!f.View.BendCm()&&!f.View.OwnsRelease());
+}
+
 void transitions(){
     {
         Fixture f(School::Open);complete();f.fracture();
@@ -417,4 +528,6 @@ int main(){
     active(Sand::School::Hoplomachus);active(Sand::School::Retiarius);
     active(Sand::School::Thraex);
     bothHands();transitions();
+    bend(Sand::School::Open);bend(Sand::School::Open,true);bend(Sand::School::Thraex);
+    bend(Sand::School::Hoplomachus);bend(Sand::School::Retiarius);redirect();
 }

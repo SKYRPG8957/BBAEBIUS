@@ -85,6 +85,98 @@ private:
     unsigned Bout=0,WeaponId=0,Serial=0,RetiredBout=0,RetiredId=0;
     bool Tracking=false,Active=false,Launched=false,Released=false,Failed=false;
 
+    // Local centimetres. The grip, future stump and bevel stay rigid. A
+    // supported quadratic curve has zero displacement and slope at its root.
+    // Work from the unmodified source each time, never from a bent previous
+    // frame. Only two render updates are needed per significant lateral hit.
+    Shared<FProcMeshSection> Straight;
+    Shared<FSurface> CurvedTip;
+    FVector Bend=FVector::ZeroVector,Shown=FVector::ZeroVector;
+    float RootCm=0,BendPeak=0,Spring=0;
+    unsigned BendId=0;
+    bool Blade=false;
+    FVector Warp(FVector P,FVector Span,FVector& Slope)const{
+        const double Length=TipCm-RootCm;
+        if(P.Z<=RootCm||Length<1.){Slope=FVector::ZeroVector;return P;}
+        const double U=(P.Z-RootCm)/Length;
+        // A decorative tip may project slightly beyond the contact capsule.
+        // Continue the tangent there rather than pinching the final cap.
+        const double W=U<=1.?U*U:2.*U-1.;
+        Slope=Span*((U<1.?U:1.)*2./Length);
+        return P+Span*W;
+    }
+    float Deform(FProcMeshSection& Output,FVector Pivot,FVector Span)const{
+        double Peak=0;
+        for(auto& V:Output.ProcVertexBuffer){
+            const auto P=V.Position+Pivot;
+            if(P.Z<=RootCm)continue;
+            FVector D;
+            const auto Q=Warp(P,Span,D);
+            V.Position=Q-Pivot;
+            Output.SectionLocalBox+=V.Position;
+            const auto Diff=Q-P;
+            if(Diff.SizeSquared()>Peak)Peak=Diff.SizeSquared();
+            // Apply inverse-transpose to normals and forward derivative to
+            // tangents. The original UVs, colours, winding and seam splits
+            // all remain in their original source slots.
+            const FVector N=(V.Normal-FVector::UpVector*(V.Normal|D)).GetSafeNormal();
+            FVector T=V.Tangent.TangentX+D*V.Tangent.TangentX.Z;
+            T=T-N*(T|N);
+            if(T.SizeSquared()<1.e-8)
+                T=(FMath::Abs(N.Z)>.9?FVector::ForwardVector:FVector::UpVector)^N;
+            V.Normal=N;V.Tangent=FProcMeshTangent(T.GetSafeNormal(),V.Tangent.bFlipTangentY);
+        }
+        return sqrtf(float(Peak));
+    }
+    void ShowBend(Item* Original,FVector Span){
+        if(!Straight)return;
+        auto Section=*Straight;
+        Shown=Span;
+        BendPeak=Deform(Section,FVector::ZeroVector,Span);
+        Original->SetProcMeshSection(0,Section);
+    }
+    bool Flex(Item* Original,unsigned ContactId,const G::Result& Hit,Sand::V BladeVelocity,Sand::V WorldNormal){
+        if(!(Hit.sideLoad>.08f&&Hit.sideLoad<=1&&Hit.energy>0)||WorldNormal.len()<.001f||
+           Original->IsSimulatingPhysics()||!Original->IsVisible())return false;
+        const auto& Pose=Original->GetComponentTransform();
+        if(Pose.ContainsNaN()||Pose.GetScale3D().IsNearlyZero())return false;
+        auto Reaction=WorldPoint(WorldNormal).GetSafeNormal();
+        if((Reaction|WorldPoint(BladeVelocity))>0)Reaction=Reaction*(-1.);
+        const double X=Reaction|Pose.GetUnitAxis(EAxis::X);
+        const double Y=Reaction|Pose.GetUnitAxis(EAxis::Y);
+        const FVector Side{X,Blade?0.:Y,0.};
+        if(Side.SizeSquared()<.08)return false;
+        if(!Straight){
+            const auto* Section=Original->GetProcMeshSection(0);
+            if(!Section||!Section->bSectionVisible||Section->ProcVertexBuffer.Num()<3)return false;
+            Straight=MakeShared<FProcMeshSection,ESPMode::ThreadSafe>();
+            *Straight=*Section;
+        }
+        BendId=ContactId;
+        // The permanent set remains below the active collision radius. The
+        // brief elastic peak is confined to an already consumed attack.
+        const double Limit=Blade?2.45:1.35;
+        const double Strength=Hit.sideLoad*Hit.sideLoad;
+        const auto Direction=Side.GetSafeNormal();
+        Bend=(Bend+Direction*(Limit*.76*Strength)).GetClampedToMaxSize(Limit);
+        const auto Peak=(Bend+Direction*(Limit*.49*Hit.sideLoad)).GetClampedToMaxSize(Limit*1.24);
+        ShowBend(Original,Peak);
+        Spring=.082f;
+        return true;
+    }
+    const FSurface& TipModel()const{return CurvedTip?*CurvedTip:Model->Tip;}
+    void PreserveTip(){
+        if(!Straight||Shown.IsNearlyZero()||CurvedTip)return;
+        CurvedTip=MakeShared<FSurface,ESPMode::ThreadSafe>();
+        *CurvedTip=Model->Tip;
+        auto& TipSurface=*CurvedTip;
+        Deform(TipSurface.Section,TipSurface.Center,Shown);
+        for(auto& Hull:TipSurface.Shapes)for(auto& P:Hull){
+            FVector D;
+            P=Warp(TipSurface.Center+P,Shown,D)-TipSurface.Center;
+        }
+    }
+
     static void Destroy(TWeakObjectPtr<Item>& Handle){
         if(auto* Part=Handle.Get()){
             Part->SetVisibility(false);
@@ -172,7 +264,8 @@ private:
         Last=Now;Tracking=true;
     }
     void ThrowTip(Item* Original,double Floor,bool Wood){
-        auto* Part=Make(Original,Model->Tip,Impact,false);
+        PreserveTip();
+        auto* Part=Make(Original,TipModel(),Impact,false);
         if(!Part)return;
         Tip=Part;
         const auto Axis=Impact.GetUnitAxis(EAxis::Z);
@@ -182,7 +275,7 @@ private:
         const double Force=Sand::cap(Energy/180.f);
         const FVector Velocity=Tangent*.42-Normal*(Press*.24)+Axis*(34+52*Force)+EventCarry*.18;
         const FVector Rotation=(Axis^Velocity)*1.5+Impact.GetUnitAxis(EAxis::X)*(61+Force*169)+Axis*72;
-        Drop(Part,Model->Tip,Impact,Floor,Velocity,Rotation,Wood);
+        Drop(Part,TipModel(),Impact,Floor,Velocity,Rotation,Wood);
         Launched=true;
     }
 
@@ -197,7 +290,10 @@ public:
         const auto* Section=Original->GetProcMeshSection(0);
         if(!Section||Section->ProcVertexBuffer.Num()!=Mesh.size)return;
         Hand=Original->GetAttachParent();
-        TipCm=Sand::WeaponRemnant::profile(Kit,Mace).original*100.f;
+        const auto Profile=Sand::WeaponRemnant::profile(Kit,Mace);
+        TipCm=Profile.original*100.f;
+        RootCm=Profile.length*100.f+4.f;
+        Blade=!Profile.blunt;
         auto Input=MakeShared<FInput,ESPMode::ThreadSafe>();
         Input->Source=Section->ProcVertexBuffer;
         for(int I=0;I<Mesh.size;++I){
@@ -221,10 +317,17 @@ public:
                  Sand::V BladeVelocity={},Sand::V WorldNormal={}){
         auto* Original=Source.Get();
         if(!Original||!Model||!Hand.Get()||Original->GetAttachParent()!=Hand.Get()||
-           !ContactId||!Identity||Serial||Launched||Released||!Hit.accepted||!Hit.weaponBroke||
+           !ContactId||!Identity||Serial||Launched||Released||!Hit.accepted||
+           (BendId&&ContactId<=BendId)||
            (WeaponId&&(Bout!=Round||WeaponId!=Identity))||
            !(Hit.energy>=0&&std::isfinite(Hit.energy)&&BladeVelocity.len()<1.e6f&&WorldNormal.len()<1.e6f))
             return false;
+        if(!Hit.weaponBroke){
+            if(!Flex(Original,ContactId,Hit,BladeVelocity,WorldNormal))return false;
+            Bout=Round;WeaponId=Identity;
+            return true;
+        }
+        Spring=0;
         const auto& Now=Original->GetComponentTransform();
         if(!Now.ContainsNaN()&&!Now.GetScale3D().IsNearlyZero())Impact=Now;
         else if(Tracking)Impact=Last;
@@ -248,6 +351,15 @@ public:
         return true;
     }
     bool OwnsRelease()const{return Active;}
+    // Game-thread observers only. References never survive Reset().
+    Item* GripPart()const{return Grip.Get();}
+    Item* TipPart()const{return Tip.Get();}
+    float BendCm()const{
+        auto* Original=Source.Get();
+        if(!Straight||!Original||!Original->IsVisible()||Grip.Get())return 0;
+        const auto* Rendered=Original->GetProcMeshSection(0);
+        return Rendered&&Rendered->bSectionVisible?BendPeak:0;
+    }
     void Step(const G& Gear,const Sand::Fighter& F,bool LostHand){
         auto* Original=Source.Get();
         if(!Model)return;
@@ -261,6 +373,10 @@ public:
         if(!Gear.weaponBroken||Bout!=RetiredBout||WeaponId!=RetiredId)RetiredBout=RetiredId=0;
         const float Dt=Original->GetWorld()->GetDeltaSeconds();
         if(!LostHand&&F.hp>0)Track(Original,Dt);
+        if(!Gear.weaponBroken&&Spring>0&&!LostHand&&F.hp>0){
+            Spring-=Sand::cap(Dt,0,.10f);
+            if(Spring<=0)ShowBend(Original,Bend);
+        }
         if(!Gear.weaponBroken||RetiredId||Failed)return;
         Active=true;
         if(!Model->Ready.load(std::memory_order_acquire))return;
@@ -290,16 +406,20 @@ public:
             if(!Released)Stub->SetVisibility(Original->IsVisible());
         }
         if(Released&&Original->IsVisible())Original->SetVisibility(false);
-        Settle(Tip.Get(),Model->Tip,Quiet[0],Dt,Floor);
+        Settle(Tip.Get(),TipModel(),Quiet[0],Dt,Floor);
         if(Released)Settle(Grip.Get(),Model->Grip,Quiet[1],Dt,Floor);
     }
     void Reset(){
         Destroy(Tip);Destroy(Grip);
         if(auto* Original=Source.Get()){
+            if(Straight)Original->SetProcMeshSection(0,*Straight);
             if(Active)Original->SetMeshSectionVisible(0,true);
             if(Released)Original->SetVisibility(true);
         }
         if(WeaponId&&(Serial||Active)){RetiredBout=Bout;RetiredId=WeaponId;}
+        Straight=nullptr;CurvedTip=nullptr;
+        Bend=Shown=FVector::ZeroVector;
+        BendId=0;Spring=BendPeak=0;
         Bout=WeaponId=Serial=0;Energy=Quiet[0]=Quiet[1]=0;
         Active=Tracking=Released=Launched=Failed=false;
         Travel=Normal=Carry=EventCarry=FVector::ZeroVector;
