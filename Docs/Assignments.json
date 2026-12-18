@@ -1,5 +1,107 @@
 {
   "version": 1,
   "round": "arena-01",
+  "directive": {
+    "mode": "checkpoint",
+    "branch": "codex/checkpoint-team-c923",
+    "source": "babc04997493550ace84548a1baaa529d3e317c38b9f3c125ce25816182bee96",
+    "base": "6ab6733c991623b0ec513de57daf0935a1da449d6a82a0fb977f981be16c8397",
+    "accept_new": true,
+    "guide": "https://github.com/SKYRPG8957/BBAEBIUS/blob/codex/checkpoint-team-c923/Docs/TEAM.md",
+    "message": "독립 CP 작업표입니다. 기존 team/queue는 동결 상태로 보존합니다. checkpoint_jobs에서 checkpoint에 예약되지 않은 번호를 고르세요."
+  },
+  "checkpoint_jobs": {
+    "CP1": {
+      "title": "방패를 든 전진·후퇴의 발 고정",
+      "issue": 12,
+      "files": [
+        "Source/BBAEBIUS/GuardStride.h",
+        "Tests/guard_stride.cpp",
+        "Docs/Jobs/GuardStride.md"
+      ]
+    },
+    "CP2": {
+      "title": "피격 후 시선과 몸의 균형",
+      "issue": 12,
+      "files": [
+        "Source/BBAEBIUS/WoundGaze.h",
+        "Tests/wound_gaze.cpp",
+        "Docs/Jobs/WoundGaze.md"
+      ]
+    },
+    "CP3": {
+      "title": "콜로세움 외벽 누락 진단",
+      "issue": 13,
+      "files": [
+        "Source/BBAEBIUS/ArcadeSight.h",
+        "Tests/arcade_sight.cpp",
+        "Docs/Jobs/ArcadeSight.md"
+      ]
+    },
+    "CP4": {
+      "title": "관중 겹침과 거리별 실루엣",
+      "issue": 14,
+      "files": [
+        "Source/BBAEBIUS/StandSilhouette.h",
+        "Tests/stand_silhouette.cpp",
+        "Docs/Jobs/StandSilhouette.md"
+      ]
+    },
+    "CP5": {
+      "title": "방패와 근접 카메라 가림 해소",
+      "issue": 11,
+      "files": [
+        "Source/BBAEBIUS/GuardFraming.h",
+        "Tests/guard_framing.cpp",
+        "Docs/Jobs/GuardFraming.md"
+      ]
+    },
+    "CP6": {
+      "title": "나팔·개문·선수 소개의 호흡",
+      "issue": 15,
+      "files": [
+        "Source/BBAEBIUS/HeraldTiming.h",
+        "Tests/herald_timing.cpp",
+        "Docs/Jobs/HeraldTiming.md"
+      ]
+    },
+    "CP7": {
+      "title": "고수의 간보기와 헛스윙 유도",
+      "issue": 12,
+      "files": [
+        "Source/BBAEBIUS/RivalFeint.h",
+        "Tests/rival_feint.cpp",
+        "Docs/Jobs/RivalFeint.md"
+      ]
+    },
+    "CP8": {
+      "title": "스태미나·부상별 호흡과 장비음",
+      "issue": 14,
+      "files": [
+        "Source/BBAEBIUS/ExertionMix.h",
+        "Tests/exertion_mix.cpp",
+        "Docs/Jobs/ExertionMix.md"
+      ]
+    },
+    "CP9": {
+      "title": "굴러간 자갈이 남기는 모래 흔적",
+      "issue": 13,
+      "files": [
+        "Source/BBAEBIUS/SandScatter.h",
+        "Tests/sand_scatter.cpp",
+        "Docs/Jobs/SandScatter.md"
+      ]
+    },
+    "CPA": {
+      "title": "놓친 방패 테두리와 지면 충돌",
+      "issue": 11,
+      "files": [
+        "Source/BBAEBIUS/ShieldDropProbe.h",
+        "Tests/shield_drop_probe.cpp",
+        "Docs/Jobs/ShieldDropProbe.md"
+      ]
+    }
+  },
+  "checkpoint": {},
   "claims": {}
 }
