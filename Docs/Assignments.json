@@ -94,6 +94,12 @@
       "branch": "work/g1/arena-01-010632c679",
       "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
       "revision": "8f968d133cca0acaaa5204ae152115fb774ab9e79634c4086bb8bb3a0feb9446"
+    },
+    "G2": {
+      "ticket": "98803c847bd70d290a778a9e",
+      "state": "active",
+      "branch": "work/g2/arena-01-98803c847b",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
     }
   }
 }
