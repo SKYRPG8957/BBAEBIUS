@@ -178,13 +178,27 @@ struct BladeMount {
         const auto& stance=f.posture.pose;
         const bool low=line==AttackMotion::Line::Low;
         const bool high=line==AttackMotion::Line::Down;
-        if(!low&&!high)return axis;
-        const float amount=low?cap(stance.duck+stance.slide):stance.jump;
+        const bool point=line==AttackMotion::Line::Point&&f.move==Thrust&&f.swing>0&&f.wind>0&&
+            !f.gear.weaponBroken&&(f.school==School::Hoplomachus||f.school==School::Retiarius);
+        if(!low&&!high&&!point)return axis;
+        const float amount=low||point?cap(stance.duck+stance.slide):stance.jump;
         if(amount<=0)return axis;
         const V side=front.right(),grip=pivot-f.p;
         const float span=fmaxf(.50f,local.edge(local.extras).b.z);
         float pitch=asinf(cap(axis.z,-1,1));
         float yaw=atan2f(dot(axis,side),dot(axis,front));
+        if(point){
+            // Lower the point from the moving hand, then roll the wrist up
+            // on recovery. Only the stance and swing clock drive the pitch.
+            // Keep the shaft's actual forward travel and the off-hand solve.
+            const float elapsed=f.wind+AttackMotion::ContactAt-f.swing;
+            const float dip=CombatStep::ease(elapsed/(.84f*f.wind))*CombatStep::ease((f.swing-.06f)/.28f);
+            const float depth=asinf(cap((.085f-grip.z)/local.blade.b.z,-.72f,.15f));
+            pitch+=amount*dip*(depth-pitch);
+            const float along=fmaxf(.45f,local.blade.b.z*cosf(pitch));
+            yaw-=amount*dip*cap(atan2f(dot(grip,side),along),-.36f,.36f);
+            return ((front*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch)).unit();
+        }
         if(low){
             // The captured low sweep already bends the arm. Applying another
             // standing cut angle after dropping the pelvis buried the blade.
