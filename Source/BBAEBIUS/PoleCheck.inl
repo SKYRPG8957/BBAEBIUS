@@ -7,7 +7,15 @@ struct FPoleScenario {
     static constexpr int Ready=22,Hold=37,Fixture=12,Duration=156,Advance=5,Attempts=5;
     struct Record {V point{},axis{};float remaining=0;};
     Record path[Duration]{};
-    int at=0;
+    static constexpr int Profiles=4;
+    enum class Gate { Outside, Partial, History, Low, Retreat, Glance, Jump, Candidate };
+    struct Probe {
+        Record previous{};
+        float from=0,to=0,forward=0,length=0;
+        int frame=0;
+        Gate reason=Gate::Outside;
+    } probe;
+    int at=0,profile=0;
     float score=0;
     struct Trial {
         Mode mode=Dry;
@@ -40,7 +48,8 @@ struct FPoleScenario {
     } run;
     void begin(Sand::Game& g,Sand::School kit,Mode mode,int number=0){
         run={};run.kit=kit;run.mode=mode;run.number=number;
-        if(mode==Dry){at=0;score=0;for(auto& r:path)r={};}
+        probe={};
+        if(mode==Dry){profile=number;at=0;score=0;for(auto& r:path)r={};}
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=1;g.purse.mace=false;
@@ -60,7 +69,14 @@ struct FPoleScenario {
             // the original simulated arm. Never call receive or measuredHit.
             g.b.severed=true;g.b.applyGearDamage();
         }
-        return run.age>=Ready&&run.age<Ready+Hold?Sand::Heavy:0;
+        // Make the whole body step into the point. Pitching a stationary
+        // pole mostly moves its endpoint across, not along, the weapon.
+        const int charge=profile==1?21:profile==2?29:Hold;
+        const int release=Ready+charge;
+        const int strafe=profile==2?Sand::Left:profile==3?Sand::Right:0;
+        int keys=run.age>=Ready&&run.age<release?Sand::Heavy:0;
+        if(run.age>=release-16&&run.age<release+20)keys|=Sand::Forward|strafe;
+        return keys;
     }
     bool intact(const Sand::Game& g)const{
         return g.boutId==run.bout&&g.phase==Sand::Fight&&g.traceMelee&&
@@ -71,16 +87,25 @@ struct FPoleScenario {
     void measure(const Hook::Sample& actual,V tip){
         auto& t=run;
         ++t.samples;
-        if(t.mode!=Dry||t.age<1||t.age>=Duration)return;
-        path[t.age]={tip,actual.grip.z,actual.remaining};
-        const auto prev=path[t.age-1];
+        if(t.age<1||t.age>=Duration)return;
+        const auto prev=probe.previous;
         const auto window=actual.motion.window(prev.remaining,actual.remaining);
-        if(!window.valid()||window.from>.12f||window.to<.88f||
-           t.age<=Advance||!path[t.age-Advance].remaining||tip.z<.60f)return;
         const V delta=tip-prev.point;
         const float forward=Sand::dot(delta,actual.grip.z);
-        if(forward<.007f||forward<.48f*delta.len()||delta.len()>.19f)return;
-        const float quality=forward/delta.len()/(1+12*fabsf(forward-.045f));
+        const float length=delta.len();
+        const bool adjacent=probe.frame+1==t.age;
+        probe={{tip,actual.grip.z,actual.remaining},window.from,window.to,forward,length,t.age,Gate::Outside};
+        if(t.mode==Dry)path[t.age]=probe.previous;
+        if(!window.valid())return;
+        if(window.from>.12f||window.to<.88f){probe.reason=Gate::Partial;return;}
+        if(!adjacent||t.age<=Advance||!path[t.age-Advance].remaining){probe.reason=Gate::History;return;}
+        if(tip.z<.60f){probe.reason=Gate::Low;return;}
+        if(forward<.007f){probe.reason=Gate::Retreat;return;}
+        if(forward<.48f*length){probe.reason=Gate::Glance;return;}
+        if(length>.19f){probe.reason=Gate::Jump;return;}
+        probe.reason=Gate::Candidate;
+        if(t.mode!=Dry)return;
+        const float quality=forward/length/(1+12*fabsf(forward-.045f));
         if(quality>score){score=quality;at=t.age;}
     }
     // Select a ballistic starting position once from the dry pass. Do
@@ -189,6 +214,12 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
             Hero.Kit==T.kit&&Actual.kit==T.kit&&Actual.mesh==Hero.Sword->GetUniqueID()&&
             Hero.Sword->GetAttachParent()==Hero.Skin&&Hero.Sword->IsVisible();
         PoleRun.measure(Actual,Tip);
+        if(Actual.remaining<.51f&&Actual.remaining>.26f){
+            const auto& ProbeData=PoleRun.probe;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_PATH case=%d profile=%d age=%d remaining=%.4f window=%.3f..%.3f forward_mm=%.2f travel_mm=%.2f tip=(%.3f %.3f %.3f) gate=%d pick=%d"),
+                PoleCase,PoleRun.profile,T.age,Actual.remaining,ProbeData.from,ProbeData.to,
+                ProbeData.forward*1000,ProbeData.length*1000,Tip.x,Tip.y,Tip.z,int(ProbeData.reason),PoleRun.at);
+        }
         Sand::V Center{},Velocity{},Axis{},Across{};
         if(Body&&PoleRun.launch(Tip,FFallingWeapon::Point(Body->GetScaledBoxExtent()),
             -.01f*Body->GetWorld()->GetGravityZ(),Center,Velocity,Axis,Across)){
@@ -210,6 +241,12 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         const auto Position=Body->GetComponentLocation();
         const bool Held=Lane.State.held!=0;
         if(Held)T.clean&=PoleHook.Held(Body);
+        if(T.age<=PoleRun.at+8){
+            const auto Tip=PoleRun.probe.previous.point;
+            const auto Local=Body->GetComponentTransform().InverseTransformPosition(WorldPoint(Tip));
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_PART case=%d attempt=%d age=%d local_cm=(%.2f %.2f %.2f) held=%d spent=%d"),
+                PoleCase,PoleAttempt,T.age,Local.X,Local.Y,Local.Z,int(Held),int(Lane.State.usedBout==T.bout));
+        }
         T.observe(Held,float(Body->GetPhysicsAngularVelocityInRadians().Size()),
             float(Body->GetPhysicsLinearVelocity().Size()*.01),float(Position.Z*.01),Piece.bottom);
         if(T.first)Aim=FMath::Lerp(Aim,Position,T.released?.76:.40);
@@ -226,6 +263,10 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         PoleCase,PoleAttempt,PoleRun.at,T.id,T.samples,T.placed,T.first,T.ticks,T.released,
         T.spin,T.handoff,T.drop*100,T.bottom*100,T.settled,int(T.clean),int(Passed));
     if(Passed){++PolePasses;++PoleCase;PoleAttempt=0;PoleNext=true;return;}
+    if(T.mode==Scenario::Dry&&!PoleRun.at&&T.valid()&&Duel.a.swingSerial==1&&
+       ++PoleAttempt<Scenario::Profiles){
+        PoleNext=true;return;
+    }
     if(T.mode==Scenario::Lift&&T.clean&&T.placed&&!T.first&&++PoleAttempt<Scenario::Attempts){
         PoleNext=true;return;
     }

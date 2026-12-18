@@ -10,11 +10,12 @@
 using namespace Sand;
 namespace {
 using S=FPoleScenario;
-constexpr V Front{1,0,0},Side{0,1,0};
-void run(School kit){
+constexpr V Side{0,1,0};
+void run(School kit,int profile){
     Game g;DirectionLive input;S trial;
     for(auto mode:{S::Dry,S::Miss,S::Lift,S::Reset}){
-        trial.begin(g,kit,mode);
+        trial.begin(g,kit,mode,mode==S::Dry?profile:0);
+        assert(trial.profile==profile);
         auto& t=trial.run;
         const int duration=mode==S::Reset?5:S::Duration;
         const float dt=1.f/60;
@@ -28,13 +29,14 @@ void run(School kit){
             g.tick(dt,keys);
             assert(trial.intact(g)&&!g.contacts&&!g.a.touchSerial&&!g.b.touchSerial);
             if(!PoleHook::eligible(g.a))continue;
-            // A synthetic advancing socket only checks the fixture schedule
-            // and real admission code. The UE pass must measure its own tip.
+            // A fixed grip on a moving root exposes axial starvation.
+            // The only advance is what Game::tick produces from the keys.
             auto motion=AttackMotion::pose(g.a,0);
             PoleHook::Sample s;
             s.motion=motion;s.remaining=g.a.swing;s.weapon=g.a.gear.weaponId;
             s.mesh=11;s.source=1;s.target=2;s.bout=g.boutId;s.swing=g.a.swingSerial;s.kit=kit;
-            s.grip={{cap((.472f-s.remaining)*2.8f,0,.35f),0,1.38f},Side,Up,Front};
+            const auto aim=motion.axis;
+            s.grip={g.a.p+Up*1.38f,Side,cross(aim,Side),aim};
             FallingBlade::Frame shape;FallingBlade::weapon(shape,kit,false);
             const V tip=PoleHook::world(s.grip,shape.blade.b);
             if(staged){
@@ -61,6 +63,23 @@ void run(School kit){
         if(mode==S::Lift||mode==S::Miss)assert(staged&&!t.valid());
     }
 }
+void stationary(){
+    Game g;DirectionLive input;S trial;
+    trial.begin(g,School::Hoplomachus,S::Dry);
+    int rejected=0;
+    for(int i=0;i<S::Duration;++i){
+        int keys=trial.keys(g)&~Sand::Forward;
+        input.input(g,keys,1.f/60,0,0,true);
+        g.tick(1.f/60,keys);
+        if(!PoleHook::eligible(g.a))continue;
+        PoleHook::Sample s;
+        s.motion=AttackMotion::pose(g.a,0);
+        s.remaining=g.a.swing;s.grip.z=s.motion.axis;
+        trial.measure(s,g.a.p+Up*1.38f+s.grip.z*1.88f);
+        if(trial.probe.reason==S::Gate::Retreat)++rejected;
+    }
+    assert(trial.run.samples>=30&&rejected>0&&!trial.at);
+}
 void criteria(){
     S::Trial t;t.mode=S::Lift;t.samples=5;t.id=12;t.placed=50;
     for(t.age=55;t.age<=59;++t.age)t.observe(true,1.4f,.60f,1.3f,1.f);
@@ -76,6 +95,9 @@ void criteria(){
 }
 }
 int main(){
-    run(School::Hoplomachus);run(School::Retiarius);criteria();
+    stationary();criteria();
+    for(int i=0;i<S::Profiles;++i){
+        run(School::Hoplomachus,i);run(School::Retiarius,i);
+    }
     std::puts("Pole fixture inputs, synthetic socket calibration, miss controls and verdicts passed");
 }
