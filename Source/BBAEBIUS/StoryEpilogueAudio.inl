@@ -31,7 +31,7 @@ struct FStoryEpilogueAudio {
         Bout=0;Cursor=0;Silent=false;
     }
     // True owns this buffer. False returns the wave to the arena mixer.
-    bool Pump(USoundWaveProcedural* Wave,const Story& Film,bool Paused,bool Muted){
+    bool Pump(USoundWaveProcedural* Wave,const Story& Film,bool Paused,bool Muted,Sand::SceneVoices& Bus){
         if(!Film.active()){Stop(Wave);return false;}
         if(!Wave)return true;
         const bool Quiet=Muted||Paused;
@@ -52,6 +52,10 @@ struct FStoryEpilogueAudio {
             int16 Samples[1024];
             const int Count=Remaining>512?512:Remaining;
             Film.render(Samples,Count,Cursor,Line,Muted,Paused);
+            if(!Paused){
+                Bus.finale(Film.won,double(Cursor)/Story::Rate);
+                Bus.voices.mix(Samples,Count,Bus.dialogue,Muted,false);
+            }
             Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples),Count*4);
             if(!Paused)Cursor+=Count;
         }
