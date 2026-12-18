@@ -233,10 +233,20 @@ struct Fighter {
     }
     bool freeToAct()const{return (!prone()||crawling()) && hp>0 && !stun && !broken && !swing && !dodge && !knock;}
     float reach()const{return (prone()?-.34f:0.f)+(mounted?1.03f:0.f)+(move==Bash?1.48f:(move==Thrust?2.35f:2.06f)+weaponLength(school))+force*.24f;}
+    // The mounted-vs-mounted allowance includes both horses. Against a
+    // pedestrian the arm reaches down the flank, not past a second saddle.
+    float strikeReach(const Fighter& victim)const{
+        if(!mounted||victim.mounted||move==Bash||move==Net)return reach();
+        const float hand=move==Thrust?2.31f:2.19f;
+        return fminf(reach(),hand+weaponLength(school)+.19f*cap(force));
+    }
+    // Snapshot at release. The displayed primary opponent may be elsewhere
+    // when the rider cuts at a fighter in one of the four neighbouring lanes.
+    struct SaddleAim {float lateral=0;bool high=false;} saddleAim;
     float exhaustion()const{return cap((28.f-breath)/28.f);}
     float progress()const{return swing>0?1-swing/(wind+.38f):0;}
     void start(int action,float charge,bool npc,BladeLine line=BladeLine::Free){
-        ++swingSerial;edgeDriven=false;edgeClosed=false;
+        ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
         if(cut==BladeLine::Free)chamber=0;
         finisher=false;throwing=Throw::None;
@@ -562,7 +572,7 @@ struct Game {
         return {cap(grip,.20f,1.f),mud,Gallop*(1-.162f*water-.04f*ice-.06f*mud)};
     }
     struct RideMotion {V front;float speed,distance;};
-    static RideMotion rideMotion(const Fighter& f,V front,float speed,V want,float pace,MountGround ground,float dt,float rein=1.f){
+    static RideMotion rideMotion(const Fighter& f,V front,float speed,V want,float pace,MountGround ground,float dt,float rein=1.f,float braking=40.f){
         want.z=0;
         want=want.len()>.001f?want.unit():front;
         const float rate=2.95f*ground.grip*rein/(1+.081f*fabsf(speed));
@@ -574,7 +584,7 @@ struct Game {
         if(f.root||f.stun||f.broken)goal=0;
         if(f.slow)goal*=.43f;
         const bool brake=speed*goal<0||fabsf(goal)<fabsf(speed);
-        const float acceleration=(brake?40.f:32.f)*ground.grip;
+        const float acceleration=(brake?braking:32.f)*ground.grip;
         const float span=fminf(dt,fabsf(goal-speed)/acceleration);
         const float end=span<dt?goal:speed+cap(goal-speed,-acceleration*dt,acceleration*dt);
         return {front,end,(speed+end)*.5f*span+end*(dt-span)};
@@ -610,7 +620,7 @@ struct Game {
         const auto soil=mountGround(climate.water,climate.ice,0,1,false);
         // A full rein input tightens the player's high-speed turn without
         // removing the slower response of wet sand or ice under the hooves.
-        const auto step=rideMotion(a,front,dot(travel,front),want,pace,soil,dt,1.18f);
+        const auto step=rideMotion(a,front,dot(travel,front),want,pace,soil,dt,1.18f,mount.brake>0?24.f:40.f);
         horseYaw=atan2f(step.front.y,step.front.x);
         a.face=step.front;
         if(focused){
@@ -633,7 +643,7 @@ struct Game {
         auto test=[&](Fighter& foe){
             const V to=foe.p-a.p;
             const float d=to.len();
-            if(foe.hp<=0||foe.dodge>.08f||d>depth||d<.001f||
+            if(foe.hp<=0||foe.dodge>.08f||d>depth||d>a.strikeReach(foe)||d<.001f||
                dot(a.face,to)<d*(a.move==Thrust?.74f:.39f))return;
             if(!best||d<depth||foe.slot<best->slot){depth=d;best=&foe;}
         };
@@ -741,11 +751,42 @@ struct Game {
             foe.trauma.impulse=push*(6.3f+7.2f*energy);
             foe.launch=foe.trauma.sequence;
         }
-        travel=travel*.27f;mount.brake=.43f;
+        // Leave a short braking stride after impact instead of snapping
+        // from gallop to an idle stance in a tenth of a second.
+        travel=travel*.55f;mount.brake=.43f;
         impact=depth;contact(foe);++hits;
         sounds|=Gasp|Hit;shake=.15f+.12f*energy;cheer=.7f+depth;
         lastContact=impactLook(Bash,Chest,depth,false,foe.injury[Chest]);
         burst(foe.p,0,21);
+    }
+    // A frontal hand and shield project past the walker's collision
+    // capsule. Keep room for both during the lunge. At speed the actual
+    // shoulder/jaw sweep must run first, including against a shield.
+    float saddleGap(const Fighter& foe,V line)const{
+        if(!a.mounted||foe.mounted||foe.hp<=0||foe.prone()||foe.trauma.falling())return 0;
+        const float ahead=dot(line,a.face);
+        if(ahead<=0||ahead>2.34f)return 0;
+        const float creep=cap((5.6f-dot(a.stride,a.face)*a.speed)/2.f);
+        const float lateral=dot(line,a.face.right());
+        const float front=cap(1-sq(lateral/1.05f));
+        const bool shield=usesShield(foe.school)&&!foe.severed;
+        const float reach=shield?cap((foe.reach()-.02f-2.05f)/.24f):0;
+        const float arm=foe.swing>0?cap((foe.wind+.38f-foe.swing)/.26f)*cap(foe.swing/.24f):0;
+        const float thrust=foe.move==Thrust?arm*reach:0;
+        const float jaw=shield?cap(2.05f+weaponLength(foe.school),1.88f,2.05f):1.90f;
+        return creep*front*(jaw+.24f*thrust);
+    }
+    void clearSaddle(Fighter& foe,bool primary){
+        const V line=foe.p-a.p;
+        const float distance=line.len();
+        const float gap=fmaxf(primary?1.68f:0.f,saddleGap(foe,line));
+        if(distance>=gap||distance<.0001f)return;
+        // A stepping attacker cannot drag a stationary war horse backwards.
+        const float carry=primary?cap(dot(a.stride,a.face)*a.speed/2.f)*.5f:0.f;
+        const V step=line*((gap-distance)/distance);
+        a.p=a.p-step*carry;
+        foe.p=foe.p+step*(1-carry);
+        if(!primary)limitArena(foe);
     }
     float mountDelay=0;
     V parked;
@@ -893,6 +934,11 @@ struct Game {
         Fighter& t=(&f==&a&&a.mounted&&card.teams())?rideTarget():requested;
         if(f.swing<=0||!f.hp||!t.hp)return;
         float old=f.swing;
+        if(f.mounted&&old>.38f){
+            const V span=t.p-f.p;
+            const bool nearby=span.len()<=f.strikeReach(t)+.3f&&dot(span,f.face)>0;
+            f.saddleAim={nearby?dot(span,f.face.right()):0.f,nearby&&t.mounted};
+        }
         f.swing=fmaxf(0,f.swing-dt);
         if(!f.edgeClosed&&edgePair(f,t))f.edgeDriven=true;
         if(f.edgeDriven&&!f.edgeClosed&&!f.swing){
@@ -906,7 +952,7 @@ struct Game {
             if(f.edgeDriven)return;
             f.edgeClosed=true;
             V line=t.p-f.p;
-            if(line.len()>f.reach()){observeMelee(f,t,-1.f);return;}
+            if(line.len()>f.strikeReach(t)){observeMelee(f,t,-1.f);return;}
             V toward=line.unit();
             if(dot(toward,f.face)<(f.move==Thrust?.74f:.39f)){observeMelee(f,t,-1.f);return;}
             bool frontal=dot(t.face,toward)<-.25f;
@@ -1254,13 +1300,18 @@ struct Game {
             }
             if(a.mounted){
                 rideContact(b);
-                if(card.teams())for(auto& lane:lanes)rideContact(lane.rival);
-            }
-            V separation=b.p-a.p;
-            float overlap=(a.mounted?1.68f:1.04f)-separation.len();
-            if(overlap>0){
-                V correction=separation.unit()*(overlap*.5f);
-                a.p=a.p-correction;b.p=b.p+correction;
+                clearSaddle(b,true);
+                if(card.teams())for(auto& lane:lanes){
+                    rideContact(lane.rival);
+                    if(lane.challengesRider)clearSaddle(lane.rival,false);
+                }
+            }else{
+                V separation=b.p-a.p;
+                const float overlap=1.04f-separation.len();
+                if(overlap>0){
+                    V correction=separation.unit()*(overlap*.5f);
+                    a.p=a.p-correction;b.p=b.p+correction;
+                }
             }
             Fighter* pair[]={&a,&b};for(Fighter* f : pair){
                 limitArena(*f);
