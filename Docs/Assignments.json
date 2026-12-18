@@ -25,9 +25,10 @@
     },
     "D1": {
       "ticket": "3189ac11ed2f093688eacc31",
-      "state": "active",
+      "state": "review",
       "branch": "work/d1/arena-01-3189ac11ed",
-      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced"
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "85de067e88b5ede6b9327796ddd9efeebb2459499110913cbb0ce8fe45ffb6aa"
     }
   }
 }
