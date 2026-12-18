@@ -611,6 +611,8 @@ struct FArenaRuntime
             if(N==Shot)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Tour%d.png"),N),false,false);
         return (N>=65&&N<181)||(N>199&&N<300)?Sand::Forward:0;
     }
+    // Isolated mono analysis in TechnicalTest. Film uses the live mixer.
+    Sand::ArenaAudio Recorded;
 #include "TechnicalTest.inl"
 #include "ArenaCards.inl"
 #include "ChapterCheck.inl"

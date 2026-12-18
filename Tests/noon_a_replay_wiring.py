@@ -31,6 +31,9 @@ def wiring():
     audio=mode.split("void CaptureSound()",1)[1].split("bool Injury=",1)[0]
     assert "MixVoices(Stereo,N)" in audio and "Mixer.render(Stereo,N" in audio
     assert "Recorded.render" not in mode
+    tech=read(CODE / "TechnicalTest.inl")
+    assert 'Recorded.' in tech and 'Sand::ArenaAudio Recorded;' in mode
+    assert mode.index('Sand::ArenaAudio Recorded;') < mode.index('#include "TechnicalTest.inl"')
     assert "if(Reel){CaptureSound();return;}" in mode
     assert "if(Visit.age<.45f)return 0" in mode
     assert "Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0" in mode
