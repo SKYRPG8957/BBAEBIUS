@@ -17,6 +17,8 @@ public class BBAEBIUS : ModuleRules
                 StagedFileType.NonUFS);
         PrivateDependencyModuleNames.AddRange(new[] { "MediaAssets", "AudioMixer", "Slate" });
         PrivateDependencyModuleNames.AddRange(new[] { "MeshDescription", "StaticMeshDescription" });
+        // Runtime external morph resources. All access stays in implementation files.
+        PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI" });
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "SlateCore","PhysicsCore","HairStrandsCore","Niagara","AnimationCore", "ProceduralMeshComponent"
         });
