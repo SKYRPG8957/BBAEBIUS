@@ -50,7 +50,8 @@ struct RivalStudy {
 } study;
 bool studying()const{return card.ranked()&&phase==Fight&&b.rank>=3;}
 static int equipmentKey(const Fighter& f){
-    return int(f.school)*16+4*f.weapon+2*int(f.mounted)+int(f.severed);
+    return int(f.school)*16+4*f.weapon+2*int(f.mounted)+int(f.severed)
+        +128*int(f.gear.weaponBroken)+256*int(f.gear.shieldBroken);
 }
 void resetStudy(){
     study={};
@@ -207,6 +208,12 @@ void advanceMissile(float dt){
     burst(aim,d>0?0:2,9);
 }
 
+// The opponent must close the same distance that its attack lost. A guard,
+// a net or an earlier thrown stone must not become the new weapon length.
+static float meleeSpacing(const Fighter& f){
+    const float gap=1.58f+f.weaponBonus();
+    return f.gear.weaponBroken?fmaxf(1.19f,gap):gap;
+}
 void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primary){
     const Discipline& rules=rankRules(f.rank);
     const float extra=card.mastery();
@@ -257,7 +264,7 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     // Show the edge of reach, take a single short step out, then retake
     // the line. A fighter chasing a retreating player keeps closing instead.
     if(mobile&&!alert&&!punish&&!f.parry){
-        const float measure=1.58f+weaponLength(f.school);
+        const float measure=meleeSpacing(f);
         if(roundTime>=feet.next&&feet.room(f,card.bridge(),radius())&&
            dist<=measure+.30f&&feet.closing>-.85f){
             const float mastery=cap(extra*.38f);
@@ -278,8 +285,8 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     const bool canThrow=primary&&!hurt&&!missile.flying()&&f.throwWait<=0;
     const bool masterTrident=f.rank==5&&f.school==School::Retiarius;
     const float leastCharge=cap(rules.charge-.4f*.23f);
-    const bool point=punish&&(reenter||dist>1.70f+weaponLength(f.school));
-    const float melee=weaponLength(f.school)+(masterTrident||point?
+    const bool point=punish&&(reenter||dist>1.70f+f.weaponBonus());
+    const float melee=f.weaponBonus()+(masterTrident||point?
         2.35f+.24f*leastCharge-(hurt?.34f:0):2.12f-(hurt?.3f:0));
     // Rank five still requires a committed opening. Prefer the thrust
     // inside its reach, and use the net only to set up a distant finish.
@@ -309,12 +316,12 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     delay=f.wind+.12f;
 }
 float pace(const Fighter& f,float dist)const{
-    if(f.prone())return dist>1.48f?.79f:0;
+    if(f.prone())return dist>fmaxf(1.09f,1.48f-f.weaponLoss())?.79f:0;
     const auto& rules=rankRules(f.rank);
-    if(f.rank==1&&dist<1.75f)return -.87f;
+    if(f.rank==1&&dist<fmaxf(1.08f,1.75f-f.weaponLoss()))return -.87f;
     if(f.school==School::Slinger&&dist>2.8f&&dist<11.f&&f.throwWait<=0)return dist<6?-1.5f:0;
     const bool adapt=&f==&b&&studying()&&!opening&&!f.cool&&!(f.rank==5&&hasOpening(a));
-    const float optimal=1.58f+weaponLength(f.school)+(adapt?study.spacing:0.f);
+    const float optimal=meleeSpacing(f)+(adapt?study.spacing:0.f);
     if(dist>5)return rules.pace+1.36f;
     const auto& feet=study.feet;
     if(&f==&b&&studying()&&!card.teams()&&!opening&&!handOver&&!entry.holding()&&
@@ -326,7 +333,7 @@ float pace(const Fighter& f,float dist)const{
             return -fminf((feet.limit-dist)*8.f,rules.pace*(f.rank==4?.68f:.84f));
         }
         if(roundTime<feet.returnUntil){
-            const float stop=fmaxf(1.24f,1.48f+weaponLength(f.school));
+            const float stop=fmaxf(1.24f,1.48f+f.weaponBonus());
             return fminf(fmaxf(0,dist-stop)*7.f,rules.pace*(f.rank==4?1.f:1.14f));
         }
         // Hold the line after re-entry rather than continuously retreating
