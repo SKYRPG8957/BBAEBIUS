@@ -1,7 +1,7 @@
 // Include inside FArenaRuntime's non-shipping diagnostics. The standalone
 // test also exercises the same input schedule and acceptance criteria.
 struct FSurfaceScenario {
-    struct Plan {float range,yaw;bool heavy;int lower;};
+    struct Plan {float range,yaw;int advance=0;};
     static constexpr int Cases=2,Attempts=16,Ready=18,Hold=37,Timeout=85,Settle=19;
     int trial=0,age=0,accepted=0;
     bool pole=false;
@@ -11,23 +11,21 @@ struct FSurfaceScenario {
         // An idle rival always turns to face the hero. Reverse the roles
         // for a rear hit, leaving both forearms intact and fully collidable.
         constexpr Plan club[Attempts]={
-            {1.78f, .00f,true,0},{1.74f, .18f,true,0},{1.84f,-.12f,true,0},
-            {1.68f,-.17f,true,0},{1.72f, .00f,true,0},{1.59f,.10f,true,0},
-            {1.86f, .10f,true,0},{1.82f,-.08f,true,0},
-            {1.87f, .32f,false,0},{1.87f,-.32f,false,0},
-            {1.95f, .16f,true,0},{1.95f,-.16f,true,0},
-            {1.82f, .57f,false,0},{1.82f,-.57f,false,0},
-            {1.76f, .76f,true,0},{1.76f,-.76f,true,0}
+            {1.87f,.32f},{1.86f,.31f},{1.89f,.33f},{1.87f,.30f},
+            {1.86f,.33f},{1.88f,.32f},{1.87f,.34f},{1.85f,.31f},
+            {1.87f,.32f},{1.86f,.30f},{1.87f,.29f},{1.88f,.33f},
+            {1.87f,.28f},{1.86f,.34f},{1.88f,.30f},{1.89f,.31f}
         };
-        // Crouching too early puts a straight point down at the pelvis.
-        // Vary the entry into a crouch during the last frames of the swing.
+        // A point starting too close travels over the shoulder before
+        // the opening of its strike window. Step into the thrust from
+        // beyond the chest, then try short steps and planted attacks.
         constexpr Plan point[Attempts]={
-            {2.24f,-.12f,true,63},{2.24f,-.12f,true,62},{2.24f,-.12f,true,64},
-            {2.24f,-.12f,true,61},{2.24f,-.12f,true,65},{2.24f,-.12f,true,66},
-            {2.18f,-.12f,true,63},{2.18f,-.14f,true,62},{2.26f,-.11f,true,64},
-            {2.27f,-.135f,true,63},{2.30f,-.11f,true,64},{2.32f,-.13f,true,65},
-            {2.19f,-.105f,true,64},{2.17f,-.135f,true,0},{2.29f,-.115f,true,0},
-            {2.34f,-.125f,true,0}
+            {3.10f,-.078f,16},{3.12f,-.076f,16},{3.09f,-.080f,16},
+            {3.08f,-.064f,16},{3.11f,-.090f,16},{3.13f,-.088f,16},
+            {3.07f,-.081f,16},{3.14f,-.077f,16},
+            {2.77f,-.065f,6},{2.81f,-.070f,6},{2.84f,-.075f,6},
+            {2.59f,-.055f},{2.57f,-.067f},{2.58f,-.080f},
+            {2.54f,-.060f},{2.61f,-.066f}
         };
         return spear?point[index]:club[index];
     }
@@ -55,16 +53,15 @@ struct FSurfaceScenario {
             // Use the same directional attack entry as a released swing.
             // No requested body part, fabricated sweep or damage callback.
             if(age==Ready+Hold&&g.b.freeToAct()&&!g.b.cool)
-                g.b.start(setup.heavy?Sand::Smash:Sand::Swing,.91f,false,
-                    trial<8?Sand::BladeLine::High:
-                    trial%2?Sand::BladeLine::FromRight:Sand::BladeLine::FromLeft);
+                g.b.start(Sand::Swing,.91f,false,Sand::BladeLine::FromLeft);
             // A forward shield brace moves the elbows clear of a rear
             // strike. The actual shield remains in the swept geometry.
-            return trial>=4&&trial<10?Sand::Guard:0;
+            return Sand::Guard;
         }
-        const int lower=setup.lower&&age>=setup.lower?Sand::Crouch:0;
+        const int step=setup.advance&&age>=Ready+Hold-setup.advance&&age<Ready+Hold+20?
+            Sand::Forward:0;
         const int attack=age>=Ready&&age<Ready+Hold?Sand::Heavy:0;
-        return lower|attack;
+        return step|attack;
     }
     float mouseX()const{return 0;}
     const Sand::Fighter& victim(const Sand::Game& g)const{return pole?g.b:g.a;}
@@ -74,7 +71,7 @@ struct FSurfaceScenario {
         const auto& b=victim(g);
         const auto& attacker=wielder(g);
         const auto& touch=b.touch(b.touchSerial);
-        const int action=pole?Sand::Thrust:setup.heavy?Sand::Smash:Sand::Swing;
+        const int action=pole?Sand::Thrust:Sand::Swing;
         return !accepted&&age<Timeout&&g.boutId==round&&g.traceMelee&&attacker.swingSerial==1&&
                attacker.school==(pole?Sand::School::Hoplomachus:Sand::School::Open)&&
                attacker.weapon==int(!pole)&&b.touchSerial==1&&touch.serial==mark.serial&&

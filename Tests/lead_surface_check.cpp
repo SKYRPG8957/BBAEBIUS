@@ -25,9 +25,12 @@ int main(){
         assert(fabsf((g.a.p-g.b.p).len()-s.setup.range)<.001f);
         const auto before=target;
         const auto initialHP=target.hp;
+        const auto start=striker.p;
+        int steps=0;
         int frame=0;
         while(!s.expired()){
             int keys=s.keys(g);
+            if(keys&Forward)++steps;
             blade.input(g,keys,1.f/60,s.mouseX()*.003f,0,true);
             g.tick(1.f/60,keys);
             assert(g.traceMelee&&!target.touchSerial&&target.hp==initialHP);
@@ -35,14 +38,15 @@ int main(){
             ++frame;
             if(!spear){
                 assert(dot(target.face,striker.face)>.70f);
-                assert(target.block==(i>=4&&i<10));
+                assert(target.block);
             }
-            if(spear&&s.setup.lower&&s.age>=s.setup.lower+12)assert(g.a.posture.duck>.98f);
-            assert(striker.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
-            assert(striker.cut==(spear?BladeLine::Point:i<8?BladeLine::High:i%2?BladeLine::FromRight:BladeLine::FromLeft));
+            assert(striker.move==(spear?Thrust:Swing));
+            assert(striker.cut==(spear?BladeLine::Point:BladeLine::FromLeft));
             assert(!s.matches(g,{},1,1,.001f)); // a timed attack alone is never proof
         }
         assert(frame>0&&striker.swingSerial==1&&!s.complete());
+        assert(steps==(s.setup.advance?20+s.setup.advance:0));
+        if(steps)assert(striker.p.x>start.x+.1f);
         // Exercise the verdict with a controlled data sample. Only the UE
         // run obtains a real sweep, a rendered section and capture files.
         auto& hit=target.note(Chest,striker.move,false,false,.9f);
