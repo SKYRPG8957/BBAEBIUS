@@ -33,10 +33,13 @@ int main(){
             assert(g.traceMelee&&!target.touchSerial&&target.hp==initialHP);
             if(!striker.edgeDriven||!striker.swing)continue;
             ++frame;
-            if(!spear)assert(dot(target.face,striker.face)>.9f);
+            if(!spear){
+                assert(dot(target.face,striker.face)>.70f);
+                assert(target.block==(i>=4&&i<10));
+            }
             if(spear&&s.setup.lower&&s.age>=s.setup.lower+12)assert(g.a.posture.duck>.98f);
             assert(striker.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
-            assert(striker.cut==(spear?BladeLine::Point:i%2?BladeLine::FromRight:BladeLine::FromLeft));
+            assert(striker.cut==(spear?BladeLine::Point:i<8?BladeLine::High:i%2?BladeLine::FromRight:BladeLine::FromLeft));
             assert(!s.matches(g,{},1,1,.001f)); // a timed attack alone is never proof
         }
         assert(frame>0&&striker.swingSerial==1&&!s.complete());

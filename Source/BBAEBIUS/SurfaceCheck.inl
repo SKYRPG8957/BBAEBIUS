@@ -2,7 +2,7 @@
 // test also exercises the same input schedule and acceptance criteria.
 struct FSurfaceScenario {
     struct Plan {float range,yaw;bool heavy;int lower;};
-    static constexpr int Cases=2,Attempts=10,Ready=18,Hold=37,Timeout=85,Settle=19;
+    static constexpr int Cases=2,Attempts=16,Ready=18,Hold=37,Timeout=85,Settle=19;
     int trial=0,age=0,accepted=0;
     bool pole=false;
     unsigned round=0;
@@ -11,18 +11,23 @@ struct FSurfaceScenario {
         // An idle rival always turns to face the hero. Reverse the roles
         // for a rear hit, leaving both forearms intact and fully collidable.
         constexpr Plan club[Attempts]={
-            {1.65f, .00f,true,0},{1.65f, .00f,true,0},{1.55f,-.20f,false,0},
-            {1.55f,.20f,false,0},{1.72f,-.36f,true,0},{1.72f,.36f,true,0},
-            {1.42f,-.09f,false,0},{1.42f,.09f,false,0},{1.79f,.15f,true,0},{1.79f,-.15f,true,0}
+            {1.78f, .00f,true,0},{1.74f, .18f,true,0},{1.84f,-.12f,true,0},
+            {1.68f,-.17f,true,0},{1.72f, .00f,true,0},{1.59f,.10f,true,0},
+            {1.86f, .10f,true,0},{1.82f,-.08f,true,0},
+            {1.87f, .32f,false,0},{1.87f,-.32f,false,0},
+            {1.95f, .16f,true,0},{1.95f,-.16f,true,0},
+            {1.82f, .57f,false,0},{1.82f,-.57f,false,0},
+            {1.76f, .76f,true,0},{1.76f,-.76f,true,0}
         };
-        // A standing spear can glance across the very top of the shoulder.
-        // Start lowering at different times. The released thrust remains
-        // straight and the live hand supplies its actual height.
+        // Crouching too early puts a straight point down at the pelvis.
+        // Vary the entry into a crouch during the last frames of the swing.
         constexpr Plan point[Attempts]={
-            {2.24f,-.12f,true,12},{2.24f,-.12f,true,57},{2.24f,-.12f,true,60},
-            {2.29f,-.13f,true,12},{2.34f,-.105f,true,12},{2.16f,-.10f,true,12},
-            {2.22f,-.15f,true,56},{2.30f,-.09f,true,57},{2.25f,-.11f,true,58},
-            {2.24f,-.12f,true,0}
+            {2.24f,-.12f,true,63},{2.24f,-.12f,true,62},{2.24f,-.12f,true,64},
+            {2.24f,-.12f,true,61},{2.24f,-.12f,true,65},{2.24f,-.12f,true,66},
+            {2.18f,-.12f,true,63},{2.18f,-.14f,true,62},{2.26f,-.11f,true,64},
+            {2.27f,-.135f,true,63},{2.30f,-.11f,true,64},{2.32f,-.13f,true,65},
+            {2.19f,-.105f,true,64},{2.17f,-.135f,true,0},{2.29f,-.115f,true,0},
+            {2.34f,-.125f,true,0}
         };
         return spear?point[index]:club[index];
     }
@@ -51,8 +56,11 @@ struct FSurfaceScenario {
             // No requested body part, fabricated sweep or damage callback.
             if(age==Ready+Hold&&g.b.freeToAct()&&!g.b.cool)
                 g.b.start(setup.heavy?Sand::Smash:Sand::Swing,.91f,false,
+                    trial<8?Sand::BladeLine::High:
                     trial%2?Sand::BladeLine::FromRight:Sand::BladeLine::FromLeft);
-            return 0;
+            // A forward shield brace moves the elbows clear of a rear
+            // strike. The actual shield remains in the swept geometry.
+            return trial>=4&&trial<10?Sand::Guard:0;
         }
         const int lower=setup.lower&&age>=setup.lower?Sand::Crouch:0;
         const int attack=age>=Ready&&age<Ready+Hold?Sand::Heavy:0;
@@ -169,6 +177,25 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
         if(Raw.serial==Victim.touchSerial)Seen=Cuirass.View(Duel,Subject,Victim,Raw);
     });
     const auto& Hit=Victim.touch(Victim.touchSerial);
+    auto& Striker=SurfaceRun.pole?Hero:Opponent;
+    if(!SurfaceRun.accepted&&Striker.Sword&&Attacker.swing>.25f&&Attacker.swing<.54f){
+        Sand::FallingBlade::Frame Rig;
+        FFallingWeapon::Collect(Rig,Striker,Subject,Attacker,Victim,false,true);
+        const auto Grip=FFallingWeapon::Point(Striker.Sword->GetComponentLocation());
+        for(int32 I=0;I<Rig.count;++I){
+            const auto& Capsule=Rig.body[I];
+            if(Capsule.zone!=Sand::Chest||Capsule.bone!=2)continue;
+            const auto& Spine=Capsule.axis;
+            const auto Near=Sand::closest(Rig.blade,Spine);
+            const auto AxisPoint=Spine.at(Near.v);
+            const float Gap=FMath::Sqrt(Near.dist2)-Spine.radius-Rig.blade.radius;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_PATH case=%d trial=%d frame=%d blade=%.3f grip=%.3f,%.3f,%.3f tip=%.3f,%.3f,%.3f axis=%.3f,%.3f,%.3f gap=%.4f"),
+                SurfaceCase,SurfaceRun.trial,SurfaceRun.age,Attacker.swing,
+                Grip.x,Grip.y,Grip.z,Rig.blade.b.x,Rig.blade.b.y,Rig.blade.b.z,
+                AxisPoint.x,AxisPoint.y,AxisPoint.z,Gap);
+            break;
+        }
+    }
     if(!SurfaceRun.accepted&&Victim.touchSerial&&Hit.measured.valid()&&
        SurfaceRun.age<FSurfaceScenario::Timeout){
         int32 Changed=0,Peak=INDEX_NONE;
