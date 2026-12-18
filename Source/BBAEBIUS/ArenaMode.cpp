@@ -450,6 +450,7 @@ struct FArenaRuntime
     FArenaTracks Tracks;
     int LastSlot=-1;
     Sand::Mesh Flight;
+    FSlingFlight SlingDisplay;
     Sand::Cordage::Snare Snare;
     Sand::Footing::Terrain Terrain;
     Sand::V Standards[172]{};
@@ -2008,7 +2009,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         StepOver(Hero,Game.a);StepOver(Rival,Game.b);
     }
     if(Game.missile.flying()||Game.a.root>0){
-        Sand::flightGeometry(Runtime->Flight,Game);
+        Runtime->SlingDisplay.Draw(Runtime->Flight,Game,Rival);
         if(Game.a.root>0){
             auto Form=NetForm(Hero,Game.a);
             Runtime->Snare.wrap(Runtime->Flight,Form,Game.a.root,Dt);
