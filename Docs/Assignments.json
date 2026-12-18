@@ -288,9 +288,10 @@
     },
     "U1": {
       "ticket": "ecdf2e0ad25b45dedca2868f",
-      "state": "active",
+      "state": "review",
       "branch": "work/u1/arena-01-ecdf2e0ad2",
-      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "4e30c5ebc0e434aeed642c3b3d302e294ca3857827e24634a899bd8b6483ba9b"
     },
     "U2": {
       "ticket": "19eb0db2a8970ab69bf7d716",
