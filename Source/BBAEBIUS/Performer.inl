@@ -1,6 +1,33 @@
 #include "CourtDress.h"
 
 namespace Sand {
+// The existing Littoral41 takes have a loading pose and a planted finish.
+// Keep the proxy on the fighter's motion clock even after immunity expires.
+struct EvadeBlend {
+    float elapsed=0,source=0,gaitRate=0;
+    static float ease(float u){return u*u*(3-2*u);}
+    static float phase(const Fighter& f){
+        const float t=f.evadePhase();
+        return t+(ease(t)-t)*(f.evade.roll?.40f:.28f);
+    }
+    void begin(float outgoing){elapsed=0;source=outgoing;}
+    float step(float dt,bool entering,bool roll,bool fromGait,bool fromEvade,
+               float span,float& outgoing){
+        const float seconds=entering?(roll?.105f:.085f):(roll?.14f:.115f);
+        elapsed=fminf(seconds,elapsed+fmaxf(dt,0));
+        const float u=elapsed/seconds,alpha=ease(u);
+        if(fromGait&&span>0){
+            // Integrate the outgoing foot's fading cadence. A held launch
+            // frame makes the trailing shoe slide along the sand.
+            const float travel=elapsed*(1-u*u+.5f*u*u*u);
+            const float cycle=source/span+gaitRate*travel;
+            outgoing=(cycle-floorf(cycle))*span;
+        }else if(fromEvade){
+            outgoing=source+(span-source)*alpha;
+        }
+        return alpha;
+    }
+};
 // The six combat portraits share the skull pins used for the king's speech.
 // A combat collar is the last 32-sided neck_01 strip built in Armory.inl.
 struct CastNeck {
@@ -66,7 +93,7 @@ struct ImpactSite {
 };
 } // namespace Sand
 
-#if !defined(BBAEBIUS_NECK_GEOMETRY_ONLY) && !defined(BBAEBIUS_IMPACT_ORIGIN_ONLY)
+#if !defined(BBAEBIUS_NECK_GEOMETRY_ONLY) && !defined(BBAEBIUS_IMPACT_ORIGIN_ONLY) && !defined(BBAEBIUS_EVADE_ONLY)
 #include "CastMotion.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Animation/AnimSequence.h"
@@ -212,6 +239,7 @@ struct FPerformer {
     bool Ally=false;
     float Pain=0,LastFlash=0,Cycle=0;
     Sand::FootCadence Cadence;
+    Sand::EvadeBlend Evasion;
     enum EAct { Idle,Walk,Jog,Run,Cut,Lunge,Heavy,Block,Roll,Hurt,Dash };
     void Init(UWorld* W,int32 Outfit){
         Style=Outfit;
@@ -378,7 +406,7 @@ struct FPerformer {
         ShieldStep.update(F,Dt,Pose->Takes[Block]->GetPlayLength(),Block,GuardRig,Pain);
         int Act=Idle;
         float U=-1;
-        if(F.dodge){Act=dot(F.face,F.dashDir)>.4f?Roll:Dash;U=cap(1-F.dodge/.32f);}
+        if(F.evading()){Act=F.evade.roll?Roll:Dash;U=EvadeBlend::phase(F);}
         else if(F.swing||F.charging){
             Act=F.move==Thrust||F.move==Bash?Lunge:(F.force>.48f||F.weapon||F.move==Smash)?Heavy:Cut;
             float Contact=Act==Heavy?11.f/24:8.f/17;
@@ -387,15 +415,24 @@ struct FPerformer {
             Act=Hurt;U=Pain>0?1-Pain/.36f:.55f+.07f*sinf(T*7);
         }else if((F.block&&!ShieldStep.moving)||F.recoil)Act=Block;
         else if(!F.mounted && F.speed>.12f)Act=F.speed<1.6f?Walk:F.speed<3.6f?Jog:Run;
-        if(Pose->Current!=Act){
+        const float Span=Pose->Takes[Act]->GetPlayLength();
+        const bool Evading=Act==Roll||Act==Dash;
+        const bool Repeat=Evading&&Pose->Current==Act&&Pose->At>U*Span+.001f;
+        if(Pose->Current!=Act||Repeat){
             Pose->From=Pose->At;Pose->Previous=Pose->Current;
             Pose->Current=Act;Pose->Mix=0;
+            Evasion.begin(Pose->From);
             if(Act>Run||Pose->Previous>Run)Cycle=0;
         }
-        Pose->Mix=cap(Pose->Mix+Dt*(Act>=Cut?16:8));
-        const float Span=Pose->Takes[Act]->GetPlayLength();
+        const bool Leaving=Pose->Previous==Roll||Pose->Previous==Dash;
+        if(Pose->Mix<1&&(Evading||(Leaving&&Act<=Run))){
+            const bool WasMoving=Pose->Previous>=Walk&&Pose->Previous<=Run;
+            Pose->Mix=Evasion.step(Dt,Evading,(Evading?Act:Pose->Previous)==Roll,WasMoving,
+                Leaving,Pose->Takes[Pose->Previous]->GetPlayLength(),Pose->From);
+        }else Pose->Mix=cap(Pose->Mix+Dt*(Act>=Cut?16:8));
         const bool Moving=Act>=Walk&&Act<=Run;
         const float Rate=Cadence.rate(F,Dt,Span,Moving);
+        if(Moving)Evasion.gaitRate=dot(F.face,F.stride)<-.2f?-Rate:Rate;
         if(U<0){
             Cycle=FootCadence::advance(Cycle,Dt*Rate,F,Moving);U=Cycle;
             // Both sides of a gait transition keep stepping. Freezing the
