@@ -1,11 +1,11 @@
 #pragma once
 #include "ParadeDoor.h"
 
-// Static scenery in metres. The same two wick positions locate the sconces
-// and the room lights. Leave a little space between each light and its bowl.
+// Positions in metres. The 18 cm room-light source spheres sit on the
+// room side of their wicks, clear of the bronze bowls and nearby props.
 namespace Sand::Shop {
 inline constexpr V Lamp[]={{-.38f,-1.76f,1.93f},{-1.42f,2.21f,1.93f}};
-inline constexpr V Light[]={{-.48f,-1.76f,1.97f},{-1.42f,2.11f,1.97f}};
+inline constexpr V Light[]={{-.675f,-1.68f,2.095f},{-1.57f,1.933f,2.10f}};
 
 namespace Interior {
 inline constexpr V X{1,0,0},Y{0,1,0};
@@ -101,11 +101,12 @@ struct ShopRoom {
             if(&p==&West&&base==2.68f){
                 course(p,lo,.56f,base,top,step,tint);
                 course(p,2.08f,hi,base,top,step,tint);
-                // A high, limewashed light well over the cot.
-                slab(p,1.32f,2.845f,1.52f,.33f,.001f,.004f,0xcad7dc);
+                // Splay the high window toward the pillow. A deep bottom
+                // ledge eclipses the entire opening from a reclining eye.
+                slab(p,1.32f,2.845f,1.52f,.33f,.009f,.016f,0xcad7dc);
                 for(int bar=0;bar<=8;++bar)
-                    slab(p,.56f+.19f*bar,2.845f,.022f,.33f,.008f,.04f,Verdigris);
-                slab(p,1.32f,2.68f,1.60f,.045f,.01f,.104f,Travertine);
+                    slab(p,.56f+.19f*bar,2.845f,.022f,.33f,.025f,.018f,Verdigris);
+                slab(p,1.32f,2.68f,1.60f,.035f,.009f,.021f,Travertine);
             }else if(front){
                 course(p,lo,-Slot,base,top,step,tint);
                 course(p,Slot,hi,base,top,step,tint);
@@ -277,7 +278,8 @@ struct ShopRoom {
                 if(l<.04f)continue;
                 V start=p.at(x,h,depth+.0009f),mid=p.at(x+pick(-.005f,.005f),h+l*.45f,depth+.0009f);
                 V end=p.at(x,h+l,depth+.0009f),spread=p.u*pick(.0008f,.003f);
-                quad(m,start,mid+spread,end,mid-spread,shade(tint,.71f));
+                if(j>=3+(i*7)%5)continue;
+                quad(m,start,mid+spread,end,mid-spread,shade(tint,.84f));
             }
         }
         for(float h:{.28f,1.42f,2.01f}){
@@ -310,17 +312,42 @@ struct ShopRoom {
             const float x=-.96f+k*.18f;
             const Tint timberColor=shade(0x8a5231,pick(.78f,1.07f));
             box({x,0,.985f},.1788f,2.898f,.069f,timberColor);
-            // Flush tapered pores, broken by years of use near the middle.
-            for(int i=0;i<22;++i){
-                float line=x+pick(-.079f,.079f);
-                float along=pick(-1.43f,.97f),length=fminf(1.43f-along,pick(.15f,1.38f));
-                float w=pick(.0006f,.0023f),phase=pick(0,Tau);
+            // Worn hand paths interrupt the fibres. A distinct knot or
+            // split on each plank bends the nearby fibres around it.
+            // Keep the existing colour sequence of later planks, stock
+            // and bedding. Reserve the old 22 samples of five draws each.
+            Dice grain=rng;
+            for(int j=0;j<22*5;++j)rng.roll();
+            const float knot=x-.014f+.033f*grain.roll();
+            const float at=-1.14f+2.28f*grain.roll();
+            const float lean=.011f*(grain.roll()-.5f);
+            const int count=8+int(grain.roll()*6);
+            for(int i=0;i<count;++i){
+                float line=x-.072f+.137f*(i+.64f*grain.roll())/count;
+                const float start=-1.39f+2.48f*grain.roll();
+                const float length=fminf(1.416f-start,.143f+1.33f*grain.roll());
+                const float width=.0008f+.0017f*grain.roll(),phase=Tau*grain.roll();
                 auto point=[&](int j,float side){
-                    float f=j/5.f;
-                    return V{line+.004f*sinf(f*4+phase)+side*w*(.28f+.72f*sinf(.5f*Tau*f)),along+length*f,Sill};
+                    const float u=j/6.f,y=start+length*u;
+                    float fibre=line+.0023f*sinf(6*y+phase)+lean*y;
+                    const float d=fibre-knot;
+                    fibre+=.011f*expf(-sq((y-at)/.152f)-sq(d/.044f))*(d<0?-1.f:1.f);
+                    const float wear=.47f+.53f*cap(fabsf(y)*2);
+                    const float edge=width*(.17f+.83f*sinf(Tau*.5f*u))*wear;
+                    return V{cap(fibre,x-.084f,fminf(x+.083f,-.008f))+side*edge,y,Sill};
                 };
-                const Tint streak=shade(timberColor,i%4?.78f:1.15f);
-                for(int j=0;j<5;++j)quad(m,point(j,-1),point(j,1),point(j+1,1),point(j+1,-1),streak);
+                const Tint streak=shade(timberColor,i%4?.86f:1.077f);
+                for(int j=0;j<6;++j)quad(m,point(j,-1),point(j,1),point(j+1,1),point(j+1,-1),streak);
+            }
+            if(k%3!=1){
+                const float radius=.007f+.007f*grain.roll(),length=.032f+.042f*grain.roll();
+                const V center={knot,at,Sill+.00019f};
+                auto bark=[&](int j){
+                    const float a=Tau*j/20;
+                    return center+V{radius*cosf(a)+.003f*sinf(a),length*sinf(a),0};
+                };
+                for(int j=0;j<20;++j)
+                    tri(m,center,bark(j),bark(j+1),shade(timberColor,j<9?.72f:.79f));
             }
         }
         box({-.49f,0,.085f},1.055f,2.85f,.17f,0x77604c);
@@ -370,7 +397,7 @@ struct ShopRoom {
         V wick=flame-Up*.044f,tip=flame+Up*.078f+across*.012f;
         post(m,wick,flame,.012f,.027f,0xff9e39,10);
         post(m,flame,tip,.027f,.001f,0xffc95d,10);
-        post(m,wick+out*.011f,flame+out*.021f+Up*.033f,.015f,.002f,0xffedb4,9);
+        post(m,wick+out*.011f,flame+out*.021f+Up*.033f,.015f,.002f,0xffcb85,9);
     }
     void jar(V base,float scale,Tint tint,bool sealed){
         const V top=base+Up*(.31f*scale);
