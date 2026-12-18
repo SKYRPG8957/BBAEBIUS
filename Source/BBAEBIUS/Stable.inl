@@ -8,6 +8,7 @@
 struct FWarHorse{
     Sand::ReinMotion Reins;
     Sand::HorsePresentation Presentation;
+    float DepartureBob=0;
     const Sand::ManeRain::Coat& Coat()const{return Presentation.weather.state();}
     FTransform ChestBind=FTransform::Identity,HeadBind=FTransform::Identity;
     bool HasTackAnchors=false;
@@ -132,12 +133,12 @@ struct FWarHorse{
             float(FMath::Atan2(Nose.Y,Nose.X)));
     }
     float Update(UWorld* W,const Sand::Game& G,float Dt){
-        if(LastBout!=G.boutId||!G.horseUnlocked()){
+        if(LastBout!=G.boutId||!G.horseVisible()){
             LastBout=G.boutId;
-            Balance={};Reins={};Presentation.reset();Bob=0;
+            Balance={};Reins={};Presentation.reset();Bob=DepartureBob=0;
             if(Move)Move->Rein.Tension=0;
         }
-        if(!G.horseUnlocked()){
+        if(!G.horseVisible()){
             if(Horse){
                 Horse->SetVisibility(false);
                 Barrel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -151,10 +152,13 @@ struct FWarHorse{
             for(auto* Part:{Leather,Tread})Part->SetScalarParameterValue(TEXT("Wetness"),LastWet);
         }
         const auto& Rider=G.a;
-        bool Ridden=Rider.mounted;
-        Horse->SetVisibility(Ridden||G.parkedHorse);
-        float Speed=Ridden?Rider.speed:0.f;
-        const bool Obstacle=Ridden||G.parkedHorse;
+        const bool Ridden=Rider.mounted;
+        const bool Running=G.mount.fled&&!G.parkedHorse;
+        Horse->SetVisibility(true);
+        const float Speed=G.horseSpeed();
+        // Wait for the thrown rider to clear the barrel before the horse
+        // can push a simulated body. It cannot deal further combat damage.
+        const bool Obstacle=G.horseObstacle();
         for(auto* Shape:{Barrel,Neck}){
             auto Wanted=Obstacle?ECollisionEnabled::PhysicsOnly:ECollisionEnabled::NoCollision;
             if(Shape->GetCollisionEnabled()!=Wanted)Shape->SetCollisionEnabled(Wanted);
@@ -163,14 +167,17 @@ struct FWarHorse{
         const bool Steering=Ridden&&Rider.hp>0&&G.b.hp>0;
         const float Range=Steering&&G.distance()<4.4f&&FacingEnemy>.44f&&Speed<13.f?ReinAllowance():1.f;
         Move->Rein.Tension=Reins.update(Dt,G.distance(),FacingEnemy,Speed,Steering,Range);
-        auto Heading=Ridden?Rider.face:Sand::dir(G.horseYaw);
+        if(Ridden)Move->Rein.Tension=FMath::Max(Move->Rein.Tension,Sand::cap(G.mount.startled*2.f));
+        const auto Heading=Ridden?Rider.face:Sand::dir(G.horseYaw);
         Presentation.advance(G.climate,Heading,Speed,Dt);
         FRotator Angle=WorldPoint(Heading).Rotation();Angle.Yaw-=Facing;
         Horse->SetWorldLocationAndRotation(WorldPoint(Ridden?Rider.p:G.parked),Angle);
-        const int Next=Presentation.clip(Ridden,Rider.recoil);
+        const float Startle=Ridden?FMath::Max(Rider.recoil,G.mount.startled):0.f;
+        const int Next=Presentation.clip(Ridden||Running,Startle);
         if(Move->Current!=Next){
             Move->From=Move->At;Move->Previous=Move->Current;
             Move->Current=Next;Move->Mix=0;
+            if(Next==5)Presentation.phase=0;
         }
         Move->Mix=Sand::cap(Move->Mix+Dt*6);
         float Duration=Move->Takes[Next]->GetPlayLength();
@@ -179,6 +186,9 @@ struct FWarHorse{
         Balance.step(G,Dt,Phase);
         float Offset=Horse->GetSocketLocation(Back).Z-Rest.Z;
         Bob=FMath::FInterpTo(Bob,FMath::Clamp(Offset,-12.f,12.f),Dt,19);
-        return Ridden?Sand::SaddleFit::Origin+Bob:0;
+        // The pelvis and camera descend from the final supported height,
+        // independently of the saddle now moving away from the player.
+        if(Ridden)DepartureBob=Bob;
+        return G.saddleWeight()*(Sand::SaddleFit::Origin+DepartureBob);
     }
 };
