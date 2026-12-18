@@ -80,6 +80,7 @@ int ReadButtons(APlayerController* PC)
 
 #include "Performer.inl"
 #include "Armory.inl"
+#include "CuirassContact.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
 #include "DirectionLive.h"
@@ -525,6 +526,7 @@ struct FArenaRuntime
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
     Sand::BleedTrace Trace;
+    FCuirassContact Cuirass;
     unsigned TraceBout=0;
     float Entrance=0,Slow=0;
     TArray<FVector> Points,Normals;
@@ -679,8 +681,9 @@ struct FArenaRuntime
 #include "ShieldCheck.inl"
 #include "FootTripCheck.inl"
 #include "FractureCheck.inl"
+#include "SurfaceCheck.inl"
 #include "StandCheck.inl"
-    bool Verify=TestTrips||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+    bool Verify=TestTrips||SurfaceCheck||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -829,7 +832,7 @@ struct FArenaRuntime
         return FReplayCheck::VerifyKeys(G);
     }
 #else
-    static constexpr bool Verify=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
+    static constexpr bool Verify=false,SurfaceCheck=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
 #endif
     void WeatherStep(int Step){
         auto& Sky=Duel.climate;
@@ -1363,7 +1366,7 @@ struct FArenaRuntime
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():SurfaceCheck?SurfaceKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1387,6 +1390,7 @@ struct FArenaRuntime
             Duel.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!Director.First;
 #if !UE_BUILD_SHIPPING
             if(FractureCheck)FractureMouse(MouseX,MouseY);
+            if(SurfaceCheck)MouseX=MouseY=0;
             if(DirectionTest){
                 MouseX=MouseY=0;
                 if(CheckFrame==45)MouseX=24;
@@ -1404,7 +1408,7 @@ struct FArenaRuntime
 #endif
         }
         const auto Look=Tune.look(MouseX,MouseY,Duel.phase==Sand::Fight&&!!(Keys&Sand::Focus));
-        const bool LiveBlade=(!Verify||FractureCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
+        const bool LiveBlade=(!Verify||FractureCheck||SurfaceCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
             !TeamTest&&!NoonCheck&&Probe.Frame<0;
         const bool Selecting=Blade.input(Duel,Keys,Dt,Look.yaw,-Look.pitch,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
@@ -2094,24 +2098,27 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
     if(Runtime->TraceBout!=Game.boutId){
         Runtime->Trace.reset(Game.boutId);
+        Runtime->Cuirass.Reset();
         Runtime->TraceBout=Game.boutId;
     }
     // Right here both live sockets and pre-hit armour are available. The
     // blade and the accidental falling-edge checks below share one ledger.
     const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
-        const float PoseDt=Runtime->DirectionTest?1.f/60:Dt;
+        const float PoseDt=(Runtime->DirectionTest||Runtime->SurfaceCheck)?1.f/60:Dt;
         const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
         if(Accepted&1u)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
     }else Runtime->Blade.cancel();
     const bool LiveImpact=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Paused&&Game.traceMelee&&
-        (!Runtime->Verify||Runtime->FractureCheck)&&(!Runtime->InputTest||Runtime->DirectionTest)&&
+        (!Runtime->Verify||Runtime->FractureCheck||Runtime->SurfaceCheck)&&(!Runtime->InputTest||Runtime->DirectionTest)&&
         !Runtime->Reel&&!Runtime->TeamTest&&!Runtime->Meter.Run;
     Runtime->Cadence.step(Game,Dt,Runtime->Director.Mode,LiveImpact,
         Runtime->Blade.shift(Game),Hero.Pose,Rival.Pose,Runtime->Impacts.panels);
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+    // Do not feed the visible guard rebound back through either melee sweep.
+    Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
     // The skeletal head is deliberately scaled to zero under a visible
     // cast face. Keep both contact and playback in that face's frame.
     auto HasFace=[](const FPerformer& Actor,int Zone,const Sand::Fighter& F){
@@ -2133,6 +2140,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
         const auto Mark=Runtime->Trace.record(Game,Game.boutId,Hit.serial,Before,After,Local,
             Sand::Move(Hit.action),Hit.depth,Hit.load,Hit.protection);
+        Runtime->Cuirass.Strike(Game,Actor,After,Mark);
 #if !UE_BUILD_SHIPPING
         if(Runtime->DirectionTest||Runtime->ImpactCheck)
             UE_LOG(LogTemp,Display,TEXT("ARENA_MARK hero=%d serial=%u bone=%d shield=%d type=%d exposed=%d"),
@@ -2215,7 +2223,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     int SurfaceMarks=0;
     auto DrawMarks=[&](const FPerformer& Actor,const Sand::Fighter& Victim){
         if(!Actor.Skin||!Actor.Skin->IsVisible())return;
-        Runtime->Trace.visible(Game,Victim,[&](const Sand::WoundMark& Mark){
+        Runtime->Trace.visible(Game,Victim,[&](const Sand::WoundMark& Raw){
+            const auto Mark=Runtime->Cuirass.View(Game,Actor,Victim,Raw);
             if(Mark.bone>=Actor.Skin->GetNumBones())return;
             const auto Bone=Actor.Skin->GetBoneName(Mark.bone);
             const bool UseFace=HasFace(Actor,Mark.zone,Victim);
@@ -2372,6 +2381,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->FractureView(Rival,Eye,Aim,Lens,Post);
     }
+    if(Runtime->SurfaceCheck){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->SurfaceView(Rival,SurfaceMarks,Eye,Aim,Lens,Post);
+    }
     if(Runtime->ImpactCheck)Runtime->ImpactView(Eye,Aim,Lens,Post);
     if(Runtime->StandCheck){
         Runtime->StandView(Eye,Aim,Lens,Post);
@@ -2451,7 +2464,7 @@ void AArenaHUD::DrawHUD()
 #endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
-    if(R.TestTrips||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
+    if(R.TestTrips||R.SurfaceCheck||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
 #endif
     const auto& G=R.Duel;
     float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
