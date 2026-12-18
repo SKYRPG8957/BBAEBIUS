@@ -1,8 +1,81 @@
+#include "CombatStep.h"
+#include "Footing.h"
+
+// Component axes are forward, right, up. Actor travel is measured in cm
+// between Prepare calls. The authoritative post-sweep speed remains in m/s.
+struct FSlideMotion {
+    struct Leg {
+        double x=0,y=0,poleX=0,poleY=0,yaw=0,toes=0;
+        float load=0;
+    };
+    float age=0,lag=0,peak=0,angle=0,blend=0,carry=0,brake=0;
+    bool right=false;
+    void step(const Sand::CombatStep::Pose& pose,bool allowed,float speed,double dx,double dy,float dt){
+        using namespace Sand::Footing;
+        if(dt==0&&allowed&&pose.slide>0&&right==pose.right)return;
+        if(!allowed||!(pose.slide>0&&pose.slide<=1&&dt>0&&dt<=.12f&&speed>=0&&speed<=10.5f)||
+           !(dx*dx+dy*dy<130.*130.)){*this={};return;}
+        if(age==0||right!=pose.right){
+            *this={};right=pose.right;lag=speed;peak=std::fmax(4.2f,speed);
+        }
+        // Preserve the last valid direction when the sweep hits a wall.
+        // A side skid must not turn the knees through the back of the hips.
+        if(speed>.12f&&dx*dx+dy*dy>.0025){
+            const float yaw=clamp(float(std::atan2(dy,std::fmax(.1,dx))),-.59f,.59f);
+            angle=age>0?follow(angle,yaw,24.f,dt):yaw;
+        }
+        age+=dt;
+        peak=std::fmax(peak,speed);
+        lag=follow(lag,speed,15.f,dt);
+        carry=clamp(.62f*lag/peak+.38f*lag/6.4f);
+        // For a constant deceleration, the filtered velocity trails the
+        // actual velocity by a * dt / (exp(15 dt) - 1). Undo that lag
+        // before comparing to ActionTravel's dry-sand brake of 11.4 m/s².
+        const float slowing=(lag-speed)*std::expm1(15.f*dt)/dt;
+        brake=follow(brake,clamp(slowing/11.4f),21.f,dt);
+        blend=std::fmin(pose.slide,smooth(age/.145f));
+    }
+    double side()const{return right?1.:-1.;}
+    double forward()const{return blend*(3.+7.5*carry+1.*brake);}
+    double shift()const{return -side()*blend*(1.+2.*carry);}
+    double rise()const{return blend*(1.38*brake-1.3*carry);}
+    double twist()const{return blend*(angle*.52-side()*(.14+.18*carry));}
+    double bank()const{return blend*(side()*.15*carry-angle*.18);}
+    double lean()const{return blend*(-.14-.47*carry+.075*brake);}
+    Leg leg(int index,double length,double dz)const{
+        const bool lead=index==int(right);
+        const double sign=index?1.:-1.,c=std::cos(angle),s=std::sin(angle);
+        // Near extension without a locked knee. The trailing boot travels
+        // behind and outwards, leaving room for the folded thigh and calf.
+        const double width=sign*length*(lead?.085:.235);
+        const double span=length*(.912+.078*carry-.012*brake);
+        const double reach=lead?std::sqrt(std::fmax(0.,span*span-dz*dz-width*width)):
+                                -length*(.285+.16*carry-.024*brake);
+        const double front=lead?1.:.46,out=sign*(lead?.21:1.);
+        return {reach*c-width*s,reach*s+width*c,front*c-out*s,front*s+out*c,
+            angle+sign*(lead?.09:.66),lead?.19+.24*carry:-.14-.105*carry,
+            lead?.38f+.15f*brake:.62f-.15f*brake};
+    }
+    // Height needed by the lowest vertex of the rotated sole on flat ground.
+    // Each transverse row is a line, so only the downhill end is needed.
+    static double sole(double slope,double bankZ,double normal,double outside){
+        using S=Sand::Footing::Sole;
+        double lift=-100;
+        for(int i=0;i<S::Rows;++i){
+            const float x=S::x(i),y=S::y(i,bankZ<0?S::Cols-1:0,float(outside));
+            lift=std::fmax(lift,-(x*slope+y*bankZ+S::curve(x)*normal));
+        }
+        return lift;
+    }
+};
+
+#ifndef BBAEBIUS_SLIDE_TEST
 struct FGroundPose {
+    FSlideMotion Slide;
     struct FLeg {
         FName Socket;
         int32 Ankle=INDEX_NONE;
-        int32 Arm=INDEX_NONE;
+        int32 Arm=INDEX_NONE,Hand=INDEX_NONE;
         FTransform Offset=FTransform::Identity;
         Sand::Footing::Foot Plant;
         FLeatherSole Sole;
@@ -33,6 +106,7 @@ struct FGroundPose {
                 Leg.Sole.Outside=I?1.f:-1.f;
                 Leg.Ankle=Skin->GetBoneIndex(Leg.Socket);
                 Leg.Arm=Skin->GetBoneIndex(I?TEXT("upperarm_r"):TEXT("upperarm_l"));
+                Leg.Hand=Skin->GetBoneIndex(I?TEXT("hand_r"):TEXT("hand_l"));
                 if(Leg.Ankle<0||Leg.Arm<0)return;
                 const FTransform Bind(Model->GetComposedRefPoseMatrix(Leg.Ankle));
                 // Orient the tread in bind space, independent of the imported ankle axes.
@@ -55,7 +129,11 @@ struct FGroundPose {
                 Leg.Sole.Sample({},FTransform::Identity,0,0);
             }
         }
-        World=Skin->GetComponentTransform();
+        const FTransform Next=Skin->GetComponentTransform();
+        const FVector Move=Facing.UnrotateVector(Next.InverseTransformVectorNoScale(
+            Next.GetLocation()-World.GetLocation()));
+        Slide.step(Frame.Stance,Frame.Active&&!Frame.InAir,Frame.Speed,Move.X,Move.Y,Dt);
+        World=Next;
     }
     void Finish(USkeletalMeshComponent* Skin){
         if(Bound)for(FLeg& Leg:Legs)Leg.Sole.Draw(Skin,Leg.Socket,Leg.Offset,Frame.ShowSoles);
@@ -114,15 +192,47 @@ struct FGroundPose {
         };
         Turn(Spine,.017*Shift-B.side,-B.back+Action.lean(),B.twist);
         Turn(Neck,B.side*.46,B.back*.38-Action.lean()*.72,-B.twist*.33);
+        for(int I=0;I<2;++I)if(I||Frame.ShieldArm){
+            const double Retract=FMath::Max(0.,B.twist*(I?1.:-1.));
+            Turn(Chain[I].Arm,.45*B.side,-.52*Retract,.28*B.twist);
+        }
+        if(Slide.blend>0){
+            // The strike has already been authored. Keep its grip and the
+            // shield grip in component space while the trunk rides the skid.
+            const FTransform Chest=Bones[Spine]*Hips;
+            Hips.AddToTranslation(Facing.RotateVector(FVector(Slide.forward(),Slide.shift(),Slide.rise())));
+            Hips.SetRotation((FQuat(FVector::UpVector,Slide.twist())*Hips.GetRotation()).GetNormalized());
+            Bones[Pelvis]=Hips.GetRelativeTransform(Bones[Root]);
+            Turn(Spine,Slide.bank(),Slide.lean(),.20*Slide.angle*Slide.blend-Slide.twist());
+            Turn(Neck,-.74*Slide.bank(),-.84*Slide.lean(),-.14*Slide.angle*Slide.blend);
+            const FTransform SkidChest=Bones[Spine]*Hips;
+            for(int I=0;I<2;++I){
+                if((!I&&!Frame.ShieldArm)||Legs[I].Hand<0)continue;
+                const Index Hand=Compact(Legs[I].Hand),Arm=Chain[I].Arm;
+                if(!Hand.IsValid())continue;
+                const Index Elbow=Bones.GetParentBoneIndex(Hand),Collar=Bones.GetParentBoneIndex(Arm);
+                if(!Elbow.IsValid()||!Collar.IsValid()||Bones.GetParentBoneIndex(Elbow)!=Arm||
+                    Bones.GetParentBoneIndex(Collar)!=Spine||Bones.GetParentBoneIndex(Spine)!=Pelvis)continue;
+                const FTransform Before=Bones[Arm]*Bones[Collar]*Chest;
+                const FTransform Joint=Bones[Elbow]*Before,Grip=Bones[Hand]*Joint;
+                const FTransform Parent=Bones[Collar]*SkidChest;
+                FTransform Upper=Bones[Arm]*Parent,Forearm=Bones[Elbow]*Upper,End=Bones[Hand]*Forearm;
+                const FVector Line=(Grip.GetLocation()-Before.GetLocation()).GetSafeNormal();
+                FVector Hint=FVector::VectorPlaneProject(Joint.GetLocation()-Before.GetLocation(),Line);
+                if(Hint.SizeSquared()<1.)Hint=Facing.RotateVector(FVector(-.25,I?.74:-.74,-1.));
+                const FVector Pole=Joint.GetLocation()+Hint.GetSafeNormal()*50.;
+                AnimationCore::SolveTwoBoneIK(Upper,Forearm,End,Pole,Grip.GetLocation(),false,1.,1.);
+                End.SetRotation(Grip.GetRotation());
+                Bones[Arm]=Upper.GetRelativeTransform(Parent);
+                Bones[Elbow]=Forearm.GetRelativeTransform(Upper);
+                Bones[Hand]=End.GetRelativeTransform(Forearm);
+            }
+        }
         for(int I=0;I<2;++I){
             FChain& C=Chain[I];
             FLeg& Leg=Legs[I];
             const auto& P=Leg.Plant;
             const double Sign=I?1:-1;
-            if(I||Frame.ShieldArm){
-                const double Retract=FMath::Max(0.,B.twist*Sign);
-                Turn(C.Arm,.45*B.side,-.52*Retract,.28*B.twist);
-            }
             // Maintain the planted ankle while the pelvis moves. The free leg takes
             // a short recovery step in the direction of travel of the upper body.
             FTransform Thigh=Bones[C.Thigh]*Hips,Knee=Bones[C.Knee]*Thigh,Foot=Bones[C.Ankle]*Knee;
@@ -131,8 +241,41 @@ struct FGroundPose {
             Target.Z+=P.lift;
             const double Catch=Frame.Shuffle?FMath::Max(0.,Stagger*Sign)*(1-P.load):0;
             Target+=Facing.RotateVector(FVector(0,Sign*Catch,.33*Catch));
+            const double Skid=Slide.blend;
+            const FQuat Terrain=FQuat(Facing.GetForwardVector(),P.roll)*FQuat(Facing.GetRightVector(),-P.pitch);
             FQuat FootAxis=C.Foot.GetRotation();
-            if(Fold>.00001){
+            FVector Open=Facing.RotateVector(FVector(1.,Sign*(.17+.26*Action.slide),0.));
+            float Load=Frame.InAir?0.f:P.load;
+            if(Skid>0){
+                const double Length=(Thigh.GetLocation()-Knee.GetLocation()).Size()+
+                                    (Knee.GetLocation()-Foot.GetLocation()).Size();
+                const auto Shape=Slide.leg(I,Length,0.);
+                const FQuat Tread=Facing*FQuat(FVector::UpVector,Shape.yaw)*FQuat(FVector::RightVector,-Shape.toes);
+                const FQuat Aim=Tread*Leg.Offset.GetRotation().Inverse();
+                const double Lift=FSlideMotion::sole(Tread.GetForwardVector().Z,Tread.GetRightVector().Z,
+                    Tread.GetUpVector().Z,Sign)-Aim.RotateVector(Leg.Offset.GetTranslation()).Z+.1;
+                const auto Step=Slide.leg(I,Length,Thigh.GetLocation().Z-Lift);
+                FVector Goal=Thigh.GetLocation()+Facing.RotateVector(FVector(Step.x,Step.y,0.));
+                Goal.Z=Lift;
+                // Use the terrain below the intended skid, not the original
+                // sprinting foot. Allow just the sole's existing dent budget.
+                if(Frame.Stones.count){
+                    using S=Sand::Footing::Sole;
+                    const FTransform Bottom=Leg.Offset*FTransform(Aim,Goal)*World;
+                    double Rise=0.;
+                    for(int Row=0;Row<S::Rows;Row+=2)for(int Col=0;Col<S::Cols;Col+=2){
+                        const float X=S::x(Row),Y=S::y(Row,Col,float(Sign));
+                        const FVector W=Bottom.TransformPosition(FVector(X,Y,S::curve(X)));
+                        Rise=FMath::Max(Rise,Frame.Stones.height(float(W.X),float(W.Y))-
+                            (W.Z-World.GetLocation().Z)-S::MaxDent*Step.load);
+                    }
+                    Goal.Z+=Rise;
+                }
+                Target=FMath::Lerp(Target,Goal,Skid);
+                Open=FMath::Lerp(Open,Facing.RotateVector(FVector(Step.poleX,Step.poleY,0.)),Skid);
+                FootAxis=FQuat::Slerp(Terrain*FootAxis,Aim,Skid);
+                Load=FMath::Lerp(Load,Step.load,Slide.blend);
+            }else if(Fold>.00001){
                 // Keep the authored horizontal step for a crouching walk. A slide
                 // replaces the run with one heel leading and a bent support knee.
                 const double Sink=FMath::Clamp(Action.duck*(1.-Frame.Speed/1.05),0.,1.);
@@ -149,17 +292,14 @@ struct FGroundPose {
             FVector Axis=(Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal();
             FVector Bend=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),Axis);
             if(Bend.SizeSquared()<1.)Bend=Facing.RotateVector(FVector(1,Sign*.09,0));
-            const FVector Open=Facing.RotateVector(FVector(1.,Sign*(.17+.26*Action.slide),0.));
             const FVector Pole=FMath::Lerp(Knee.GetLocation()+Bend.GetSafeNormal()*45.,
                 Thigh.GetLocation()+Open*78.,Fold);
             AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Pole,Target,false,1.,1.);
-            Foot.SetRotation((FQuat(Facing.GetForwardVector(),P.roll)*FQuat(Facing.GetRightVector(),-P.pitch)*
-                FootAxis).GetNormalized());
+            Foot.SetRotation((Skid>0?FootAxis:Terrain*FootAxis).GetNormalized());
             Bones[C.Thigh]=Thigh.GetRelativeTransform(Hips);
             Bones[C.Knee]=Knee.GetRelativeTransform(Thigh);
             Bones[C.Ankle]=Foot.GetRelativeTransform(Knee);
             const FTransform Base=Leg.Offset*Foot*World;
-            const float Load=Frame.InAir?0.f:P.load;
             Leg.Sole.Sample(Frame.Stones,Base,World.GetLocation().Z,Load);
             Result.Forefoot[I]=Base.TransformPosition(FVector(11,Sign*2,0));
             // Centre of the rounded toe cap, 4.6 cm behind the actual 17.65 cm tip.
@@ -171,3 +311,4 @@ struct FGroundPose {
         Result.Side=B.side;Result.Evaluated=true;
     }
 };
+#endif // BBAEBIUS_SLIDE_TEST
