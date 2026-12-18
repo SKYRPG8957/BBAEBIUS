@@ -60,6 +60,23 @@ Box unite(Box a,Box b){
 }
 float unit(float t){return std::clamp(t,0.f,1.f);}
 
+// Reproduce the CP4 fixture at e6ce9a6 (12 x 38 per sector). Production
+// uses AudienceSeats::galleryAngle and 42 rows; see noon_a_cp4.cpp.
+double legacyGalleryAngle(int sector,double fraction) {
+    constexpr int spans=132, width=spans/Sand::CrowdWave::Sectors;
+    static_assert(spans%Sand::CrowdWave::Sectors==0);
+    const int first=sector*width;
+    auto gap=[=](int i){return (i%spans)%5==0 ? .35 : 0.;};
+    double usable=width-gap(first)-gap(first+width);
+    for(int i=1;i<width;++i)usable-=2*gap(first+i);
+    double p=gap(first)+fraction*usable;
+    for(int i=1;i<width;++i){
+        const double half=gap(first+i);
+        if(p>=i-half)p+=2*half;
+    }
+    return (first+p)*double(Sand::Tau)/spans;
+}
+
 // Follow FGallery::Build/Person without drawing into the combat RNG.
 // MSVC may evaluate FVector constructor arguments right-to-left. The
 // two orders change the forearm shape but consume identical random draws.
@@ -71,7 +88,7 @@ std::vector<Actor> seats(bool reverse){
         double layout=Sand::Tau*(s*38+slot)/836.;
         if(d.roll()<.21f||std::abs(std::sin(layout*13))<.13)continue;
         Actor a{};a.sector=s;a.row=r;a.slot=i;
-        a.angle=Sand::gallerySeatAngle(s,slot/38.);
+        a.angle=legacyGalleryAngle(s,slot/38.);
         const float packed=float(std::floor(a.angle*1000.)+d.roll()*.99);
         a.phase=(packed-std::floor(packed))*6.283185f;
         a.materialYaw=std::floor(packed)*.001f-float(a.angle);
@@ -280,9 +297,10 @@ void reactions(const std::vector<Actor>& actors){
     for(int k=0;k<120;++k){
         // Rival hit, hero hit, parry and nearby lightning at the 21/0 seam.
         g.roundTime=1+k/60.f;
-        g.a.flash=k==12?.2f:0.f;
-        g.sounds=k==0||k==12?Sand::Hit:0;
-        if(k==18)++g.parries;
+        // Spectacle consumes the round's contact history, not audio flags.
+        if(k==0)g.contact(g.b);
+        if(k==12)g.contact(g.a);
+        if(k==18)++g.roundParries;
         if(k==25){g.climate.bolt=.4f;g.climate.impact=g.a.p;}
         show.step(g,1.f/60,false);
         if(k%10)continue;
