@@ -2,6 +2,7 @@
 #include "ArmorResponse.h"
 #include "WoundPaint.h"
 #include "ContactDrops.h"
+#include "FallingBlade.h"
 
 namespace Sand {
 
@@ -11,18 +12,32 @@ struct CuirassSurface {
     static constexpr float Travel=.0018f;
     ArmorResponse damage;
 
-    static bool project(const Mesh& rest,WoundMark& mark){
+    static bool project(const Mesh& rest,WoundMark& mark,Segment spear={}){
         if(!mark.valid()||!mark.serial||mark.zone!=Chest||rest.size%3||
            !std::isfinite(mark.point.len())||!std::isfinite(mark.normal.len())||
            !std::isfinite(mark.relative.len())||mark.normal.len()<.9f||
            !(dot(mark.normal,mark.relative)<0))return false;
         const V n=mark.normal.unit();
-        // Backtrack the incoming point. Limit the sideways travel of glances
-        // so a narrow scrape cannot skip around to the far side of the body.
+        // A capsule can sit centimetres inside the raised outer plate.
+        // Prefer where the finite spear actually enters that plate. Reject
+        // an unrelated shaft, a withdrawn tip and a back-facing weapon.
+        if(mark.kind==WoundKind::Puncture&&mark.action==Thrust&&spear.radius>0&&
+           spear.radius<.065f&&(spear.b-mark.point).len()<.14f){
+            const V axis=spear.a-spear.b;
+            const float length=axis.len();
+            if(length>.08f&&length<.85f&&dot(axis.unit(),n)>.40f&&
+               cast(rest,mark,spear.b,axis.unit(),-.0001f,fminf(.18f,length)))return true;
+        }
+        // Backtrack the original contact if a visible edge is unavailable.
+        // Limit a glancing scrape so it cannot reach the far shell.
         const V velocity=mark.relative.unit();
         const V slide=velocity-n*dot(n,velocity);
-        const V ray=(n-slide*.52f).unit();
-        float best=-.055f;
+        return cast(rest,mark,mark.point,(n-slide*.52f).unit(),-.055f,.18f);
+    }
+
+private:
+    static bool cast(const Mesh& rest,WoundMark& mark,V origin,V ray,float best,float limit){
+        const V n=mark.normal.unit(),velocity=mark.relative.unit();
         V axis{};
         for(int i=0;i<rest.size;i+=3){
             const V p=rest.data[i].p;
@@ -30,15 +45,16 @@ struct CuirassSurface {
             const V face=cross(x,y);
             const float det=dot(face,ray);
             if(fabsf(det)<1.e-10f)continue;
-            const float lambda=dot(face,p-mark.point)/det;
-            if(lambda<=best||lambda>.18f)continue;
-            const V q=mark.point+ray*lambda-p;
+            const float lambda=dot(face,p-origin)/det;
+            if(lambda<=best||lambda>limit)continue;
+            const V q=origin+ray*lambda-p;
             const float u=dot(cross(q,y),ray)/det;
             if(u<-.0001f||u>1.0001f)continue;
             const float v=dot(cross(x,q),ray)/det;
             if(v<-.0001f||u+v>1.0001f)continue;
             const V surface=face*((det<0?-1.f:1.f)/face.len());
             if(dot(surface,n)<.40f||dot(surface,velocity)>=0)continue;
+            if((origin+ray*lambda-mark.point).len()>.18001f)continue;
             best=lambda;
             axis=surface;
         }
@@ -46,13 +62,14 @@ struct CuirassSurface {
         V t=mark.relative-axis*dot(axis,mark.relative);
         if(t.len()<.001f)t=mark.tangent-axis*dot(axis,mark.tangent);
         if(t.len()<.001f)t=cross(axis,fabsf(axis.z)<.9f?Up:V{1,0,0});
-        mark.point=mark.point+ray*best;
+        mark.point=origin+ray*best;
         mark.normal=axis;
         mark.tangent=t.unit();
         mark.incidence=cap(-dot(axis,velocity));
         return true;
     }
 
+public:
     // Wear lives on the forged vertices. A flat tangent patch can float well
     // above the shoulder curves or slice through the embossed crest. Evaluate
     // each impression once in the same undeformed frame as ArmorResponse.
@@ -255,7 +272,8 @@ struct FCuirassContact {
     } Tracks[Sand::ContactDrops::Owners];
     void Reset(){for(auto& Track:Tracks)Track.Reset();}
 
-    static bool Fit(FTrack& Track,const FPerformer& Actor,Sand::WoundMark& Mark){
+    static bool Fit(FTrack& Track,const FPerformer& Actor,Sand::WoundMark& Mark,
+                    const FPerformer* SpearOwner){
         auto* Part=Track.Part.Get();
         if(!Part||Mark.bone<1||Mark.bone>=Actor.Skin->GetNumBones())return false;
         const FName Anchor=Part->GetAttachSocketName();
@@ -274,7 +292,18 @@ struct FCuirassContact {
             Source.TransformVectorNoScale(WorldPoint(Mark.normal)))*Scale).unit();
         Local.tangent=Metres(Frame.InverseTransformVector(Source.TransformVectorNoScale(WorldPoint(Mark.tangent)))).unit();
         Local.relative=Metres(Frame.InverseTransformVector(Source.TransformVectorNoScale(WorldPoint(Mark.relative))));
-        if(!Sand::CuirassSurface::project(Track.Rest,Local))return false;
+        Sand::Segment Spear{};
+        if(SpearOwner&&SpearOwner->Skin&&SpearOwner->Sword&&SpearOwner->Sword->IsVisible()&&
+           SpearOwner->Sword->GetAttachParent()==SpearOwner->Skin){
+            Sand::FallingBlade::Frame Rig;
+            Sand::FallingBlade::weapon(Rig,SpearOwner->Kit,false);
+            const auto& Weapon=SpearOwner->Sword->GetComponentTransform();
+            const auto LocalPoint=[&](Sand::V P){
+                return Metres(Frame.InverseTransformPosition(Weapon.TransformPosition(WorldPoint(P))));
+            };
+            Spear={LocalPoint(Rig.blade.a),LocalPoint(Rig.blade.b),Rig.blade.radius};
+        }
+        if(!Sand::CuirassSurface::project(Track.Rest,Local,Spear))return false;
         const bool Plated=Actor.Style>=0?
             (Actor.Kit!=Sand::School::Retiarius&&Actor.Kit!=Sand::School::Slinger):(Actor.Equipment&2)!=0;
         Local.layer=Plated?Sand::WoundLayer::Plate:Sand::WoundLayer::Leather;
@@ -298,7 +327,7 @@ struct FCuirassContact {
         return true;
     }
     void Strike(const Sand::Game& Game,const FPerformer& Actor,const Sand::Fighter& Victim,
-                const Sand::WoundMark& Raw){
+                const Sand::WoundMark& Raw,const FPerformer* Source=nullptr){
         const int32 Index=Owner(Game,Victim);
         if(Index==INDEX_NONE||!Actor.Skin||!Raw.valid()||!Raw.serial||
            !Sand::Game::fallPartPresent(Victim,Raw.zone,Raw.right,Raw.foot))return;
@@ -322,7 +351,11 @@ struct FCuirassContact {
                     }
                 }
             }
-            if(!Fit(Track,Actor,Mark))Mark.layer=Sand::WoundLayer::Exposed;
+            const auto& Attacker=&Victim==&Game.a?Game.b:Game.a;
+            const bool Spear=Game.traceMelee&&Source&&Source->Kit==Sand::School::Hoplomachus&&
+                Source->Kit==Attacker.school&&!Attacker.gear.weaponBroken&&
+                Attacker.swing>0&&Attacker.move==Sand::Thrust&&Mark.kind==Sand::WoundKind::Puncture;
+            if(!Fit(Track,Actor,Mark,Spear?Source:nullptr))Mark.layer=Sand::WoundLayer::Exposed;
         }
         Track.Remember(Raw,Mark);
     }
