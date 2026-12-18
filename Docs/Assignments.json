@@ -232,9 +232,10 @@
   "workshop": {
     "Q1": {
       "ticket": "a5064ac2c0080e2837d637bd",
-      "state": "active",
+      "state": "review",
       "branch": "work/q1/arena-01-a5064ac2c0",
-      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "f63c7b27144eeb134180c7e7cbb427ab74b19875f9a7a99eed912af0c743f810"
     },
     "Q2": {
       "ticket": "651b813af17e4b65b463dad9",
