@@ -252,6 +252,7 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         if(T.first)Aim=FMath::Lerp(Aim,Position,T.released?.76:.40);
         if(T.mode==Scenario::Miss&&T.age==PoleRun.at)PoleShot(TEXT("miss"));
         if(T.first==T.age)PoleShot(TEXT("caught"));
+        if(Held&&T.first&&T.age==T.first+7)PoleShot(TEXT("swing"));
         if(T.released==T.age)PoleShot(TEXT("free"));
         if(T.first&&T.settled==1)PoleShot(TEXT("ground"));
     }
