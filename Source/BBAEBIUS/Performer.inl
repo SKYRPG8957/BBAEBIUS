@@ -1,4 +1,6 @@
 #include "CourtDress.h"
+#include "WoundSurface.h"
+#include <type_traits>
 
 namespace Sand {
 // The existing Littoral41 takes have a loading pose and a planted finish.
@@ -344,6 +346,22 @@ struct RivalDress {
     }
 };
 
+// Detached surfaces are rigid in the piece's own frame. Only their
+// colour ages. Rebuild on a visible change in wetness, not every tick.
+struct LooseCut {
+    enum class Change { Reuse, Upload, Fallback };
+    float painted=-1;
+    static float wet(float t){return 1.f/(1.f+.48f*t);}
+    Change prepare(Mesh& scratch,bool attached,V p,V n,V x,int zone,float age,bool ankle)const{
+        if(!(age>=0&&std::isfinite(age)))return Change::Fallback;
+        if(attached&&painted>=0&&age>=painted&&wet(painted)-wet(age)<1.f/96.f&&
+           !(age>=30&&painted<30))return Change::Reuse;
+        scratch.size=0;
+        return WoundSurface::append(scratch,p,n,x,zone,age,ankle,WoundSurface::radius(zone,ankle),true,true)
+            ?Change::Upload:Change::Fallback;
+    }
+};
+
 // Armory.inl::Separate stores left arm, head and left leg in their Zone
 // slots, and the right thigh or ankle in slot 4. A right forearm hit
 // cannot borrow the shield arm's cut, even when that cut already exists.
@@ -513,8 +531,62 @@ struct FPerformer {
         FVector Part=FVector::ZeroVector,PartNormal=FVector::ZeroVector,PartAlong=FVector::ZeroVector;
         float Seconds=0;
         bool Ankle=false;
+        TWeakObjectPtr<UProceduralMeshComponent> Surface;
+        Sand::LooseCut Colour;
+        void Retire(){
+            if(auto* Node=Surface.Get())Node->DestroyComponent();
+            Surface.Reset();Colour={};
+        }
+        void Hide(){
+            if(auto* Node=Surface.Get())if(Node->IsVisible())Node->SetVisibility(false);
+        }
+        // DuringPhysics can sample before Chaos publishes its final pose.
+        // The attached mesh follows that pose through the last turn just
+        // after the spear lets go.
+        template<class Uploader>
+        bool Paint(int Zone,UMaterialInterface* Material,Sand::Mesh& Scratch,Uploader& Renderer){
+            auto* Body=Loose.Get();
+            if(!Body||!Body->IsRegistered()||!IsValid(Body->GetOwner())||!IsValid(Material)){
+                Retire();return false;
+            }
+            auto* Node=Surface.Get();
+            if(Node&&(!Node->IsRegistered()||Node->GetAttachParent()!=Body)){
+                Retire();Node=nullptr;
+            }
+            const auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
+            const auto Change=Colour.prepare(Scratch,Node!=nullptr,Metres(Part),
+                Metres(PartNormal*100.),Metres(PartAlong*100.),Zone,Seconds,Ankle);
+            if(Change==Sand::LooseCut::Change::Fallback){Retire();return false;}
+            if(Change==Sand::LooseCut::Change::Upload){
+                const bool Created=!Node;
+                if(Created){
+                    Node=NewObject<UProceduralMeshComponent>(Body->GetOwner());
+                    Surface=Node;
+                    Node->SetupAttachment(Body);
+                    Node->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+                    Node->SetCanEverAffectNavigation(false);
+                    Node->SetCastShadow(false);
+                    Node->SetMaterial(0,Material);
+                    Node->RegisterComponent();
+                    if(!Node->IsRegistered()||Node->GetAttachParent()!=Body){Retire();return false;}
+                    Node->SetComponentTickEnabled(false);
+                }
+                Renderer.Upload(Node,0,Scratch);
+                const auto* Section=Node->GetProcMeshSection(0);
+                if(!Section||Section->ProcVertexBuffer.Num()!=Scratch.size){Retire();return false;}
+                Colour.painted=Seconds;
+#if !UE_BUILD_SHIPPING
+                if(Created)UE_LOG(LogTemp,Display,TEXT("LOOSE_PATCH part=%u zone=%d ankle=%d vertices=%d attached=%d collision=%d"),
+                    Body->GetUniqueID(),Zone,int(Ankle),Scratch.size,int(Node->GetAttachParent()==Body),
+                    int(Node->GetCollisionEnabled()!=ECollisionEnabled::NoCollision));
+#endif
+            }
+            if(!Node->IsVisible())Node->SetVisibility(true);
+            return true;
+        }
         void Bind(const FTransform& Body,const FTransform& PieceFrame,USceneComponent* PieceBody,
                   const FVector& Joint,FVector Away,bool IsAnkle){
+            Retire();
             if(!Away.Normalize())Away=PieceFrame.GetUnitAxis(EAxis::Z);
             const FVector Across=FRotationMatrix::MakeFromZ(Away).GetUnitAxis(EAxis::X);
             Offset=Body.InverseTransformPosition(Joint);
@@ -529,19 +601,29 @@ struct FPerformer {
     FSource Wounds[Sand::ImpactSite::Count]{};
     template<class Emit>
     void VisitCuts(float Dt,Emit&& Write){
-        if(!Skin||!Skin->IsVisible())return;
+        if(!Skin||!Skin->IsVisible()){
+            for(auto& Edge:Wounds)Edge.Hide();
+            return;
+        }
         for(int I=0;I<Sand::ImpactSite::Count;++I){
             auto& Edge=Wounds[I];
-            if(Edge.Parent.IsNone()||Edge.Normal.IsNearlyZero())continue;
+            if(Edge.Parent.IsNone()||Edge.Normal.IsNearlyZero()){Edge.Hide();continue;}
             const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):I;
             const auto Base=Skin->GetSocketTransform(Edge.Parent);
             Write(Base.TransformPosition(Edge.Offset),Base.TransformVectorNoScale(Edge.Normal),
                 Base.TransformVectorNoScale(Edge.Along),Zone,Edge.Seconds,Edge.Ankle,false);
             if(const auto* PartBody=Edge.Loose.Get()){
                 const auto& PieceFrame=PartBody->GetComponentTransform();
-                Write(PieceFrame.TransformPosition(Edge.Part),PieceFrame.TransformVectorNoScale(Edge.PartNormal),
-                    PieceFrame.TransformVectorNoScale(Edge.PartAlong),Zone,Edge.Seconds,Edge.Ankle,true);
-            }
+                const auto At=PieceFrame.TransformPosition(Edge.Part);
+                const auto Out=PieceFrame.TransformVectorNoScale(Edge.PartNormal);
+                const auto Axis=PieceFrame.TransformVectorNoScale(Edge.PartAlong);
+                if constexpr(std::is_invocable_v<Emit&,FVector,FVector,FVector,int,float,bool,bool,FSource*>)
+                    Write(At,Out,Axis,Zone,Edge.Seconds,Edge.Ankle,true,&Edge);
+                else{
+                    Edge.Hide();
+                    Write(At,Out,Axis,Zone,Edge.Seconds,Edge.Ankle,true);
+                }
+            }else if(Edge.Surface.IsValid())Edge.Retire();
             if(Dt>0)Edge.Seconds=FMath::Min(30.f,Edge.Seconds+Dt);
         }
     }
