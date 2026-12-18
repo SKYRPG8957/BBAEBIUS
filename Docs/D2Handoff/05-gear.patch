@@ -1,0 +1,593 @@
+diff --git a/Config/DefaultEngine.ini b/Config/DefaultEngine.ini
+index 6b659086f71f3bfba16fa57982a14ae4f782e29bd3de14a26ea6873394bb5725..56c3712adde039a12935dc5fd48a837cb9bba51bc07b86280cd99448cfc8051a 100644
+--- a/Config/DefaultEngine.ini
++++ b/Config/DefaultEngine.ini
+@@ -60,6 +60,12 @@ r.MotionBlurQuality=0
+ r.DefaultFeature.Bloom=1
+ t.MaxFPS=100
+
++[/Script/Engine.PhysicsSettings]
++bSubstepping=True
++MaxSubstepDeltaTime=0.008333333
++MaxSubsteps=8
++MaxPhysicsDeltaTime=0.06666667
++
+ [CoreRedirects]
+ +ClassRedirects=(OldName="/Script/Headland.InletLockData",NewName="/Script/BBAEBIUS.InletLockData")
+ [DevOptions.Shaders]
+diff --git a/Source/BBAEBIUS/Armory.inl b/Source/BBAEBIUS/Armory.inl
+index 996e742e3e0b03ead3018bfec7d5b5def1b92a53c2ce86aae559de2ffcfa5727..cd55773bf68a302764ba4e62db8a4c4cc20aab44ee72700cc746d9296779dc16 100644
+--- a/Source/BBAEBIUS/Armory.inl
++++ b/Source/BBAEBIUS/Armory.inl
+@@ -2,6 +2,19 @@
+ #include "Serialization/MemoryReader.h"
+ #include "Portrait.inl"
+ #include "Components/BoxComponent.h"
++static UStaticMeshComponent* Metalwork(USkeletalMeshComponent* Parent,FName Socket,const FString& Piece,bool Distant){
++    const FString Name=TEXT("SM_D2")+Piece;
++    const FString Path=TEXT("/Game/BBAEBIUS/Generated/D2/")+Name+TEXT(".")+Name;
++    UStaticMesh* Asset=LoadObject<UStaticMesh>(nullptr,*Path);
++    checkf(Asset,TEXT("Missing Blender prop: %s"),*Name);
++    UStaticMeshComponent* Item=NewObject<UStaticMeshComponent>(Parent->GetOwner());
++    Item->SetupAttachment(Parent,Socket);
++    Item->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    Item->SetStaticMesh(Asset);
++    if(Distant)Item->SetForcedLodModel(3);
++    Item->RegisterComponent();
++    return Item;
++}
+ static UProceduralMeshComponent* ForgePiece(USkeletalMeshComponent* Parent,FName Socket,const Sand::Mesh& Source){
+     auto* Item=NewObject<UProceduralMeshComponent>(Parent->GetOwner());
+     Item->SetupAttachment(Parent,Socket);
+@@ -32,6 +45,53 @@ static UProceduralMeshComponent* ForgePiece(USkeletalMeshComponent* Parent,FName
+     Item->RegisterComponent();
+     return Item;
+ }
++USkeletalMeshComponent* FPerformer::Dress(USkeletalMeshComponent* Leader){
++    const auto* Character=Leader->GetSkeletalMeshAsset();
++    const int32 Pattern=Style<0?2:1;
++    const FString NameKey=FString::Printf(TEXT("SK_D2Suit%d"),Pattern);
++    auto* Costume=LoadObject<USkeletalMesh>(nullptr,*(TEXT("/Game/BBAEBIUS/Generated/D2/")+NameKey+TEXT(".")+NameKey));
++    if(!Costume){
++        UE_LOG(LogTemp,Fatal,TEXT("D2 costume missing. Run the suit import in the Studio work copy."));
++        return nullptr;
++    }
++    auto* Layer=NewObject<USkeletalMeshComponent>(Leader->GetOwner());
++    Layer->SetupAttachment(Leader);
++    Layer->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    Layer->SetSkeletalMeshAsset(Costume);
++    Layer->SetLeaderPoseComponent(Leader);
++    Layer->SetBoundsScale(1.25f);
++    if(Extra)Layer->SetForcedLOD(Costume->GetLODNum());
++    Layer->RegisterComponent();
++    // The original mesh continues driving the exact same collision,
++    // morphs, facial groom, sockets, contact checks and ragdoll.
++    for(const FName Name:Leader->GetMaterialSlotNames()){
++        const bool KeepFace=(Style<0||Extra)&&(Name=="Face"||Name=="Eye"||Name=="Mouth"||Name=="Lashes");
++        // The hero wears a separate fitted garment. Keep the entire original
++        // Littoral41 body, hands (including closure morphs) and lower layer.
++        const bool KeepBody=Style<0&&(Name=="Skin"||Name=="Shorts"||Name=="Nails");
++        if(KeepFace||KeepBody)continue;
++        int Part=Leader->GetMaterialIndex(Name);
++        if(Part!=INDEX_NONE)for(int L=0;L<Character->GetLODNum();L++)
++            Leader->ShowMaterialSection(Part,Part,false,L);
++    }
++    if(SuitSurface)Layer->SetMaterial(0,SuitSurface);
++    else if((SuitSurface=Layer->CreateDynamicMaterialInstance(0))!=nullptr){
++        const FLinearColor SkinTone[]={{.59f,.338f,.233f},{.425f,.202f,.119f},{.111f,.052f,.039f},
++            {.335f,.174f,.101f},{.296f,.106f,.054f},{.424f,.223f,.142f},{.548f,.316f,.228f}};
++        const FLinearColor Livery[]={{.235f,.042f,.016f},{.303f,.145f,.025f},{.04f,.092f,.163f},
++            {.183f,.05f,.068f},{.11f,.018f,.031f},{.047f,.126f,.111f},{.291f,.027f,.016f}};
++        const int Key=Style<0?6:Style%6;
++        SuitSurface->SetVectorParameterValue(TEXT("Complexion"),SkinTone[Key]);
++        SuitSurface->SetVectorParameterValue(TEXT("Livery"),Livery[Key]);
++        SuitSurface->SetVectorParameterValue(TEXT("Alloy"),(Equipment&2)||Style==4?
++            FLinearColor(1.47f,1.04f,.57f):Style<0?FLinearColor(.778f,.885f,.93f):FLinearColor(1.03f,.93f,.86f));
++        SuitSurface->SetScalarParameterValue(TEXT("RoadWear"),Extra?.77f:.364f);
++    }
++    if(Leader==Skin&&!Extra)
++        UE_LOG(LogTemp,Display,TEXT("D2_OUTFIT style=%d real=%s lod=%d rig=%d"),Style,*Costume->GetName(),
++            Costume->GetLODNum(),int(Costume->GetSkeleton()==Character->GetSkeleton()));
++    return Layer;
++}
+ void FPerformer::Equip(){
+     Sand::Mesh M;
+     Sand::blade(M,Style==1||Style==4);
+@@ -44,11 +104,13 @@ void FPerformer::Equip(){
+         }
+     }
+     Sword=ForgePiece(Skin,"hand_r",M);
+-    Sword->SetRelativeLocation({4,-2,-5});
++    Sword->SetAbsolute(false,true,false);
++    Sword->SetRelativeLocation(Style<0?FVector(1.44,-3.855,-6.39):FVector(4,-2,-5));
+     M.size=0;
+-    Sand::buckler(M,Style);
+-    Shield=ForgePiece(Skin,"hand_l",M);
+-    Shield->SetRelativeLocation({4,0,-5});
++    if(Style<0)Shield=Metalwork(Skin,"hand_l",TEXT("Aspis"),false);
++    else{Sand::buckler(M,Style);Shield=ForgePiece(Skin,"hand_l",M);}
++    Shield->SetAbsolute(false,true,false);
++    Shield->SetRelativeLocation(Style<0?FVector(1.44,3.855,-6.39):FVector(4,0,-5));
+     if(Equipment&4){
+         M.size=0;
+         using namespace Sand;
+@@ -67,9 +129,30 @@ void FPerformer::Equip(){
+             M.rod(Up*(.124f+.059f*sinf(A)),Up*(.124f+.059f*sinf(B)),.12f*cosf(A),.12f*cosf(B),Style==4?Gilt:Iron,44,{1,0,0},.864f);
+         }
+         M.rod(Up*.111f,Up*.126f,.122f,.122f,Gilt,48,{1,0,0},.87f);
++        // Rolled rim, fitted cheek guards and bronze pins on the same
++        // socket. The physical body, head hit zone and gear logic are unchanged.
++        for(float Band:{.109f,.125f})
++            M.rod(Up*Band,Up*(Band+.0028f),.124f,.124f,Brass,60,{1,0,0},.872f);
++        for(int K=0;K<19;K++){
++            const float A=Tau*K/19;
++            const V Offset={cosf(A),sinf(A)*.87f,0};
++            M.rod(Offset*.121f+Up*.118f,Offset*.126f+Up*.118f,.0038f,.0024f,Gold,10,Up);
++        }
++        for(int K=0;K<15;K++){
++            const float A=K*Tau/30,B=(K+1)*Tau/30;
++            M.rod(V{.121f*cosf(A),0,.124f+.0595f*sinf(A)},V{.121f*cosf(B),0,.124f+.0595f*sinf(B)},
++                .006f,.006f,Brass,9,{0,1,0},.84f);
++        }
+         for(int J:{-1,1}){
+-            V P={.004f,.096f*J,.117f};
+-            M.rod(P,P+V{-.01f,.002f*J,-.142f},.043f,.029f,Iron,16,{1,0,0},.19f);
++            const V Side={0,float(J),0};
++            const V P={.008f,.094f*J,.117f};
++            const V Q=P+V{.021f,-.008f*J,-.135f};
++            M.rod(P,Q,.047f,.035f,Iron,24,{1,0,0},.29f);
++            M.rod(P+V{.043f,.003f*J,-.003f},Q+V{.032f,.002f*J,0},.0031f,.0028f,Brass,8,Side);
++            M.rod(P+Side*.008f,P+Side*.023f,.017f,.015f,Gilt,24,Up);
++            M.rod(P+Side*.021f,P+Side*.026f,.009f,.007f,Dark,18,Up);
++            M.rod(P+Side*.025f,P+Side*.029f,.005f,.003f,Gold,14,Up);
++            M.rod(Q,Q+V{.028f,-.067f*J,-.055f},.008f,.006f,Leather,8,Side);
+         }
+         Helm=ForgePiece(Skin,"head",M);
+         Helm->SetAbsolute(false,false,true);
+@@ -79,89 +162,13 @@ void FPerformer::Equip(){
+         Helm->SetRelativeLocation({-2,0,5.9});
+         Helm->SetRelativeScale3D({1.23,1.17,1.18});
+     }
+-    if(Style<0){
+-        // Strapped caligae follow the animated foot including the separated branch.
+-        using namespace Sand;
+-        for(FName FootSocket:{FName("foot_l"),FName("foot_r")}){
+-            M.size=0;
+-            M.rod({.068f,0,-.113f},{.068f,0,-.092f},.148f,.147f,Leather,36,{1,0,0},.445f);
+-            M.rod({.068f,0,-.107f},{.068f,0,-.103f},.149f,.149f,Gilt,36,{1,0,0},.45f);
+-            for(int Strap=0;Strap<4;Strap++){
+-                float X=.052f+Strap*.033f;
+-                for(float Side:{-1.f,1.f}){
+-                    V Bottom={X,Side*.059f,-.1f};
+-                    V Top={X-.018f,0,-.026f-Strap*.009f};
+-                    M.rod(Bottom,Top,.014f,.012f,Leather,8);
+-                    M.rod(Bottom+Up*.013f,Bottom+Up*.019f,.015f,.015f,Gilt,8);
+-                }
+-            }
+-            for(int K=0;K<3;++K){
+-                V P=Up*(-.04f+K*.03f);
+-                M.rod(P,P+Up*.018f,.067f,.065f,Leather,26);
+-            }
+-            ForgePiece(Skin,FootSocket,M);
+-        }
+-    }
+-    if(Style>=0&&!Extra){
+-        using namespace Sand;
+-        M.size=0;
+-        for(int K=0;K<6;++K){
+-            float W=.175f-.014f*K;
+-            V P=Up*(-.074f+.019f*K);
+-            M.rod(P,P+Up*.026f,W,W-.008f,K==0?Gilt:K%2?Leather:Dark,32,{0,1,0},.85f);
+-        }
+-        ForgePiece(Skin,"neck_01",M);
+-    }
+-    if(Style>=0||(Equipment&2)){
+-        // Overlapping armour lames follow the rib cage. Arm guards rotate with each forearm.
+-        using namespace Sand;
+-        M.size=0;
+-        for(int J=-2;J<7;J++){
+-            float H=.046f*J,W=.25f+.018f*sinf(J*.49f)+(J<1?.018f:0);
+-            V P=Up*H+V{.021f,0,0};
+-            M.rod(P,P+Up*.051f,W+.006f,W,Style%2?Steel:Iron,48,{0,1,0},.764f);
+-            M.rod(P,P+Up*.006f,W+.008f,W+.008f,Gilt,48,{0,1,0},.764f);
+-            for(float Sign:{-1.f,1.f}){
+-                V Rivet=P+V{W*.64f,W*Sign*.544f,.025f};
+-                M.rod(Rivet,Rivet+V{.012f,.003f*Sign,0},.008f,.006f,Gilt,10);
+-            }
+-        }
+-        ForgePiece(Skin,"spine_01",M);
+-        for(int J:{0,1}){
+-            M.size=0;
+-            V End={.103f,J?.02f:-.02f,-.25f};
+-            M.rod(End*.26f,End,.067f,.051f,Iron,32);
+-            M.band(End*.26f,End,.08f,.071f,Gilt,.014f);
+-            M.band(End*.26f,End,.92f,.056f,Gilt,.014f);
+-            ForgePiece(Skin,J?"lowerarm_r":"lowerarm_l",M);
+-            M.size=0;
+-            for(int K=0;K<3;K++){
+-                V P={0,J?.028f:-.028f,-.045f*K};
+-                M.rod(P,P+Up*.064f,.106f,.082f,K%2?Iron:Gilt,32);
+-            }
+-            ForgePiece(Skin,J?"upperarm_r":"upperarm_l",M);
+-            M.size=0;
+-            if(Style<0||Extra)continue;
+-            V shin={-.031f,0,-.32f};
+-            M.rod(shin*.18f,shin,.089f,.065f,Iron,32);
+-            M.band(shin*.18f,shin,.07f,.094f,Gilt,.022f);
+-            M.band(shin*.18f,shin,.83f,.074f,Gilt,.014f);
+-            M.band(shin*.18f,shin,.93f,.064f,Leather,.022f);
+-            ForgePiece(Skin,J?"calf_r":"calf_l",M);
+-            M.size=0;
+-            M.rod({.064f,0,-.112f},{.064f,0,-.087f},.142f,.139f,Leather,36,{1,0,0},.43f);
+-            M.box({.096f,0,-.056f},{.024f,0,0},{0,.06f,0},{0,0,.04f},Leather);
+-            M.rod({.006f,0,-.061f},{0,0,.017f},.067f,.062f,Leather,32);
+-            ForgePiece(Skin,J?"foot_r":"foot_l",M);
+-        }
+-    }
+ }
+ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& Drop){
+     const FVector Front=WorldPoint(F.face)*.01;
+     const FVector Side=WorldPoint(F.face.right())*.01;
+     const FVector Up=FVector::UpVector;
+     if(Fallen){
+-        auto Release=[&](UProceduralMeshComponent* Gear,FVector Half,float Center,double Spin){
++        auto Release=[&](UMeshComponent* Gear,FVector Half,float Center,double Spin){
+             if(Gear->GetAttachParent()!=Skin)return;
+             auto* Shape=NewObject<UBoxComponent>(Skin->GetOwner());
+             Shape->SetWorldTransform(FTransform(Gear->GetComponentQuat(),Gear->GetComponentLocation()+Gear->GetUpVector()*Center));
+@@ -170,14 +177,16 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
+             Shape->SetCollisionResponseToAllChannels(ECR_Ignore);
+             Shape->SetCollisionResponseToChannel(ECC_WorldStatic,ECR_Block);
+             Shape->RegisterComponent();
++            Gear->SetAbsolute(false,false,false);
+             Gear->AttachToComponent(Shape,FAttachmentTransformRules::KeepWorldTransform);
++            Shape->SetUseCCD(true);
+             Shape->SetSimulatePhysics(true);
+             Shape->SetAngularDamping(2.4f);
+             Shape->SetPhysicsLinearVelocity(Front*48+Side*Spin*92+Up*30);
+             Shape->SetPhysicsAngularVelocityInDegrees(Side*230*Spin+Up*115);
+         };
+-        Release(Sword,FVector(4,7,65),47,1);
+-        Release(Shield,FVector(32,32,9),10,-1);
++        Release(Sword,FVector(2.6,5.8,65),47,1);
++        Release(Shield,Style<0?FVector(34.8,34.8,12.86):FVector(33,33,9),Style<0?10.87f:10.f,-1);
+         return;
+     }
+     if(Drop.active){
+@@ -185,7 +194,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
+         Shield->SetWorldLocationAndRotation(WorldPoint(Drop.p),FRotationMatrix::MakeFromZ(Up*cosf(Drop.pitch)+Front*sinf(Drop.pitch)).Rotator());
+     }
+     if(!Drop.active){
+-        FVector Dir=FMath::Lerp(Front*.49-Side,Front-Side*.15,double(Pose->Weight));
++        FVector Dir=FMath::Lerp(Front*.77-Side,Front-Side*.19,double(Pose->Weight));
+         Shield->SetWorldRotation(FRotationMatrix::MakeFromZX(Dir,Up).Rotator());
+     }
+     FVector Axis=Front*.8+Side*.33+Up*(-.47+Pose->Stride*.82);
+@@ -209,6 +218,13 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
+         double U=F.trauma.low;
+         Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
+     }
++    // Respect the same world-space floor as the ragdoll, even at the end
++    // of a heavy swing. Keep the hand at the socket and rotate about it.
++    const double GripZ=Sword->GetComponentLocation().Z;
++    const double BladeLength=F.weapon?96.:114.;
++    const double MinZ=FMath::Clamp((6.5-GripZ)/BladeLength,-.995,.96);
++    Axis=Axis.GetSafeNormal(1.e-7,Front);
++    if(Axis.Z<MinZ)Axis=Axis.GetSafeNormal2D(1.e-7,Front)*sqrt(1.-MinZ*MinZ)+Up*MinZ;
+     Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Side).Rotator());
+ }
+
+@@ -253,6 +269,7 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
+     if(Cards>=0)for(int L=0;L<Piece->GetSkeletalMeshAsset()->GetLODNum();L++)
+         Piece->ShowMaterialSection(Cards,Cards,false,L);
+     if(Crown&&CastHead)Piece->HideBoneByName("head",PBO_None);
++    if(OutfitMesh)Dress(Piece);
+     Piece->SetVisibility(true);
+     TArray<USceneComponent*> Items;
+     Skin->GetChildrenComponents(false,Items);
+diff --git a/Source/BBAEBIUS/CastMotion.cpp b/Source/BBAEBIUS/CastMotion.cpp
+index a8d2e2b302a13e3c883c36368c1122663178a845355b24fd602bbbd86c534144..504a4b1d8c31d052577bc090bb14fde4a7cf388fe33fad3b3ddf2253cd663903 100644
+--- a/Source/BBAEBIUS/CastMotion.cpp
++++ b/Source/BBAEBIUS/CastMotion.cpp
+@@ -5,6 +5,7 @@
+
+ struct FCastProxy final : FAnimInstanceProxy {
+     int32 Branch=INDEX_NONE;
++    bool Armed=false;
+     TArray<FTransform> Frozen;
+     UAnimSequence* A=nullptr;
+     UAnimSequence* B=nullptr;
+@@ -13,6 +14,7 @@ struct FCastProxy final : FAnimInstanceProxy {
+     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
+         FAnimInstanceProxy::PreUpdate(In,Dt);
+         auto* State=CastChecked<UCastMotion>(In);
++        Armed=State->Armed;
+         if(State->Branch!=INDEX_NONE){
+             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
+             return;
+@@ -84,10 +86,10 @@ struct FCastProxy final : FAnimInstanceProxy {
+             }
+         }
+         if(Ready>.001f){
+-            Reach(Out,6,FVector(31,36,103),Ready,1);
+-            Reach(Out,13,FVector(36,-31,116),Ready,-1);
++            Reach(Out,6,FVector(31,39,104),Ready,1);
++            Reach(Out,13,FVector(39,-39,113),Ready,-1);
+         }
+-        Reach(Out,13,FVector(46,-10,135),Brace,-1);
++        Reach(Out,13,FVector(41,-14,130),Brace,-1);
+         if((Labor>0||Flinch>0) && Out.Pose.GetNumBones()==65){
+             auto& Chest=Out.Pose[FCompactPoseBoneIndex(2)];
+             auto& Neck=Out.Pose[FCompactPoseBoneIndex(3)];
+@@ -141,6 +143,41 @@ struct FCastProxy final : FAnimInstanceProxy {
+                 Calf.SetRotation(FQuat(FVector::RightVector,1.44*Down)*Calf.GetRotation());
+             }
+         }
++        if(Armed&&Out.Pose.GetNumBones()==65){
++            auto Joint=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
++            auto Component=[&](int I){
++                FTransform Q=Joint(I);
++                for(int J=Out.Pose.GetParentBoneIndex(FCompactPoseBoneIndex(I)).GetInt();J>=0;
++                    J=Out.Pose.GetParentBoneIndex(FCompactPoseBoneIndex(J)).GetInt())Q*=Joint(J);
++                return Q;
++            };
++            // Clamp the weapon hand to the outside of the chest envelope.
++            // Solve both joints, never move the handle away from the fingers.
++            const auto Torso=Component(2);
++            const auto Wrist=Component(15).GetLocation();
++            const FVector Rel=Wrist-Torso.GetLocation();
++            const double Support=FMath::Lerp(.77,1.,double(Brace));
++            const double Side=FMath::Lerp(1.,.19,double(Brace));
++            const FVector Disc=FVector(Support,-Side,0).GetSafeNormal();
++            const double Clearance=FMath::Max(0.,36.-(Rel|Disc));
++            FVector Target=Wrist+Disc*Clearance;
++            Target.Z=FMath::Max(Target.Z,51.-21.*Crawl);
++            if(Clearance>.01||Target.Z>Wrist.Z+.01)Reach(Out,13,Target,1,-1);
++            if(Seat<.01f){
++                // Sample toe, heel and outside edge in the authored local
++                // frame. Lift the pelvis only for contact. Airborne motion
++                // retains the vertical component of the captured animation.
++                double Floor=1000.;
++                for(int J:{11,18}){
++                    const FTransform Foot=Component(J);
++                    const double Sign=J==11?1.:-1.;
++                    for(const FVector Q:{FVector(-6,0,-12.07),FVector(18,1.8*Sign,-11.66),
++                            FVector(11,7*Sign,-12.36),FVector(8,-5*Sign,-12.37)})
++                        Floor=FMath::Min(Floor,Foot.TransformPosition(Q).Z);
++                }
++                if(Floor<.16)Joint(0).AddToTranslation(FVector(0.,0.,FMath::Min(23.,.16-Floor)));
++            }
++        }
+         return true;
+     }
+ };
+diff --git a/Source/BBAEBIUS/CastMotion.h b/Source/BBAEBIUS/CastMotion.h
+index a85d47ca22c702e2dfc781d0e6fb5ffecd8488ef7e7fb290473580811705aa42..d304f5ee53da213b09aadb4f212884da075c5351a4a9fa805cc10130ce7d9352 100644
+--- a/Source/BBAEBIUS/CastMotion.h
++++ b/Source/BBAEBIUS/CastMotion.h
+@@ -24,6 +24,7 @@ class UCastMotion final : public UAnimInstance
+ public:
+     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Takes;
+     int32 Current=0,Previous=0;
++    bool Armed=false;
+     // Snapshot of the last evaluated pose for a loose body segment.
+     int32 Branch=INDEX_NONE;
+     TArray<FTransform> Snapshot;
+diff --git a/Source/BBAEBIUS/Impact.inl b/Source/BBAEBIUS/Impact.inl
+index 130310a98d9d09131c5a9f44d267fc3c826f55a73af72a2b30df5156dde62afc..e9ac2c1c5e81ee6747d8c5912b18eff758bbf8fd6d72b34f0903eaaaa8e17e69 100644
+--- a/Source/BBAEBIUS/Impact.inl
++++ b/Source/BBAEBIUS/Impact.inl
+@@ -28,6 +28,7 @@ static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model, UObject* Owner)
+         Part->AggGeom.SphylElems.Add(Capsule);
+         Part->DefaultInstance.AngularDamping=3.6f;
+         Part->DefaultInstance.LinearDamping=.4f;
++        Part->DefaultInstance.bUseCCD=true;
+         int32 Id=Rig->SkeletalBodySetups.Add(Part);
+         if(Parent.IsNone())return;
+         auto* Joint=NewObject<UPhysicsConstraintTemplate>(Rig);
+@@ -48,19 +49,21 @@ static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model, UObject* Owner)
+     auto Pos=[&](FName B){return Ref(B).GetLocation();};
+     const auto Up=FVector::UpVector;
+     const auto Hip=Pos("pelvis"),Neck=Pos("neck_01"),Head=Pos("head");
+-    Body("pelvis",Hip-Up*8,Hip+Up*14,12,NAME_None,0,0,0);
+-    Body("spine_01",Hip+Up*16,Neck-Up*4,15,"pelvis",26,35,22);
+-    Body("head",Head-Up*3,Head+Up*14,10,"spine_01",38,36,30);
++    // Fit the harness around the actual centres of mass. Capsule endpoints
++    // include hemispheres, so do not turn an entire joint into a solid rod.
++    Body("pelvis",Hip+FVector(3,0,-9),Hip+FVector(3,0,14),15.9f,NAME_None,0,0,0);
++    Body("spine_01",Hip+FVector(4,0,17),Neck+FVector(1,0,-6),17.1f,"pelvis",26,35,22);
++    Body("head",Head-Up*2,Head+Up*20,12.1f,"spine_01",38,36,30);
+     for(bool Right:{true,false}){
+         const FName Arm=Right?"upperarm_r":"upperarm_l", Elbow=Right?"lowerarm_r":"lowerarm_l";
+         const FName Hand=Right?"hand_r":"hand_l",Leg=Right?"thigh_r":"thigh_l";
+         const FName Knee=Right?"calf_r":"calf_l",Ankle=Right?"foot_r":"foot_l";
+-        Body(Arm,Pos(Arm),Pos(Elbow),6,"spine_01",76,80,76);
+-        Body(Elbow,Pos(Elbow),Pos(Hand),5,Arm,75,18,40);
+-        Body(Hand,Pos(Hand),Pos(Hand)+(Pos(Hand)-Pos(Elbow)).GetSafeNormal()*13,4.8f,Elbow,38,33,34);
+-        Body(Leg,Pos(Leg),Pos(Knee),8.4f,"pelvis",25,66,36);
+-        Body(Knee,Pos(Knee),Pos(Ankle),6.5f,Leg,9,80,10);
+-        Body(Ankle,Pos(Ankle)-FVector(5,0,3),Pos(Ankle)+FVector(17,0,-3),5.2f,Knee,12,28,14);
++        Body(Arm,Pos(Arm),Pos(Elbow),7.5f,"spine_01",76,80,76);
++        Body(Elbow,Pos(Elbow),Pos(Hand),5.8f,Arm,75,18,40);
++        Body(Hand,Pos(Hand),Pos(Hand)+(Pos(Hand)-Pos(Elbow)).GetSafeNormal()*10,4.8f,Elbow,38,33,34);
++        Body(Leg,Pos(Leg),Pos(Knee),9.6f,"pelvis",25,66,36);
++        Body(Knee,Pos(Knee),Pos(Ankle),7.9f,Leg,9,80,10);
++        Body(Ankle,Pos(Ankle)+FVector(-4,0,-5),Pos(Ankle)+FVector(17,0,-5),5.9f,Knee,12,28,14);
+     }
+     Rig->UpdateBodySetupIndexMap();
+     Rig->UpdateBoundsBodiesArray();
+diff --git a/Source/BBAEBIUS/Performer.inl b/Source/BBAEBIUS/Performer.inl
+index 63a483bf70389ed66315eda78b6f0fc2e0e405ac3b6fc731be2cd249eb54db94..3d00f5b803c386e36755fdd992d29cdbad16ab764e14eb22e953fb28678f90b1 100644
+--- a/Source/BBAEBIUS/Performer.inl
++++ b/Source/BBAEBIUS/Performer.inl
+@@ -2,6 +2,8 @@
+ #include "Materials/MaterialInstanceDynamic.h"
+ #include "Animation/AnimSequence.h"
+ #include "Components/SkeletalMeshComponent.h"
++#include "Components/StaticMeshComponent.h"
++#include "Engine/StaticMesh.h"
+ #include "Engine/SkeletalMesh.h"
+ #include "GroomAsset.h"
+ #include "GroomComponent.h"
+@@ -17,6 +19,9 @@ template<class T> static T* Island(const FString& Name){
+
+ struct FPerformer {
+     USkeletalMeshComponent* Skin=nullptr;
++    USkeletalMeshComponent* OutfitMesh=nullptr;
++    UMaterialInstanceDynamic* SuitSurface=nullptr;
++    float Damp=-1.f;
+     UGroomComponent* Hair=nullptr;
+     UCastMotion* Pose=nullptr;
+     bool Extra=false,Foot=false;
+@@ -42,6 +47,7 @@ struct FPerformer {
+         Skin->SetBoundsScale(1.4f);
+         Skin->RegisterComponent();
+         Pose=CastChecked<UCastMotion>(Skin->GetAnimInstance());
++        Pose->Armed=Style<10;
+         for(const TCHAR* Name:{TEXT("idle"),TEXT("walk"),TEXT("jog"),TEXT("run"),TEXT("attack"),TEXT("attack2"),
+             TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash")}){
+             FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
+@@ -85,15 +91,28 @@ struct FPerformer {
+             FLinearColor Cloth[]={{.46f,.17f,.115f},{.86f,.65f,.38f},{.27f,.33f,.42f},
+                 {.61f,.53f,.38f},{.31f,.13f,.145f},{.24f,.31f,.24f},{.93f,.91f,.79f}};
+             Dye(TEXT("Skin"),TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade"),Complexion[Portrait]);
++            // The bottom row of the original head is partially weighted
++            // to neck_01 and stays visible below the replacement portrait.
++            if(!Extra)Dye(TEXT("Face"),TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade"),Complexion[Portrait]);
+             Dye(TEXT("Weave"),TEXT("/Game/BBAEBIUS/Generated/M_ClothShade.M_ClothShade"),Cloth[Style%7]);
+         }
+-        if(Style<10)Equip();
++        if(Style<10){
++            Equip();
++            if(Style>=0||!FParse::Param(FCommandLine::Get(),TEXT("D2FormCheck")))OutfitMesh=Dress(Skin);
++        }
+     }
+     void Equip();
++    USkeletalMeshComponent* Dress(USkeletalMeshComponent* Leader);
++    void Rain(float Amount){
++        if(SuitSurface && FMath::Abs(Amount-Damp)>.01f){
++            Damp=Amount;SuitSurface->SetScalarParameterValue(TEXT("Wet"),Damp);
++        }
++    }
+     void Separate(FName Bone,Sand::V Push);
+     int Pieces=0;
+     void Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& ShieldDrop);
+-    UProceduralMeshComponent *CastHead=nullptr,*Sword=nullptr,*Shield=nullptr,*Helm=nullptr;
++    UProceduralMeshComponent* CastHead=nullptr;
++    UMeshComponent *Sword=nullptr,*Shield=nullptr,*Helm=nullptr;
+     void Update(UWorld* W,const Sand::Fighter& F,int Costume,float Time,float Dt,bool Title,int Gear){
+         if(!Skin || Costume!=Style || Gear!=Equipment || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
+             if(Skin)Skin->GetOwner()->Destroy();
+diff --git a/Source/BBAEBIUS/Portrait.inl b/Source/BBAEBIUS/Portrait.inl
+index c6f4a5936f8d017982323198a958142ae625850d2b3a2d2890d0879318c8230a..74f0c78821fbec6303e9ea2d054508b80d71f26f29d8879574d0e84c530c74d4 100644
+--- a/Source/BBAEBIUS/Portrait.inl
++++ b/Source/BBAEBIUS/Portrait.inl
+@@ -1,52 +1,68 @@
+-// Projected portraits have per-person geometry as well as separate texture coordinates.
+-struct FPortrait{
++// The same high-detail faces as the nearest D2 spectators, rigged to the
++// opponent's head socket. Local mesh data is derived from Studio Heads.bin.
++struct FPortrait {
+     TArray<FVector> Points,Normals;
+-    TArray<FVector2D> Tex;
++    TArray<FVector2D> Face,Style,Palette,Grain;
++    TArray<FColor> RGB;
++    TArray<FProcMeshTangent> Tangents;
+     TArray<int32> Indices;
++    static bool Load(TArray<FPortrait>& Out){
++        TArray<uint8> Bytes;
++        if(!FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Field/D2Cast.bin"))))return false;
++        FMemoryReader In(Bytes,true);
++        uint32 Magic=0;
++        In<<Magic;
++        if(Magic!=0x31483244u)return false;
++        for(int Actor=0;Actor<6;Actor++){
++            auto& M=Out.AddDefaulted_GetRef();
++            int32 N=0,T=0;
++            In<<N<<T;
++            if(N<478||N>16384||T<3||T>9*N||T%3||In.TotalSize()-In.Tell()<60*N+4*T)return false;
++            for(int I=0;I<N;I++){
++                float V[15];
++                In.Serialize(V,sizeof(V));
++                const FVector P(V[0],V[1],V[2]);
++                const FVector Normal=FVector(V[3],V[4],V[5]).GetSafeNormal(1.e-8,FVector::UpVector);
++                if(P.ContainsNaN()||Normal.ContainsNaN()||P.SizeSquared()>1100.)return false;
++                M.Points.Add(P);
++                M.Normals.Add(Normal);
++                M.Face.Emplace(V[6],V[7]);
++                M.Style.Emplace(V[10],V[11]);
++                M.Palette.Emplace(V[8],V[9]);
++                M.Grain.Emplace((P.Y+.63*P.X)*.072,(P.Z+.431*P.X)*.072);
++                auto Byte=[](float A){return uint8(FMath::Clamp(FMath::RoundToInt(A),0,255));};
++                M.RGB.Emplace(Byte(V[12]),Byte(V[13]),Byte(V[14]),255);
++                const FVector Axis=FMath::Abs(Normal.Z)>.971?FVector::RightVector:FVector::UpVector;
++                M.Tangents.Emplace((Axis^Normal).GetSafeNormal(),false);
++            }
++            for(int I=0;I<T;++I){
++                int Index=0;
++                In<<Index;
++                if(Index<0||Index>=N)return false;
++                M.Indices.Add(Index);
++            }
++        }
++        return !In.IsError()&&In.AtEnd();
++    }
+     static const FPortrait& For(int Who){
+         static TArray<FPortrait> Data;
+         if(Data.IsEmpty()){
+-            TArray<uint8> Bytes;
+-            bool OK=FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Field/Heads.bin")));
+-            checkf(OK,TEXT("Missing Heads.bin"));
+-            FMemoryReader Read(Bytes,true);
+-            for(int I=0;I<6;I++){
+-                auto& Item=Data.AddDefaulted_GetRef();
+-                int32 Count=0,Faces=0;
+-                Read<<Count<<Faces;
+-                check(Count>478&&Count<4096&&Faces>1&&Faces<8192);
+-                for(int P=0;P<Count;P++){
+-                    float X,Y,Z,U,V;
+-                    Read<<X<<Y<<Z<<U<<V;
+-                    Item.Points.Emplace(X,Y,Z);
+-                    Item.Tex.Emplace(U,V);
+-                    Item.Normals.Add(FVector::ZeroVector);
+-                }
+-                for(int F=0;F<Faces;F++){
+-                    int32 A,B,C;
+-                    Read<<A<<B<<C;
+-                    auto V=Item.Points[A],W=Item.Points[B],U=Item.Points[C];
+-                    auto N=((W-V)^(U-V)).GetSafeNormal();
+-                    if((N|((V+W+U)/3-FVector(0,0,4)))<0){N=-N;Swap(B,C);}
+-                    Item.Indices.Append({A,C,B});
+-                    for(int K:{A,B,C})Item.Normals[K]+=N;
+-                }
+-                for(auto& N:Item.Normals)N.Normalize();
++            if(!Load(Data)){
++                UE_LOG(LogTemp,Fatal,TEXT("Invalid Field/D2Cast.bin. Run the local D2 crowd bake before cooking."));
+             }
++            UE_LOG(LogTemp,Display,TEXT("D2_CAST models=%d rig=head"),Data.Num());
+         }
+         return Data[Who%6];
+     }
+-    static UMaterialInterface* Surface(){
+-        return LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_Cast.M_Cast"));
+-    }
+     UProceduralMeshComponent* Spawn(USkeletalMeshComponent* Skin)const{
+-        auto* Face=NewObject<UProceduralMeshComponent>(Skin->GetOwner());
+-        Face->SetupAttachment(Skin,"head");
+-        Face->SetAbsolute(false,false,true);
+-        Face->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+-        Face->SetMaterial(0,Surface());
+-        Face->CreateMeshSection(0,Points,Indices,Normals,Tex,TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+-        Face->RegisterComponent();
+-        return Face;
++        auto* Head=NewObject<UProceduralMeshComponent>(Skin->GetOwner());
++        Head->SetupAttachment(Skin,TEXT("head"));
++        Head->SetAbsolute(false,false,true);
++        Head->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++        auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_D2Cast.M_D2Cast"));
++        Head->SetMaterial(0,Mat);
++        Head->CreateMeshSection(0,Points,Indices,Normals,Face,Style,Palette,Grain,RGB,Tangents,false);
++        Head->RegisterComponent();
++        return Head;
+     }
+ };

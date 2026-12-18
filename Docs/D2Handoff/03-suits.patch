@@ -1,0 +1,2837 @@
+diff --git a/Scripts/D2Aspis.py b/Scripts/D2Aspis.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..3c40face226075be8029854147bbc3882fae7f0426c7da077b78d5f01614f9f1
+--- /dev/null
++++ b/Scripts/D2Aspis.py
+@@ -0,0 +1,175 @@
++"""Ash-plank shield with folded rim, carved boss, seam binding and a real grip."""
++from D2Bench import *
++from D2Carve import sculpt_lion
++
++def crown(r):
++    return 12.622-.003981*r*r-.00000054*r**4
++def roundpoint(r,a,h=0):
++    return X*(r*np.cos(a))[...,None]+Y*(r*np.sin(a))[...,None]+Z*(crown(r)+h)[...,None] if np.ndim(a)+np.ndim(r) else np.array([r*cos(a),r*sin(a),crown(r)+h])
++def border(title,rad,width,h,mat,depth=.21,offset=.0):
++    x=np.array([rad-width/2,rad-width/2+.129,rad+width/2-.129,rad+width/2])
++    z=crown(x)+h+np.array([0,.121,.121,0.])
++    pr=np.stack([z,x],-1)
++    return lathe(title,np.vstack([pr,np.c_[z[::-1]-depth,x[::-1]]]),mat,n=96,bevel=.045,segments=2,wear=.37)
++def boards():
++    group('01 | Ash stave core')
++    # Different stave widths, a chamfer on both faces and a hollow palm well.
++    stops=[-33.86,-28.82,-22.58,-15.15,-8.38,-3.12,3.96,8.38,15.87,21.3,27.36,33.86]
++    for i,(a,b) in enumerate(zip(stops,stops[1:])):
++        y=np.linspace(a+.045,b-.045,14)[:,None]
++        cap=np.sqrt(34.18**2-y*y)
++        gap=np.sqrt(np.clip(8.38**2-y*y,0,None))
++        parts=[(-cap,cap)] if not gap.any() else [(-cap,-gap),(gap,cap)]
++        for m,(low,high) in enumerate(parts):
++            t=steps(27)
++            xx=low+(high-low)*t;yy=np.broadcast_to(y,xx.shape)
++            r=np.sqrt(xx**2+yy**2)
++            zz=crown(r)-.536+.036*sin(i*1.813)
++            p=np.stack([xx,yy,zz],-1)
++            o=sheet('Elm | stave '+str(i),p,'Elm' if i%4!=2 else 'Walnut',solid=1.762,bevel=.095,segments=2)
++            o['tiling']='boards'
++    # Covered, convex front. Rawhide wraps past the rim onto the reverse.
++    a=circle(104)[None,:]
++    r=np.linspace(8.15,34.49,16)[:,None]
++    p=roundpoint(r,a)
++    p[:,:,2]+=(.041*np.sin(13*a+1.02*r)+.068*np.sin(5*a+.7*r)+.043*np.cos(23*a-1.28*r))
++    sheet('Dyed oxhide over staves',p[:,::-1],'Lacquer',loop=True,solid=.61,wear=.105)
++    # A rolled steel channel holds the stave ends. The cut back shows
++    # the hemp running stitches and individual peened rivet tails.
++    group('02 | Riveted bindings')
++    profile=[[3.271,31.28],[3.185,31.79],[3.056,33.04],[3.117,34.15],[3.453,34.724],
++        [3.976,35.02],[5.914,35.085],[6.69,34.92],[7.174,34.548],[7.485,33.742],
++        [7.56,33.449],[7.472,33.249],[7.501,32.87],[7.731,32.706],[7.828,32.413],
++        [7.896,31.446],[7.726,31.234],[7.26,31.44],[6.811,32.84],[6.44,34.14],
++        [4.55,34.22],[4.136,33.85],[3.892,31.613]]
++    profile=np.asarray(profile)
++    profile[:,0]+=1.12
++    edge=lathe('Rolled iron channel',profile,'Blue steel',n=128,wear=.39)
++    # Knocks are pushed into both lips of the real ring, not projected onto it.
++    for vert in edge.data.vertices:
++        x,y,z=vert.co
++        a=math.atan2(y,x)
++        dent=0.
++        for theta,d,k in [(.33,.34,36),(.385,.21,76),(2.23,.437,55),(3.13,.19,39),(-.93,.224,57),(-2.2,.189,34)]:
++            dent+=d*math.exp(-((a-theta)*k)**2)
++        vert.co-=Vector([cos(a),sin(a),.56*(z-7.8)])*(dent+.038*sin(a*57))
++    for r,z,w,metal in [(34.577,8.192,.226,'Edge'),(33.38,8.64,.244,'Old brass'),
++         (31.15,9.11,.174,'Burnished'),(34.505,4.458,.254,'Old brass'),(31.738,4.409,.267,'Gunmetal')]:
++        ring('Seamed lip',Z*z,X,Y,r,w,metal,n=72,sides=1,wear=.55)
++    for i in range(52):
++        a=(i+.33)*tau/52.
++        r=32.147+sin(i*11.83)*.121
++        d=norm(Z+.293*(X*cos(a)+Y*sin(a)))
++        pin('Clinched head',np.array([cos(a)*r,sin(a)*r,8.972]),d,.516+sin(i*1.7)*.046,'Burnished',wear=.6)
++        pin('Clinched tail',np.array([cos(a)*r,sin(a)*r,4.236]),-d,.353,'Patinated iron')
++    for j in range(133):
++        a=j*tau/133
++        p=roundpoint(np.array([30.37,30.25,30.31,30.223]),a+np.array([-.003,.002,.027,.031]),np.array([-2.15,-2.384,-2.367,-2.15]))
++        rail('Sinew',p,.094,'Rope',sides=0,res=1)
++    for h,r,w in [(-2.34,29.846,.16),(-2.34,30.81,.186),(-2.24,10.366,.21)]:
++        ring('Rawhide return',Z*(crown(r)+h),X,Y,r,w,'Leather',n=50)
++    # Grip opening skirt.
++    lathe('Boss socket',[(9.871,10.58),(9.597,10.33),(9.782,8.511),(10.03,7.951),
++           (11.156,7.781),(12.428,7.926),(12.649,8.7),(12.486,10.39)],'Bronze',n=68,bevel=.123)
++    for i in range(17):pin('Well rivet',roundpoint(9.321,i*tau/17.,-2.445),-Z,.328,'Old brass')
++
++def handle():
++    group('05 | Inset hand-grip')
++    # The centre of this handgrip is the socket pivot. Two forged stirrups
++    # and through-bolts continue up to the inner plate of the boss.
++    for s in [-1,1]:
++        q=X*s
++        c=q*12.52+Z*9.54
++        slab('Stirrup foot',[c+q*u+Y*v+Z*(-.106*u) for u,v in
++            [(-3.78,-1.59),(-3,-2.44),(-1.23,-2.93),(2.53,-2.36),(5.621,0),
++            (2.53,2.36),(-1.23,2.93),(-3,2.44),(-3.78,1.59)]],Z*.719,'Patinated iron',bevel=.223)
++        for u,v in [(2.88,0),(-1.28,-1.86),(-1.28,1.86)]:
++            pin('Stirrup rivet',c+q*u+Y*v-Z*(.404+.111*u),-Z,.403,'Old brass')
++        contour=[(7.86,-.669),(8.29,-1.521),(9.437,-1.812),(10.855,-1.124),
++            (11.881,.061),(11.637,1.941),(10.763,4.156),(10.742,6.187),(11.869,7.93),
++            (13.64,8.57),(13.756,9.439),(9.763,9.25),(9.582,7.541),(8.986,5.689),
++            (9.157,3.242),(9.478,1.94),(9.216,1.257),(7.86,1.076)]
++        slab('Curved iron handstand',[q*u+Z*v for u,v in contour],Y*2.146,'Blue steel',bevel=.281)
++        for j in [-1,1]:
++            ps=np.array([[8.867,-.633],[10.669,.048],[10.364,2.16],[9.867,4.734],[10.786,7.862],[11.799,8.512]])
++            rail('Inlaid claw',q*ps[:,0,None]+Z*ps[:,1,None]+Y*j*1.084,[.043,.16,.142,.109,.181,.051],'Old brass')
++        for u,r,mat in [(7.84,2.099,'Bronze'),(7.42,2.074,'Burnished'),(6.973,1.975,'Gunmetal'),(6.382,1.952,'Old brass')]:
++            lathe('Grip ferrule',[(u-.201,r-.131),(u-.163,r),(u+.146,r),(u+.236,r-.168)],mat,ex=Y,ey=Z,ez=q,n=28,closed=False,cap=True)
++    t=steps(33)[:,None]
++    z=t*16-8.
++    profile=np.c_[z,1.619+.141*np.cos(z*1.66)]
++    lathe('Elm grip',profile,'Walnut',ex=Y,ey=Z,ez=X,n=24,closed=False,cap=True)
++    a=steps(291)[:,None]*tau*14.3
++    for k in [-.12,.12]:
++        u=-6.463+a*(12.926/(tau*14.3))+k
++        p=X*u+(np.cos(a)*Y+np.sin(a)*Z)*(1.629+.091*np.cos(u*1.66))
++        rail('Leather winding',p,.229,'Harness' if k<0 else 'Calf',res=1,sides=0)
++    # A carrying strap lies across the back, leaving clear space for the wrist.
++    for s in (-1,1):
++        c=roundpoint(24.53,.777*s,-2.513)
++        box('Suspension tab',c,X*2.143,Y*2.523,Z*.416,'Harness',bevel=.43)
++        for j in (-1,1):
++            pin('Strap stud',c+X*1.274+Y*1.465*j-Z*.456,-Z,.392,'Burnished')
++        ring('Baldric ring',c-X*1.49-Z*.476,X,Z,1.981,.311,'Bronze',n=16)
++    v=steps(36)[:,None]*2-1
++    u=np.array([-1,-.929,-.52,0,.52,.929,1.])[None,:]
++    strap=np.stack([13.6+1.989*u+.742*np.sin(3*v)+.376*np.sin(5*v)+1.47*v*v,
++        17.131*v+.324*u*v,2.516+3.732*v*v+.39*np.cos(5*v)+.223*(1-u*u)],-1)
++    sheet('Baldric | hide',strap,'Harness',solid=.314,bevel=.074)
++    for j in (1,-2):
++        rail('Edge crease',strap[:,j]-Z*.288,.081,'Calf',res=1,sides=0)
++
++def laurel():
++    group('06 | Chased victory wreath')
++    # Cast underplate and two rings of separately raised borders.
++    lathe('Umbo | backing cup',[(11.379,14.691),(11.902,14.953),(12.281,14.738),(12.611,12.39),
++         (12.916,11.632),(13.284,10.94),(13.684,9.546),(14.06,6.624),(14.53,.043),
++         (13.84,.043),(13.424,5.91),(12.574,9.309),(11.191,13.866)],'Patinated iron',n=88,bevel=.073)
++    for r,w,h,m in [(14.82,.45,.754,'Burnished'),(15.29,.168,.543,'Old brass'),
++         (16.11,.114,.131,'Bronze'),(27.947,.156,.138,'Burnished'),(30.77,.272,.137,'Bronze')]:
++        ring('Bound laurel field',Z*(crown(r)+h),X,Y,r,w,m,n=64,sides=1)
++    # Greek key inlaid in a cut band, with the returns of every key modelled.
++    border('Meander backing',29.389,2.752,.133,'Patinated iron',.34)
++    for k in range(39):
++        a=(k+.12)*tau/39
++        path=np.array([[0,30.32],[3.731,30.32],[3.731,28.386],[1.062,28.386],
++             [1.062,29.427],[2.628,29.427],[2.628,29.077],[1.484,29.077],[1.484,28.79],
++             [3.244,28.79],[3.244,29.924],[.397,29.924],[.397,28.39],[0,28.39]])
++        arc=a+path[:,0]/29.39
++        p=roundpoint(path[:,1],arc,.344)
++        slab('Cut meander',p,Z*.109,'Old brass' if k%7 else 'Burnished',bevel=.038,segments=1)
++    for k in range(32):
++        a=(k+.5)*tau/32
++        q=roundpoint(15.599,a,.331)
++        pin('Bezel stud',q,norm(Z+.197*norm(q)),.314,'Polished gold',wear=.48)
++    for s in [-1,1]:
++        # The stems branch away from the tied end, each leaf has a raised
++        # midrib, a curled tip and a dished cross-section.
++        a=s*np.linspace(3.29,.107,46)
++        r=21.19+.851*np.sin(2.*a+.2)
++        rail('Laurel stem',roundpoint(r,a,.437),np.linspace(.413,.136,46),'Burnished')
++        for j in range(16):
++            base=3.03-.179*j
++            for side in [-1,1]:
++                t=steps(11)[:,None]
++                v=steps(7)[None,:]*2.-1.
++                a=s*(base+.042*(side+1)-.235*t-.042*np.sin(t*pi))
++                length=(5.361+.72*sin(j*1.7+s))*(1.-.32*(j/16)**3)
++                w=(np.sin(pi*t)**.713+.011)
++                r=21.195+.851*np.sin(2*s*base+.2)+side*(length*t-.37)+v*w*.846
++                a=a+side*s*v*w*.052
++                p=roundpoint(r,a,.348+.723*w*(1.-v*v)+.314*t+.198*w*np.exp(-17*v*v))
++                leaf=sheet('Laurel | cut leaf',p,'Burnished' if (j+side)%4 else 'Old brass',wear=.46,solid=.144,recalc=False)
++                rail('Leaf vein',p[1:-1,3],np.linspace(.126,.032,9),'Polished gold',res=1,sides=0)
++            pos=roundpoint(21.851+.86*sin(2*s*base+.2),s*(base-.059),.638)
++            pin('Berry',pos,Z,.506,'Old brass',head=.836,amount=1)
++    for a in (0,pi):
++        x=X*cos(a)
++        c=roundpoint(21.422,a,.967)
++        for sign in (-1,1):
++            path=[(-4.638,0),(-1.52,1.4),(0,2.006),(1.571,1.334),(4.632,0),(1.224,-.349),(-1.364,-.34)]
++            slab('Laurel clasp',[c+x*u+Y*v*sign-Z*.212*u for u,v in path],Z*.406,'Burnished',bevel=.126)
++        pin('Carnelian surround',c+Z*.49,Z,1.61,'Old brass',head=.51,amount=6)
++        pin('Carnelian',c+Z*1.019,Z,1.156,'Garnet',head=.661,amount=6)
++def aspis():
++    boards();handle();laurel();sculpt_lion()
+diff --git a/Scripts/D2Bench.py b/Scripts/D2Bench.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..10a14f394ded7bdcb33e5bb2112a4b255a5f9ab93f15e0f4b9228bc1e2a74adb
+--- /dev/null
++++ b/Scripts/D2Bench.py
+@@ -0,0 +1,317 @@
++"""Blender 5.x workbench for the Bbaebius armourer.
++Meshes in centimetres. Sculpt source, runtime cage and bake targets stay
++separate. Never read a texture or multiple vertices as a substitute for a prop.
++"""
++import bpy,bmesh,sys,os,time,struct,json,math
++from math import sin,cos,sqrt,tau,pi
++from mathutils import Vector,Matrix
++from pathlib import Path
++import numpy as np
++root=Path(sys.argv[sys.argv.index('--')+1])
++args=sys.argv[sys.argv.index('--')+2:]
++sys.path.insert(0,str(root/'Scripts'))
++art=root/'ArtSource'/'D2'
++studio=root.parent/'D2-ArtSource'
++maps=studio/'SourceData'/'PolyHaven'
++lab=studio/'Atelier'
++lab.mkdir(exist_ok=True,parents=True)
++art.mkdir(exist_ok=True,parents=True)
++X,Y,Z=np.eye(3)
++rng=np.random.default_rng(378)
++def norm(a):
++    return np.asarray(a)/np.maximum(1.e-9,np.linalg.norm(a,axis=-1,keepdims=True))
++def smooth(x):
++    s=np.clip(x,0,1)
++    return s*s*(3.-2.*s)
++def steps(n):
++    return np.linspace(0.,1.,n)
++def circle(n):
++    return np.arange(n)*tau/n
++def shape(a,k):
++    return np.sign(a)*np.abs(a)**k
++def grid(n,m,loop=True):
++    a=np.arange(n*m).reshape(n,m)
++    b=np.roll(a,-1,1)
++    if not loop:a,b=a[:,:-1],b[:,:-1]
++    return np.stack([a[:-1],b[:-1],b[1:],a[1:]],-1).reshape(-1,4)
++# These identifiers also drive the Unreal material. All colours are linear.
++finish={
++ 'Patinated iron':(1,(.076,.092,.111),.431,.91),
++ 'Blue steel':(1,(.122,.157,.189),.364,.933),
++ 'Fuller':(1,(.086,.097,.122),.411,.971),
++ 'Carbon steel':(1,(.324,.342,.357),.318,.927),
++ 'Edge':(7,(.553,.566,.566),.238,.958),
++ 'Burnished':(2,(.539,.246,.055),.364,.904),
++ 'Polished gold':(2,(.741,.422,.158),.287,.935),
++ 'Old brass':(2,(.331,.155,.048),.408,.856),
++ 'Bronze':(2,(.21,.081,.029),.438,.838),
++ 'Gunmetal':(1,(.029,.037,.041),.41,.89),
++ 'Calf':(3,(.117,.036,.014),.6,.0),
++ 'Russet':(3,(.234,.072,.021),.67,.0),
++ 'Harness':(3,(.054,.017,.009),.578,.0),
++ 'Leather':(5,(.023,.011,.006),.652,.0),
++ 'Velvet':(4,(.547,.435,.368),.812,0.),
++ 'Wool':(4,(1.,.969,.911),.851,0.),
++ 'Linen':(8,(.412,.278,.153),.836,0.),
++ 'Flax':(8,(.187,.095,.052),.801,0.),
++ 'Rope':(8,(.285,.177,.094),.85,0.),
++ 'Ebon':(6,(.008,.007,.006),.387,.181),
++ 'Enamel':(6,(.201,.013,.004),.232,.267),
++ 'Oxide':(6,(.017,.041,.043),.384,.107),
++ 'Plumage':(11,(.229,.012,.007),.693,0.),
++ 'Horsehair':(11,(.011,.008,.006),.731,0.),
++ 'Horn':(10,(.48,.312,.141),.427,0.),
++ 'Elm':(12,(.176,.063,.022),.673,0.),
++ 'Walnut':(12,(.079,.021,.009),.533,0.),
++ 'Lacquer':(13,(.738,.474,.396),.586,0.),
++ 'Verdigris':(14,(.024,.079,.067),.621,.4),
++ 'Felt':(4,(.234,.197,.151),.86,0.),
++ 'Cord':(9,(.346,.224,.112),.704,0.),
++ 'Garnet':(15,(.316,.012,.003),.153,.25)
++}
++bpy.ops.wm.read_factory_settings(use_empty=True)
++sc=bpy.context.scene
++sc.unit_settings.system='METRIC'
++sc.unit_settings.scale_length=.01
++sc.render.engine='CYCLES'
++sc.cycles.device='CPU'
++sc.render.threads_mode='FIXED'
++sc.render.threads=6
++sc.cycles.samples=8
++sc.render.image_settings.file_format='PNG'
++sc.render.image_settings.color_depth='8'
++sc.render.resolution_percentage=100
++sc.view_settings.view_transform='AgX'
++sc.view_settings.look='AgX - Medium High Contrast'
++sc.world=bpy.data.worlds.new('Warm gallery')
++sc.world.color=(.089,.091,.098)
++sc.world.use_nodes=True
++sc.world.node_tree.nodes.get('Background').inputs[0].default_value=(.133,.136,.153,1.)
++def collection(name,parent=None):
++    c=bpy.data.collections.new(name)
++    (parent or sc.collection).children.link(c)
++    return c
++def active(o):
++    bpy.ops.object.select_all(action='DESELECT')
++    o.select_set(True)
++    bpy.context.view_layer.objects.active=o
++def group(name):
++    global folder
++    folder=collection(name)
++    return folder
++folder=None
++cache={}
++def material(key):
++    if key in cache:return cache[key]
++    k,c,r,mt=finish[key]
++    if k in (4,9,13):c=np.array(c)*[.26,.026,.012]
++    a=bpy.data.materials.new(key)
++    a.diffuse_color=(*c,1.)
++    a.metallic=mt;a.roughness=r
++    a.use_nodes=True
++    n=a.node_tree.nodes
++    l=a.node_tree.links
++    bs=n.get('Principled BSDF')
++    bs.location=(641,60)
++    n.get('Material Output').location=(971,46)
++    bs.inputs['Base Color'].default_value=(*c,1.)
++    bs.inputs['Metallic'].default_value=mt
++    bs.inputs['Roughness'].default_value=r
++    def node(kind,x,y):
++        u=n.new('ShaderNode'+kind);u.location=(x,y)
++        return u
++    coords=node('TexCoord',-1419,97)
++    def noise(scale,x,y,rough=.64):
++        u=node('TexNoise',x,y)
++        l.new(coords.outputs['Object'],u.inputs['Vector'])
++        u.inputs['Scale'].default_value=scale
++        u.inputs['Detail'].default_value=5.
++        u.inputs['Roughness'].default_value=rough
++        return u.outputs[0]
++    grog=noise(.313,-1160,427)
++    micro=noise(8.4 if mt>.6 else 13.,-1170,-100)
++    def range_of(value,low,high,x,y):
++        s=node('MapRange',x,y)
++        l.new(value,s.inputs[0])
++        for i,p in enumerate((.272,.718,low,high),1):s.inputs[i].default_value=p
++        return s.outputs[0]
++    rough=range_of(grog,max(.115,r-.17),min(.94,r+.186),-747,121)
++    l.new(rough,bs.inputs['Roughness'])
++    bump=node('Bump',223,-331)
++    bump.inputs['Strength'].default_value=.188 if mt>.6 else .309
++    bump.inputs['Distance'].default_value=.021 if mt>.6 else .038
++    l.new(micro,bump.inputs['Height'])
++    bs.inputs['Metallic'].default_value=mt
++    mix=node('MixRGB',-378,557)
++    mix.inputs[1].default_value=(*np.array(c)*[.29,.235,.171],1.)
++    mix.inputs[2].default_value=(*np.array(c)*[1.52,1.54,1.41],1.)
++    l.new(range_of(grog,0.,1.,-817,494),mix.inputs[0])
++    # Physically scaled, triplanar leather and metal scans. Original maps
++    # stay untouched. Blender computes a small-scale rough bump in local space.
++    family='rusty_iron_02' if mt>.5 else 'fabric_leather_02' if k in (3,5,9,13) else 'weathered_brown_planks' if k==12 else None
++    if family:
++        scale=node('VectorMath',-879,-512);scale.operation='SCALE'
++        scale.inputs['Scale'].default_value=.026 if mt>.5 else .012 if k==12 else .045
++        l.new(coords.outputs['Object'],scale.inputs[0])
++        img=node('TexImage',-631,-467)
++        source=studio/(family+'_Diffuse.jpg') if k==12 else maps/(family+'_diff_2k.jpg')
++        img.image=bpy.data.images.load(str(source),check_existing=True)
++        img.projection='BOX';img.projection_blend=.31
++        l.new(scale.outputs[0],img.inputs[0])
++        bw=node('RGBToBW',-337,-409);l.new(img.outputs[0],bw.inputs[0])
++        masked=node('Bump',-103,-476)
++        masked.inputs['Strength'].default_value=.34
++        masked.inputs['Distance'].default_value=.14
++        l.new(bw.outputs[0],masked.inputs['Height']);l.new(masked.outputs[0],bump.inputs['Normal'])
++        val=node('Math',-81,73)
++        val.operation='MULTIPLY'
++        l.new(bw.outputs[0],val.inputs[0]);val.inputs[1].default_value=31.3 if mt>.5 else 8.7
++        pat=node('MixRGB',205,379);pat.blend_type='MULTIPLY';pat.inputs[0].default_value=.863 if k==12 else .54
++        l.new(val.outputs[0],pat.inputs[2]);l.new(mix.outputs[0],pat.inputs[1])
++        l.new(pat.outputs[0],bs.inputs['Base Color'])
++    else:l.new(mix.outputs[0],bs.inputs['Base Color'])
++    l.new(bump.outputs[0],bs.inputs['Normal'])
++    cache[key]=a
++    return a
++def add(obj,finish_key,wear=.08,ao=1.,cls='both',parent=None):
++    (parent or folder).objects.link(obj)
++    obj.data.materials.append(material(finish_key))
++    obj['finish']=finish_key;obj['edge polish']=float(wear);obj['occlusion']=float(ao)
++    obj['cut']=cls
++    return obj
++def mesh(label,verts,faces,mat,wear=.08,ao=1.,cls='both',smooth=True,recalc=True,
++         bevel=0.,segments=3,sub=0,solid=0.,uv=None,parent=None):
++    md=bpy.data.meshes.new(label)
++    p=np.array(verts,dtype=float).reshape(-1,3)
++    if isinstance(faces,np.ndarray):faces=faces.tolist()
++    md.from_pydata(p.tolist(),[],faces)
++    md.update()
++    if uv is not None:
++        indices=np.empty(len(md.loops),'i')
++        md.loops.foreach_get('vertex_index',indices)
++        target=md.uv_layers.new(name='Projection')
++        coords=np.asarray(uv,dtype='f').reshape(-1,2)[indices].ravel()
++        target.data.foreach_set('uv',coords)
++    if recalc:
++        bm=bmesh.new()
++        bm.from_mesh(md)
++        bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces))
++        bm.to_mesh(md);bm.free()
++    md.polygons.foreach_set('use_smooth',np.full(len(md.polygons),smooth,dtype='?'))
++    o=add(bpy.data.objects.new(label,md),mat,wear,ao,cls,parent)
++    if sub:
++        mod=o.modifiers.new('Cage smoothing','SUBSURF')
++        mod.levels=sub;mod.render_levels=sub;mod.quality=3
++        mod.uv_smooth='PRESERVE_BOUNDARIES'
++    if solid:
++        mod=o.modifiers.new('Lined shell','SOLIDIFY')
++        mod.thickness=abs(solid);mod.offset=-1 if solid>0 else 1
++        # Keep the offset bounded at the tip of an engraved leaf. Blender's
++        # even correction can extend an acute inside corner across the prop.
++        mod.use_even_offset=False
++    if bevel:
++        mod=o.modifiers.new('Rolled edges','BEVEL')
++        mod.width=bevel;mod.segments=segments;mod.limit_method='ANGLE'
++        mod.angle_limit=.391;mod.use_clamp_overlap=True
++        mod.harden_normals=True
++        wn=o.modifiers.new('Face-weighted highlights','WEIGHTED_NORMAL');wn.keep_sharp=True
++    return o
++def sheet(label,p,mat,loop=False,**kw):
++    a=np.array(p)
++    return mesh(label,a,grid(*a.shape[:2],loop),mat,**kw)
++def oval(label,c,ax,ay,az,mat,sides=18,count=10,**kw):
++    a=circle(sides)[:,None]
++    h=np.linspace(-.5*pi,.5*pi,count+2)[1:-1,None,None]
++    base=(np.cos(a)*ax+np.sin(a)*ay)
++    p=c+np.cos(h)*base+np.sin(h)*az
++    f=grid(count,sides,True).tolist()
++    head=count*sides
++    for i in range(sides):
++        k=(i+1)%sides
++        f.extend([[head,k,i],[head+1,head-sides+i,head-sides+k]])
++    return mesh(label,np.vstack([p.reshape(-1,3),c-az,c+az]),f,mat,**kw)
++def rail(label,path,radius,mat,loop=False,res=2,sides=2,wear=.2,ao=1.,cls='both',parent=None):
++    # Real, editable Bezier controls with tapered radii and round caps.
++    coords=np.asarray(path,dtype=float)
++    cu=bpy.data.curves.new(label,'CURVE')
++    cu.dimensions='3D'
++    cu.resolution_u=res
++    cu.render_resolution_u=res
++    cu.use_fill_caps=True
++    cu.twist_mode='MINIMUM'
++    cu.bevel_resolution=sides
++    rad=np.broadcast_to(radius,len(coords))
++    peak=float(np.max(rad))
++    cu.bevel_depth=peak
++    sp=cu.splines.new('BEZIER')
++    sp.bezier_points.add(len(coords)-1);sp.use_cyclic_u=loop
++    for b,q,r in zip(sp.bezier_points,coords,rad):
++        b.co=q;b.handle_left_type='AUTO';b.handle_right_type='AUTO';b.radius=max(.001,float(r/peak))
++    return add(bpy.data.objects.new(label,cu),mat,wear,ao,cls,parent)
++def lathe(label,profile,mat,origin=np.zeros(3),ex=X,ey=Y,ez=Z,n=40,closed=True,cap=False,flute=0,count=12,phase=0,**kw):
++    a=circle(n)+phase
++    pro=np.asarray(profile)
++    z=pro[:,0,None,None]
++    u=pro[:,1,None,None]
++    v=u if pro.shape[-1]<3 else pro[:,2,None,None]
++    relief=1+flute*np.cos(a*count)[None,:,None]
++    p=origin+ez*z+relief*(ex*np.cos(a)[:,None]*u+ey*np.sin(a)[:,None]*v)
++    f=grid(len(z),n)
++    if closed:
++        g=grid(2,n)
++        f=np.vstack([f,np.where(g<n,g+n*(len(z)-1),g-n)])
++    f=f.tolist()
++    if cap:f.extend([list(range(n))[::-1],list(range(n*(len(z)-1),n*len(z)))])
++    return mesh(label,p,f,mat,**kw)
++def ring(label,center,ex,ey,rad,wire,mat,n=32,**kw):
++    a=circle(n)[:,None]
++    p=center+rad*(np.cos(a)*ex+np.sin(a)*ey)
++    return rail(label,p,wire,mat,loop=True,res=2,**kw)
++def slab(label,contour,axis,mat,**kw):
++    c=np.asarray(contour)
++    n=len(c)
++    faces=grid(2,n).tolist()+[list(range(n))[::-1],list(range(n,2*n))]
++    return mesh(label,np.vstack([c-axis*.5,c+axis*.5]),faces,mat,**kw)
++def box(label,c,x,y,z,mat,**kw):
++    return slab(label,[c-x-y,c+x-y,c+x+y,c-x+y],z*2,mat,**kw)
++def pin(label,p,n,r,mat,head=.541,amount=0,**kw):
++    n=norm(n)
++    e=norm(np.cross(n,X if abs(n[2])>.83 else Z))
++    d=np.cross(n,e)
++    return oval(label,p,e*r,d*r,n*r*head,mat,sides=10+amount,count=6+amount//2,**kw)
++def bezier(a,b,c,d,t):
++    u=1-t
++    return a*u**3+3*b*u**2*t+3*c*t**2*u+d*t**3
++def view(position,target):
++    return Vector(np.array(target)-position).to_track_quat('-Z','Y').to_euler()
++def gallery(target,radius,eye,dim=(1400,1400),ortho=False):
++    target=np.array(target)
++    def softbox(name,offset,size,power,color):
++        light=bpy.data.lights.new(name,'AREA')
++        light.size=size*radius
++        light.shape='DISK'
++        light.energy=power*radius**2
++        light.color=color
++        o=bpy.data.objects.new(name,light);sc.collection.objects.link(o)
++        o.location=target+np.array(offset)*radius;o.rotation_euler=view(o.location,target)
++        return o
++    softbox('Broad warm light',(1.9,-1.22,1.74),2.24,177.,(1.,.818,.638))
++    softbox('Silver return',(-.3,1.52,1.38),1.89,84.,(.614,.767,1.))
++    softbox('Far edge',(1.35,.16,-2.0),1.84,231.,(.977,.887,.741))
++    softbox('Low bounce',(-1.3,-1.7,.234),1.46,49.,(.645,.815,1.))
++    sc.view_settings.exposure=-1.14
++    cd=bpy.data.cameras.new('Inspection')
++    cam=bpy.data.objects.new('Inspection',cd);sc.collection.objects.link(cam)
++    cam.location=target+norm(eye)*radius*3.72;cam.rotation_euler=view(cam.location,target)
++    cd.clip_start=.025;cd.clip_end=3000
++    cd.lens=59.
++    if ortho:cd.type='ORTHO';cd.ortho_scale=radius*2.18
++    sc.camera=cam
++    sc.render.resolution_x,sc.render.resolution_y=dim
++    return cam
++def render(label,samples=6):
++    sc.cycles.samples=samples
++    sc.cycles.use_denoising=True
++    sc.render.filepath=str(lab/(label+'.png'))
++    bpy.ops.render.render(write_still=True)
++    print('D2_RENDER',label,flush=True)
+diff --git a/Scripts/D2Carve.py b/Scripts/D2Carve.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..1f408bf39772f0574ddce738a0f8aa8e0640228f885764fc29aa828328976016
+--- /dev/null
++++ b/Scripts/D2Carve.py
+@@ -0,0 +1,167 @@
++"""Repoussé lion for the player's aspis. X is the crown, Y is across the face.
++The runtime cage and relief master share a perimeter. Interior folds,
++whisker pits and chase marks are carved on the higher resolution form.
++"""
++from D2Bench import *
++def swell(a,b):
++    return np.exp(-a*a-b*b)
++def face(x,y,fine=False):
++    b=np.abs(y)
++    s=swell
++    r=np.sqrt(x*x+y*y)
++    h=1.4+3.87*s((x-.62)/7.7,b/7.5)
++    # Brow bone, hollow temple, zygomatic arch, nasal plane and muzzle
++    h+=1.29*s((x-4.39)/3.9,b/4.33)
++    h+=1.08*s((x-4.19)/2.8,(b-1.74)/1.24)
++    h-=.41*s((x-4.1)/2.7,b/.35)
++    h-=1.5*s((x-1.37-.24*b)/1.3,(b-3.17)/2.13)
++    h+=1.51*s((x-2.46-.36*b+.13*(b-3.1)**2)/.689,(b-2.4)/2.75)
++    h+=1.5*s((x+.518-.106*(b-3.1))/1.36,(b-4.5)/1.74)
++    h+=.625*s((x+.37-.244*(b-2.1))/.487,(b-3.58)/1.41)
++    h+=1.12*s((x+.38)/3.54,b/1.67)+2.32*s((x+.729)/2.32,b/1.82)
++    h+=3.11*s((x+2.16)/1.68,(b-1.38)/1.45)
++    h+=1.067*s((x+2.66)/1.1,(b-2.46)/.873)
++    h-=.714*s((x+2.67)/1.26,b/.288)
++    h-=1.06*s((x+1.08)/1.82,(b-3.24)/.516)
++    # A recessed palate between the upper lip and the forward lower jaw.
++    h-=2.03*s((x+4.83)/1.18,b/2.54)
++    h+=1.44*s((x+5.37)/2.01,(b-3.65)/1.46)
++    h+=3.71*s((x+6.93)/1.51,b/3.03)
++    h+=.756*s((x+7.92)/.39,b/1.79)
++    h-=.623*s((x+6.7)/1.48,b/.26)
++    # Broad hand-chased locks support the separate mane tufts.
++    a=np.arctan2(y,x)
++    h+=np.exp(-((r-8.52)/2.45)**2)*(.973+.357*np.cos(22*a+r*.63)+.14*np.cos(44*a-r*.39))
++    h+=.362*np.sin(x*1.12+y*.5)*s((x-1.3)/3.1,(b-6.)/1.6)
++    h+=.074*np.sin(.8*x+1.96*y)
++    if fine:
++        # Chased fine marks use curving distance fields in the actual master.
++        p=(np.sin(2.*x+.213*y)+np.sin(1.123*x+3.16*y)+.6*np.sin(4.617*y-x*.893))
++        h+=.033*p+.021*np.sin(16.*x+np.sin(y*3.7))*np.sin(12.31*y+x*1.3)
++        h+=np.exp(-((r-8.91)/3.39)**2)*(.048*np.cos(109*a+r*1.32)+.038*np.sin(147*a+3.31*r+.5*p))
++        h+=.049*np.sin(b*17.3+.64*x*x+2*np.sin(x*2.1))*s((x-5.65)/2.2,(b-1.8)/1.97)
++        for i in range(4):
++            h-=.151*s((x-3.1-i*.626-.283*b-.13*b*b)/.116,(b-.98)/.974)
++            h-=.148*s((x+.422-i*.231-.107*b-.17*(b-3.28)**2)/.088,(b-3.92)/1.23)
++        for i in range(3):
++            for j in range(5-i):
++                h-=.215*s((x+1.721+i*.467+j*.094)/.093,(b-.728-.41*j-.149*i)/.089)
++    return 12.86+h*(1-smooth((r-9.19)/2.47))
++def master():
++    # Regular grid mapped to a disk without a singular centre or a UV seam.
++    for fine,N in [(False,73),(True,489)]:
++        u,v=np.meshgrid(steps(N)*2-1,steps(N)*2-1)
++        x=11.69*u*np.sqrt(1-v*v*.5);y=11.69*v*np.sqrt(1-u*u*.5)
++        q=np.stack([x,y,face(x,y,fine)],axis=-1)
++        uv=np.stack([.5+.475*x/11.69,.5+.475*y/11.69],-1)
++        o=sheet('Lion | applied chasing' if fine else 'Lion | projection cage',q,'Old brass',
++            cls='high' if fine else 'cage',recalc=False,uv=uv,wear=.142)
++        o['bake']='Lion'
++        if not fine:o['skin width']=.29
++def lock(label,a,b,c,d,start,end,width,rise,mat,n=11,cols=9,wear=.24,inside=False):
++    # Relief with two sharp internal arrises and a curved tip.
++    t=steps(n)[:,None,None]
++    f=bezier(np.array(a),np.array(b),np.array(c),np.array(d),t)
++    tangent=norm(np.gradient(f,axis=0))
++    r=np.stack([-tangent[:,:,1],tangent[:,:,0]],-1)
++    s=(steps(cols)*2.-1.)[None,:,None]
++    gain=.021+np.sin(pi*(t**.737))**.566
++    q=f+s*r*gain*width
++    gx=q[:,:,0];gy=q[:,:,1]
++    lip=(1-s*s)**.719+.183*np.cos(s*8.1+t*3.4)+.125*np.sin(s*11.1+1.3*t)
++    z=start+(end-start)*t+rise*gain*lip
++    if inside:z+=face(gx,gy)[:,:,None]
++    o=sheet(label,np.dstack([q,z]),mat,wear=wear,solid=.12 if n>10 else .084,recalc=False)
++    return o
++def sculpt_lion():
++    group('03 | Repousse and eyes')
++    master()
++    for side in [-1,1]:
++        mirror=lambda v:np.array([v[0],v[1]*side])
++        def relief(title,p0,p1,p2,p3,w,h,mat='Burnished',offset=-.06):
++            return lock(title,*[mirror(a) for a in (p0,p1,p2,p3)],offset,offset,w,h,mat,inside=True)
++        relief('Brow | broken fold',[2.02,.67],[2.83,1.66],[4.11,3.63],[2.98,5.74],.627,.906)
++        relief('Malar plane',[-1.85,3.36],[-.887,3.13],[.72,4.63],[.05,6.14],.65,.619)
++        relief('Frown',[2.56,.58],[3.68,.38],[4.9,1.81],[5.77,1.84],.291,.442)
++        relief('Sideburn',[.16,4.14],[.36,5.88],[-1.86,6.81],[-3.74,6.43],.94,.843)
++        relief('Beard fold',[-1.3,4.16],[-2.26,5.83],[-4.11,5.55],[-5.24,5.74],.59,.867)
++        relief('Muzzle fold',[-.68,2.03],[-1.28,3.28],[-3.59,3.58],[-4.57,2.67],.431,.69)
++        relief('Chin',[-5.95,.21],[-6.54,1.26],[-6.81,1.93],[-7.48,1.34],.386,.44)
++        # Eyes inset into the brow rather than a dark dot on a flat plate.
++        i=Y*side
++        center=X*1.944+i*3.238+Z*16.891
++        tilt=norm(i+.243*X)
++        up=norm(X-.243*i)
++        oval('Eye well',center,up*.824,tilt*1.596,Z*.394,'Ebon',sides=21,count=9)
++        oval('Amber',center+Z*.232,up*.506,tilt*.914,Z*.551,'Polished gold',sides=21,count=10)
++        oval('Eye | inset',center+Z*.721+i*.252,up*.356,tilt*.325,Z*.128,'Ebon',sides=14,count=7)
++        for sign in (-1,1):
++            t=steps(13)*2.-1.
++            y=3.2+1.502*t
++            x=1.927+.365*t+sign*.59*(1.-t*t)
++            p=np.c_[x,y*side,17.153+np.maximum(0,1.-t*t)*.363+np.abs(t)**3*.62]
++            rail('Eyelid',p,.079+.133*(1.-t*t),'Burnished',res=1)
++        # Ears with hollow conchae.
++        c=X*5.29+i*6.58+Z*15.42
++        u=norm(X+.71*i);v=norm(-X*.71+i)
++        oval('Ear',c,u*2.12,v*1.651,Z*1.14,'Bronze')
++        oval('Concha',c+Z*.811,u*1.45,v*1.13,Z*.437,'Gunmetal')
++        a=circle(18)[:,None]
++        rail('Folded ear',c+Z*1.158+np.cos(a)*u*1.534+np.sin(a)*v*1.213,.294,'Burnished',True)
++        # A feline nose with two independent nostril cuts and a split upper lip.
++        c=-X*.939+i*1.002+Z*23.557
++        oval('Nostril',c,X*.367,i*.537,Z*.179,'Ebon')
++        a=steps(12)[:,None]*4.22-1.2
++        rail('Nostril rim',c+Z*.075+X*.418*np.cos(a)+i*.617*np.sin(a),.116,'Burnished')
++        oval('Upper lip',-X*2.313+i*1.512+Z*19.413,X*1.322,i*1.299,Z*.981,'Burnished',sides=19)
++        for r0 in range(3):
++            for j in range(3):
++                x=-2.025-.289*r0-.078*j;y=(.881+j*.397+.12*r0)*side
++                q=np.array([x,y,face(x,y)-.029])
++                pin('Whisker pit',q,Z,.091,'Bronze',head=.62)
++    oval('Nose pad',-X*.853+Z*22.41,X*1.069,Y*2.076,Z*1.303,'Bronze',sides=32,count=13)
++    rail('Bridge of nose',[[.022,-1.67,22.18],[.172,-.56,22.633],[.17,.562,22.633],[.022,1.67,22.18]],
++        [.06,.151,.151,.06],'Burnished')
++    rail('Nose split',[-X*1.077+Z*23.706,-X*1.79+Z*23.027,-X*1.98+Z*22.314,-X*2.8+Z*19.36],
++        [.053,.098,.086,.046],'Ebon')
++    # The shadow behind the teeth is set back into the muzzle.
++    oval('Palate',-X*4.82+Z*16.273,X*2.566,Y*3.106,Z*.984,'Ebon',sides=22)
++    oval('Tongue',-X*5.506+Z*17.744,X*.768,Y*1.472,Z*.511,'Bronze',sides=19)
++    for side in [-1,1]:
++        i=Y*side
++        for j in (0,1):
++            t=steps(12)[:,None]
++            p0=-X*(3.02+3.59*j)+i*(2.06-.56*j)+Z*(19.98-.423*j)
++            length=2.656-1.291*j
++            spine=p0+X*(2*j-1)*length*t-Z*(.94*t*t)+i*(.153*t-.353*t*t)
++            rail('Canine | chased bronze',spine,(.495-.147*j)*((1.-t[:,0])**.68+.057),
++                'Polished gold',sides=3,res=1)
++        rail('Lower jaw',[-X*4.26+i*3.04+Z*17.52,-X*5.14+i*2.81+Z*17.84,
++             -X*6.48+i*2.09+Z*18.32,-X*6.81+i*.11+Z*19.16],[.292,.373,.47,.39],'Burnished')
++        for j in range(3):
++            p=-X*3.492+i*(.238+j*.451)+Z*(19.64+j*.077)
++            oval('Incisor',p,X*.403,Y*.237,Z*.331,'Old brass',sides=9,count=5)
++    # Cast mane spirals out over the bezel. Three interleaved courses.
++    group('04 | Layered mane')
++    for tier,(n,r1,r2,h0,h1,w,h) in enumerate([(36,8.027,13.633,14.12,12.67,.981,1.67),
++        (29,6.79,11.651,15.29,13.74,1.16,1.77),(23,5.98,9.66,16.11,14.91,1.039,1.49)]):
++        for i in range(n):
++            a=(i+.236*tier)*tau/n
++            ax=np.array([cos(a),sin(a)])
++            ay=np.array([-sin(a),cos(a)])
++            sig=1 if sin(a+.044)>0 else -1
++            jitter=rng.normal(0,.419)
++            shift=.68*sin(i*1.37+2.13*tier)
++            if tier==2 and (abs(cos(a))>.91 or abs(cos(a)-.622)<.158):continue
++            p0=ax*r1-ay*sig*.331
++            p1=ax*(r1+.59)+ay*(sig*1.82+jitter)
++            p2=ax*(r2-.76)-ay*(sig*.72+shift)
++            p3=ax*(r2+jitter*.92)+ay*sig*(1.143+shift)
++            shade='Bronze' if tier==0 and i%3==0 else 'Old brass' if tier<2 else 'Burnished'
++            lock('Swept mane',p0,p1,p2,p3,h0+.18,h1,w*1.07,h*(1.1+.125*sin(i)),shade,12,10)
++            # Fine chased ridge with a taper.
++            if tier==1 or (tier==0 and i%2==1):
++                t=np.linspace(.093,.92,8)[:,None]
++                path=bezier(p0,p1,p2,p3,t)
++                ht=h0+(h1-h0)*t+h*((.022+np.sin(pi*t**.737)**.566)*(.985+.168*np.cos(t*3.4)))
++                rail('Flame line',np.c_[path,ht],.019+.076*np.sin(t[:,0]*pi),'Burnished',res=1,sides=0)
+diff --git a/Scripts/D2Design.py b/Scripts/D2Design.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..2835d9400028428b2a6ab82ac0adc7f75a3fa826c6302019071bd2a8159806ee
+--- /dev/null
++++ b/Scripts/D2Design.py
+@@ -0,0 +1,34 @@
++"""Background Blender modelling, editable sources, Cycles previews and export."""
++import sys
++from pathlib import Path
++sys.path.insert(0,str(Path(__file__).parent))
++from D2Bench import *
++from D2Plates import relief,lossless_pack,write_runtime
++import D2Bench as bench
++prop=args[0]
++if prop=='Aspis':
++    from D2Aspis import aspis
++    aspis()
++    target=[0,0,9.41];radius=36.1
++    views=[[-.337,-.056,1.],[-.41,.11,-1.],[-.243,1.,.339]]
++    if 'bake' in args:relief('Lion',2048,.521)
++else:raise ValueError(prop)
++bench.sc.view_settings.exposure=-1.22
++def display_master():
++    for o in sc.objects:
++        if o.get('cut') in ('cage','high'):
++            o.hide_render=o.get('cut')=='cage'
++            o.hide_set(o.hide_render)
++display_master()
++scale=768 if 'draft' in args else 1620
++n=2 if 'draft' in args else 12
++cam=gallery(target,radius,views[0],(scale,scale))
++sc.view_settings.exposure=-1.12
++if 'save' in args:lossless_pack(prop)
++if 'quiet' not in args:
++    for i,d in enumerate(views):
++        if i and 'one' in args:break
++        cam.location=Vector(target+norm(d)*radius*3.97)
++        cam.rotation_euler=view(cam.location,target)
++        render(prop+str(i),n)
++if 'export' in args:write_runtime('SM_D2'+prop)
+diff --git a/Scripts/D2Drape.py b/Scripts/D2Drape.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..e1102e707d93af7cf8ce9f4db1288a7f6a3303fc83e578110d7cceb6162d7e95
+--- /dev/null
++++ b/Scripts/D2Drape.py
+@@ -0,0 +1,26 @@
++"""Editable master for each costume. No original body or likeness is packed."""
++import sys
++from pathlib import Path
++sys.path.insert(0,str(Path(__file__).parent))
++from D2Harness import *
++from D2Plates import write_runtime,lossless_pack
++style=int(args[0]) if args else -1
++if style<0:
++    hero()
++    title='Bbaebius'
++else:
++    from D2Rivals import outfit
++    title=outfit(style)
++center=np.array([3.,0.,78.9])
++size=(826,1152) if 'draft' in args else (1400,1840)
++camera=gallery(center,105.,[1.,-.467,.12],size,True)
++camera.data.ortho_scale=173.
++camera.location=Vector([340.,-201.,126.]);camera.rotation_euler=view(camera.location,center)
++sc.view_settings.exposure=-.857
++if 'save' in args:lossless_pack(title)
++if 'preview' in args:
++    if style<0:source_silhouette()
++    render(title+'Front',3 if 'draft' in args else 10)
++    camera.location=Vector([-368.,135.,165.]);camera.rotation_euler=view(camera.location,center)
++    render(title+'Back',3 if 'draft' in args else 10)
++if 'export' in args:write_runtime('SK_D2Suit'+str(3+style),True,2)
+diff --git a/Scripts/D2Figure.py b/Scripts/D2Figure.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..76d0859e5df0e3f7a69dcc731129c2cf44be686951adb9d8ddc3b0dd71323a98
+--- /dev/null
++++ b/Scripts/D2Figure.py
+@@ -0,0 +1,190 @@
++"""Anatomical skinning helpers shared by the arena and spectator bake.
++Inputs are CC0 MPFB data. No third-party program code or network access.
++Lengths in this module are centimetres in the Studio bind frame (+X front).
++"""
++from functools import lru_cache
++from pathlib import Path
++import gzip,json,math
++import numpy as np
++
++ROOT=Path(__file__).resolve().parents[1]
++DATA=ROOT/'ArtSource'/'D2'/'Human'
++if not DATA.is_dir():DATA=ROOT.parent/'D2-ArtSource'/'SourceData'/'Human'
++BONES='pelvis spine_01 neck_01 head clavicle_r upperarm_r lowerarm_r hand_r thigh_r calf_r foot_r clavicle_l upperarm_l lowerarm_l hand_l thigh_l calf_l foot_l'.split()
++REF=np.array([[0,0,88.2],[0,0,105.6],[0,0,141.2],[0,0,154.8],
++    [2.1,3.2,139.2],[.4,23.9,134.9],[-3.3,32.1,105.2],[8.9,34.3,76.1],
++    [-.4,14.3,86.6],[3.4,14.3,48.7],[0.,14.3,11.2],
++    [2.1,-3.2,139.2],[.4,-23.9,134.9],[-3.3,-32.1,105.2],[8.9,-34.3,76.1],
++    [-.4,-14.3,86.6],[3.4,-14.3,48.7],[0.,-14.3,11.2]],float)
++
++def unit(p):
++    return p/np.maximum(1.e-11,np.linalg.norm(p,axis=-1,keepdims=True))
++
++def smooth(a,b,x):
++    t=np.clip((x-a)/(b-a),0.,1.)
++    return t*t*(3-2*t)
++
++def swing(a,b):
++    a,b=unit(np.asarray(a)),unit(np.asarray(b))
++    x,y,z=np.cross(a,b)
++    rot=np.array([[0,-z,y],[z,0,-x],[-y,x,0.]])
++    return (np.eye(3)+rot+rot@rot/max(1.e-9,1.+a@b)).T
++
++@lru_cache(None)
++def anatomy():
++    groups={}
++    pt=[]
++    faces=[]
++    for row in (DATA/'base.obj').read_text(encoding='utf-8-sig').splitlines():
++        if row.startswith('v '):pt.append([float(q) for q in row.split()[1:4]])
++        elif row.startswith('g '):
++            name=row[2:]
++            groups[name]=set()
++        elif row.startswith('f '):
++            ids=[int(x.split('/')[0])-1 for x in row.split()[1:]]
++            groups[name].update(ids)
++            if name=='body':faces.append(ids)
++    assert len(pt)==19158 and max(groups['body'])==13379
++    raw=json.loads((DATA/'weights.game_engine.json').read_bytes())['weights']
++    rig=json.loads((DATA/'rig.game_engine.json').read_bytes())
++    weights={}
++    for key,items in raw.items():
++        if not items:continue
++        w=np.zeros(13380)
++        for i,v in items:
++            if i<len(w):w[i]=v
++        weights[key]=w
++    return np.array(pt),np.array(faces),groups,weights,rig
++
++@lru_cache(None)
++def morph(name):
++    result=np.zeros((19158,3))
++    with gzip.open(DATA/(name+'.target.gz'),'rt',encoding='utf8') as g:
++        for line in g:
++            if not line.strip() or line.startswith('#'):continue
++            i,x,y,z=line.split()
++            result[int(i)]=[float(x),float(y),float(z)]
++    return result
++
++class Figure:
++    def __init__(self,sex='male',muscle=.78,width=0.,mix=(.58,.24,.18)):
++        source,quads,parts,weights,rig=anatomy()
++        rest=source.copy()
++        for name,w in zip(('caucasian','african','asian'),mix):
++            rest+=w*morph(name+'-'+sex+'-young')
++        prefix='universal-'+sex+'-young-'
++        rest+=muscle*morph(prefix+'maxmuscle-averageweight')
++        if abs(width)>0:
++            rest+=abs(width)*morph(prefix+'averagemuscle-'+('max' if width>0 else 'min')+'weight')
++        rest=rest[:,[2,0,1]]*[10.,-10.,10.]
++        self.parts={k:rest[sorted(a)].mean(0) for k,a in parts.items() if len(a)}
++        self.xyz=rest[:13380].copy()
++        self.quads=quads
++        self.w=np.zeros((13380,len(BONES)))
++        self.raw=weights
++        self.start={}
++        self.stop={}
++        for k,links in weights.items():
++            entry=rig[k]['head']
++            if 'cube_name' in entry:pt=self.parts[entry['cube_name']]
++            else:pt=rest[entry['vertex_indices']].mean(0)
++            self.start[k]=pt
++            entry=rig[k]['tail']
++            if 'cube_name' in entry:self.stop[k]=self.parts[entry['cube_name']]
++            elif 'vertex_indices' in entry:self.stop[k]=rest[entry['vertex_indices']].mean(0)
++            if k.startswith('spine'):joint='spine_01'
++            elif k.startswith('ball'):joint='foot_'+k[-1]
++            elif k not in BONES:joint='hand_'+k[-1]
++            else:joint=k
++            self.w[:,BONES.index(joint)]+=links
++        self.w/=np.maximum(self.w.sum(1,keepdims=True),1.e-9)
++        self.twist={}
++        self.hand_bone={}
++        self.sex=sex
++    def joint_weight(self,key,first):
++        return sum(self.raw[k] for k in self.raw if k.endswith(key) and k.startswith(first))
++    def bound(self,large=False):
++        # Deform rest vertices using local frames. Joint centres, including
++        # wrists and knees, are identical to Littoral41 after the bind.
++        out=np.zeros_like(self.xyz)
++        p=self.xyz
++        h=np.interp(p[:,2],[self.start[k][2] for k in ['pelvis','spine_01','spine_03','neck_01','head']],
++                    [88.2,105.6,118.,141.2,154.8])
++        w=self.w
++        core=np.column_stack([p[:,0]*1.12,p[:,1]*1.15,h])
++        out+=core*(w[:,:4].sum(1))[:,None]
++        for sign,side,x in [(1,'r',4),(-1,'l',11)]:
++            arm,fore,hand,thigh,calf,foot=x+1,x+2,x+3,x+4,x+5,x+6
++            def fit(i,j,r):
++                a,b=self.start[BONES[i]],self.start[BONES[j]]
++                A,B=REF[i],REF[j]
++                vec=unit(b-a)
++                t=(p-a)@vec/np.linalg.norm(b-a)
++                off=(p-a)-(b-a)*t[:,None]
++                rot=swing(b-a,B-A)
++                self.twist[i]=rot
++                return A+(B-A)*t[:,None]+(off@rot)*r
++            trunk=fit(x,arm,1.04)
++            out+=w[:,x,None]*(.64*trunk+.36*core)
++            for i,j,r in [(arm,fore,1.025),(fore,hand,1.012),(thigh,calf,.947),(calf,foot,.996)]:
++                out+=w[:,i,None]*fit(i,j,r*(1.045 if large else .986))
++            toes=p-self.start[BONES[foot]]
++            toes[:,2]*=1.36
++            out+=w[:,foot,None]*(REF[foot]+toes)
++            # Pose the fingers around the grip. Transform individual digit
++            # segments first, then collapse to the game's single hand bone.
++            wrist=self.start[BONES[hand]]
++            knuckle=self.start['middle_01_'+side]
++            along=unit(knuckle-wrist)
++            lateral=unit(self.start['index_01_'+side]-self.start['pinky_01_'+side])
++            n=unit(np.cross(along,lateral))
++            lateral=unit(np.cross(n,along))
++            basis=np.stack([along,lateral,n],axis=1)
++            destiny=unit(np.array([.56,-.159*sign,-.82]))
++            across=unit(np.array([.839,.012*sign,.551]))
++            axis=unit(np.cross(destiny,across))
++            align=basis@np.stack([destiny,unit(np.cross(axis,destiny)),axis])
++            handrest=(p-wrist)@align*.91+REF[hand]
++            out+=self.raw[BONES[hand]][:,None]*handrest
++            for finger in ('index','middle','ring','pinky','thumb'):
++                tip=None
++                for j in range(1,4):
++                    k=f'{finger}_0{j}_{side}'
++                    a=self.start[k]
++                    b=self.stop.get(k,a+along*2.)
++                    a0=REF[hand]+(a-wrist)@align*.91
++                    if tip is None:tip=a0
++                    if finger=='thumb':
++                        direction=unit(np.array([-.265,-.83*sign,-.47])+.23*destiny)
++                    else:
++                        phi=(.99,1.95,2.69)[j-1]
++                        direction=math.cos(phi)*destiny-math.sin(phi)*np.array([.0,sign,0.])
++                    segment=tip+(p-a)@align@swing((b-a)@align,direction)*.92
++                    out+=self.raw[k][:,None]*segment
++                    tip=tip+direction*np.linalg.norm(b-a)*.92
++        self.bind=out
++        return out
++
++def refine_quads(p,q,weight,blend=.53):
++    # Shared edge samples retain the bend across the wrist and the elbow.
++    a=q.flatten()
++    b=np.roll(q,-1,axis=1).flatten()
++    edges,ids=np.unique(np.sort(np.column_stack([a,b]),axis=1),axis=0,return_inverse=True)
++    edge_id=ids.reshape(q.shape)+len(p)
++    centres=np.arange(len(q))[:,None]+len(p)+len(edges)
++    expanded=np.stack([q,edge_id,np.broadcast_to(centres,q.shape),np.roll(edge_id,1,axis=1)],axis=2).reshape(-1,4)
++    def increase(base):
++        corner=base.copy()
++        avg=np.zeros_like(base)
++        np.add.at(avg,a,base[b])
++        degree=np.bincount(a,minlength=len(base))[:,None]
++        smooth=avg/np.maximum(1,degree)
++        rate=blend*np.clip(degree-2,0,1)
++        corner=corner*(1-rate)+smooth*rate
++        return np.concatenate([corner,base[edges].mean(1),base[q].mean(1)])
++    return increase(p),expanded,increase(weight)
++
++def subset(p,q,w,keep):
++    select=q[keep]
++    used,remap=np.unique(select,return_inverse=True)
++    return p[used],remap.reshape(select.shape),w[used]
+diff --git a/Scripts/D2Forge.py b/Scripts/D2Forge.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..bc22cb62d521716cc2114cc27d1750b5b022d3e8c2208922d80b48ae906d3790
+--- /dev/null
++++ b/Scripts/D2Forge.py
+@@ -0,0 +1,185 @@
++"""Local sculpted combat dress. All coordinates in the Studio bind frame.
++Masonry, clothing, skin, embossed leather and metal are actual surfaces.
++"""
++from D2Figure import BONES,REF,Figure,ROOT,unit,smooth,refine_quads,subset
++from pathlib import Path
++import os,struct,math
++from math import pi,tau
++import numpy as np
++FOLDER=ROOT/'ArtSource/D2'
++FIELD=ROOT/'Content/Field'
++X,Y,Z=np.eye(3)
++# Linear reflectance values for M_D2Forge.
++SKIN=(0,(1.,1.,1.))
++STEEL=(1,(.188,.216,.241))
++IRON=(1,(.068,.079,.096))
++DARK=(1,(.026,.031,.034))
++SILVER=(7,(.47,.55,.569))
++BRASS=(2,(.486,.236,.068))
++GOLD=(2,(.728,.437,.174))
++BRONZE=(2,(.239,.107,.037))
++LEATHER=(3,(.103,.036,.017))
++BLACK=(5,(.033,.014,.009))
++RUSSET=(3,(.147,.045,.016))
++LINEN=(8,(.369,.246,.142))
++RED=(4,(1.,1.,1.))
++VELVET=(4,(.54,.43,.36))
++COAL=(6,(.011,.007,.004))
++PIPING=(10,(.51,.311,.102))
++UMBRA=(9,(.76,.63,.55))
++FRAME=np.eye(len(BONES))
++def color(mat,k):
++    return mat[0],np.array(mat[1])*k
++
++def bone(key):
++    if isinstance(key,str):return FRAME[BONES.index(key)]
++    if isinstance(key,(int,np.integer)):return FRAME[int(key)]
++    return np.array(key)
++
++def blend(i,j,t):
++    u=np.asarray(t)[...,None]
++    return bone(i)*(1-u)+bone(j)*u
++
++def uvxy(p):
++    return np.stack([(p[...,1]+.44*p[...,0])/38.,(p[...,2]-.433*p[...,0])/38.],axis=-1)
++
++def grid(n,m,closed=True):
++    p=np.arange(n*m).reshape(n,m)
++    a=p[:-1] if closed else p[:-1,:-1]
++    b=np.roll(p[:-1],-1,axis=1) if closed else p[:-1,1:]
++    return np.stack((a,a+m,b,b,a+m,b+m),-1).reshape(-1,3)
++
++def normals(p,t):
++    a,b,c=p[t].transpose(1,0,2)
++    ns=unit(np.cross(c-a,b-a))
++    return unit(np.stack([np.bincount(t.ravel(),np.repeat(ns[:,i],3),minlength=len(p)) for i in range(3)],axis=1))
++
++class Sculpt:
++    def __init__(self,lod=0):
++        self.pieces=[]
++        self.n=0
++        self.lod=lod
++    def put(self,p,tri,mat,bind,hint=None,tex=None,ao=1.,wear=0.,smoothness=.0,reverse=False):
++        shape=np.shape(p)[:-1]
++        p=np.asarray(p,float).reshape(-1,3)
++        tri=np.array(tri,dtype=np.int32).reshape(-1,3)
++        assert len(p)>2 and tri.min()>=0 and tri.max()<len(p)
++        a,b,c=p[tri].transpose(1,0,2)
++        ns=np.cross(c-a,b-a)
++        keep=np.linalg.norm(ns,axis=1)>.00004
++        if hint is not None:
++            h=unit(np.broadcast_to(np.asarray(hint),shape+(3,)).reshape(-1,3))
++            flip=(h[tri].sum(1)*ns).sum(-1)<0
++            tri[flip]=tri[flip][:,[0,2,1]]
++        elif reverse:tri=tri[:,[0,2,1]]
++        tri=tri[keep]
++        if not len(tri):return
++        n=normals(p,tri)
++        if hint is not None:
++            n=unit(n*(1.-smoothness)+h*smoothness)
++            invalid=np.linalg.norm(n,axis=1)<.61
++            n[invalid]=h[invalid]
++        n[np.linalg.norm(n,axis=1)<.2]=Z
++        uv=uvxy(p) if tex is None else np.broadcast_to(tex,shape+(2,)).reshape(-1,2)
++        key,c=mat
++        data=np.zeros((len(p),14),np.float32)
++        data[:,:8]=np.column_stack([p,n,uv])
++        data[:,8]=key
++        data[:,9]=np.broadcast_to(ao,shape).ravel()
++        data[:,10:13]=np.broadcast_to(c,shape+(3,)).reshape(-1,3)
++        data[:,13]=np.broadcast_to(wear,shape).ravel()
++        weights=np.broadcast_to(bone(bind),shape+(len(BONES),)).reshape(-1,len(BONES))
++        links=np.argsort(-weights,axis=1)[:,:4]
++        values=np.take_along_axis(weights,links,axis=1)
++        assert values.min()>=-1.e-5 and np.min(values.sum(1))>.1
++        values/=values.sum(1,keepdims=True)
++        packed=np.column_stack([data,links,values]).astype('<f4')
++        used,remap=np.unique(tri,return_inverse=True)
++        self.pieces.append((packed[used],remap.reshape(-1,3)+self.n))
++        self.n+=len(used)
++    def surface(self,p,mat,bind,normal=None,tex=None,ao=1.,wear=0.,smoothness=0.,closed=True):
++        n,m,_=p.shape
++        self.put(p,grid(n,m,closed),mat,bind,normal,tex,ao,wear,smoothness)
++    def sweep(self,p,rad,mat,bind,axis=Z,sides=8,shape=1.,ao=1.,wear=.15,loop=False,twist=0.):
++        p=np.asarray(p,float)
++        if loop:p=np.vstack([p,p[0]])
++        count=len(p)
++        path=unit(np.gradient(p,axis=0))
++        if loop:path[0]=path[-1]=unit(p[1]-p[-2])
++        axis=np.broadcast_to(axis,(count,3))
++        b=unit(np.cross(path,axis))
++        bad=np.linalg.norm(b,axis=1)<.1
++        if bad.any():b[bad]=unit(np.cross(path[bad],Y))
++        u=unit(np.cross(b,path))
++        g=tau*np.arange(sides)/sides+twist
++        r=np.broadcast_to(rad,(count,))
++        rays=u[:,None,:]*np.cos(g)[None,:,None]+b[:,None,:]*np.sin(g)[None,:,None]*shape
++        coords=p[:,None,:]+rays*r[:,None,None]
++        dist=np.cumsum(np.r_[0,np.linalg.norm(np.diff(p,axis=0),axis=1)])
++        tex=np.zeros((count,sides,2))
++        tex[:,:,0]=dist[:,None]/30.
++        tex[:,:,1]=g[None,:]*r[:,None]/30.
++        self.surface(coords,mat,bind,rays,tex,ao,wear,.67)
++    def orb(self,p,n,r,mat,bind,rx=1.,depth=.57,m=9,bands=5,ao=1.,wear=.32):
++        n=unit(np.asarray(n))
++        axis=Y if abs(n[2])>.91 else Z
++        u=unit(np.cross(n,axis));v=unit(np.cross(n,u))
++        a=tau*np.arange(m)/m
++        b=np.linspace(-1.48,1.48,bands)
++        radial=np.cos(a)[:,None]*u+np.sin(a)[:,None]*v*rx
++        normal=np.cos(b)[:,None,None]*radial+np.sin(b)[:,None,None]*n
++        pos=p+r*(np.cos(b)[:,None,None]*radial+np.sin(b)[:,None,None]*n*depth)
++        self.surface(pos,mat,bind,normal,ao=ao,wear=wear,smoothness=.88)
++    def strip(self,a,b,mat,bind,hint=Z,ao=1.,wear=.12,detail=4,bulge=.28):
++        a=np.asarray(a);b=np.asarray(b)
++        n=np.broadcast_to(hint,a.shape)
++        v=np.linspace(0,1,detail)
++        edge=np.sin(pi*v)**.65
++        coords=a[:,None]+(b-a)[:,None]*v[:,None]+n[:,None]*(edge*bulge)[:,None]
++        uv=np.zeros((len(a),detail,2))
++        uv[:,:,1]=np.cumsum(np.r_[0,np.linalg.norm(np.diff(a,axis=0),axis=1)])[:,None]/43.
++        uv[:,:,0]=np.linalg.norm(a-b,axis=1)[:,None]*v[None]/43.
++        self.surface(coords,mat,bind,n[:,None],uv,ao,wear,.3,False)
++    def barrel(self,path,x,y,width,depth,mat,bind,count=24,ao=1.,wear=.08,curve=False,phase=0.):
++        path=np.array(path)
++        a=np.arange(count)/count*tau+phase
++        u=np.cos(a)[None,:,None]*x;v=np.sin(a)[None,:,None]*y
++        if curve:
++            f=.026*np.sin(a*7+np.arange(len(path))[:,None]*.411)+.03*np.cos(a*3+.66)
++        else:f=0.
++        offset=(u*np.asarray(width).reshape(-1,1,1)+v*np.asarray(depth).reshape(-1,1,1))*np.expand_dims(1.+f,-1)
++        p=path[:,None]+offset
++        self.surface(p,mat,bind,offset,ao=ao,wear=wear,smoothness=.18)
++        return p
++    def join(self):
++        vs=np.concatenate([v for v,t in self.pieces])
++        tri=np.concatenate([t for v,t in self.pieces]).astype('<i4')
++        assert np.isfinite(vs).all() and (tri>=0).all() and tri.max()<len(vs) and np.allclose(vs[:,18:].sum(1),1.)
++        return vs,tri
++
++def skin(m,variant):
++    fig=Figure(muscle=.92 if variant else .76,width=.09 if not variant else .018)
++    p=fig.bound(large=variant>0)
++    q=fig.quads;w=fig.w
++    # The body inside the cuirass, under the robe and below the sole is
++    # omitted. Keep a full joint ring inside each opening.
++    keep=(w[:,[4,5,6,7,11,12,13,14]].sum(1)>.056)|((w[:,[8,9,10,15,16,17]].sum(1)>.06)&(p[:,2]<83.)&(p[:,2]>7))
++    p,q,w=subset(p,q,w,keep[q].any(1))
++    if not m.lod:p,q,w=refine_quads(p,q,w,.362)
++    tri=q[:,[0,1,2,0,2,3]].reshape(-1,3)
++    # Switching from MakeHuman's right-handed frame to UE changes
++    # winding. All skin normals point outward at the original joint.
++    dark=smooth(.04,.85,w[:,7]+w[:,14])*.63
++    grime=.14+.39*(w[:,6]+w[:,13])+.21*(w[:,8]+w[:,15])
++    m.put(p,tri,SKIN,w,ao=.965-.19*dark,wear=grime)
++    for s,j in [(1,7),(-1,14)]:
++        # A narrow leather wrap covers the palm at the weapon handle.
++        start=REF[j]+np.array([.7,-.31*s,-1.1])
++        t=unit(np.array([.54,-.16*s,-.837]))
++        x=unit(np.cross(t,[0,s,0]));y=np.cross(t,x)
++        path=start+np.array([-.85,.06,1.,3.34,4.4,4.6,5.65])[:,None]*t
++        m.barrel(path,x,y,[3.25,3.37,3.65,4.15,4.29,4.21,4.05],[2.79,2.88,2.74,2.39,2.03,1.93,1.72],BLACK,j,20)
++        m.barrel(path[1:3],x,y,[3.4,3.72],[2.96,2.86],BRONZE,j,20,wear=.35)
++
++def wire(path,slot):
++    return np.broadcast_to(bone(slot),(len(path),1,len(BONES)))
+diff --git a/Scripts/D2Harness.py b/Scripts/D2Harness.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..a7cc8be248a989cbe57c24fca6ad3d914800e9c55b399c05cd81c7068a59adf3
+--- /dev/null
++++ b/Scripts/D2Harness.py
+@@ -0,0 +1,512 @@
++"""Armour fitted to the original actor in Blender, with articulated joints.
++X is forward, Y is the wearer's left, and Z is up. Coordinates are cm.
++"""
++from D2Bench import *
++from D2Figure import BONES,REF
++from mathutils.bvhtree import BVHTree
++from functools import partial
++BIND=REF*np.array([1.,-1.,1.])
++studio_form=np.load(lab/'tailor.npz')
++# This cast is never exported as part of the costume. It is the unmodified
++# source that drives all 8 primary and 10 auxiliary joint envelopes.
++def layer(slot):
++    return studio_form[slot+'_p']*[1.,-1.,1.],studio_form[slot+'_f'],studio_form[slot+'_w']
++def source_silhouette():
++    group('00 | Fitting reference')
++    for key,mat in [('Skin','Flax'),('Shorts','Leather')]:
++        p,f,w=layer(key)
++        face=f[p[f].mean(axis=1)[:,2]<145.2]
++        o=mesh('Fitting only | '+key,p,face,mat,cls='stand',recalc=False)
++        o.hide_render=False
++def rigid(o,j):
++    o['bone']=int(j)
++    return o
++def stack_from(marker,j):
++    for o in list(sc.objects)[marker:]:
++        if o.get('cut') not in ('both','fine','cage','low'):continue
++        if 'bone' not in o and 'fallback' not in o:o['bone']=j
++def group_end(c,j):
++    for o in c.objects:
++        if 'bone' not in o and 'fallback' not in o:o['bone']=j
++class DressForm:
++    def __init__(self,p,q,w):
++        self.points=p;self.weights=w;self.faces=q
++        self.trees={}
++    def cage(self,ids):
++        if ids not in self.trees:
++            score=self.weights[:,list(ids)].sum(1)
++            chosen=self.faces[(score[self.faces].max(1)>.19)]
++            self.trees[ids]=(BVHTree.FromPolygons(self.points.tolist(),chosen.tolist(),all_triangles=True),chosen)
++        return self.trees[ids]
++    def transfer(self,o,*ids,rigidity=.0):
++        # Closest triangle transfer, renormalized on the local joint chain.
++        # Avoid cross-limb projection even if two shells touch.
++        tree,tri=self.cage(ids)
++        groups=[o.vertex_groups.new(name='b'+str(k)) for k in ids]
++        o['fallback']=ids[0]
++        weights=self.weights[tri].mean(axis=1)[:,list(ids)]
++        weights[:,0]+=rigidity
++        weights/=np.maximum(weights.sum(1)[:,None],1.e-10)
++        for v in o.data.vertices:
++            hit=tree.find_nearest(v.co)
++            if hit[2] is None:continue
++            for g,s in zip(groups,weights[hit[2]]):
++                if s>.0001:g.add([v.index],float(s),'REPLACE')
++        return o
++    def outside(self,p,ids,room,grad=.0):
++        # Ray projection against the actual triangle shell. Preserve folds
++        # already sculpted outside the clearance volume.
++        tree,_=self.cage(ids)
++        result=p.copy()
++        for v in result.reshape(-1,3):
++            target=np.array([3.9,0.,v[2]])
++            d=norm(v-target)
++            q=tree.ray_cast(target+d*39.,-d,37.)
++            if q[0] is None:continue
++            ease=np.dot(np.array(q[0])-v,d)+room
++            v+=d*(max(0.,ease)+grad*min(0.,ease))
++        return result
++def mix_weights(o,indices,weights):
++    o['fallback']=int(indices[0])
++    assert len(weights)==len(o.data.vertices),o.name
++    for i,j in enumerate(indices):
++        g=o.vertex_groups.new(name='b'+str(j))
++        for k in np.nonzero(weights[:,i]>.0001)[0]:
++            g.add([int(k)],float(weights[k,i]),'REPLACE')
++    return o
++def coords(o):
++    p=np.empty(len(o.data.vertices)*3,'f')
++    o.data.vertices.foreach_get('co',p)
++    return p.reshape(-1,3)
++def torso(o):
++    z=coords(o)[:,2]
++    n=smooth((z-137.)/10.)*.77
++    w=np.clip((z-89.4)/30.7,0.,1.)
++    return mix_weights(o,[0,1,2],np.c_[1.-w,w-n,n])
++def hip(o):
++    p=coords(o)
++    t=smooth((85.2-p[:,2])/18.3)
++    side=.5+.5*np.tanh(p[:,1]*.217)
++    return mix_weights(o,[0,8,15],np.c_[1.-t,t*(1-side),t*side])
++def split(o,first,last,t):
++    z=np.asarray(t).ravel()
++    return mix_weights(o,[first,last],np.c_[1-z,z])
++def sew(path,width,kind,joint,step=1.47,base='Flax',thick=.068):
++    path=np.array(path)
++    length=np.cumsum(np.r_[0.,np.linalg.norm(np.diff(path,axis=0),axis=1)])
++    n=max(2,int(length[-1]/step))
++    u=np.linspace(0,length[-1],n)
++    line=np.stack([np.interp(u,length,p) for p in path.T],axis=1)
++    for i in range(1,n):
++        p0=line[i-1];p1=line[i]
++        if i>1 and (i%2==0 or width>0):
++            rigid(rail(kind,[p0*.947+p1*.053,p0*.47+p1*.53+np.array([-.013,0,.011]),p1*.854+p0*.146],
++                thick,base,res=1,sides=0,cls='fine'),joint)
++def axis_ring(name,p,r,mat,j,**kwargs):
++    return rigid(rail(name,p,r,mat,True,**kwargs),j)
++def worked_badge(p,normal,up,r,slot,finish_metal='Burnished'):
++    # Foiled rosette, hollow bezel, eight folded petals and a set stone.
++    n=norm(normal);x=norm(np.cross(up,n));y=norm(np.cross(n,x))
++    for k,(depth,radius,width,mat) in enumerate([(0,.982,.049,'Old brass'),(.061,.871,.048,finish_metal),(.146,.35,.047,'Burnished')]):
++        rigid(ring('Raised bezel',p+n*r*depth,x,y,r*radius,r*width,mat,n=18,sides=1),slot)
++    rigid(oval('Backplate',p-n*r*.059,x*r,y*r,n*r*.151,'Patinated iron',sides=24,count=7),slot)
++    for k in range(10):
++        a=tau*k/10
++        d=x*cos(a)+y*sin(a)
++        e=x*sin(a)-y*cos(a)
++        t=steps(6)[:,None,None];b=(steps(5)*2-1)[None,:,None]
++        f=np.sin(pi*t)**.719
++        patch=p+r*(n*(.087+f*.144*(1-b*b))+d*(.291+t*.563)+e*(.123*f*b+.047*np.sin(pi*t)))
++        rigid(sheet('Rosette petal',patch,finish_metal,solid=.052,recalc=False,wear=.42),slot)
++    rigid(pin('Garnet',p+n*r*.153,n,.294*r,'Garnet',head=.797,amount=5),slot)
++def angular(a):
++    return np.stack([np.cos(a),np.sin(a),a*0],axis=-1)
++def silhouette(z,a,extra=0.):
++    z,a=np.broadcast_arrays(z,a)
++    # Belly and seat contours fitted to Littoral41 in the bind frame.
++    levels=[80,85,90,94,98,103,108,114,119,124,129,133,138,142,146,148]
++    front=np.interp(z,levels,[18.91,20.24,21.96,22.56,23.71,24.61,23.48,21.03,20.49,21.89,21.34,19.43,16.81,14.4,11.11,9.74])
++    back=np.interp(z,levels,[15.77,14.68,13.16,12.69,12.44,12.57,12.78,13.268,14.744,16.347,17.648,18.457,17.694,15.887,12.95,11.04])
++    width=np.interp(z,levels,[25.08,24.34,23.82,23.99,24.87,25.3,25.49,25.734,25.764,25.724,24.168,22.716,21.14,19.42,16.95,11.51])
++    ca=np.cos(a);sa=np.sin(a)
++    rx=(front+back)*.5
++    cx=(front-back)*.5
++    # Cushion the lats and leave independent armholes around both deltoids.
++    taper=1.-.105*np.exp(-((z-130.)/7.42)**2)*sa**4
++    return np.stack([cx+shape(ca,.92)*(rx+extra),shape(sa,.93)*(width+extra)*taper,z],-1)
++def wrap_studio(form):
++    # Waxed oxblood linen under a shortened pectoral. Bias folds follow
++    # the belt and underarm. The belly projects from the belt naturally.
++    c=group('01 | Tailored undercoat')
++    a=circle(108)[None,:]
++    t=steps(32)[:,None]
++    h0=83.58-1.51*np.cos(5*a)+.77*np.cos(17*a)
++    h1=144.884+1.62*np.sin(a)**2-5.92*np.maximum(np.cos(a),0)**4
++    z=h0+t*(h1-h0)
++    v=.57*np.cos(a*14.+np.sin(z*.29)+z*.183)+.319*np.sin(26*a-z*.36)+.17*np.cos(42*a+.49*z)
++    folds=.814*np.sin(.809*z-3*a+1.357*np.sin(a*3.))+.413*np.sin(1.373*z+2*a+.91*np.cos(a*6))
++    volume=1.449+.517*v+.359*folds+.543*smooth((z-91.)/6.)*(1.-smooth((z-113.)/12.))
++    p=silhouette(z,a,volume)
++    p=form.outside(p,(0,1,2),.941)
++    o=sheet('Quilted linen | trunk',p,'Wool',loop=True,solid=.37,sub=1,ao=.823)
++    torso(o)
++    # Neckline returns from the upper coat to the fitted collar.
++    outer=p[-1]
++    inner=angular(a[0])*np.array([9.716,10.034,1])+np.array([-.41,.0,146.38])
++    v=steps(10)[:,None,None]
++    q=outer*(1.-v)+inner*v+Z*np.sin(v*pi)*(2.73+.633*np.sin(a*13))[:,:,None]
++    torso(sheet('Cut shoulder yoke',q,'Velvet',loop=True,solid=.618))
++    for i in [0,2,7,9]:axis_ring('Undercoat hem',q[i],.218,'Old brass' if i==2 else 'Calf',1 if i<6 else 2,sides=1)
++    # A high neck guard, gathered on the left shoulder.
++    v=steps(20)[:,None]
++    r=1.2+.67*np.sin(4.87*pi*v+2.35*np.sin(a+.745))+.378*np.sin(9.8*pi*v+2.386*a)
++    q=np.stack([(-.333+(.937*r+8.923+6.801*(1.-v))*np.cos(a)),
++        (10.11+8.07*(1.-v)+r)*np.sin(a),
++        139.31+9.527*v-3.41*np.cos(a)**5*(1-v)+.727*np.sin(3*a+.76*v)+1.371*np.sin(a+.547)],-1)
++    torso(sheet('Draped collar',q,'Velvet',loop=True,solid=.353,sub=1))
++    axis_ring('Folded collar seam',q[0],.248,'Old brass',1,sides=2)
++    axis_ring('Folded collar seam',q[-1],.193,'Wool',2,sides=1)
++    group_end(c,1)
++    return p
++def chest(form):
++    c=group('02 | Repousse pectoral and dorsal plate')
++    def contour(z,a,delta=0):
++        z,a=np.broadcast_arrays(z,a)
++        flutes=np.cos(10*a+np.sin(a*2.6))*.215
++        arch=.875*np.exp(-((z-125.66)/5.)**2)*np.exp(-((np.abs(np.sin(a))-.36)/.41)**2)
++        dip=.617*np.exp(-(np.sin(a)/.083)**2)
++        return silhouette(z,a,3.37+arch+flutes-dip+delta)
++    for side in [-1,1]:
++        # Two independent plates with scalloped openings for the moving arm.
++        cut=0 if side>0 else pi
++        t=steps(23)[:,None]
++        v=(steps(49)*2-1)[None,:]
++        a=cut+v*(1.546-.485*smooth((t-.391)/.34)+.119*smooth((t-.86)/.14))
++        lo=109.46+4.87*np.abs(np.sin(a))**2+.59*np.cos(7*a)
++        hi=143.33-5.97*np.cos(a)**7-4.176*np.sin(a)**4
++        z=lo+(hi-lo)*t
++        p=contour(z,a)
++        plate=sheet('Breastplate' if side>0 else 'Backplate',p,'Blue steel' if side>0 else 'Patinated iron',solid=.727,bevel=.168,sub=1,wear=.277)
++        torso(plate)
++        for k,path in enumerate([p[0],p[-1],p[:,0],p[:,-1]]):
++            rigid(rail('Raised border',path,.514,'Old brass',res=1,sides=2,wear=.43),1)
++        for j in (1,2,-2):
++            v0=p[j]+angular(a[j])*.188
++            rigid(rail('Chased line',v0,.173 if j==2 else .222,'Burnished',res=1,sides=2),1)
++        for j in range(2,47,4):
++            n=angular(a[2,j])
++            rigid(pin('Shield stud',p[3,j]+n*.223,n,.513,'Burnished'),1)
++        # A moulded harness crosses the back over the decorated shell.
++        for sign in (-1,1):
++            t=steps(27)[:,None];s=(steps(7)*2-1)[None,:]
++            h=113.8+t*27.14+.86*s
++            axis=1.04-.195*t if side>0 else .887+.19*np.sin(pi*t)-.137*t
++            alpha=cut+sign*(axis+.122*s)
++            line=contour(h,alpha,1.009+.437*(1.-s*s)+.19*sign)
++            torso(sheet('Braced shoulder strap',line,'Harness',solid=.436,bevel=.13))
++            for j in (0,-1):
++                rigid(rail('Strap roll',line[:,j],.141,'Leather',res=1,sides=1),1)
++            for j in (3,7,19,22):
++                n=angular(alpha[j,3])
++                rigid(pin('Swaged pin',line[j,3]+n*.031,n,.496,'Burnished'),1)
++        # Embossed wingtips follow the compound curvature, then return into
++        # the central rosette. Each raised pinion has a hollow edge.
++        for sign in (-1,1):
++            for k in range(8):
++                t=steps(12)[:,None];v=(steps(7)*2.-1.)[None,:]
++                phase=.127*k
++                arc=.14+t*(.582-.033*k)+.084*(1.-t)*sin(k*.56)
++                alpha=cut+sign*(arc+.046*v*np.sin(pi*t))
++                height=124.866-.801*k+t*(9.517-.477*k)-1.823*np.sin(pi*t)+.667*v*np.sin(pi*t)**.66
++                lift=.336+np.sin(t*pi)*(.927-.76*v*v)+.176*np.cos(v*5.33)
++                q=contour(height,alpha,lift)
++                rigid(sheet('Wing | primary',q,'Old brass' if k%3==0 else 'Burnished',wear=.336,solid=.223,recalc=False),1)
++                rigid(rail('Wing | vein',q[1:-1,3],np.linspace(.138,.039,10),'Polished gold',sides=0,res=1),1)
++        centre=contour(123.25,cut,1.29)
++        worked_badge(centre,X*side,Z,5.164 if side>0 else 5.731,1)
++    group_end(c,1)
++    # Nested horizontal lames recede over the stomach as it bends.
++    c=group('03 | Articulated belly and waist')
++    ang=circle(94)[None,:]
++    for k in range(3):
++        t=steps(9)[:,None]
++        z=94.31+k*5.83+7.223*t+3.236*np.sin(ang)**2-1.476*np.cos(ang)**5
++        e=2.926+.163*k+.567*(1.-t)+.236*np.sin(t*pi)-.582*smooth((z-108.)/4.)
++        p=silhouette(z,ang,e)
++        o=sheet('Lapped leather lame',p,'Harness' if k!=1 else 'Leather',loop=True,solid=.56,bevel=.114,wear=.164)
++        torso(o)
++        for j in (0,2):
++            under=np.stack([p[j],p[j+1]])
++            q=under+np.broadcast_to(angular(ang),under.shape)*.284
++            torso(sheet('Raised stop',q,'Old brass' if j==0 else 'Bronze',loop=True,solid=.241,bevel=.092))
++        for i in range(0,p.shape[1],6):
++            u=angular(ang[0,i])
++            o=pin('Lame boss',p[4,i]+u*.212,u,.47,'Burnished',amount=0)
++            torso(o)
++    t=steps(16)[:,None];z=86.43+10.292*t+1.627*np.sin(ang)**2-.389*np.cos(ang)
++    p=silhouette(z,ang,4.014-.691*t+.36*np.sin(t*pi)+.11*np.cos(22*ang+t))
++    torso(sheet('Cingulum',p,'Calf',loop=True,solid=1.248,bevel=.157))
++    for j in [0,2,12,14]:
++        q=p[j:j+2]+angular(ang)*.266
++        torso(sheet('Belt | woven edge',q,'Old brass' if j in (0,14) else 'Leather',loop=True,solid=.353,bevel=.115))
++    for i in range(2,p.shape[1]-1,4):
++        d=angular(ang[0,i]);v=norm(np.cross(Z,d))
++        q=p[7,i]+d*.21
++        torso(box('Cingulum | chased plate',q,d*.333,v*2.431,Z*2.936,'Old brass',bevel=.338))
++        torso(box('Cingulum | tile',q+d*.379,d*.16,v*1.72,Z*2.037,'Patinated iron',bevel=.232))
++        torso(pin('Belt | stud',q+d*.693,d,.684,'Burnished'))
++    worked_badge(p[8,0]+X*.713,X,Z,4.696,0)
++    group_end(c,0)
++def skirted(form):
++    c=group('04 | Split skirt and pteruges')
++    def drape(t,a,d=0):
++        t,a=np.broadcast_arrays(t,a)
++        fold=np.sin(a*17.0+2.14*t+.536*np.cos(4*a))+.433*np.sin(a*29.-2.04*t)
++        width=26.342+4.758*t+d+(.278+1.063*t)*fold
++        length=20.12+1.38*t+d+(.19+.967*t)*fold
++        return np.stack([3.42+length*shape(np.cos(a),.835),width*shape(np.sin(a),.835),
++            90.13-35.476*t+(1.45*np.sin(a*6.83)+1.68*np.cos(2*a))*t*t],axis=-1)
++    for j in range(10):
++        t=steps(16)[:,None]
++        a=j*tau/10.+(steps(13)-.5)[None,:]*(.74-.029*t)
++        p=drape(t,a,.415*(j%2))
++        hip(sheet('Pleated under-skirt',p,'Wool',solid=.247,sub=1))
++        hip(sheet('Underskirt | hem',p[-2:]+angular(a[-2:])*.196,'Velvet',solid=.211))
++        hip(sheet('Gold woven edge',(p[-2:]*np.array([.6,.4])[:,None,None]+p[-1]*np.array([.4,.6])[:,None,None])
++            +angular(a[-2:])*.327,'Linen',solid=.134))
++    for row in range(2):
++        n=24 if not row else 20
++        for i in range(n):
++            a=(i+.52*row)*tau/n
++            t=steps(12)[:,None];v=(steps(7)*2.-1.)[None,:]
++            b=a+v*(.94-.12*t)*pi/n+.024*np.sin(t*3.34+i*2.42)*t
++            drop=.879-.183*row+.031*sin(i*5.47)+.036*cos(3*a)
++            q=.088+drop*t*(1.-.068*v*v*t**9)
++            extra=1.628+1.045*row+.422*(1.-v*v)+.731*t*t-.619*(1.-t)**3
++            p=drape(q,b,extra)
++            hip(sheet('Pteryx',p,'Harness' if i%3 else 'Leather',solid=.423,bevel=.134))
++            hip(sheet('Pteryx chape',p[-2:]+angular(b[-2:])*.264,'Bronze' if i%4 else 'Patinated iron',
++                solid=.351,bevel=.077))
++            for j in (0,-1):
++                strip=p[:,[j,1 if j==0 else -2]]
++                strip=strip[:,0:1]+(strip-strip[:,0:1])*.27
++                hip(sheet('Edge incision',strip+angular(b[:,[j]])*.144,'Calf',solid=.121))
++            for j in (2,9):
++                d=angular(b[j,3]);hip(pin('Pteryx rivet',p[j,3]+d*.203,d,.542,'Burnished'))
++    group_end(c,0)
++
++def fit_axis(form,j,t,a,radial,margin=.0,anchor=X):
++    # Wrap a quad grid around the local axis in the direction of the
++    # actual skin. Cushions are soft at joints, hard shells stop short.
++    start,end=BIND[j:j+2]
++    axis=norm(end-start)
++    u=norm(anchor-axis*np.dot(axis,anchor));v=norm(np.cross(u,axis))
++    t,a=np.broadcast_arrays(t,a)
++    pivot=start+(end-start)*t[...,None]
++    radial=np.broadcast_to(radial,t.shape).copy().astype(float)
++    rays=np.cos(a)[...,None]*u+np.sin(a)[...,None]*v
++    if form:
++        body,_=form.cage((j,))
++        samples=radial.ravel().copy()
++        for i,(q,d) in enumerate(zip(pivot.reshape(-1,3),rays.reshape(-1,3))):
++            h=body.ray_cast(q,d,samples[i]+3.81)
++            if h[0] is None:continue
++            samples[i]=max(h[-1],.82*samples[i])
++        measured=samples.reshape(t.shape)
++        # Preserve the maximum local support under bevels and the cuffs.
++        average=(np.roll(measured,1,1)+np.roll(measured,-1,1)+measured*2.)*.25
++        radial=np.maximum(measured,average)
++    return pivot+rays*(radial+margin)[...,None],rays
++def stitch_plate(title,points,normals,skin,joint,mat,trim='Old brass',depth=.411):
++    o=rigid(sheet(title,points,mat,solid=depth,sub=1,wear=.174),joint)
++    for q,n in [(points[0],normals[0]),(points[-1],normals[-1]),(points[:,0],normals[:,0]),(points[:,-1],normals[:,-1])]:
++        rigid(rail('Wired lip',q+n*.015,.214,trim,sides=1,res=1),joint)
++    if skin:
++        for k in (2,-3):
++            for l in (2,-3):
++                rigid(pin('Rim rivet',points[k,l]+normals[k,l]*.074,normals[k,l],.474,'Burnished'),joint)
++    return o
++def wrap_joint(form,j,tt,aa,depth,room,mat='Linen',count=36):
++    t=steps(count)[:,None]*(tt[1]-tt[0])+tt[0]
++    a=circle(28)[None,:]
++    r=np.interp(t,aa,depth)
++    s=(t-tt[0])/(tt[1]-tt[0])
++    # Alternating loose and taut fabric follows the taper of the arm.
++    ridges=.15*np.sin(41.77*s+2*a+.3*np.cos(3*a))+.128*np.sin(13.*a+s*8.9)
++    p,n=fit_axis(form,j,t,a,r,room+ridges)
++    rigid(sheet('Manica | quilted lining',p,mat,loop=True,solid=.35,wear=.164),j)
++    for k in [0,-1]:
++        axis_ring('Draw stitch',p[k],.234,'Harness',j,res=1,sides=1)
++    for k in range(2,count-2,4):
++        axis_ring('Pleat',p[k],.158,'Rope',j,res=1,sides=0,ao=.75)
++    return p,n
++def strap(p,n,k,j,metal,rings=2):
++    sub=p[k:k+rings+1];d=n[k:k+rings+1]
++    roof=sub+.47*d
++    rigid(sheet('Buckled strap',roof,'Harness',loop=True,solid=.423,bevel=.131,segments=2),j)
++    for end in (0,-1):axis_ring('Strap return',roof[end],.12,'Calf',j,sides=1,res=1)
++    for end in (6,22):
++        pos=roof[min(1,rings),end];side=d[min(1,rings),end]
++        rigid(pin('Bronze pin',pos+side*.14,side,.539,metal),j)
++def manica(form,hero=True,style=0):
++    for j,s in [(5,-1),(12,1)]:
++        c=group('05 | Sword arm' if s<0 else '06 | Off arm')
++        sword=j==5
++        axis=norm(BIND[j+1]-BIND[j])
++        metal='Patinated iron' if hero or style in (0,3) else 'Bronze'
++        edge='Burnished' if hero or style in (2,4) else 'Old brass'
++        rarm=np.array([9.086,8.887,7.887,7.118,6.137])*(1. if hero else .83)
++        dist=[.0,.277,.535,.794,.926]
++        if sword or hero:
++            span=.798 if sword else .421
++            p,n=wrap_joint(form,j,[.062,span],dist,rarm,.829,
++                'Velvet' if hero else 'Linen',28)
++            for q in (4,15,23):strap(p,n,q,j,edge)
++            # Small articulated rows of cut metal, open below the armpit.
++            for k in range(4 if sword else 2):
++                v=steps(5)[:,None];ang=(steps(24)-.5)[None,:]*3.711
++                a=ang+s*pi*.5
++                t=.163+k*.139+v*.16+.028*np.cos(ang)
++                q,d=fit_axis(form,j,t,a,np.interp(t,dist,rarm),
++                    2.738-.185*k-.248*v+.338*np.sin(pi*v))
++                rigid(sheet('Manica | iron scute',q,metal if k%2==0 or hero else 'Bronze',solid=.493,sub=1,wear=.228),j)
++                for row in [0,-1]:
++                    rigid(rail('Cut ridge',q[row],.224,edge if row<0 else 'Leather',res=1,sides=1),j)
++                for side in [2,-3]:
++                    rigid(pin('Manica rivet',q[2,side],d[2,side],.521,'Old brass'),j)
++            # A fluted shoulder cup following the top of the humerus. Rolled
++            # return edge and shallow fan ribs reach over the iron scales.
++            anchor=BIND[j]+Y*s*1.566
++            theta=np.linspace(-2.43,2.43,41)[None,:]
++            t=steps(15)[:,None]
++            b=.011+t*(1.427+.458*np.cos(theta)+.087*np.cos(4*theta))
++            d=Z*np.cos(b)[...,None]+(Y*s*np.cos(theta)[...,None]+X*np.sin(theta)[...,None])*np.sin(b)[...,None]
++            rib=.763*np.exp(-np.square(np.sin(7.*theta)/.449))*(.19+t**.758)
++            shell=anchor+d*(np.array([12.92,11.97,11.31])+rib[...,None])
++            shell[:,:,0]+=.381*np.sin(3*theta+t*4)
++            shell[:,:,1]+=s*(.63+1.08*np.sin(b))
++            shell[:,:,2]+=.241*np.sin(6*theta)*t
++            rigid(sheet('Shoulder fan',shell,'Blue steel' if sword else 'Harness',solid=.662,sub=1),j)
++            for k in [-3,-1]:
++                rigid(rail('Rolled rim',shell[k],.387 if k==-1 else .171,edge if k==-1 else 'Bronze',res=1),j)
++            for k in range(4,39,4):
++                rigid(pin('Flute pin',shell[-2,k]+d[-2,k]*.128,d[-2,k],.535,edge),j)
++            for col in (0,9,16,24,31,-1):
++                rigid(rail('Flute line',shell[2:,col]+d[2:,col]*.096,np.linspace(.081,.176,13),'Old brass',res=1,sides=1),j)
++            worked_badge(anchor+Y*s*14.545+Z*2.3,Y*s,Z,3.45,j,'Old brass')
++        else:
++            p,n=wrap_joint(form,j,[.264,.431],dist,rarm,.72,'Velvet',9)
++            strap(p,n,2,j,edge,4)
++        # The long seams of the bracer end above the wrist and below the
++        # elbow so the closed palm and upper sleeve cannot get trapped.
++        jf=j+1
++        loc=[.017,.309,.536,.734,.906,1.]
++        radii=np.array([5.358,5.721,5.616,4.878,4.421,3.52])*(1. if hero else .88)
++        p,n=wrap_joint(form,jf,[.159,.92],loc,radii,.673,'Flax' if sword else 'Leather',27)
++        for k in (1,9,17,23):strap(p,n,k,jf,edge)
++        a=np.linspace(-1.884,1.884,21)[None,:]
++        v=steps(14)[:,None]
++        t=.225+.567*v-.096*np.cos(a)**2*(1.-v)**4+.121*np.cos(a)**2*v**4
++        rib=.433*np.cos(6.5*a)**4+.44*np.exp(-np.square(a/.47))
++        q,d=fit_axis(form,jf,t,a+s*pi*.5,np.interp(t,loc,radii),1.623+rib)
++        stitch_plate('Vambrace',q,d,True,jf,metal if sword else 'Harness',edge)
++        for k in [5,10,15]:
++            rigid(rail('Vambrace inlay',q[:,k]+d[:,k]*.154,np.linspace(.247,.131,len(q)),
++                edge if k==10 else 'Bronze',sides=1,res=1),jf)
++        group_end(c,j)
++def sandal(form,j,s,hero=True):
++    c=group('08 | Nailed leather sandals')
++    foot=BIND[j+2]
++    a=circle(44)[None,:]
++    ca=np.cos(a);sa=np.sin(a)
++    # A shaped last cut from measured heel, toe and instep points.
++    v=np.array([-1.04,-.886,-.11,.19,.613,1.624,2.293,3.34,4.022,4.49,4.847,
++        5.26,6.224,7.658,9.97,11.119,13.12,14.28,15.25,16.277])[:,None]
++    toe=np.array([17.96,18.246,18.36,18.144,18.08,17.91,17.87,17.68,17.36,17.06,16.79,
++        16.352,15.24,13.547,10.342,8.041,6.689,6.041,5.97,5.67])[:,None]
++    heel=np.array([-6.39,-6.51,-6.49,-6.498,-6.368,-6.28,-6.23,-6.161,-6.16,-6.11,
++        -6.17,-6.19,-6.23,-6.32,-6.481,-6.493,-6.37,-6.292,-6.35,-6.39])[:,None]
++    if not hero:toe+=np.array([3.691]*11+[3.416,3.235,2.742,1.812,.674,.28,.0,0.,0.])[:,None];heel-=2.026
++    x=(toe+heel)*.5+shape(ca,.709)*(toe-heel)*.5
++    fore=smooth((x-5.1)/7.41)*(1.-smooth((v-5.03)/7.91))
++    y=shape(sa,.697)*(6.163+.53*ca+.218*np.sin(3*a)-.74*smooth(v/17.83)+.262*fore)
++    y+=s*(.3+1.667*fore) if hero else s*.27
++    x+=.799*fore
++    z=v+.477*ca**4+.428*np.maximum(0,ca)**3
++    p=np.stack([x,y,z],-1)+foot*[1,1,0]
++    if form:
++        surf,_=form.cage((j+2,))
++        for i in range(3,len(v)):
++            center=(p[i,0]+p[i,22])*.5
++            for vtx in p[i]:
++                d=norm((vtx-center)*[1,1,0])
++                h=surf.ray_cast(center,d,17.6)
++                if h[0] is not None:
++                    vtx+=max(0.,h[-1]+.631-np.dot(d,vtx-center))*d
++    f=grid(5,44).tolist()+[list(range(44)),list(range(176,220))[::-1]]
++    rigid(mesh('Stacked sole',p[:5],f,'Leather',bevel=.115),j+2)
++    rigid(sheet('Waxed leather',p[3:],'Harness',loop=True,solid=.471,sub=1,wear=.142),j+2)
++    # Strap across the toe, seam below the heel, and upper shaft.
++    for k in [2,5,8,15,18]:
++        axis_ring('Raised welt',p[k],.172 if k!=18 else .267,'Calf' if k!=2 else 'Bronze',j+2,sides=1,res=1)
++    for pos in range(0,44,3):
++        rigid(pin('Studded sole',p[0,pos]*[.878,1,1],-Z,.298,'Patinated iron'),j+2)
++    for k in range(11,17):
++        for face in (-1,1):
++            x=p[k,face*4];y=p[k+1,-face*4]
++            top=p[k,0]*.5+p[k+1,0]*.5+X*.339+Z*.291
++            rigid(rail('Threaded lace',[x,top,y],.126,'Rope',res=2,sides=1),j+2)
++            rigid(pin('Eyelet',x,X,.351,'Bronze'),j+2)
++    for k in (9,12,15):
++        strip=p[k:k+2]*1.
++        strip[:,:,0]+=.164*np.cos(a)
++        strip[:,:,1]+=.211*np.sin(a)
++        rigid(sheet('Lapped upper',strip,'Calf',loop=True,solid=.269),j+2)
++    group_end(c,j+2)
++def ocrea(form,hero=True,style=0):
++    for j,s in [(8,-1),(15,1)]:
++        c=group('07 | Ocreae and fasciae')
++        front=j==15
++        high=style in (1,3) and not hero
++        hard=front or hero or high
++        metal='Patinated iron' if hero or style in (0,2) else 'Bronze'
++        edge='Burnished' if front else 'Old brass'
++        loc=[0.,.14,.31,.51,.68,.81,.92,1.]
++        radii=np.array([8.361,8.887,9.286,8.264,7.724,6.98,5.651,5.489])*(1. if hero else .792)
++        v0=.061 if hard else .187
++        p,n=wrap_joint(form,j+1,[v0,.896],loc,radii,.726,'Flax' if hero else 'Linen',34)
++        for k in (1,6,15,24,30):strap(p,n,k,j+1,edge)
++        # Small fabric return inside the upper cuff.
++        a=p[0]-n[0]*1.947+Z*.273
++        rigid(sheet('Folded return',np.stack([a,p[0]]),'Flax',loop=True),j+1)
++        if hard:
++            t=steps(23)[:,None]
++            angle=(steps(31)-.5)[None,:]*3.41
++            pos=.139+t*.633-.162*np.cos(angle)**2*(1.-t)**4+.091*np.cos(angle)**2*t**3
++            rib=1.267*np.exp(-np.square(angle/.233))+.422*np.cos(angle*6.)**3*np.sin(pi*t)
++            q,d=fit_axis(form,j+1,pos,angle,np.interp(pos,loc,radii),1.637+rib)
++            stitch_plate('Chased shinguard',q,d,True,j+1,metal,edge,.543)
++            for k in (4,10,15,20,26):
++                rigid(rail('Calf rib',q[:,k]+d[:,k]*.117,np.linspace(.247,.138,len(q)),
++                    edge if k==15 else 'Bronze',sides=1,res=1),j+1)
++            # Each kneecap is an oblate double-curved inset. Hinges lie
++            # beside the tendon. No rigid connection between shin and thigh.
++            centre=BIND[j+1]+X*(9.16 if hero else 6.533)-Z*1.27
++            a=circle(34)[None,:]
++            r=steps(10)[:,None]*.984+.016
++            q=centre+(7.31 if hero else 6.28)*Y*(r*np.cos(a))[...,None]+Z*(r*(np.sin(a)*7.356-.852*np.cos(2*a)))[...,None]
++            q+=X*(1.61+2.03*(1.-r*r)+.553*np.cos(5*a)*r)[...,None]
++            rigid(sheet('Dished knee',q,metal,loop=True,solid=.671,sub=1),j+1)
++            for k in (-1,-3):axis_ring('Knee roll',q[k],.321 if k==-1 else .16,edge,j+1,sides=1)
++            for k in (3,9,15,23,29):rigid(pin('Knee rivet',q[-2,k]+X*.163,X,.407,edge),j+1)
++            if front:worked_badge(centre+X*3.6,X,Z,2.53,j+1,'Burnished')
++            if high:
++                p,n=wrap_joint(form,j,[.49,.854],[.42,.631,.85],[9.77,8.692,7.667],1.,'Linen',19)
++                strap(p,n,1,j,edge);strap(p,n,14,j,edge)
++                rigid(sheet('Tall greave | upper',p[:,[24,25,26,27,0,1,2,3,4]]+X*.576,metal,solid=.648),j)
++        group_end(c,j+1)
++        sandal(form,j,s,hero)
++def hero():
++    form=DressForm(*layer('Skin'))
++    wrap_studio(form);chest(form);skirted(form)
++    manica(form);ocrea(form)
+diff --git a/Scripts/D2LoadSteel.py b/Scripts/D2LoadSteel.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..e16b5df284672fdad28f6801b9f8f734a91c994d98720900f297b7d80ccd659d
+--- /dev/null
++++ b/Scripts/D2LoadSteel.py
+@@ -0,0 +1,29 @@
++"""Import generated Blender prop buffers as native UE static meshes."""
++from pathlib import Path
++import unreal as u
++e=u.EditorAssetLibrary
++path='/Game/BBAEBIUS/Generated/'
++base=e.load_asset(path+'M_D2Forge')
++assert base
++root=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++for f in sorted((root/'ArtSource/D2').glob('SM_D2*.d2m')):
++    model=f.stem[5:]
++    key={'Aspis':'Lion','Spatha':'Blade','Parma':'Aquila','Galea':'Shell','Thrax':'Shell'}.get(model)
++    surface=base
++    if key and e.does_asset_exist(path+'D2/T_D2'+key+'_N'):
++        out='MI_D2'+model
++        surface=e.load_asset(path+'D2/'+out) if e.does_asset_exist(path+'D2/'+out) else None
++        if not surface:
++            surface=u.AssetToolsHelpers.get_asset_tools().create_asset(out,path+'D2',u.MaterialInstanceConstant,u.MaterialInstanceConstantFactoryNew())
++        assert surface
++        m=u.MaterialEditingLibrary
++        m.set_material_instance_parent(surface,base)
++        for channel,s in [('Sculpt','N'),('Chasing','AO')]:
++            t=e.load_asset(path+'D2/T_D2'+key+'_'+s)
++            assert t and m.set_material_instance_texture_parameter_value(surface,channel,t)
++        m.update_material_instance(surface)
++        assert e.save_loaded_asset(surface,False)
++    obj=u.D2Atelier.import_metalwork(model,surface)
++    assert obj
++    assert e.save_loaded_asset(obj,False)
++    u.log('D2_PROP '+model+' '+obj.get_path_name())
+diff --git a/Scripts/D2Lorica.py b/Scripts/D2Lorica.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..381867e3591ad00292449701d98716496fee15674c379c1f611daa1585d612a5
+--- /dev/null
++++ b/Scripts/D2Lorica.py
+@@ -0,0 +1,410 @@
++"""A fitted pair of arena costumes and two lighter battle dress variants.
++Profile work, straps, edge rolls, stitching and emblems are mesh geometry.
++"""
++from D2Forge import *
++
++def circle(n):
++    return np.arange(n)*tau/n
++
++def braid(m,curve,axis,r,mat,weight,sides=6):
++    m.sweep(curve,r,mat,weight,axis,sides,.82,wear=.47)
++
++def sun(m,base,n,right,up,r,slot,metal=GOLD,lod=0):
++    # Repoussé sun with a domed boss and separately raised lance rays.
++    # The same workshop motif appears on the shield, clasp and the gates.
++    a=circle(36 if not lod else 18)
++    d=right*np.cos(a)[:,None]+up*np.sin(a)[:,None]
++    for scale,h,width,finish in [(1.,.01,.067,BRONZE),(.89,.061,.033,metal),(.473,.069,.033,metal)]:
++        m.sweep(base+n*h*r+d*scale*r,width*r,finish,slot,n,6,loop=True,wear=.49)
++    m.orb(base+n*.072*r,n,r*.394,metal,slot,depth=.52,m=18 if not lod else 10,bands=7)
++    for j in range(16):
++        theta=j*pi/8
++        v=right*math.cos(theta)+up*math.sin(theta)
++        e=right*math.sin(theta)-up*math.cos(theta)
++        length=.889 if j%2==0 else .746
++        p=base+v*.45*r+n*.054*r
++        verts=np.array([p-e*.074*r,p+e*.074*r,base+v*length*r+n*.061*r,p+n*.083*r+v*.108*r])
++        m.put(verts,[[0,1,3],[1,2,3],[2,0,3]],metal,slot,n,wear=.55)
++
++def torso_weights(z):
++    return blend(0,1,smooth(88.,109.,z))
++
++def cuirass(m,enemy):
++    # The back is the dominant surface at game camera height. Shoulder
++    # blades, waist, rolled waist edge and spine relief follow the torso.
++    n=76 if not m.lod else 46
++    sl=32 if not m.lod else 19
++    def form(h,ang):
++        a=np.cos(ang);b=np.sin(ang)
++        front=np.maximum(a,0);back=np.maximum(-a,0)
++        k=np.asarray(h)
++        z=k+smooth(122,142,k)*(1.3*back-4.07*np.abs(b)**3-4.5*front**7)
++        width=np.interp(k,[85,93,98,107,119,129,134,140,144],[20.,18.04,17.9,18.52,20.56,21.15,20.93,19.77,16.66])
++        depth=np.interp(k,[85,91,99,106,111,120,127,133,139,144],[15.,14.,13.1,13.46,13.85,14.38,15.44,15.05,13.38,11.12])
++        width+=.79*enemy
++        onset=np.exp(-((k-126.5)/6.2)**2)
++        slabs=np.exp(-((k-126)/8.6)**2)*np.exp(-((np.abs(b)-.538)/.307)**2)
++        deltoid=np.exp(-((k-132)/6.4)**2)*np.abs(b)**8
++        chest=1.33*slabs+.62*onset-.63*np.exp(-(b/.088)**2)*onset
++        chest+=.63*np.exp(-((k-112.)/10.)**2)*np.exp(-((np.abs(b)-.238)/.151)**2)*(.493+.57*np.cos((k-101.)*1.064))
++        rear=.83*slabs+.67*onset-.836*np.exp(-(b/.134)**2)*smooth(99.,121.,k)
++        inset=.48*np.exp(-((k-115.0)/11.4)**2)+.27*np.exp(-((k-101.)/2.17)**2)
++        px=1.43+a*depth+front*chest-back*rear
++        py=b*(width+deltoid*.47-inset)
++        return np.stack([px,py,z+np.zeros_like(px)],axis=-1)
++    tint=BLACK if not enemy else IRON
++    finish=BRONZE if not enemy else BRASS
++    warm=BRASS if not enemy else GOLD
++    angles=circle(n)
++    radial=np.stack([np.cos(angles),np.sin(angles),angles*0.],-1)
++    # The under-tunic is gathered into the opening around the neck.
++    hs=np.array([85.,95.,117.,132.,140.,143.,144.8,145.2,144.8])
++    inside=form(np.minimum(hs[:,None],142.),angles)
++    fold=np.sin(14*angles+hs[:,None]*.21)+.41*np.sin(25*angles-.33*hs[:,None])
++    inside[:,:,:2]=(inside[:,:,:2]-[1.31,0.])*np.array([.97,.94,.92,.92,.982,1.,.94,.57,.38])[:,None,None]+[1.31,0.]
++    inside+=radial*fold[:,:,None]*.44
++    inside[-3:,:,2]+=np.array([3.2,3.91,1.47])[:,None]+.17*fold[-3:]
++    m.surface(inside,RED,torso_weights(hs)[:,None],radial,ao=.78+.093*fold)
++    # Closely fitted main shell with a flared edge, separate from belts.
++    levels=np.linspace(91.,142.2,sl)
++    p=form(levels[:,None],angles)
++    field=levels[:,None]
++    ridges=np.exp(-((field-106.)/1.5)**2)*.29+np.exp(-((field-93.)/1.43)**2)*.64
++    p+=radial*ridges[:,:,None]
++    ao=.816+.119*smooth(97.,106.,field)-.13*np.sin(angles*2)[None,:]**4
++    m.surface(p,tint,torso_weights(levels)[:,None],radial,ao=ao,smoothness=.054)
++    for row in (0,-1):
++        m.sweep(p[row],.58,finish,0 if row==0 else 1,Z,7,loop=True)
++    # Raised bronze breast and spine seams.
++    for front in (0,1):
++        sign=-1 if front else 1
++        theta=front*pi
++        spread=1 if front==0 else -1
++        for j in (-1,1):
++            z=np.linspace(98.5,140.,23)
++            a=theta+spread*j*(.64+.11*np.sin((z-99)/14)-.438*np.exp(-((z-119)/7.8)**2))
++            path=form(z,a)+np.stack([np.cos(a),np.sin(a),a*0],1)*.245
++            m.sweep(path,.238,finish,torso_weights(z)[:,None],Y,6,wear=.43)
++        # Ribbed cingulum with chasing around the top rim.
++        for j in range(3 if enemy else 2):
++            a=np.linspace(theta-1.385,theta+1.385,49)
++            h=132.+j*1.55+6.14*(np.sin(a)**2)-1.69*np.cos(a)**12
++            surface=form(h,a)
++            surface[:,0]+=sign*.361
++            m.sweep(surface,.318 if j==0 else .185,warm if j==0 else finish,1,Z,6)
++        if not m.lod:
++            for k in range(13):
++                a=theta-.994+k*.166
++                h=129.9+6.14*(np.sin(a)**2)-1.6*np.cos(a)**12
++                normal=np.array([np.cos(a),np.sin(a),0.])
++                m.orb(form(h,a)+normal*.51,normal,.52,BRASS,1,m=7,bands=4)
++    # Two leather braces with polished metal eyelets. At the back they
++    # cross into a medallion over the actual spine relief.
++    for face in (0,1):
++        for side in (-1,1):
++            h=np.linspace(98.6,141.2,33)
++            along=(h-98.6)/(141.2-98.6)
++            alpha=side*((along*1.79-.928) if face else (.844+.108*np.cos(along*3.14)))
++            alpha+=pi*face
++            forward=np.stack([np.cos(alpha),np.sin(alpha),alpha*0],axis=-1)
++            width=(.129 if not face else .154)
++            edges=[]
++            for d in (-1,1):
++                a=alpha+width*d
++                edge=form(h,a)+np.stack([np.cos(a),np.sin(a),a*0],axis=-1)*(.739+.15*side)
++                edges.append(edge)
++            link=torso_weights(h)[:,None]
++            m.strip(*edges,RUSSET if enemy else LEATHER,link,forward,detail=6,bulge=.387)
++            for track in edges:
++                m.sweep(track,.174,BRONZE if enemy else BLACK,link,Y,5)
++            if not m.lod:
++                for k in (4,7,10,21,25,28,30):
++                    loc=.5*(edges[0][k]+edges[1][k])+.38*forward[k]
++                    m.orb(loc,forward[k],.471,warm,torso_weights(h[k]),m=8,bands=4)
++        x=-14.54 if face else 17.95
++        normal=-X if face else X
++        base=np.array([x,0.,120.1])
++        rad=5.78 if face else 4.6
++        m.orb(base-normal*1.44,normal,rad*1.091,BLACK if not enemy else IRON,1,depth=.401,m=28,bands=9)
++        sun(m,base+normal*.624,normal,Y,Z,rad,1,warm,m.lod)
++    # Scarf collar. Bias-cut ridges and offset seams create folded wool.
++    count=22 if not m.lod else 11
++    t=np.linspace(0,1,count)[:,None]
++    ang=angles[None,:]
++    vel=1.18*np.sin(2*ang+t*4)+.54*np.cos(5*ang-t*3)
++    z0=133.46-5.51*np.cos(ang)**5-1.69*np.sin(ang)+.97*np.sin(4*ang+1.4)
++    z1=149.03-1.6*np.cos(ang)+1.9*np.sin(ang)+.46*np.sin(3*ang)
++    z=z0+(z1-z0)*t
++    creases=.572*np.sin(5*pi*t+1.32*ang+.97*np.cos(ang))+.337*np.sin(7*pi*t-2*ang+1.8)
++    rx=16.91*(1-t)+8.06*t+.49*vel+.87*np.sin(3.1*pi*t+ang)+creases
++    ry=22.62*(1-t)+9.97*t+.59*vel+1.1*np.sin(3.51*pi*t+ang)+creases
++    scarf=np.stack([1.77+rx*np.cos(ang),ry*np.sin(ang),z],axis=-1)
++    w=blend(1,2,smooth(137.,147.,z))
++    m.surface(scarf,RED if not enemy else VELVET,w,radial,ao=.733+.14*np.sin(3.8*pi*t+ang)+.055*vel+.109*creases)
++    for k in (0,-1):
++        ww=blend(1,2,.81 if k==-1 else .01)
++        m.sweep(scarf[k],.441 if k else .282,VELVET if k else PIPING,ww,Z,6,loop=True)
++    # Neck behind the collar, blended with the actor's original face.
++    path=np.array([[1.7,0,139.],[1.68,0,144.],[.91,0,149.],[.97,0,153.],[1.37,0,157.]])
++    m.barrel(path,X,Y,[9.,8.3,7.58,7.55,7.38],[9.3,8.41,7.71,7.25,7.49],SKIN,2,32,ao=.72)
++
++def skirt(m,enemy):
++    count=84 if not m.lod else 44
++    ang=circle(count)[None,:]
++    c=np.cos(ang);s=np.sin(ang)
++    r=np.stack([c,s,0*c],axis=-1)
++    def drape(t,a,layer=0.):
++        c=np.cos(a);s=np.sin(a)
++        rise=(1.23*np.cos(5*a+.26)+1.69*c*c)*t*t
++        df=np.sin(15*a+1.37*t+.42*np.sin(4*a))+.42*np.sin(a*28-.94*t)
++        dx=13.88+4.09*t+layer+df*(.17+.81*t)
++        dy=18.66+6.79*t+layer+df*(.29+1.196*t)
++        z=95.07-36.39*t+rise
++        return np.stack([1.85+c*dx,s*dy,z],axis=-1)
++    def locus(t,a):
++        across=.5+.5*np.tanh(4.7*np.sin(a))
++        hips=smooth(.175,.978,t)*(.718+.21*np.abs(np.sin(a)))
++        return bone(0)*(1.-hips[...,None])+hips[...,None]*blend(15,8,across)
++    t=np.linspace(0.,1.,15 if not m.lod else 8)[:,None]
++    p=drape(t,ang)
++    pleat=.839+.127*np.sin(15*ang+1.37*t+.42*np.sin(4*ang))
++    m.surface(p,RED,locus(t,ang),r,ao=pleat*(.627+.373*t))
++    for h,dt,mat in [(.939,.018,VELVET),(.972,.012,PIPING),(.99,.012,VELVET)]:
++        row=np.array([h,h+dt])[:,None]
++        m.surface(drape(row,ang,.18),mat,locus(row,ang),r,wear=.317)
++    # Two offset courses of independent leather pteruges. Each flap bends
++    # towards the nearer thigh instead of stretching across both legs.
++    for layer in range(2):
++        n=23 if layer==0 else 19
++        for i in range(n):
++            a=(i+.5*layer)*tau/n
++            drop=(.801-.18*layer)+.048*math.sin(a*4+layer)+.033*math.sin(i*13.21)
++            v=np.linspace(.015,drop,12 if not m.lod else 7)[:,None]
++            b=np.linspace(-1.,1.,7 if not m.lod else 4)[None,:]
++            angle=a+b*(.94+v*.026)*pi/n+.034*v**2*math.sin(i*3.5)
++            edge=1.-.069*b**2*(v/drop)**12
++            height=v*edge
++            normal=np.stack([np.cos(angle),np.sin(angle),angle*0],axis=-1)
++            depth=1.29+1.03*layer+.44*(1-b*b)+.21*np.sin(15*height+i)-.33*np.exp(-((b*.93)**2)/.26)
++            band=drape(height,angle,depth)
++            band[:,:,0]-=.28*height
++            bind=locus(height,angle)
++            shade=.84+.09*np.cos(b*3.14)+.1*np.sin(9*v+.48)+.051*math.cos(i*17)
++            m.surface(band,LEATHER if (i+layer)%3==1 else BLACK,bind,normal,ao=shade,closed=False)
++            if m.lod:continue
++            for col in [0,-1]:
++                m.sweep(band[:,col],.086,BRONZE,bind[:,col,None],normal[:,col],5)
++            section=band[-3:]
++            trim=section[-2:]+normal[-2:]*.19
++            m.surface(trim,BRASS if i%4 else IRON,bind[-2:],normal[-2:],ao=.83,wear=.36,closed=False)
++            j=len(b[0])//2
++            m.orb(band[-3,j]+normal[-3,j]*.22,normal[-3,j],.608 if layer else .426,GOLD,bind[-3,j],m=7,bands=4)
++    # Cinch and buckle with recessed centre leather and chased double rim.
++    h=np.array([88.45,88.93,89.58,90.18,92.8,95.3,97.26,97.77,98.29])
++    radii=np.array([1.18,1.27,1.48,1.32,1.24,1.03,.76,.68,.53])
++    path=np.column_stack([1.66+h*0,h*0,h])
++    rw=1.-smooth(89.,99.,h)
++    shape=m.barrel(path,X,Y,13.64+radii*.93+3.29*rw,18.5+radii*.8+3.986*rw,BLACK,torso_weights(h)[:,None],count)
++    # Return the rim into the cuirass. This closes the annular opening
++    # that becomes visible when the camera is high or the hips flex.
++    inner=shape[-1]*[.837,.828,1]+Z*.23
++    m.surface(np.stack([shape[-1],inner]),BLACK,torso_weights(h[-1]),Z)
++    ring=shape[3:7].copy()+r*.34
++    m.surface(ring,LEATHER,torso_weights(h[3:7])[:,None],r,ao=.83,wear=.219)
++    for j in (0,3):
++        m.sweep(ring[j],.22,BRONZE,torso_weights(h[3+j]),Z,6,loop=True)
++    for k in (1,3,6,8):
++        m.sweep(shape[k],.282 if k in (1,8) else .129,BRASS if k in (1,8) else BRONZE,torso_weights(h[k]),Z,6,loop=True)
++    for i in range(0,count,3 if not m.lod else 4):
++        a=i*tau/count
++        u=np.array([math.cos(a),math.sin(a),0.])
++        pos=shape[4,i]+u*.55
++        m.orb(pos,u,.742,BRASS,0,m=8,bands=4)
++    center=np.array([19.23,0.,93.55])
++    m.orb(center,X,5.336,BRONZE,0,rx=.87,depth=.247,m=20,bands=7)
++    sun(m,center+X*1.14,X,Y,Z,3.838,0,GOLD,m.lod)
++
++def sleeves(m,enemy):
++    for j,s in [(5,1),(12,-1)]:
++        shoulder,elbow,wrist=REF[j:j+3]
++        arm=unit(elbow-shoulder)
++        bx=unit(np.cross(arm,[0.,s,0.]))
++        by=unit(np.cross(bx,arm))
++        tall=s==-1 or enemy
++        side=Y*s
++        # Pleated undertunic and leather binding above the elbow.
++        u=np.array([-.197,-.158,-.068,.055,.215,.321,.408,.45,.471])
++        path=shoulder+u[:,None]*(elbow-shoulder)
++        row=np.array([6.7,8.73,9.83,10.12,9.89,9.53,8.66,8.22,8.06])
++        top=m.barrel(path,bx,by,row,row*.931,VELVET if tall else RED,j,32 if not m.lod else 18,curve=True)
++        for k in (6,8):
++            m.sweep(top[k],.29,BRASS if k==6 else BLACK,j,arm,5,loop=True)
++        # The dome covers the clavicle. Articulated scales below follow
++        # the upper arm; the shell never slabs over the inside of the elbow.
++        tip=shoulder+Z*1.4+side*.89
++        a=circle(42 if not m.lod else 22)[None,:]
++        b=np.linspace(.019,1.74,12 if not m.lod else 7)[:,None]
++        normal=(X*np.cos(a)[:,:,None]+side*np.sin(a)[:,:,None])*np.sin(b)[:,:,None]+Z*np.cos(b)[:,:,None]
++        shape=tip+normal*np.array([12.95,12.46,10.6 if tall else 9.8])
++        shape[:,:,2]+=np.sin(b)**2*(.98-1.24*np.sin(a))
++        shape[:,:,1]+=s*1.43*np.sin(b)
++        shape+=normal*(.423*np.cos(a*5.)*np.sin(b))[:,:,None]
++        m.surface(shape,IRON if tall else LEATHER,j,normal,smoothness=.35)
++        for k in (-1,-3):
++            m.sweep(shape[k],.43 if k==-1 else .171,BRASS if tall else BRONZE,j,Z,7,loop=True)
++        if not m.lod:
++            step=4
++            for i in range(0,shape.shape[1],step):
++                m.orb(shape[-2,i],normal[-2,i],.61,GOLD if tall else BRASS,j,m=8,bands=4)
++            for i in (4,12,20,28,36):
++                braid(m,shape[1:,i],Y,.192,BRONZE,j)
++        for ring in range(3 if tall else 1):
++            theta=np.linspace(-.53,pi+.53,29 if not m.lod else 15)
++            a=theta[None,:]
++            v=np.linspace(0,1,6)[:,None]
++            t=.043+ring*.128+v*.174+.017*np.sin(a)
++            ray=np.cos(a)[:,:,None]*bx+np.sin(a)[:,:,None]*by
++            width=12.83-.79*ring-.553*v+.54*np.sin(v*pi)
++            sheet=shoulder+(elbow-shoulder)*t[:,:,None]+ray*width[:,:,None]
++            cover=IRON if tall else BLACK
++            m.surface(sheet,cover,j,ray,ao=.687+.287*v,closed=False)
++            braid(m,sheet[-1],arm,.28,BRASS,j)
++            if not m.lod:
++                braid(m,sheet[-2],arm,.145,BRONZE,j)
++                for k in (3,len(theta)-4):
++                    m.orb(sheet[3,k],ray[0,k],.51,GOLD,j,m=8,bands=4)
++        # Bent arm guards with a dorsal ridge, stitched leather and bronze.
++        p=unit(wrist-elbow)
++        x=unit(np.cross(p,[0.,1.,0.]))
++        y=unit(np.cross(x,p))
++        if s<0:y=-y
++        v=np.array([.196,.214,.229,.28,.36,.572,.72,.834,.86,.89,.914])
++        h=np.array([5.59,5.94,6.184,6.134,5.94,5.25,4.68,4.03,3.92,3.89,3.75])
++        path=elbow+(wrist-elbow)*v[:,None]
++        vambrace=m.barrel(path,x,y,h,h*.923,LEATHER,j+1,32,curve=True)
++        for k in [1,3,7,9]:
++            m.sweep(vambrace[k],.265 if k in (1,9) else .146,BRASS if k in (1,9) else BLACK,j+1,p,5,loop=True)
++        v=np.linspace(0.,1.,13)[:,None]
++        a=np.linspace(-.34,pi+.34,21 if not m.lod else 11)[None,:]
++        ray=x*np.cos(a)[:,:,None]+y*np.sin(a)[:,:,None]
++        t=.266+.536*v-.114*np.sin(a)**2*(1.-v)**3+.123*np.sin(a)**2*v**4
++        width=6.81-2.317*v+.47*np.sin(v*pi)+.53*np.sin(5*a)**4
++        plate=elbow+(wrist-elbow)*t[:,:,None]+ray*width[:,:,None]
++        m.surface(plate,STEEL if enemy else IRON,j+1,ray,smoothness=.15,closed=False)
++        for k in (0,-1):braid(m,plate[k],p,.164,BRASS,j+1)
++        if not m.lod:
++            for k in (0,5,10,15,20):braid(m,plate[:,k],ray[0,k],.112,BRONZE,j+1)
++            for k in (1,19):
++                for l in (2,6,10):
++                    m.orb(plate[l,k],ray[0,k],.424,GOLD,j+1,m=7,bands=4)
++
++def legs(m,enemy):
++    for j,s in [(8,1),(15,-1)]:
++        hip,knee,foot=REF[j:j+3]
++        d=unit(knee-hip)
++        x=unit(np.cross(d,Y)); y=unit(np.cross(x,d))
++        # Fully covered upper legs remain inside the belted tunic even
++        # at the large hip flexion of a gallop or sprint.
++        v=np.array([.01,.056,.126,.203,.327,.463,.56,.589,.61])
++        rad=np.array([6.13,6.8,7.55,9.36,9.94,10.12,9.69,9.32,9.17])
++        path=hip+(knee-hip)*v[:,None]+X*1.49-Y*s*2.73
++        hem=m.barrel(path,x,y,rad*.987,rad,BLACK,j,28,curve=True)
++        for k in (6,8):
++            m.sweep(hem[k],.28,BLACK if k==8 else BRONZE,j,d,6,loop=True)
++        d=unit(foot-knee)
++        x=unit(np.cross(d,Y)); y=unit(np.cross(x,d))
++        v=np.array([.064,.122,.141,.163,.251,.386,.514,.573,.637,.697,.757,.818,.86,.903,.962,1.017,1.095])
++        w=np.array([6.79,7.27,7.28,7.56,8.,8.12,7.43,6.59,6.23,5.76,5.72,5.89,6.23,6.43,6.04,6.04,6.64])
++        path=knee+(foot-knee)*v[:,None]-X*(.78+1.67*np.sin(v*pi))[:,None]
++        lining=m.barrel(path,x,y,w,w*.88,BLACK,j+1,28 if not m.lod else 16,curve=True)
++        # Shearling lip turned inwards to hug the calf. The soft cuisse
++        # shares the thigh/calf blend at the knee instead of hanging open.
++        lip=path[0]+(lining[0]-path[0])*.65+Z*.29
++        m.surface(np.stack([lip,lining[0]]),LEATHER,j+1,-d,wear=.35)
++        v0=np.linspace(-.119,.147,11)
++        q0=knee+(foot-knee)*v0[:,None]-X*.62
++        r0=6.03+.44*np.cos(v0*28)+.39*np.sin(v0*65)
++        joins=blend(j,j+1,smooth(-.18,.19,v0))
++        soft=m.barrel(q0,x,y,r0+.92,r0*.96,UMBRA,joins[:,None],26,curve=True)
++        for k in (0,2,5,9):
++            braid(m,soft[k],d,.21,LEATHER,joins[k])
++        # A shaped, dished patella cup covers the inner top of the greave.
++        a=circle(32 if not m.lod else 16)
++        radius=np.array([.025,.22,.44,.66,.83,.91,1.,1.011])[:,None]
++        z=np.sin(a)*radius*6.74-.88*np.cos(2*a)*radius
++        lat=np.cos(a)*radius*6.03
++        bulge=6.43+3.21*(1-radius**2)+.369*np.cos(a*6)*radius**.46
++        cap=knee+X*bulge[:,:,None]+Y*lat[:,:,None]+Z*(z-.86)[:,:,None]
++        anchor=blend(j,j+1,.669)
++        m.surface(cap,STEEL if enemy else IRON,anchor,X,ao=.898)
++        for k in (-1,-3):m.sweep(cap[k],.29 if k==-1 else .146,BRASS,anchor,X,6,loop=True)
++        m.orb(knee+X*9.55-Z*.86,X,1.2,BRONZE,anchor,depth=.26,m=12)
++        if not m.lod:
++            for k in (1,8,15,23):m.orb(cap[-3,k]+X*.066,X,.498,GOLD,anchor,m=7,bands=4)
++        for k in (1,4,8,12,15):
++            strap=m.barrel(path[k-1:k+1],x,y,w[k-1:k+1]+.38,w[k-1:k+1]*.88+.52,LEATHER,j+1,26)
++            m.sweep(strap[1],.215,BRONZE,j+1,d,6,loop=True)
++            if not m.lod:
++                m.orb(strap[1,5 if s>0 else -5],Y*s,.804,BRASS,j+1,m=9,bands=5)
++        # Greaves narrow into the ankle and flare around the patella.
++        v=np.linspace(0.,1.,25 if not m.lod else 12)[:,None]
++        a=np.linspace(-1.82,1.82,29 if not m.lod else 17)[None,:]
++        w=8.15-2.86*v+1.674*np.sin(v*pi)
++        t=.133+v*.73-.134*np.cos(a)**2*(1.-v)**4+.109*np.cos(a)**2*v**4
++        ray=x*np.cos(a)[:,:,None]+y*np.sin(a)[:,:,None]
++        rib=.936*np.exp(-np.square(a/.22))+.425*np.cos(a*6.)*np.sin(v*pi)
++        p=knee+(foot-knee)*t[:,:,None]-X*(.34+1.178*np.sin(v*pi))[:,:,None]+ray*(w+rib)[:,:,None]
++        m.surface(p,STEEL if enemy else IRON,j+1,ray,ao=.857+.137*np.sin(pi*v),closed=False)
++        for k in (0,-1):
++            braid(m,p[k],d,.27,BRASS,j+1)
++            braid(m,p[:,k],Y,.188,BRONZE,j+1)
++        if not m.lod:
++            braid(m,p[:,14],Y,.176,BRASS,j+1)
++            for k in (2,26):
++                for row in (3,9,16,21):
++                    m.orb(p[row,k],ray[0,k],.58,BRASS,j+1,m=8,bands=4)
++        # Last-shaped boots with a raised toe box and stitched welt.
++        a=circle(40 if not m.lod else 24)[None,:]
++        cs=np.cos(a);sn=np.sin(a)
++        level=np.array([.22,.45,1.79,2.14,2.56,3.46,5.31,6.0,6.5,7.4,8.63,10.3,11.9,14.,15.05,15.5])
++        length=np.array([13.6,14.48,14.62,14.19,13.98,13.78,13.54,13.12,12.29,10.9,9.03,7.25,6.78,6.49,6.19,5.77])[:,None]
++        width=np.array([5.8,6.23,6.25,6.21,6.06,5.98,5.87,5.78,5.6,5.5,5.47,5.41,5.38,5.54,5.76,5.34])[:,None]
++        cx=np.array([6.41]*7+[6.12,5.57,4.5,2.81,1.18,.35,0.,0.,0.])[:,None]
++        px=cx+np.sign(cs)*abs(cs)**.777*length
++        py=sn*width*(1.+.091*cs)-s*.93*np.maximum(cs,0)**2
++        pz=level[:,None]+.85*np.maximum(cs,0)**4-.36*np.cos(a*2)*smooth(6.,9.,level[:,None])
++        boot=np.stack([px,py,pz-11.2],-1)+foot
++        rays=X*cs[:,:,None]+Y*sn[:,:,None]
++        m.surface(boot[:4],BLACK,j+2,rays)
++        m.surface(boot[3:],LEATHER,j+2,rays,ao=.97)
++        m.put(boot[0],[[0,k+1,k] for k in range(1,len(cs[0])-1)],BLACK,j+2,-Z)
++        for k in [2,4,11,14]:
++            m.sweep(boot[k],.279 if k in (2,14) else .168,BRONZE if k in (2,14) else BLACK,j+2,Z,5,loop=True)
++        if not m.lod:
++            for k in range(7,12):
++                for side in (1,-1):
++                    braid(m,np.linspace(boot[k,side*4],boot[k+1,-side*4],7)+X*.34,X,.174,LINEN,j+2)
++
++def build_suit(m,variant):
++    skin(m,variant)
++    skirt(m,variant)
++    cuirass(m,variant)
++    sleeves(m,variant)
++    legs(m,variant)
++    return m.join()
++
++def bake():
++    FOLDER.mkdir(exist_ok=True,parents=True)
++    for variant in (0,1):
++        out=FOLDER/f'SK_D2Suit{variant}.d2m'
++        with out.with_suffix('.tmp').open('wb') as f:
++            f.write(struct.pack('<4sI',b'D2A1',2))
++            for lod in (0,1):
++                p,t=build_suit(Sculpt(lod),variant)
++                assert p.shape[1]==22 and np.isfinite(p).all() and (p[:,:3].min(0)>[-45,-68,-1]).all()
++                f.write(struct.pack('<II',len(p),t.size))
++                f.write(p.astype('<f4').tobytes());f.write(t.astype('<i4').tobytes())
++                print('D2_SUIT',variant,lod,len(p),len(t),flush=True)
++        out.with_suffix('.tmp').replace(out)
++
++if __name__=='__main__':bake()
+diff --git a/Scripts/D2Plates.py b/Scripts/D2Plates.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..4cad4fe88a4ade34762113d53646cef50b57f10b335833f0e60eb4cd3c7b14c2
+--- /dev/null
++++ b/Scripts/D2Plates.py
+@@ -0,0 +1,200 @@
++"""Game-ready cage baking, high-mesh retention and export from Blender."""
++from D2Bench import *
++
++def relief(name,pixels=2048,distance=.47):
++    src=[o for o in sc.objects if o.get('bake')==name and o.get('cut')=='high']
++    dst=[o for o in sc.objects if o.get('bake')==name and o.get('cut')=='cage']
++    assert len(dst)==1 and len(src)>=1
++    dst=dst[0]
++    mat=dst.data.materials[0].copy()
++    mat.name='Game bake | '+name
++    dst.data.materials[0]=mat
++    img=mat.node_tree.nodes.new('ShaderNodeTexImage')
++    img.location=(483,-950)
++    # Omit unrelated ornaments from these two passes. The UV island uses
++    # a shared boundary and no overlap. The cage controls ray distance.
++    old={o:o.hide_render for o in sc.objects}
++    for o in old:o.hide_render=o not in src and o!=dst
++    active(dst)
++    for o in src:o.select_set(True)
++    sc.cycles.samples=9
++    sc.render.bake.use_clear=True
++    sc.render.bake.use_selected_to_active=True
++    sc.render.bake.cage_extrusion=distance
++    sc.render.bake.max_ray_distance=distance*2.19
++    sc.render.bake.margin=max(9,int(pixels*.007))
++    sc.render.bake.margin_type='EXTEND'
++    sc.render.bake.normal_space='TANGENT'
++    sc.render.bake.normal_g='NEG_Y'
++    sc.render.bake.normal_r='POS_X'
++    sc.render.bake.normal_b='POS_Z'
++    for kind,key in [('NORMAL','N'),('AO','AO')]:
++        size=pixels if kind=='NORMAL' else pixels//2
++        im=bpy.data.images.new('T_D2'+name+'_'+key,size,size,alpha=False,float_buffer=False)
++        im.colorspace_settings.name='Non-Color'
++        img.image=im
++        mat.node_tree.nodes.active=img
++        bpy.ops.object.bake(type=kind,normal_space='TANGENT',normal_g='NEG_Y',
++            use_selected_to_active=True,margin=sc.render.bake.margin,margin_type='EXTEND',
++            cage_extrusion=distance,max_ray_distance=distance*2.19)
++        im.file_format='PNG'
++        im.filepath_raw=str(art/(im.name+'.png'))
++        im.save()
++        print('D2_BAKE',im.name,size,len(src[0].data.polygons),len(dst.data.polygons),flush=True)
++        if kind=='NORMAL':
++            normal_image=im
++            img.label='AO bake'
++        else:ao_image=im
++    # Eevee/Cycles expect +Y. The file itself stays in DirectX orientation.
++    nt=mat.node_tree
++    def node(kind,x,y):
++        a=nt.nodes.new('ShaderNode'+kind);a.location=x,y
++        return a
++    spec=node('TexImage',-351,-1088);spec.image=normal_image
++    sep=node('SeparateColor',-31,-1070)
++    inv=node('Math',136,-1104);inv.operation='SUBTRACT';inv.inputs[0].default_value=1.
++    merge=node('CombineColor',341,-1041)
++    nm=node('NormalMap',508,-728)
++    nt.links.new(spec.outputs[0],sep.inputs[0])
++    nt.links.new(sep.outputs[1],inv.inputs[1])
++    for i in range(3):nt.links.new(inv.outputs[0] if i==1 else sep.outputs[i],merge.inputs[i])
++    nt.links.new(merge.outputs[0],nm.inputs['Color'])
++    nt.links.new(nm.outputs[0],nt.nodes.get('Principled BSDF').inputs['Normal'])
++    for o,h in old.items():o.hide_render=h
++    src[0].hide_render=True
++    return normal_image,ao_image
++
++def batch_objects(lod,weighted):
++    objs=[]
++    for o in sc.objects:
++        if o.get('cut') not in ('both','cage','low','fine'):continue
++        if o.get('cut')=='fine' and lod:continue
++        if o.hide_get():o.hide_set(False)
++        if o.type=='CURVE':
++            o.data.resolution_u=1
++            o.data.bevel_resolution=0 if lod or o.data.bevel_depth<.171 else 1
++        for mod in o.modifiers:
++            if mod.type=='BEVEL':mod.segments=1 if lod else min(mod.segments,2)
++            if mod.type=='SUBSURF' and lod:mod.levels=max(0,mod.levels-1)
++        if weighted and o.type=='MESH' and o.get('cut')!='cage' and len(o.data.vertices)>23:
++            collapse=o.modifiers.get('Game topology')
++            if not collapse:collapse=o.modifiers.new('Game topology','DECIMATE')
++            collapse.ratio=.211 if lod else .639 if 'Anatomy' in o.name else .461
++            collapse.use_collapse_triangulate=True
++        if lod and o.type=='CURVE' and o.data.bevel_depth<.174:continue
++        if lod and o.name.startswith(('Studded sole','Eyelet','Bronze pin','Lame boss','Pteryx rivet','Finger seam','Flute pin')):continue
++        objs.append(o)
++    return objs
++def extract(lod=0,weighted=False):
++    objs=batch_objects(lod,weighted)
++    deps=bpy.context.evaluated_depsgraph_get()
++    stream=[];face=[];total=0
++    for o in objs:
++        inst=o.evaluated_get(deps)
++        md=inst.to_mesh()
++        md.calc_loop_triangles()
++        nVert=len(md.vertices);nCorner=len(md.loops);nTri=len(md.loop_triangles)
++        if not nVert or not nTri:
++            inst.to_mesh_clear();continue
++        tag,tint,_,_=finish[o['finish']]
++        def values(data,name,cols,typ):
++            v=np.empty(len(data)*cols,typ)
++            data.foreach_get(name,v)
++            return v.reshape(-1,cols)
++        index=values(md.loops,'vertex_index',1,'i')[:,0]
++        pos=values(md.vertices,'co',3,'f')
++        mat=np.array(inst.matrix_world)
++        points=pos@mat[:3,:3].T+mat[:3,3]
++        orig=points[index]
++        P=orig*[1.,-1.,1.]
++        N0=values(md.corner_normals,'vector',3,'f')
++        N=norm(N0@np.linalg.inv(mat[:3,:3]))*[1.,-1.,1.]
++        t=values(md.loop_triangles,'loops',3,'i')
++        # Discard degenerate triangles on the inside of tiny bevels before import.
++        a,b,c=P[t].transpose(1,0,2)
++        d=np.cross(b-a,c-a)
++        valid=np.linalg.norm(d,axis=1)>2.e-5
++        t=t[valid]
++        if not len(t):inst.to_mesh_clear();continue
++        data=np.zeros((nCorner,22 if weighted else 14),dtype='f')
++        data[:,:6]=np.c_[P,N]
++        if o.get('cut')=='cage':
++            uv=values(md.uv_layers['Projection'].data,'uv',2,'f')
++            assert np.max(uv)<1.001 and np.min(uv)>=-.001
++            data[:,6:8]=np.c_[uv[:,0],1.-uv[:,1]]
++            tag+=32
++        else:
++            x,y,z=orig.T
++            if o.get('tiling')=='boards':
++                u,v=(x*.011+.12),(y*.032+.116)
++            else:
++                u=(y*.846-x*.419+.235*z)/37.66
++                v=(z*.874+x*.568+.316*y)/37.66
++            data[:,6:8]=np.c_[u,v]
++        data[:,8]=tag
++        data[:,9]=o.get('occlusion',1.)
++        data[:,10:13]=tint
++        data[:,13]=o.get('edge polish',.08)
++        if weighted:
++            groups={g.index:int(g.name[1:]) for g in o.vertex_groups if g.name.startswith('b') and g.name[1:].isdigit()}
++            if groups:
++                joints=np.zeros((nVert,8),'f')
++                for i,v in enumerate(md.vertices):
++                    vtx=sorted([(b.weight,groups[b.group]) for b in v.groups if b.group in groups and b.weight>1e-4],reverse=True)[:4]
++                    if not vtx:vtx=[(1.,o.get('fallback',0))]
++                    w,j=zip(*vtx)
++                    joints[i,:len(w)]=j
++                    joints[i,4:4+len(w)]=np.array(w)/sum(w)
++                data[:,14:22]=joints[index]
++            else:
++                assert 'bone' in o,o.name
++                data[:,14]=o['bone'];data[:,18]=1.
++        # Share smooth loop instances, preserving every hard edge and UV split.
++        data[:,3:6]=np.round(data[:,3:6],5)
++        used,remap=np.unique(t,return_inverse=True)
++        unique=data[used].copy();unique[unique==0]=0
++        key=np.ascontiguousarray(unique).view(np.dtype((np.void,4*unique.shape[1]))).ravel()
++        _,ix,inv=np.unique(key,return_index=True,return_inverse=True)
++        tri=inv.ravel()[remap.reshape(-1,3)]
++        out=unique[ix]
++        assert np.isfinite(out).all() and np.max(np.abs(out[:,:3]))<230.,(o.name,np.abs(out[:,:3]).max())
++        stream.append(out)
++        face.append(tri+total)
++        total+=len(out)
++        inst.to_mesh_clear()
++    v=np.concatenate(stream)
++    f=np.asarray(np.concatenate(face),'<i4')
++    print('D2_GAME_MESH',lod,len(v),len(f),v[:,:3].min(0).round(2),v[:,:3].max(0).round(2),flush=True)
++    return v,f
++def write_runtime(name,weighted=False,levels=1):
++    dest=art/(name+'.d2m')
++    sizes=[]
++    with dest.with_suffix('.partial').open('wb') as file:
++        file.write(struct.pack('<4sI',b'D2A1' if weighted else b'D2P2',levels))
++        for level in range(levels):
++            v,t=extract(level,weighted)
++            assert len(v)<450000 and np.min(t)>=0 and np.max(t)<len(v)
++            file.write(struct.pack('<II',len(v),t.size))
++            file.write(v.astype('<f4').tobytes())
++            file.write(t.tobytes())
++            sizes.append({'vertices':len(v),'triangles':len(t)})
++    dest.with_suffix('.partial').replace(dest)
++    (lab/(name+'.json')).write_text(json.dumps(sizes))
++def lossless_pack(name):
++    # Preserve all modelling modifiers and the separate sculpt/cage. No Studio
++    # file is copied to this scene. Includes local CC0 materials and bakes.
++    bpy.context.view_layer.update()
++    bpy.ops.object.select_all(action='DESELECT')
++    for area in bpy.context.screen.areas if bpy.context.screen else []:
++        if area.type=='VIEW_3D':
++            for space in area.spaces:
++                if space.type=='VIEW_3D':
++                    space.overlay.show_floor=False
++                    space.clip_start=.015
++                    space.shading.color_type='MATERIAL'
++                    space.shading.show_cavity=True
++                    if sc.camera:
++                        space.region_3d.view_perspective='CAMERA'
++    bpy.ops.file.pack_all()
++    bpy.ops.wm.save_as_mainfile(filepath=str(lab/(name+'.blend')),compress=True)
++    print('D2_SAVED',name,len(sc.objects),flush=True)
+diff --git a/Scripts/D2Smith.py b/Scripts/D2Smith.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..838d5bd6e73267d4844b8b0576a1769ca857d35576fccd0144e37bd0a80e8384
+--- /dev/null
++++ b/Scripts/D2Smith.py
+@@ -0,0 +1,200 @@
++"""Create local work-worn iron, brass, leather and wool in the D2 project."""
++import unreal as u
++from pathlib import Path
++project=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++exec((project/'Content/Python/init_unreal.py').read_text(encoding='utf-8-sig'))
++dest=folder+'/D2'
++source=project/'ArtSource'/'D2'/'PolyHaven'
++if not source.is_dir():source=project.parent/'D2-ArtSource'/'SourceData'/'PolyHaven'
++
++def install(file,suffix):
++    key='T_D2_'+file+'_'+suffix
++    path=dest+'/'+key
++    if not assets.does_asset_exist(path):
++        src=source/(file+'_'+suffix+'_2k.jpg')
++        assert src.is_file(),src
++        job=u.AssetImportTask()
++        for k,v in [('filename',str(src)),('destination_path',dest),('destination_name',key),
++                    ('automated',True),('save',True),('replace_existing',False)]:
++            job.set_editor_property(k,v)
++        u.AssetToolsHelpers.get_asset_tools().import_asset_tasks([job])
++    tex=assets.load_asset(path)
++    assert tex,path
++    if suffix=='nor_dx':
++        tex.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_NORMALMAP)
++        tex.set_editor_property('srgb',False)
++        tex.set_editor_property('flip_green_channel',False)
++    elif suffix=='arm':
++        tex.set_editor_property('compression_settings',u.TextureCompressionSettings.TC_MASKS)
++        tex.set_editor_property('srgb',False)
++    assert assets.save_loaded_asset(tex,False)
++    return tex
++
++maps={}
++for family,short in [('rusty_iron_02','Iron'),('fabric_leather_02','Hide')]:
++    for suffix,kind in [('diff','COLOR'),('arm','MASKS'),('nor_dx','NORMAL')]:
++        maps[short+suffix]=(install(family,suffix),kind)
++def import_bake(name,key):
++    src=project/'ArtSource'/'D2'/('T_D2'+name+'_'+key+'.png')
++    if not src.is_file():return None
++    job=u.AssetImportTask()
++    for k,v in [('filename',str(src)),('destination_path',dest),('destination_name',src.stem),
++                ('automated',True),('save',True),('replace_existing',True)]:
++        job.set_editor_property(k,v)
++    u.AssetToolsHelpers.get_asset_tools().import_asset_tasks([job])
++    t=assets.load_asset(dest+'/'+src.stem)
++    assert t,src
++    kind=u.TextureCompressionSettings.TC_NORMALMAP if key=='N' else u.TextureCompressionSettings.TC_MASKS
++    t.set_editor_property('compression_settings',kind)
++    t.set_editor_property('srgb',False)
++    t.set_editor_property('flip_green_channel',False)
++    assert assets.save_loaded_asset(t,False)
++    return t
++bakes={}
++for key in ('Lion','Blade','Aquila','Shell','Scale','Gorget'):
++    normal=import_bake(key,'N')
++    if normal:bakes[key]=(normal,import_bake(key,'AO'))
++def start(name):
++    m=master(name)
++    if not m:
++        m=assets.load_asset(folder+'/'+name)
++        lib.delete_all_material_expressions(m)
++    return m
++def node(cls,x,y,**kw):
++    return expression(mat,getattr(u,'MaterialExpression'+cls),x,y,**kw)
++def link(arg,target,key):
++    n,pin=arg if isinstance(arg,tuple) else (arg,'')
++    assert lib.connect_material_expressions(n,pin,target,key),(key,pin)
++def custom(body,inputs,x,y,n=3):
++    fields=[]
++    for key in inputs:
++        field=u.CustomInput()
++        field.set_editor_property('input_name',key)
++        fields.append(field)
++    typ=getattr(u.CustomMaterialOutputType,'CMOT_FLOAT'+str(n))
++    obj=node('Custom',x,y,inputs=fields,code=body,output_type=typ)
++    for k,v in inputs.items():link(v,obj,k)
++    return obj
++def prop(value,name):
++    assert lib.connect_material_property(value,'',getattr(mp,'MP_'+name))
++def sample(texture,uv,y,kind='COLOR',x=-1560):
++    tex=assets.load_asset(texture) if isinstance(texture,str) else texture
++    assert tex,texture
++    obj=node('TextureSample',x,y,texture=tex,sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+kind))
++    link(uv,obj,'UVs')
++    return (obj,'RGB')
++def scalar(key,y,val=0):
++    return node('ScalarParameter',-2170,y,parameter_name=key,default_value=val)
++def tint(key,y,r,g,b):
++    return node('VectorParameter',-2190,y,parameter_name=key,default_value=u.LinearColor(r,g,b,1.))
++
++mat=start('M_D2Forge')
++mat.set_editor_property('used_with_skeletal_mesh',True)
++mat.set_editor_property('two_sided',True)
++U=[node('TextureCoordinate',-3160,250+i*164,coordinate_index=i) for i in range(4)]
++# Channel 1 encodes fabric type and crevice occlusion. Channels 2 and 3
++# carry linear dye values, leaving real UVs for the surface samples.
++skin=tint('Complexion',-660,.571,.304,.168)
++hue=tint('Livery',-440,.29,.032,.016)
++alloy=tint('Alloy',-210,.89,.75,.69)
++aged=scalar('RoadWear',-891,.28)
++wet=scalar('Wet',-1073,0.)
++uv=custom("""
++    float k=fmod(round(Surface.x),32.);
++    return P*(k==0.?1.85:k==4.||k==8.?1.5:k==3.?.82:k==12.?1.0:.937);
++""",{'P':U[0],'Surface':U[1]},-2450,350,2)
++textures={k:sample(t,uv,430*j,kind) for j,(k,(t,kind)) in enumerate(maps.items())}
++linen=sample(folder+'/Surfaces/T_Linen_D',uv,2610)
++nlinen=sample(folder+'/Surfaces/T_Linen_N',uv,3040,'NORMAL')
++dust=sample('/Game/Headland/Sources/T_coast_sand_03_D_9b096d',uv,3470)
++pore=sample('/Game/Headland/Sources/T_coast_sand_03_N_42e3e6',uv,3905,'NORMAL')
++timber=sample('/Game/Headland/Sources/T_weathered_brown_planks_D_ebc089',uv,4340)
++timber_n=sample('/Game/Headland/Sources/T_weathered_brown_planks_N_9b59a8',uv,4774,'NORMAL')
++def relief(key,tex,y,kind):
++    tex=node('TextureSampleParameter2D',-1550,y,parameter_name=key,texture=tex,
++             sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+kind))
++    link(U[0],tex,'UVs')
++    return (tex,'RGB')
++sculpt=relief('Sculpt',bakes['Lion'][0],5220,'NORMAL')
++patina=relief('Chasing',bakes['Lion'][1],5680,'MASKS')
++shared={'Mark':U[1],'RG':U[2],'Blue':U[3],'P':U[0],'Skin':skin,'Cloth':hue,'Alloy':alloy,
++        'Dirt':aged,'Rain':wet,'Iron':textures['Irondiff'],'Hide':textures['Hidediff'],
++        'MetalMasks':textures['Ironarm'],'Woven':linen,'Dust':dust,'Timber':timber,'Pit':patina}
++# 0 skin, 1 iron, 2 brass, 3 hide, 4 dyed wool, 5 leather trim, 6 dark
++# enamel, 7 edge polish, 8 linen, 9 tunic trim, 10 horn, 11 crested hair.
++prop(custom("""
++    int k=(int)round(Mark.x)%32;
++    float occ=clamp(Mark.y,.09,1.22);
++    if(Mark.x>31.)occ*=lerp(.266,1.,smoothstep(.061,.929,Pit.r));
++    float3 base=float3(RG.rg,Blue.x);
++    float detail=saturate(Blue.y);
++    float3 c=base;
++    float grain=dot(Iron,float3(.27,.58,.15));
++    float worn=saturate((grain-.016)*23.+Dust.r*.35+detail*.45);
++    float soil=saturate((.94-MetalMasks.r)*4.8+.4+Iron.r*6.7-Iron.g*13.-Dust.g*.52)*Dirt;
++    float dent=saturate(.47+(MetalMasks.g-.737)*4.16+(Dust.r-.31)*.96);
++    float furrow=sin(77.65*P.x+4.31*P.y+sin(P.x*6.1+P.y*15.)*.41);
++    float scratch=pow(saturate(furrow),61.)*saturate(21.*(Iron.r-.045))*.54;
++    scratch+=pow(saturate(sin(63.*P.y-27.*P.x+Dust.g*1.66)),83.)*.54*(1.-dent);
++    scratch*=saturate(1.-length(fwidth(P))*27.);
++    if(k==0){
++        c=Skin*base*float3(1.,.994,.947)*(.642+.486*Dust.g+.207*Woven.r);
++        c=lerp(c,c*float3(.87,.65,.56),detail);
++        c=lerp(c,c*float3(.29,.173,.146),saturate((.045-Iron.r)*27.)*Dirt*.37);
++    }
++    if(k==1||k==2||k==7){
++        c*=clamp(.117+.35*MetalMasks.r+grain*7.9+.43*Dust.r+.25*dent,.389,1.38);
++        if(k==1)c*=Alloy;
++        c=lerp(c,c*float3(.729,.39,.159),soil*1.3);
++        c+=float3(.086,.071,.054)*detail*(.43+.82*worn)+scratch*float3(.18,.143,.119);
++        c=lerp(c,float3(.12,.056,.02),saturate((.906-MetalMasks.r)*7.36)*Dirt);
++    }
++    if(k==3||k==5||k==9){
++        c*=clamp(.191+3.69*Hide.r+2.4*Hide.g,.354,1.93)*(.81+.66*Dust.g);
++        c=lerp(c,lerp(c,float3(.198,.086,.033),.395),detail*.59+scratch*Dirt);
++        c*=.874+.236*dent;
++        if(k==9)c*=Cloth;
++    }
++    if(k==4||k==8){
++        c*=clamp(.403+2.11*Woven.r,.42,1.51)*(.734+.62*Dust.r);
++        if(k==4)c*=Cloth;
++        float stripe=sin(P.x*603.+.49*sin(P.y*70.));
++        c*=.951+.063*stripe;
++        c=lerp(c,c*float3(.596,.469,.367),soil*.75);
++    }
++    if(k==6)c*=.59+.88*Dust.r+.45*grain;
++    if(k==10)c*=.7+.56*Dust.r+.5*Woven.r;
++    if(k==11)c*=.72+.26*cos(P.x*1283.+.69*sin(P.y*46.))+.269*sin(P.x*449.)+.44*Dust.g;
++    if(k==12)c*=.21+3.4*Timber;
++    if(k==13){
++        c*=Cloth*clamp(.188+4.09*Hide.r,.39,1.47);
++        c=lerp(c,float3(.074,.027,.009),saturate((.157-Hide.r)*5.32+soil+scratch*.66)*.83);
++    }
++    if(k==14)c*=.371+1.32*MetalMasks.g+.64*Dust.r;
++    if(k==15)c*=.836+2.1*grain;
++    c*=occ*(1.-Rain*(k==0?.081:k==3?.46:.18));
++    return max(.002,c);
++""",shared,-515,52),'BASE_COLOR')
++prop(custom("""
++    int k=(int)round(Mark.x)%32;
++    float3 n=k==3||k==5||k==9||k==13?H:k==4||k==8?L:k==0?S:k==12?Wood:M;
++    float amp=k==0?.163:k==3||k==5||k==9?1.07:k==1||k==2?1.48:k==4||k==8?.96:k==7?.377:.412;
++    float3 local=float3(n.xy*amp,1.);
++    if(Mark.x>31.)local=float3(Relief.xy+.582*local.xy,Relief.z);
++    return normalize(local);
++""",{'Mark':U[1],'M':textures['Ironnor_dx'],'H':textures['Hidenor_dx'],'L':nlinen,'S':pore,
++     'Wood':timber_n,'Relief':sculpt},-503,679),'NORMAL')
++prop(custom("""
++    int k=(int)round(Mark.x)%32;
++    float r=k==0?.53:k==1?.413:k==2?.379:k==7?.277:k==4||k==8?.82:k==11?.734:k==15?.167:k==12?.709:.613;
++    r+=k==3||k==5||k==9?(H.g-.46)*.774:k==0?(H.g-.455)*.127:(M.g-.737)*.968;
++    return clamp(r-.14*Tip.y-.22*Rain+.12*(1.-Mark.y),.13,.97);
++""",{'Mark':U[1],'Tip':U[3],'M':textures['Ironarm'],'H':textures['Hidearm'],'Rain':wet},-372,1330,1),'ROUGHNESS')
++prop(custom("""
++    int k=(int)round(Mark.x)%32;
++    return k==1||k==2?.887:k==7?.963:k==6?.319:k==14?.479:k==15?.26:0.;
++""",{'Mark':U[1]},-390,1780,1),'METALLIC')
++prop(custom("return lerp(.53,1.,saturate(Mark.y))*lerp(.89,1.,saturate(Mask.r))*(Mark.x>31.?Pit.r:1.);",
++     {'Mark':U[1],'Mask':textures['Ironarm'],'Pit':patina},-390,2084,1),'AMBIENT_OCCLUSION')
++assert assets.save_loaded_asset(mat,False)
++u.log('D2_FORGE_READY')
+diff --git a/Scripts/D2SuitImport.py b/Scripts/D2SuitImport.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..584312bf63eb71ca7958c8b5d8bc7d01704b6783bef56f9bd19d2d2e9ebfff55
+--- /dev/null
++++ b/Scripts/D2SuitImport.py
+@@ -0,0 +1,15 @@
++"""Bake new costume assets using SK_Minwoo's unchanged reference skeleton."""
++from pathlib import Path
++import unreal as u
++e=u.EditorAssetLibrary
++master=e.load_asset('/Game/Headland/Cast/Littoral41/SK_Minwoo')
++surface=e.load_asset('/Game/BBAEBIUS/Generated/M_D2Forge')
++assert master and surface
++project=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++for i in range(2,8):
++    if not (project/'ArtSource'/'D2'/f'SK_D2Suit{i}.d2m').is_file():continue
++    suit=u.D2Atelier.import_costume(master,surface,i)
++    assert suit, i
++    assert suit.get_editor_property('skeleton')==master.get_editor_property('skeleton')
++    assert e.save_loaded_asset(suit,False)
++    u.log(f'D2_SUIT_OK {suit.get_name()}')
+diff --git a/Scripts/D2Tailor.py b/Scripts/D2Tailor.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..dc0ebaf23764c65fe25e1b99b5fab4957741d9a70177346dafa37c3dd866f052
+--- /dev/null
++++ b/Scripts/D2Tailor.py
+@@ -0,0 +1,50 @@
++"""Read a rest-pose fitting form. Never alter the Studio FBX or the actor."""
++import bpy,sys
++from pathlib import Path
++import numpy as np
++root=Path(sys.argv[sys.argv.index('--')+1])
++atelier=root.parent/'D2-ArtSource'/'Atelier'
++atelier.mkdir(exist_ok=True,parents=True)
++bpy.ops.wm.read_factory_settings(use_empty=True)
++source=root/'ArtSource'/'Minwoo'/'Littoral41'/'SK_Minwoo.fbx'
++bpy.ops.wm.fbx_import(filepath=str(source))
++o=bpy.data.objects['SK_Minwoo']
++m=o.data
++p=np.empty(len(m.vertices)*3,'f')
++m.vertices.foreach_get('co',p)
++mat=np.array(o.matrix_world)
++p=(p.reshape(-1,3)@mat[:3,:3].T+mat[:3,3])*np.array([100,-100,100])
++assert 143.<np.max(p[:,2])<190.
++m.calc_loop_triangles()
++q=np.empty(len(m.loop_triangles)*3,'i')
++m.loop_triangles.foreach_get('vertices',q)
++q=q.reshape(-1,3)
++part=np.empty(len(m.loop_triangles),'i')
++m.loop_triangles.foreach_get('material_index',part)
++bone=np.zeros((len(m.vertices),18),'f')
++for v in m.vertices:
++    for b in v.groups:
++        if b.group<18:bone[v.index,b.group]=b.weight
++names=[s.name for s in o.material_slots]
++data={}
++for s in ['Skin','Shorts','Weave','Sash','Nails']:
++    sel=q[part==names.index(s)]
++    v,q0=np.unique(sel,return_inverse=True)
++    data[s+'_p']=p[v].astype('f')
++    data[s+'_f']=q0.reshape(-1,3).astype('i')
++    data[s+'_w']=bone[v]
++    print('FORM',s,len(v),'mass',np.percentile(bone[v].sum(-1),[0,25,75]).round(2))
++if m.shape_keys:
++    keys=m.shape_keys.key_blocks
++    print('MORPHS',[k.name for k in keys])
++    closed=p.copy()
++    for k in keys:
++        if not any(key in k.name for key in ('Clasp','Fold')):continue
++        shape=np.empty(len(m.vertices)*3,'f')
++        k.data.foreach_get('co',shape)
++        dst=(shape.reshape(-1,3)@mat[:3,:3].T+mat[:3,3])*np.array([100,-100,100])
++        closed+=(dst-p)*.88
++    v=np.unique(q[part==names.index('Skin')])
++    data['Grip_p']=closed[v].astype('f')
++np.savez(atelier/'tailor.npz',**data)
++print('BLENDER_FORM',bpy.app.version_string,[g.name for g in list(o.vertex_groups)[:18]])
+diff --git a/Source/BBAEBIUS/D2Atelier.cpp b/Source/BBAEBIUS/D2Atelier.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..d86a05b608eaa8f55e5459f97207f6ea178017f6bb2091c1921baa4d9bb82380
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Atelier.cpp
+@@ -0,0 +1,214 @@
++#include "D2Atelier.h"
++#include "Engine/SkeletalMesh.h"
++#include "Engine/StaticMesh.h"
++#include "Materials/MaterialInterface.h"
++
++#if WITH_EDITOR
++#include "AssetRegistry/AssetRegistryModule.h"
++#include "MeshDescription.h"
++#include "Misc/FileHelper.h"
++#include "Misc/Paths.h"
++#include "Serialization/MemoryReader.h"
++#include "SkeletalMeshAttributes.h"
++#include "StaticMeshAttributes.h"
++#include "SkinWeightsAttributesRef.h"
++#include "StaticToSkeletalMeshConverter.h"
++#include "UObject/Package.h"
++
++namespace D2Dress {
++// Blender corner attributes are in UE centimetres. No FBX reorientation
++// or bone renaming is applied to the performance skeleton.
++static bool Read(FMeshDescription& Desc, FMemoryReader& Data, const FReferenceSkeleton& Rig){
++    int32 Nv=0,Ni=0;
++    Data<<Nv<<Ni;
++    if(Nv<20 || Nv>450000 || Ni<3 || Ni%3 || Ni>Nv*10 ||
++       Data.TotalSize()-Data.Tell()<int64(Nv)*88+int64(Ni)*4)return false;
++    static const FName Labels[]={TEXT("pelvis"),TEXT("spine_01"),TEXT("neck_01"),TEXT("head"),
++        TEXT("clavicle_r"),TEXT("upperarm_r"),TEXT("lowerarm_r"),TEXT("hand_r"),
++        TEXT("thigh_r"),TEXT("calf_r"),TEXT("foot_r"),TEXT("clavicle_l"),
++        TEXT("upperarm_l"),TEXT("lowerarm_l"),TEXT("hand_l"),
++        TEXT("thigh_l"),TEXT("calf_l"),TEXT("foot_l")};
++    int32 Bones[UE_ARRAY_COUNT(Labels)]={};
++    for(int32 I=0;I<int32(UE_ARRAY_COUNT(Labels));I++){
++        Bones[I]=Rig.FindBoneIndex(Labels[I]);
++        if(Bones[I]<0)return false;
++    }
++    FSkeletalMeshAttributes A(Desc);
++    A.Register();
++    auto Positions=A.GetVertexPositions();
++    auto Normals=A.GetVertexInstanceNormals();
++    auto Tangents=A.GetVertexInstanceTangents();
++    auto Sign=A.GetVertexInstanceBinormalSigns();
++    auto Weights=A.GetVertexSkinWeights();
++    auto UV=A.GetVertexInstanceUVs();
++    UV.SetNumChannels(4);
++    const auto Group=Desc.CreatePolygonGroup();
++    A.GetPolygonGroupMaterialSlotNames()[Group]=TEXT("Panoply");
++    Desc.ReserveNewVertices(Nv);
++    Desc.ReserveNewVertexInstances(Nv);
++    Desc.ReserveNewTriangles(Ni/3);
++    for(int32 I=0;I<Nv;I++){
++        float V[22];
++        Data.Serialize(V,sizeof(V));
++        for(float Q:V)if(!FMath::IsFinite(Q))return false;
++        auto Vert=Desc.CreateVertex();
++        auto Inst=Desc.CreateVertexInstance(Vert);
++        FVector3f N=FVector3f(V[3],V[4],V[5]).GetSafeNormal(1.e-7f,FVector3f::UpVector);
++        const FVector3f Axis=FMath::Abs(N.Z)>.95f?FVector3f::RightVector:FVector3f::UpVector;
++        Positions[Vert]=FVector3f(V[0],V[1],V[2]);
++        Normals[Inst]=N;
++        Tangents[Inst]=(Axis^N).GetSafeNormal();
++        Sign[Inst]=1.f;
++        for(int K=0;K<4;K++)UV.Set(Inst,K,FVector2f(V[6+K*2],V[7+K*2]));
++        TArray<UE::AnimationCore::FBoneWeight,TInlineAllocator<4>> Links;
++        for(int K=0;K<4;K++){
++            const float Value=V[18+K];
++            const int Id=int(V[14+K]);
++            if(Value<0.f || Value>1.001f || Id<0 || Id>=int(UE_ARRAY_COUNT(Labels)))return false;
++            if(Value>.0001f)Links.Emplace(Bones[Id],Value);
++        }
++        if(Links.IsEmpty())return false;
++        Weights.Set(Vert,MakeArrayView(Links));
++    }
++    for(int I=0;I<Ni;I+=3){
++        int32 X=0,Y=0,Z=0;
++        Data<<X<<Y<<Z;
++        if(X<0||X>=Nv||Y<0||Y>=Nv||Z<0||Z>=Nv||X==Y||X==Z||Y==Z)return false;
++        const FVertexInstanceID Corners[]={FVertexInstanceID(X),FVertexInstanceID(Y),FVertexInstanceID(Z)};
++        Desc.CreateTriangle(Group,Corners);
++    }
++    return !Data.IsError();
++}
++// Each stream already has split normal/UV seams and uses Unreal winding.
++// LOD0 preserves the Blender triangulation. LOD1/2 collapse in the editor.
++static bool ReadObject(FMeshDescription& Desc,FMemoryReader& Data) {
++    int32 Magic=0,Levels=0,N=0,Count=0;
++    Data<<Magic<<Levels<<N<<Count;
++    if(Magic!=0x32503244||Levels!=1||N<3||N>450000||Count<3||Count%3||Count>9*N||
++       Data.TotalSize()-Data.Tell()!=56ll*N+4ll*Count)return false;
++    FStaticMeshAttributes Attr(Desc);
++    Attr.Register();
++    auto P=Attr.GetVertexPositions();
++    auto UV=Attr.GetVertexInstanceUVs();
++    auto Normal=Attr.GetVertexInstanceNormals();
++    UV.SetNumChannels(4);
++    auto Group=Desc.CreatePolygonGroup();
++    Attr.GetPolygonGroupMaterialSlotNames()[Group]=TEXT("Worked metal");
++    Desc.ReserveNewVertices(N);
++    Desc.ReserveNewVertexInstances(N);
++    Desc.ReserveNewTriangles(Count/3);
++    for(int32 I=0;I<N;I++){
++        float V[14];
++        Data.Serialize(V,sizeof(V));
++        for(float A:V)if(!FMath::IsFinite(A))return false;
++        auto Vert=Desc.CreateVertex();
++        auto Inst=Desc.CreateVertexInstance(Vert);
++        P[Vert]=FVector3f(V[0],V[1],V[2]);
++        Normal[Inst]=FVector3f(V[3],V[4],V[5]).GetSafeNormal(1.e-8f,FVector3f::UpVector);
++        if(P[Vert].SizeSquared()>200.f*200.f)return false;
++        for(int J=0;J<4;J++)UV.Set(Inst,J,FVector2f(V[6+J*2],V[7+J*2]));
++    }
++    for(int32 I=0;I<Count;I+=3){
++        int32 A=0,B=0,C=0;
++        Data<<A<<B<<C;
++        if(A<0||A>=N||B<0||B>=N||C<0||C>=N||A==B||B==C||C==A)return false;
++        const FVertexInstanceID Corners[]={FVertexInstanceID(A),FVertexInstanceID(B),FVertexInstanceID(C)};
++        Desc.CreateTriangle(Group,Corners);
++    }
++    return !Data.IsError()&&Data.AtEnd();
++}
++}
++#endif
++
++UStaticMesh* UD2Atelier::ImportMetalwork(const FString& Model,UMaterialInterface* Surface){
++#if WITH_EDITOR
++    if(!Surface||Model.IsEmpty()||Model.Len()>40)return nullptr;
++    for(TCHAR C:Model)if(!FChar::IsAlnum(C))return nullptr;
++    FString Name=TEXT("SM_D2")+Model;
++    const FString Key=TEXT("/Game/BBAEBIUS/Generated/D2/")+Name;
++    TArray<uint8> Raw;
++    if(!FFileHelper::LoadFileToArray(Raw,*(FPaths::ProjectDir()/TEXT("ArtSource/D2")/(Name+TEXT(".d2m")))))return nullptr;
++    FMemoryReader Reader(Raw,true);
++    FMeshDescription Desc;
++    if(!D2Dress::ReadObject(Desc,Reader))return nullptr;
++    UPackage* Package=CreatePackage(*Key);
++    Package->FullyLoad();
++    auto* Mesh=FindObject<UStaticMesh>(Package,*Name);
++    const bool New=!Mesh;
++    if(New){
++        Mesh=NewObject<UStaticMesh>(Package,*Name,RF_Public|RF_Standalone|RF_Transactional);
++        Mesh->InitResources();
++        Mesh->SetLightingGuid();
++    }else Mesh->Modify();
++    Mesh->GetStaticMaterials().Reset();
++    Mesh->GetStaticMaterials().Emplace(Surface,FName(TEXT("Worked metal")),FName(TEXT("Worked metal")));
++    Mesh->SetNumSourceModels(3);
++    Mesh->SetAutoComputeLODScreenSize(false);
++    for(int32 L=0;L<3;L++){
++        auto& ModelLOD=Mesh->GetSourceModel(L);
++        auto& Settings=ModelLOD.BuildSettings;
++        Settings.bRecomputeNormals=false;
++        Settings.bRecomputeTangents=true;
++        Settings.bUseMikkTSpace=true;
++        Settings.bRemoveDegenerates=true;
++        Settings.bGenerateLightmapUVs=false;
++        Settings.bUseFullPrecisionUVs=true;
++        ModelLOD.ScreenSize.Default=L==0?1.f:L==1?.168f:.046f;
++        ModelLOD.ReductionSettings.BaseLODModel=0;
++        ModelLOD.ReductionSettings.PercentTriangles=L==0?1.f:L==1?.341f:.083f;
++    }
++    const int32 Count=Desc.Triangles().Num();
++    Mesh->CreateMeshDescription(0,MoveTemp(Desc));
++    Mesh->CommitMeshDescription(0);
++    Mesh->SetLightMapCoordinateIndex(0);
++    Mesh->Build(true);
++    if(New)FAssetRegistryModule::AssetCreated(Mesh);
++    Mesh->MarkPackageDirty();
++    UE_LOG(LogTemp,Display,TEXT("D2_SMITH %s triangles=%d"),*Name,Count);
++    return Mesh;
++#else
++    return nullptr;
++#endif
++}
++
++USkeletalMesh* UD2Atelier::ImportCostume(USkeletalMesh* Source,UMaterialInterface* Surface,int32 Variant){
++#if WITH_EDITOR
++    if(!Source||!Surface||Variant<0||Variant>7)return nullptr;
++    const FString Name=FString::Printf(TEXT("SK_D2Suit%d"),Variant);
++    const FString Key=TEXT("/Game/BBAEBIUS/Generated/D2/")+Name;
++    TArray<uint8> Raw;
++    if(!FFileHelper::LoadFileToArray(Raw,*(FPaths::ProjectDir()/TEXT("ArtSource/D2")/(Name+TEXT(".d2m")))))return nullptr;
++    FMemoryReader Data(Raw,true);
++    int32 Magic=0,Levels=0;
++    Data<<Magic<<Levels;
++    if(Magic!=0x31413244 || Levels<1 || Levels>3)return nullptr;
++    TArray<TUniquePtr<FMeshDescription>> Parts;
++    TArray<const FMeshDescription*> LODs;
++    for(int I=0;I<Levels;I++){
++        auto Part=MakeUnique<FMeshDescription>();
++        if(!D2Dress::Read(*Part,Data,Source->GetRefSkeleton()))return nullptr;
++        LODs.Add(Part.Get());
++        Parts.Add(MoveTemp(Part));
++    }
++    if(!Data.AtEnd())return nullptr;
++    UPackage* Package=CreatePackage(*Key);
++    Package->FullyLoad();
++    const bool New=!FindObject<USkeletalMesh>(Package,*Name);
++    USkeletalMesh* Mesh=NewObject<USkeletalMesh>(Package,*Name,RF_Public|RF_Standalone|RF_Transactional);
++    Mesh->SetSkeleton(Source->GetSkeleton());
++    TArray<FSkeletalMaterial> Surfaces;
++    Surfaces.Emplace(Surface,true,false,FName(TEXT("Panoply")),FName(TEXT("Panoply")));
++    FStaticToSkeletalMeshConverter::FInitializationParams Params;
++    Params.Materials=Surfaces;
++    Params.bRecomputeNormals=false;
++    Params.bRecomputeTangents=true;
++    if(!FStaticToSkeletalMeshConverter::InitializeSkeletalMeshFromMeshDescriptions(Mesh,LODs,Source->GetRefSkeleton(),Params))return nullptr;
++    if(New)FAssetRegistryModule::AssetCreated(Mesh);
++    Mesh->MarkPackageDirty();
++    UE_LOG(LogTemp,Display,TEXT("D2_ATELIER %s vertex=%d triangles=%d levels=%d"),*Name,
++        LODs[0]->Vertices().Num(),LODs[0]->Triangles().Num(),Mesh->GetLODNum());
++    return Mesh;
++#else
++    return nullptr;
++#endif
++}
+diff --git a/Source/BBAEBIUS/D2Atelier.h b/Source/BBAEBIUS/D2Atelier.h
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..6bd1b82f7ad9fec7e2310c698a6e8815b124dd0bc13982beaa2a9b82e709d3a4
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Atelier.h
+@@ -0,0 +1,17 @@
++#pragma once
++#include "CoreMinimal.h"
++#include "Kismet/BlueprintFunctionLibrary.h"
++#include "D2Atelier.generated.h"
++
++// Editor bridge for importing a costume against the exact Studio bind pose.
++// The game consumes only cooked skeletons, without any editor code.
++UCLASS()
++class BBAEBIUS_API UD2Atelier : public UBlueprintFunctionLibrary
++{
++    GENERATED_BODY()
++public:
++    UFUNCTION(BlueprintCallable, Category="D2")
++    static USkeletalMesh* ImportCostume(USkeletalMesh* Source, UMaterialInterface* Surface, int32 Variant);
++    UFUNCTION(BlueprintCallable, Category="D2")
++    static UStaticMesh* ImportMetalwork(const FString& Model, UMaterialInterface* Surface);
++};

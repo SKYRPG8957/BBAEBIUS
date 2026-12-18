@@ -1,0 +1,553 @@
+diff --git a/Scripts/D2Ground.py b/Scripts/D2Ground.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..abdeb4c4369823b27ecb291fe92afea4c80e1217b3993686b9fadd640be5daef
+--- /dev/null
++++ b/Scripts/D2Ground.py
+@@ -0,0 +1,124 @@
++"""Stratified sand with worn areas, damp depressions and frozen footing."""
++from pathlib import Path
++import unreal as u
++project=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++exec((project/'Content/Python/init_unreal.py').read_text(encoding='utf-8-sig'))
++def start(name):
++    m=master(name)
++    if not m:
++        m=assets.load_asset(folder+'/'+name)
++        lib.delete_all_material_expressions(m)
++    return m
++def node(cls,x,y,**kw):
++    return expression(mat,getattr(u,'MaterialExpression'+cls),x,y,**kw)
++def link(arg,target,key):
++    n,pin=arg if isinstance(arg,tuple) else (arg,'')
++    assert lib.connect_material_expressions(n,pin,target,key),(key,pin)
++def custom(body,inputs,x,y,n=3):
++    fields=[]
++    for key in inputs:
++        field=u.CustomInput()
++        field.set_editor_property('input_name',key)
++        fields.append(field)
++    typ=getattr(u.CustomMaterialOutputType,'CMOT_FLOAT'+str(n))
++    obj=node('Custom',x,y,inputs=fields,code=body,output_type=typ)
++    for k,v in inputs.items():link(v,obj,k)
++    return obj
++def prop(value,name):
++    assert lib.connect_material_property(value,'',getattr(mp,'MP_'+name))
++def sample(texture,uv,y,kind='COLOR',x=-1560):
++    tex=assets.load_asset(texture) if isinstance(texture,str) else texture
++    assert tex,texture
++    obj=node('TextureSample',x,y,texture=tex,sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+kind))
++    link(uv,obj,'UVs')
++    return (obj,'RGB')
++def scalar(key,y,val=0):
++    return node('ScalarParameter',-2170,y,parameter_name=key,default_value=val)
++def tint(key,y,r,g,b):
++    return node('VectorParameter',-2190,y,parameter_name=key,default_value=u.LinearColor(r,g,b,1.))
++
++
++mat=start('M_D2Track')
++uv=node('TextureCoordinate',-3410,0,coordinate_index=0)
++def coord(f,k):
++    return custom("return "+f+";",{'V':uv},-2870,k,2)
++rock=coord('float2(V.x*.778+V.y*.625,V.y*.778-V.x*.625)*.871+float2(.62,.31)',0)
++dirt=coord('float2(V.x*.953-V.y*.303,V.x*.303+V.y*.953)*.456',385)
++macro=coord('float2(V.x*.461-V.y*.887,V.x*.887+V.y*.461)*.217',765)
++sand=coord('V*1.327',1180)
++crumbs=coord('float2(V.x*.786+V.y*.62,V.x*.62-V.y*.786)*3.03',1620)
++track=folder+'/Surfaces/T_Sand'
++coast='/Game/Headland/Sources/T_coast_sand_03'
++mud='/Game/Headland/Sources/T_mud_forest'
++params={'UV':uv,'Grit':sample(track+'_D',rock,0),
++        'Chaff':sample(mud+'_D_5e5e95',dirt,435),
++        'Mottle':sample(coast+'_D_9b096d',macro,874),
++        'Shale':sample(coast+'_D_9b096d',sand,1320),
++        'Fine':sample(track+'_D',crumbs,1725),
++        'Damp':scalar('Wet',-410),'Frost':scalar('Ice',-629),'Shower':scalar('Rain',-852)}
++common="""
++    float2 xy=UV*385.;
++    float r=length(xy);
++    float2 u=UV*.68;
++    float sm=sin(u.x*1.6+sin(u.y*1.4));
++    float sm2=sin(2.21*u.y+u.x*.61+sin(2.81*u.x));
++    float sm3=sin(u.y*5.91+u.x*.87+sin(u.x*6.9)*1.86);
++    float friction=(Mottle.r-.25)*1.43+sm*.18+sm2*.26+sm3*.12;
++    float nearRail=smoothstep(10650.,12420.,r);
++    float t=saturate(smoothstep(.06,.82,friction+Chaff.g*.74)+nearRail*.295);
++    float track=r+11.*sin(atan2(xy.y,xy.x)*13.)+friction*17.;
++    float cut=1.-smoothstep(1.4,5.,min(abs(track-11037.),abs(track-11086.)));
++    cut+=.74*(1.-smoothstep(1.3,9.26,abs(track-3230.)));
++    float trail=.17*(1.-smoothstep(5.,83.,abs(track-11064.)));
++    float chalk=1.-smoothstep(1.,5.3,abs(r-11984.+5.1*sm3+Grit.r*13.));
++    float worn=saturate((friction*.83+.22+Fine.r*.5));
++    float slush=saturate(Frost*1.47+(Mottle.g-.3)*Frost+friction*.41*Frost-Frost*cut*.64);
++    float pool=smoothstep(.17,1.14,Damp-.44*friction+.15*Grit.r)*Damp;
++"""
++prop(custom(common+"""
++    float3 tint=float3(1.21,.813,.573);
++    float3 clay=lerp(Grit*.636+Shale*.397,Shale*.804+Grit*.24,worn)*tint;
++    float3 ochre=(Chaff*.81+Grit*.428)*float3(1.323,.988,.756);
++    float3 loam=lerp(clay,ochre,t*.85);
++    loam*=clamp(.737+Mottle.r*.531+Fine.r*.274+friction*.218,.56,1.27);
++    loam*=.893-.203*cut-trail+.32*chalk;
++    loam+=float3(.011,.009,.008);
++    loam=lerp(loam,loam*float3(.39,.42,.515),Damp);
++    loam*=1.-pool*.178;
++    float3 snow=float3(.704,.789,.846)*(.824+.16*Fine.r+.223*Mottle.r-.17*cut);
++    return lerp(loam,snow,slush);
++""",params,-381,-416),'BASE_COLOR')
++norms={'SandN':sample(track+'_N',rock,2159,'NORMAL'),
++       'SoftN':sample(coast+'_N_42e3e6',sand,2597,'NORMAL'),
++       'LeafN':sample(mud+'_N_8ebe81',dirt,2994,'NORMAL'),
++       'FineN':sample(track+'_N',crumbs,3386,'NORMAL')}
++prop(custom(common+"""
++    float2 nr=lerp(SandN.xy*.49+SoftN.xy*.37,LeafN.xy*.619+SandN.xy*.174,t);
++    nr+=.186*FineN.xy;
++    nr*=1.-.93*pool;
++    nr=lerp(nr,SoftN.xy*.238+FineN.xy*.1,slush);
++    return normalize(float3(nr,1.));
++""",dict(params,**norms),-435,1385),'NORMAL')
++prop(custom(common+"""
++    return clamp(.858-.34*pool-.27*Damp-.11*Shower+.08*t-.04*Grit.r-.296*slush,.163,.94);
++""",params,-439,2655,1),'ROUGHNESS')
++assert assets.save_loaded_asset(mat,False)
++u.log('D2_TRACK_OK')
++
++# A separate tightly woven canvas shader for the sun shades over the arcades.
++mat=start('M_D2Canopy')
++mat.set_editor_property('two_sided',True)
++uv=node('TextureCoordinate',-2800,0,coordinate_index=0)
++weave=sample(folder+'/Surfaces/T_Linen_D',uv,0)
++dye=node('VertexColor',-1750,-482)
++prop(custom("""
++    float shade=.637+1.83*Cloth.r;
++    shade*=.986+.013*sin(V.x*561.);
++    return Tint*shade;
++""",{'Cloth':weave,'V':uv,'Tint':dye},-417,0),'BASE_COLOR')
++_,pin=weave
++normal=sample(folder+'/Surfaces/T_Linen_N',uv,460,'NORMAL')
++prop(custom("return normalize(float3(.42*N.xy,1.));",{'N':normal},-370,470),'NORMAL')
++prop(custom("return .826+N.r*.072;",{'N':weave},-379,850,1),'ROUGHNESS')
++assert assets.save_loaded_asset(mat,False)
++u.log('D2_CANVAS_OK')
+diff --git a/Source/BBAEBIUS/D2Arcade.inl b/Source/BBAEBIUS/D2Arcade.inl
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..4376d259a0ccf8595fb0635c5297433662178e9b61e9e8c1d42087cd6d55a1bf
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Arcade.inl
+@@ -0,0 +1,168 @@
++// Local to BuildForum. All distances are centimetres. Keep the old gameplay
++// floor, bleacher positions, aisle and crowd sector indices invariant.
++{
++    constexpr double Pitch=Turn/Spans;
++    FMasonry Timber,Sails;
++    auto Dye=[](FMasonry& Cloth,FVector A,FVector B,FVector C,FVector D,FLinearColor Tint){
++        Cloth.Face(A,B,C,D,167);
++        for(int K=0;K<4;K++)Cloth.Colors.Add(Tint.ToFColor(false));
++    };
++    auto Rope=[&](FVector P,FVector Q,double Width){
++        const FVector Line=Q-P,X=(Line^FVector(1.5,.33,.59)).GetSafeNormal();
++        Timber.Block((P+Q)*.5,X*Width,(Line.GetSafeNormal()^X)*Width,Line*.517);
++    };
++    for(int I=0;I<Spans;I++){
++        const double A=Pitch*I;
++        const FVector X=Radial(A),Y=Z^X,D=Radial(A+Pitch*.5),T=Z^D;
++        auto Span=[&](FMasonry& Material,double Radius,double H,double Deep,double Wide,double High,double Side=0.){
++            Material.Block(X*Radius+Y*Side+Z*(H+High*.5),X*(Deep*.5),Y*(Wide*.5),Z*(High*.5));
++        };
++        auto Lintel=[&](FMasonry& Material,double Radius,double H,double Deep,double High){
++            Material.Block(D*Radius+Z*(H+High*.5),D*(Deep*.5),T*((Radius+Deep*.5)*tan(.5*Pitch)+.75),Z*(High*.5));
++        };
++        // The passageways have a real floor and a recessed, shaded rear wall.
++        Lintel(Steps,14040,-35,94,1776);
++        Lintel(Steps,13660,396,704,127);
++        Lintel(Stone,13588,509,845,27);
++        Span(Steps,13369,-14,266,217,557);
++        Span(Marble,13243,478,130,237,56);
++        for(int Level=0;Level<2;Level++){
++            const double H=536+Level*612;
++            Span(Steps,13390,H,249,208,434);
++            Span(Stone,13324,H,237,224,42);
++            Span(Stone,13326,H+292,264,227,27);
++            // Engaged columns with torus bases, neck rings, square capitals and entasis.
++            const double Radius=Level?42.:48.;
++            auto Column=[&](double P,double Q,double R0,double R1){
++                for(int K=0;K<16;K++){
++                    const FVector L=Radial(Turn*K/16.),R=Radial(Turn*(K+1)/16.);
++                    const FVector U=X*13235+Z*(H+P),V=X*13235+Z*(H+Q);
++                    Marble.Face(U+L*R0,U+R*R0,V+R*R1,V+L*R1,196);
++                }
++            };
++            Span(Marble,13210,H,155,156,23);
++            Column(22,31,Radius+18,Radius+17);
++            Column(31,44,Radius+17,Radius+3);
++            Column(44,53,Radius+8,Radius+7);
++            Column(53,177,Radius,Radius-.6);
++            Column(177,373,Radius-.6,Radius-6.);
++            Column(373,392,Radius-5,Radius+3);
++            Column(391,407,Radius+3,Radius+21);
++            Span(Marble,13242,H+405,187,166,20);
++            Span(Steps,13390,H+421,248,242,165);
++            // Trapezoidal cut stone blocks meet a closed spandrel. No backlit
++            // gaps between arches. A keystone projects in front of the arch.
++            const FVector C=D*13376+Z*(H+276);
++            for(int J=0;J<21;J++){
++                const FVector S0=T*cos(UE_DOUBLE_PI*J/21)+Z*sin(UE_DOUBLE_PI*J/21);
++                const FVector S1=T*cos(UE_DOUBLE_PI*(J+1)/21)+Z*sin(UE_DOUBLE_PI*(J+1)/21);
++                const double Deep=J==10?194.:161.,R0=209.,R1=J==10?287.:262.;
++                FVector P=C+S0*R0-D*Deep,Q=C+S1*R0-D*Deep,U=C+S1*R1-D*Deep,V=C+S0*R1-D*Deep;
++                FMasonry& Block=J==10||J%5==1?Marble:Stone;
++                Block.Face(P,Q,U,V,225);
++                Block.Face(Q,P,P+D*(Deep+217),Q+D*(Deep+217),245);
++                Block.Face(P,V,V+D*(Deep+25),P+D*(Deep+25));
++                Block.Face(U,Q,Q+D*(Deep+25),U+D*(Deep+25));
++                auto Cover=[&](FVector F){return D*13257+T*(F|T)+Z*(H+574);};
++                U=C+S1*253-D*119;V=C+S0*253-D*119;
++                Steps.Face(U,V,Cover(V),Cover(U));
++            }
++            Lintel(Steps,13608,H+558,721,54);
++            Lintel(Stone,13286,H+559,224,19);
++            Lintel(Marble,13266,H+578,272,16);
++            Lintel(Stone,13278,H+594,232,19);
++            // Cornice dentils. Leave a dark line underneath each lip.
++            for(int J=0;J<9;J++)
++                Marble.Block(D*13193+T*((J-4)*70)+Z*(H+551),D*34,T*13,Z*11);
++        }
++        // Open parapet with stone coping, punctuated by taller awning piers.
++        Lintel(Steps,13380,1759,159,131);
++        Lintel(Stone,13380,1884,226,21);
++        Span(Stone,13324,1758,224,127,167);
++        Span(Marble,13324,1916,271,156,16);
++        if(I%6==0){
++            Span(Steps,13368,1756,413,543,247);
++            Span(Marble,13321,1977,529,579,51);
++            Span(Stone,13348,2028,440,477,33);
++        }
++        // Linen over the upper cavea. Each panel has two laced foot-ropes
++        // and a slightly sagging leading edge. Offsets keep cloth above heads.
++        const int Bay=I/6;
++        const bool Open=(Bay%7==1 || Bay%11==7);
++        const double Pole=(I%6==0?2535.:2355.)+sin(A*17)*31;
++        const FVector Tip=X*13365+Z*Pole,Toe=X*11650+Z*1600;
++        if(!Open || I%6==0){
++            Rope(X*13365+Z*1760,Tip,10.5);
++            Rope(X*13790+Z*1780,Tip-Z*42,2.9);
++            Rope(Tip-Z*59,Toe,2.7);
++            for(int J=0;J<3;J++)Rope(Tip-Z*(45+J*14),Tip-Z*(39+J*14),14.);
++        }
++        const FLinearColor Cinnabar=Bay%4==2?FLinearColor(.027f,.069f,.102f):FLinearColor(.244f,.031f,.013f);
++        const FLinearColor Ecru(.579f,.401f,.232f),Ochre(.52f,.264f,.069f);
++        const FLinearColor Canvas=I%6<2?Cinnabar:Ecru*(.89f+.16f*R());
++        auto Sail=[&](double U,double V){
++            const double W=sin(UE_DOUBLE_PI*U),Angle=A+Pitch*(.019+.962*U);
++            const double Height=2298+(29*sin(Angle*17))-686*V-111*sin(UE_DOUBLE_PI*V)-48*W
++                +4.*sin(U*32+.7*V+I)*W+17*cos(7*Angle)*V;
++            return Radial(Angle)*(13325-1675*V-18.*W)+Z*Height;
++        };
++        if(!Open){
++            for(int J=0;J<8;J++){
++                const double U=J*.125;
++                for(int K=0;K<11;K++){
++                    const double V=K*.1,W=K==10?1.022:V+.1;
++                    const auto Tint=K==10?Ochre:K==9?Cinnabar:Canvas;
++                    Dye(Sails,Sail(U,V),Sail(U+.125,V),Sail(U+.125,W),Sail(U,W),Tint);
++                }
++                const FVector P=Sail(U,1.022),Q=Sail(U+.125,1.022);
++                Dye(Sails,P,Q,Q-Z*(25.+20*sin((U+.125)*UE_DOUBLE_PI)),P-Z*(25.+20*sin(U*UE_DOUBLE_PI)),Cinnabar);
++                Rope(P,Q,3.);
++            }
++        }
++        if(I%6==0){
++            auto Pennant=[&](double U,double V){
++                return Tip+Z*(42.+51.*V-7.*sin(6*U)+18*U*(V-.5))+Y*(176*U)
++                    +X*(U*(9*sin(U*11+A*27)+14+V*7));
++            };
++            Rope(Tip,Tip+Z*119,5.2);
++            for(int J=0;J<8;J++){
++                const double U=J/8.;
++                Dye(Sails,Pennant(U,0),Pennant(U+.125,0),Pennant(U+.125,1),Pennant(U,1),J==1?Ochre:Cinnabar);
++            }
++        }
++    }
++    Steps.Build(Stage,TEXT("/Game/BBAEBIUS/Generated/M_ForumWall.M_ForumWall"));
++    Stone.Build(Stage,TEXT("/Game/BBAEBIUS/Generated/M_ForumBlock.M_ForumBlock"));
++    Marble.Build(Stage,TEXT("/Game/BBAEBIUS/Generated/M_ForumMarble.M_ForumMarble"));
++    Timber.Build(Stage,TEXT("/Game/Headland/Surfaces/M_OldOak.M_OldOak"));
++    Sails.Build(Stage,TEXT("/Game/BBAEBIUS/Generated/M_D2Canopy.M_D2Canopy"));
++
++    // Several connected foothills replace the former upscaled scans.
++    // Do not stretch ground scans into silhouettes or expose their cut edges.
++    FMasonry Hills;
++    auto Hill=[&](double Angle,double T){
++        const double H=5180+1270*sin(Angle*5.0)+1197*cos(Angle*3.)+798*cos(Angle*9.+1.1)
++            +540*sin(Angle*17.)+224*cos(Angle*28.+3*T)+125*sin(Angle*71+2.1*T);
++        const double R0=14500+37500*T;
++        return Radial(Angle)*R0+Z*(-421+H*(.5-.5*cos(T*4.25))+
++            T*(423*sin(24*T+5*Angle)+271*sin(28*Angle-17*T)));
++    };
++    for(int I=0;I<384;I++){
++        const double A=I*Turn/384.,B=(I+1)*Turn/384.;
++        for(int J=0;J<24;J++){
++            const double P=J/24.,Q=(J+1)/24.;
++            Hills.Face(Hill(A,P),Hill(A,Q),Hill(B,Q),Hill(B,P),1478);
++        }
++    }
++    Hills.Build(Stage,TEXT("/Game/Headland/Surfaces/M_Lichen0.M_Lichen0"));
++    for(int I=0;I<109;I++){
++        const double A=Turn*R();
++        const float W=2670+R()*3510;
++        Plant(TEXT("BluffB"),Hill(A,.49+.235*R())-Z*(.144*W),W,.234*W,A+UE_DOUBLE_PI*.5+.39*R());
++    }
++    for(int I=0;I<206;I++){
++        const double A=Turn*R();
++        const float H=1085+780*R();
++        Plant(I%2?TEXT("Pine1"):TEXT("Pine2"),Hill(A,.24+.41*R())-Z*157,H*.416,H,A);
++    }
++}
+diff --git a/Source/BBAEBIUS/Forum.inl b/Source/BBAEBIUS/Forum.inl
+index edc2857e95117d6cb14d82ffba5926f24e973e99c1bb0c73acce86dd22a93583..37363f9bb6a17518100b575b1000769785dd13eb2149531626e752e3e7ccbcba 100644
+--- a/Source/BBAEBIUS/Forum.inl
++++ b/Source/BBAEBIUS/Forum.inl
+@@ -9,6 +9,7 @@ struct FMasonry {
+     TArray<FVector> V,N;
+     TArray<FProcMeshTangent> Tangents;
+     TArray<int32> Index;
++    TArray<FColor> Colors;
+     TArray<FVector2D> UV;
+     void Face(FVector A,FVector B,FVector C,FVector D,float Tile=245){
+         int Base=V.Num();
+@@ -32,8 +33,10 @@ struct FMasonry {
+         auto* Mesh=NewObject<UProceduralMeshComponent>(Stage);
+         Mesh->SetMobility(EComponentMobility::Static);
+         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+-        Mesh->SetMaterial(0,Island<UMaterialInterface>(Path));
+-        Mesh->CreateMeshSection(0,V,Index,N,UV,TArray<FColor>(),Tangents,false);
++        auto* Surface=LoadObject<UMaterialInterface>(nullptr,Path);
++        checkf(Surface,TEXT("Missing arena finish %s"),Path);
++        Mesh->SetMaterial(0,Surface);
++        Mesh->CreateMeshSection(0,V,Index,N,UV,Colors,Tangents,false);
+         Mesh->RegisterComponent();
+     }
+ };
+@@ -67,9 +70,9 @@ static void BuildForum(AActor* Stage){
+         FQuat Q(Z,Angle);
+         Batch->AddInstance(FTransform(Q,Foot-Q.RotateVector(Anchor*S),S));
+     };
+-    FMasonry Steps,Stone,Track;
++    FMasonry Steps,Stone,Track,Marble;
+     Track.Face({-16200,-16200,0},{16200,-16200,0},{16200,16200,0},{-16200,16200,0},385);
+-    Track.Build(Stage,TEXT("Surfaces/M_Silt"));
++    Track.Build(Stage,TEXT("/Game/BBAEBIUS/Generated/M_D2Track.M_D2Track"));
+     constexpr double Turn=2*UE_DOUBLE_PI;
+     constexpr int Spans=132;
+     for(int I=0;I<Spans;I++){
+@@ -89,66 +92,22 @@ static void BuildForum(AActor* Stage){
+                 Stone.Block(Axis*(Radius-4)+Z*(K*46+15),Axis*40,Side*(.0048*Radius),Z*5);
+             }
+         }
+-        bool Broken=I%23==3||I%23==4||I%23==12||I%23==17;
+-        for(int Level=0;Level<2;Level++){
+-            if(Level==1 && (Broken||I==2||I==5||I==11||I==16||I==18))continue;
+-            float Base=Level*586+445;
+-            float Tower=Broken?180+R()*180:396;
+-            Box(Steps,1940,0,Base-12,212,171,Tower);
+-            for(int Sign:{-1,1}){
+-                float Lateral=Sign*57;
+-                Box(Stone,1814,Lateral,Base,90,77,48);
+-                for(int J=0;J<8 && J*41+48<Tower;J++){
+-                    FVector P=X*13214+Y*Lateral+Z*(Base+48+J*41);
+-                    for(int K=0;K<24;K++){
+-                        auto P0=Radial(K*Turn/24)*(31.-J*.54);
+-                        auto P1=Radial((K+1)*Turn/24)*(31.-J*.54);
+-                        Stone.Face(P+P0,P+P1,P+P1+Z*40.6,P+P0+Z*40.6);
+-                    }
+-                }
+-            }
+-            Box(Stone,1900,0,Base+Tower-12,296,194,25);
+-            if(Broken)break;
+-            Box(Stone,1910,0,Base+Tower+13,313,212,12);
+-            int Next=(I+1)%Spans;
+-            if(Next%23==3||Next%23==4||Next%23==12||Next%23==17 ||
+-               (Level==1 && (Next==2||Next==5||Next==11||Next==16||Next==18))){
+-                Box(Stone,1910,0,Base+421,303,201,32);
+-                break;
+-            }
+-            // Radial voussoirs in the span between this pier and the next.
+-            FVector D=Radial(A+Turn/(2*Spans)),Across=Z^D;
+-            FVector Center=D*13316+Z*(Base+360);
+-            for(int K=0;K<19;K++){
+-                float T=(K+.5f)*UE_PI/19;
+-                FVector Out=Across*cosf(T)+Z*sinf(T),Tangent=D^Out;
+-                float Thickness=K==9?44:30;
+-                Stone.Block(Center+Out*241,D*(K==9?136:117),Out*Thickness,Tangent*20.8);
+-            }
+-            if(Level==0 || I%3){
+-                Box(Steps,1930,0,Base+417,209,242,171);
+-                Box(Steps,1930,0,Base+514,209,609,74);
+-                Box(Stone,1910,0,Base+573,251,617,18);
+-            }
++        // Staggered half-steps follow the same aisle centre lines as the seats.
++        if(I%5==0)for(int J=0;J<24;J++){
++            const double H=18+J*23.,Radius=12282+J*37.-11400;
++            Box(Steps,Radius,0,-5,38,340,H);
++            Box(Stone,Radius-1,0,H-6,39,344,6);
+         }
+     }
+-    Steps.Build(Stage,TEXT("Surfaces/M_Brick")); Stone.Build(Stage,TEXT("Surfaces/M_Stone"));
+-    for(int I=0;I<88;I++){
+-        float A=R()*Turn;
+-        float H=3800+R()*8600;
+-        Plant(I%3?TEXT("BluffB"):TEXT("BasaltA"),Radial(A)*(16500+R()*24000)-Z*(H*.31),7100+R()*10000,H,A+R()*2);
+-    }
+-    for(int I=0;I<400;I++){
+-        float A=R()*Turn;
+-        Plant(I%2?TEXT("Pine1"):TEXT("Pine2"),Radial(A)*(13800+R()*5100)-Z*75,380+R()*560,1400+R()*2050,A);
+-    }
++#include "D2Arcade.inl"
+     for(int I=0;I<460;I++){
+         float A=R()*Turn,Size=25+R()*180;
+-        FVector P=Radial(A)*(12100+R()*420);
+-        if(I%4==0)Plant(TEXT("Granite"),P-Z*30,Size*1.7,Size,A);
++        const float Scatter=R();
++        FVector P=Radial(A)*(12022+Scatter*90);
++        if(I%4==0)Plant(TEXT("Granite"),Radial(A)*(13600+Scatter*560)-Z*30,Size*1.7,Size,A);
+         for(int J=0;J<8;J++){
+-            FVector Q=P+Radial(Turn*R())*(R()*145)-Z*5;
+-            float L=20+R()*64;
++            FVector Q=P+Radial(Turn*R())*(R()*74)-Z*5;
++            float L=13+R()*47;
+             Plant(J%4?(J%2?TEXT("Dune2"):TEXT("Sedge1")):TEXT("Fern1"),Q,L*1.35,L*.83,Turn*R());
+         }
+     }
+@@ -172,30 +131,38 @@ static void BuildForum(AActor* Stage){
+     }
+     for(auto& Pair:Sets)Pair.Value->RegisterComponent();
+     NewObject<USkyAtmosphereComponent>(Stage)->RegisterComponent();
++    auto* Dome=NewObject<UStaticMeshComponent>(Stage);
++    Dome->SetStaticMesh(LoadObject<UStaticMesh>(nullptr,TEXT("/Engine/BasicShapes/Sphere.Sphere")));
++    Dome->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_D2Sky.M_D2Sky")));
++    Dome->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    Dome->SetCastShadow(false);
++    Dome->SetWorldScale3D(FVector(3200.));
++    Dome->RegisterComponent();
+     auto* Sun=NewObject<UDirectionalLightComponent>(Stage);
+     Sun->SetMobility(EComponentMobility::Movable);
+-    Sun->SetWorldRotation(FRotator(-23,133,0));
+-    Sun->SetLightColor(FLinearColor(1,.76f,.51f));
++    Sun->SetWorldRotation(FRotator(-29,141,0));
++    Sun->SetLightColor(FLinearColor(1,.81f,.612f));
+     Sun->SetIntensity(11.5f);
+     Sun->SetAtmosphereSunLight(true);
+-    Sun->SetLightSourceAngle(2.5f);
++    Sun->SetLightSourceAngle(1.7f);
+     Sun->SetVolumetricScatteringIntensity(1.5f);
+     Sun->RegisterComponent();
+     auto* Sky=NewObject<USkyLightComponent>(Stage);
+     Sky->SetMobility(EComponentMobility::Movable);
+     Sky->SetRealTimeCapture(true);
+-    Sky->SetIntensity(2.7f);
++    Sky->SetIntensity(.985f);
++    Sky->SetLowerHemisphereColor(FLinearColor(.178f,.128f,.086f));
+     Sky->RegisterComponent();
+     auto* Bounce=NewObject<UDirectionalLightComponent>(Stage);
+     Bounce->SetMobility(EComponentMobility::Movable);
+     Bounce->SetWorldRotation(FRotator(-22,-26,0));
+     Bounce->SetLightColor(FLinearColor(.58f,.76f,1));
+     Bounce->SetCastShadows(false);
+-    Bounce->SetIntensity(2.75f);
++    Bounce->SetIntensity(1.35f);
+     Bounce->SetVolumetricScatteringIntensity(.07f);
+     Bounce->RegisterComponent();
+     auto* Mist=NewObject<UExponentialHeightFogComponent>(Stage);
+-    Mist->SetFogDensity(.025f);
++    Mist->SetFogDensity(.014f);
+     Mist->SetFogHeightFalloff(.25f);
+     Mist->SetStartDistance(240);
+     Mist->SetVolumetricFog(true);
+diff --git a/Source/BBAEBIUS/Squall.inl b/Source/BBAEBIUS/Squall.inl
+index dbc16d1ad246b4c65b0e3334dce63009cb298ab23cb03599cde7d62c99e48ade..d2f430c277334aa48edb9932a8139319651c311eb756ff6f0d87295b07af7827 100644
+--- a/Source/BBAEBIUS/Squall.inl
++++ b/Source/BBAEBIUS/Squall.inl
+@@ -1,5 +1,7 @@
+ struct FSquall {
+     UDirectionalLightComponent* Sun=nullptr;
++    USkyLightComponent* Sky=nullptr;
++    float SnowBounce=0.f;
+     UExponentialHeightFogComponent* Fog=nullptr;
+     UMaterialInstanceDynamic* Ground=nullptr;
+     float Last=-1;
+@@ -10,10 +12,11 @@ struct FSquall {
+     void Link(AActor* World){
+         TInlineComponentArray<UDirectionalLightComponent*> Lamps(World);
+         if(!Lamps.IsEmpty())Sun=Lamps[0];
++        Sky=World->FindComponentByClass<USkyLightComponent>();
+         Fog=World->FindComponentByClass<UExponentialHeightFogComponent>();
+         TInlineComponentArray<UProceduralMeshComponent*> Meshes(World);
+-        for(auto* Part:Meshes)if(Part->GetMaterial(0)&&Part->GetMaterial(0)->GetName()=="M_Silt"){
+-            Ground=WetSurface(Part,0,TEXT("Course"));
++        for(auto* Part:Meshes)if(Part->GetMaterial(0)&&Part->GetMaterial(0)->GetName()=="M_D2Track"){
++            Ground=Part->CreateDynamicMaterialInstance(0);
+             UE_LOG(LogTemp,Display,TEXT("COURSE linked=%d"),int(Ground!=nullptr));
+         }
+     }
+@@ -22,12 +25,21 @@ struct FSquall {
+         float Flash=Climate.bolt>.29f|| (Climate.bolt>.115f&&Climate.bolt<.19f)?1:0;
+         if(Ground){
+             Ground->SetScalarParameterValue("Wetness",Wet);Ground->SetScalarParameterValue("Ice",Ice);
++            Ground->SetScalarParameterValue("Wet",Wet);Ground->SetScalarParameterValue("Rain",Rain);
++        }
++        // Snow-covered ground reflects cool light under visors and chins.
++        // Only update the skylight on visible changes in ground cover.
++        const float SnowLevel=FMath::Clamp(FMath::Max(Snow,Ice),0.f,1.f);
++        if(Sky && FMath::Abs(SnowBounce-SnowLevel)>.075f){
++            SnowBounce=SnowLevel;
++            Sky->SetLowerHemisphereColor(FMath::Lerp(FLinearColor(.178f,.128f,.086f),FLinearColor(.72f,.78f,.86f),SnowLevel));
++            Sky->SetIntensity(.985f+.35f*SnowLevel);
+         }
+         if(Sun && FMath::Abs(Last-(Storm+Flash*2))>.01f){
+             Last=Storm+Flash*2;
+             Sun->SetIntensity(11.5f-8.5f*Storm+Flash*62);
+-            Sun->SetLightColor(FMath::Lerp(FLinearColor(1,.76f,.51f),FLinearColor(.54f,.72f,1),Storm));
+-            if(Fog)Fog->SetFogDensity(.025f+.054f*Storm);
++            Sun->SetLightColor(FMath::Lerp(FLinearColor(1,.81f,.612f),FLinearColor(.54f,.72f,1),Storm));
++            if(Fog)Fog->SetFogDensity(.014f+.045f*Storm);
+         }
+         if(Storm<.01f && !Flash){if(!Index.IsEmpty())Mesh->SetMeshSectionVisible(5,false);return;}
+         bool New=Index.IsEmpty();
+diff --git a/Source/BBAEBIUS/Standards.h b/Source/BBAEBIUS/Standards.h
+index de403e6f1482d0dda67767543ea60db56178f49e6ad108200b51c86cd710cf9e..33dd7f5d05b096d5d96b5cf4c9f4eb5998b56271fcd971d1bc5034ef8fd018ed 100644
+--- a/Source/BBAEBIUS/Standards.h
++++ b/Source/BBAEBIUS/Standards.h
+@@ -18,13 +18,30 @@ inline void standards(Mesh& mesh,float clock){
+         };
+         for(int j=0;j<18;j++)for(int k=0;k<22;k++){
+             float x=j/9.f-1,t=k/22.f;
+-            bool edge=j==1||j==16||k==20;
+-            float f=fabsf(x+.055f)+1.85f*fabsf(t-.405f);
+-            bool pattern=f>.36f&&f<.51f;
+-            Tint color=edge||pattern?0xb98749:shade(i%5==0?0x242a33:0x6b1320,.81f+.15f*cosf(j*2.1f));
++            bool edge=j==0||j==17||k==21;
++            Tint color=edge?0x996636:shade(i%5==0?0x1e3443:0x691422,.86f+.12f*cosf(j*2.1f));
+             mesh.quad(cloth(x,t),cloth(x+1/9.f,t),cloth(x+1/9.f,t+1/22.f),cloth(x,t+1/22.f),color);
+         }
++        // Continuous embroidery follows the same travelling folds.
++        auto gold=[&](float u,float v){return cloth(u,v)-axis*.022f;};
++        for(int sign:{-1,1})for(int k=0;k<22;k++){
++            float x=sign*.808f, y=sign*.838f, t=k/22.f, h=(k+1)/22.f;
++            mesh.quad(gold(x,t),gold(y,t),gold(y,h),gold(x,h),Brass);
++        }
++        for(int j=0;j<48;j++){
++            float a=Tau*j/48,b=Tau*(j+1)/48;
++            auto seal=[&](float r,float angle){return gold(cosf(angle)*r,.365f+sinf(angle)*r*.242f);};
++            mesh.quad(seal(.47f,a),seal(.515f,a),seal(.515f,b),seal(.47f,b),Gold);
++            float r=j%3==1?.398f:.233f;
++            mesh.tri(seal(.14f,a),seal(r,(a+b)*.5f),seal(.14f,b),Gold);
++            mesh.tri(seal(0.f,a),seal(.14f,a),seal(.14f,b),Brass);
++        }
+         mesh.rod(anchor-side*1.55f,anchor+side*1.55f,.04f,.04f,Brass,10,Up);
++        for(int sign:{-1,1}){
++            V end=anchor+side*(1.43f*sign);
++            mesh.rod(end,end+axis*2.94f,.033f,.042f,Iron,8,Up);
++            mesh.rod(end+side*(.1f*sign),end+side*(.28f*sign),.089f,.002f,Gold,9,Up);
++        }
+     }
+ }
+ }

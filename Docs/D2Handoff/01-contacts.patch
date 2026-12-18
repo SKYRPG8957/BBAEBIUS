@@ -1,0 +1,192 @@
+diff --git a/Scripts/test.sh b/Scripts/test.sh
+index 2a10279bc152f29adf13c34c28c26922b540c8710afd7b0deea736d2d9b854d6..5cf081c64b24c97a389bc490ece72fa4eefb5054dc47c0cbcb48ccf4aa61ccec 100755
+--- a/Scripts/test.sh
++++ b/Scripts/test.sh
+@@ -14,3 +14,5 @@ Saved/test-campaign
+ Saved/test-crowd-wave
+ "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 Tests/crowd_integration.cpp -o Saved/test-crowd-integration
+ Saved/test-crowd-integration
++"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 Tests/contacts.cpp -o Saved/test-contacts
++Saved/test-contacts
+diff --git a/Source/BBAEBIUS/Duel.h b/Source/BBAEBIUS/Duel.h
+index 84819867a321053f086351f9e6447000ffb24ac6c2c00615d65dc28de55b597d..2f21c75a2a2fe299140740acf77d1a0f9c201959cb94cf1fbf1cc715940930e5 100644
+--- a/Source/BBAEBIUS/Duel.h
++++ b/Source/BBAEBIUS/Duel.h
+@@ -412,6 +412,96 @@ struct Game {
+             burst(hit,d>0?1:2,27);burst(t.p,0,18);
+         }
+     }
++    // Horizontal non-penetration is resolved here, in the same units as
++    // the duel. Chaos takes over only when a body/weapon has been released.
++    float gap()const{
++        if(a.mounted)return 1.72f;
++        float clearance=1.12f;
++        const Fighter* fighters[]={&a,&b};
++        for(const auto* f:fighters){
++            if(f->severed||f->prone())continue;
++            if(f->block||f->recoil>.02f||(f->move==Bash&&f->swing>.27f))clearance+=.131f;
++        }
++        return clearance;
++    }
++    void resolveContacts(){
++        const float boundary=radius();
++        auto contain=[boundary](V& p){
++            p.z=0;
++            if(p.len()>boundary)p=p.unit()*boundary;
++        };
++        const bool tether=parkedHorse&&!a.mounted;
++        const V course=dir(horseYaw);
++        if(tether){
++            // Slight clearance for the parked horse. At a wall the rider
++            // must be able to get past the animal on the inward side.
++            float r=parked.len();
++            if(r>boundary-1.36f)parked=parked.unit()*(boundary-1.36f);
++        }
++        auto horse=[&](V& p,float hand){
++            if(!tether)return false;
++            const V q=parked+course*cap(dot(p-parked,course),-.87f,1.18f);
++            V axis=p-q;float d=axis.len();
++            if(d>=1.008f)return false;
++            if(d<.0001f)axis=course.right()*hand;else axis=axis*(1.f/d);
++            p=q+axis*1.009f;
++            if(p.len()>boundary){
++                // Project onto the free arc rather than repeatedly pushing
++                // into the same wall in a collinear horse/wall contact.
++                V inside=q.unit()*(-1);
++                V flank=course.right();
++                p=q+flank*(dot(inside,flank)<0?-1.01f:1.01f);
++            }
++            return true;
++        };
++        const float minD=gap()+.00006f;
++        const float invA=a.mounted?.211f:.5f;
++        contain(a.p);contain(b.p);
++        for(int i=0;i<32;i++){
++            bool contact=horse(a.p,1.f);
++            contact=horse(b.p,-1.f)||contact;
++            V delta=b.p-a.p;
++            const float d=delta.len();
++            if(d<minD){
++                V axis=d>.00001f?delta*(1.f/d):(a.face.len()>.1f?a.face.unit():V{1,0});
++                // With one participant already against the rail, the other
++                // absorbs the unresolved part of the correction.
++                const V offset=axis*(minD-d);
++                a.p=a.p-offset*invA;
++                b.p=b.p+offset*(1.f-invA);
++                V req=b.p;
++                contain(b.p);a.p=a.p+(b.p-req);
++                req=a.p;
++                contain(a.p);b.p=b.p+(a.p-req);
++                contact=true;
++            }
++            contain(a.p);contain(b.p);
++            if(!contact)return;
++        }
++        if(!tether)return;
++        // Three simultaneous contacts can leave a tangency at the rail.
++        // Recover from that degenerate case on the nearest legal point of
++        // the other fighter's circle. The stationary horse cannot be moved.
++        auto room=[&](V p){
++            V q=parked+course*cap(dot(p-parked,course),-.87f,1.18f);
++            return (p-q).len()>=1.007f && p.len()<=boundary;
++        };
++        if(room(a.p)&&room(b.p)&&distance()+.00003f>=minD)return;
++        float best=1.e9f;
++        V pa=a.p,pb=b.p;
++        for(int i=0;i<2;i++){
++            V anchor=i?a.p:b.p,from=i?b.p:a.p;
++            horse(anchor,i?1.f:-1.f);
++            if(!room(anchor))continue;
++            for(int n=0;n<96;n++){
++                V target=anchor+dir(Tau*n/96.f)*(minD+.001f);
++                if(!room(target))continue;
++                float cost=sq((target-from).len())+sq((anchor-(i?a.p:b.p)).len());
++                if(cost<best){best=cost;pa=i?anchor:target;pb=i?target:anchor;}
++            }
++        }
++        a.p=pa;b.p=pb;
++    }
+     void walk(Fighter& f,V v,float dt){
+         if(f.prone())v=f.crawling()?v.unit()*.79f:V{};
+         if(f.root>0||f.stun||f.broken)v={};
+@@ -599,14 +689,8 @@ struct Game {
+                 walk(a,wish*3.55f,dt);
+                 walk(b,b.face*(dist>1.72f?2.12f:dist<1.36f?-1.f:0)+b.face.right()*(orbit*(style()==3?1.05f:.52f)),dt);
+             }
+-            V separation=b.p-a.p;
+-            float overlap=(a.mounted?1.68f:1.04f)-separation.len();
+-            if(overlap>0){
+-                V correction=separation.unit()*(overlap*.5f);
+-                a.p=a.p-correction;b.p=b.p+correction;
+-            }
++            resolveContacts();
+             Fighter* pair[]={&a,&b};for(Fighter* f : pair){
+-                if(f->p.len()>radius())f->p=f->p.unit()*radius();
+                 if(f->bleed){
+                     f->drip-=dt;
+                     if(f->drip<=0){
+@@ -625,8 +709,9 @@ struct Game {
+             strike(a,b,dt);
+             if(b.hp)strike(b,a,dt);
+             if(a.mounted && (a.legLost||a.ankle||a.knock)){
+-                parked=a.p-a.face.right()*1.48f;
++                parked=a.p-a.face.right()*1.48f;horseYaw=atan2f(a.face.y,a.face.x);
+                 a.mounted=false;parkedHorse=true;travel={};mountDelay=.9f;
++                resolveContacts();
+             }
+         }
+         if(!a.hp||!b.hp){
+diff --git a/Tests/contacts.cpp b/Tests/contacts.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..c2f8b1c837e68f95490be803eef5b8d88e5cf9c236014e2e6652d918520888b2
+--- /dev/null
++++ b/Tests/contacts.cpp
+@@ -0,0 +1,48 @@
++#include "../Source/BBAEBIUS/Duel.h"
++#include <cstdio>
++#include <cmath>
++using namespace Sand;
++static float horseDistance(const Game& g,V p){
++    V along=dir(g.horseYaw);
++    V h=g.parked+along*cap(dot(p-g.parked,along),-.87f,1.18f);
++    return (p-h).len();
++}
++int main(){
++    int failures=0,records=0;
++    float missed=0;
++    Dice dice;
++    Game g{};
++    auto check=[&](){
++        g.resolveContacts();
++        float error=g.gap()-g.distance();
++        if(g.parkedHorse&&!g.a.mounted){
++            error=fmaxf(error,1.006f-horseDistance(g,g.a.p));
++            error=fmaxf(error,1.006f-horseDistance(g,g.b.p));
++        }
++        error=fmaxf(error,fmaxf(g.a.p.len(),g.b.p.len())-g.radius());
++        if(!std::isfinite(g.a.p.x+g.a.p.y+g.b.p.x+g.b.p.y)||error>.00025f){
++            if(failures<6)printf("contact %d err %.5f horse %d yaw %.4f h %.3f %.3f p %.4f %.4f q %.4f %.4f\n",
++                records,error,int(g.parkedHorse),g.horseYaw,g.parked.x,g.parked.y,g.a.p.x,g.a.p.y,g.b.p.x,g.b.p.y);
++            ++failures;
++        }
++        missed=fmaxf(missed,error);++records;
++    };
++    for(int k=0;k<65536;k++){
++        g.field=k&1;
++        g.a.mounted=(k%7)==3;
++        g.a.block=k&2;g.b.block=k&4;
++        g.parkedHorse=k%4!=0&&!g.a.mounted;
++        V along=dir(dice.roll()*Tau);
++        g.a.face=along;g.b.face=along*(-1.f);
++        float az=dice.roll()*Tau;
++        g.horseYaw=az;
++        float r=g.radius();
++        V pos=dir(dice.roll()*Tau)*((k%3==0?r:r*dice.roll()));
++        g.parked=pos;g.a.p=g.b.p=pos;
++        if(k%5)g.a.p=g.a.p+dir(dice.roll()*Tau)*(dice.roll()*1.55f);
++        if(k%6)g.b.p=g.b.p+dir(dice.roll()*Tau)*(dice.roll()*1.55f);
++        check();
++    }
++    printf("CONTACT_TEST positions=%d failures=%d max_error_cm=%.5f\n",records,failures,missed*100.f);
++    return failures!=0;
++}

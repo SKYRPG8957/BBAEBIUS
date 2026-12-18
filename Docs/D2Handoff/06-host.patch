@@ -1,0 +1,183 @@
+diff --git a/Scripts/CheckProject.py b/Scripts/CheckProject.py
+index 7e3e9c736bd07c3c164f51ddafcc10c87fd2a70e04a788f375512d750c59b751..b29877a9563aaf31144ea0bb5afaae7dccac4ae2e23c662e319628bc9c40a2b3 100644
+--- a/Scripts/CheckProject.py
++++ b/Scripts/CheckProject.py
+@@ -3,7 +3,9 @@ assets = unreal.EditorAssetLibrary
+ assert unreal.load_class(None, '/Script/BBAEBIUS.ArenaMode')
+ assert unreal.load_class(None, '/Script/BBAEBIUS.ArenaHUD')
+ assert unreal.load_class(None, '/Script/BBAEBIUS.CastMotion')
+-for m in ('M_ArenaVertex','M_Cinders','M_Patina','M_Course','M_WetCoat','M_WetHair','M_GalleryWave','M_Cast','M_SkinShade','M_ClothShade','SK_Levy','Faces'):
++assert unreal.load_class(None, '/Script/BBAEBIUS.D2ViewMode')
++for m in ('M_ArenaVertex','M_Cinders','M_Patina','M_Course','M_WetCoat','M_WetHair','M_Cast','M_SkinShade',
++          'M_ClothShade','SK_Levy','Faces','M_D2Theatre','M_D2Cast','M_D2Sky','D2/T_D2Robes','D2/T_D2Clouds'):
+     assert assets.load_asset('/Game/BBAEBIUS/Generated/'+m)
+ cast = '/Game/Headland/Cast/'
+ assert assets.load_asset(cast+'G_Portrait29')
+@@ -27,6 +29,9 @@ from pathlib import Path
+ import struct
+ root=Path(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()))/'Content/Field'
+ assert (root/'Coat.bin').stat().st_size==15430*28
++for name,magic in [('D2Cast',b'D2H1'),('D2Theatre',b'D2V3'),('Crowd',b'BCW2')]:
++    with (root/(name+'.bin')).open('rb') as data:
++        assert data.read(4)==magic,name
+ with (root/'Heads.bin').open('rb') as data:
+     for i in range(6):
+         points,faces=struct.unpack('<ii',data.read(8))
+@@ -34,3 +39,4 @@ with (root/'Heads.bin').open('rb') as data:
+         assert len(data.read(points*20+faces*12))==points*20+faces*12
+     assert not data.read(1)
+ unreal.log('ARENA_FIELD_11_PLUS_6_OK')
++unreal.log('D2_STUDIO_ASSETS_OK')
+diff --git a/Scripts/Package.ps1 b/Scripts/Package.ps1
+index c1332394fbbe735f62cc65c9aa6711961263761f766c46472616d66d0933a90d..84b0e4b6a7fd11590bc494037802b336fe3f9f127120d2037b526239a7272372 100644
+--- a/Scripts/Package.ps1
++++ b/Scripts/Package.ps1
+@@ -77,7 +77,31 @@ Initialize-ArenaAssets 'BuildSoldier' @('SK_Levy')
+ Initialize-ArenaAssets 'ImportHorse' @('Warhorse\Warhorse\SkeletalMeshes\Warhorse','Warhorse\Warhorse\SkeletalMeshes\WarhorseGallop')
+ Initialize-ArenaAssets 'BuildWeather' @('M_WetHair','M_WetCoat')
+ Initialize-ArenaAssets 'BuildFaces' @('M_Course','M_Cast','Faces')
+-Initialize-ArenaAssets 'BuildGallery' @('M_GalleryWave','M_SkinShade','M_ClothShade')
++Initialize-ArenaAssets 'BuildGallery' @('M_SkinShade','M_ClothShade')
++# All derived models and materials have their own names. Never overwrite
++# the Studio crowd, original heads, textures or source animation files.
++$Data=Join-Path $Root 'Content\Field'
++foreach($Item in 'Crowd.bin','Spectators.bin','Patrons.bin','Heads.bin'){
++    if(!(Test-Path -LiteralPath (Join-Path $Data $Item))){throw "Missing Studio UE 5.9 file $Item"}
++}
++$Inputs=@('D2CrowdBake.py','D2Wardrobe.py') | ForEach-Object {Get-Item -LiteralPath (Join-Path $PSScriptRoot $_)}
++$Inputs+=@('Crowd.bin','Spectators.bin','Patrons.bin','Heads.bin') | ForEach-Object {Get-Item -LiteralPath (Join-Path $Data $_)}
++$Newest=($Inputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
++$NeedBake=$false
++foreach($Item in 'D2Cast.bin','D2Theatre.bin'){
++    $File=Join-Path $Data $Item
++    if(!(Test-Path -LiteralPath $File) -or (Get-Item -LiteralPath $File).LastWriteTimeUtc -lt $Newest){$NeedBake=$true}
++}
++if($NeedBake){
++    & $Python -B (Join-Path $PSScriptRoot 'D2CrowdBake.py')
++    if($LASTEXITCODE){throw 'D2 crowd bake failed'}
++}
++& $Python -B (Join-Path $PSScriptRoot 'VerifyD2Geometry.py')
++if($LASTEXITCODE){throw 'Invalid D2 geometry'}
++Initialize-ArenaAssets 'D2Surfaces' @('D2\T_D2Robes','D2\T_D2Clouds','M_D2Sky')
++Initialize-ArenaAssets 'D2Materials' @('M_D2Theatre','M_D2Cast')
++& $Editor $Project -run=pythonscript "-script=$PSScriptRoot\CheckProject.py" -nullrhi -unattended -nosplash -nosound -nop4 -stdout
++if($LASTEXITCODE){throw 'D2 project assets are incomplete'}
+ & $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -map=/Engine/Maps/Entry -stage -pak -archive "-archivedirectory=$Destination" -unattended -utf8output -NoCompileEditor -nocompile -WaitForUATMutex '-AdditionalCookerOptions=-SkipZenStore -CoreLimit=6' '-ubtargs=-WaitMutex -MaxParallelActions=3' -nodebuginfo
+ if($LASTEXITCODE){throw "Packaging failed ($LASTEXITCODE)"}
+ Write-Output (Join-Path $Destination 'Windows\BBAEBIUS.exe')
+diff --git a/Scripts/VerifyArena.ps1 b/Scripts/VerifyArena.ps1
+index b162d5cfac1c645c6231ea3a50dfe1b6e9dbc1a8545f5a4f5718d6bcc2002f73..f0815cd5eb30f9ea7fa7c3d4e6b5cfe21cae65c51952b4a2957d9e150cbf990f 100644
+--- a/Scripts/VerifyArena.ps1
++++ b/Scripts/VerifyArena.ps1
+@@ -37,7 +37,8 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
+         throw 'Controller test failed'
+     }
+     if ($Mode -eq 'ArenaTour') {
+-        foreach ($Flag in 'COURSE linked=1','GALLERY spectators=[1-9][0-9]{3} sectors=22 tiers=5','COAT roots=15430 wet=1 tail=1','SEPARATE bone=foot_r',
++        foreach ($Flag in 'COURSE linked=1','GALLERY spectators=7317 sectors=22 tiers=5','COAT roots=15430 wet=1 tail=1','SEPARATE bone=foot_r',
++            'D2_MODELS BCW2 bodies=6 heads=18 lod=3 frames=96','D2_CAST models=6 rig=head',
+             'D2_WAVE frame=48 cheer=1 flowers=1','D2_WAVE frame=268 .*rise=1','D2_WAVE frame=300 cheer=0 flowers=0 rise=0'){
+             if ($Data -notmatch $Flag){throw "Field test missing $Flag"}
+         }
+diff --git a/Source/BBAEBIUS/ArenaMode.cpp b/Source/BBAEBIUS/ArenaMode.cpp
+index 96a1c6926e960ddf908f260b17e7d75e38af425bdcb7dd19e59dcbb028e3ae32..ebe16a29387070f34616823711e48c1b01341fb9ed119a3550b9e73c2c253bb8 100644
+--- a/Source/BBAEBIUS/ArenaMode.cpp
++++ b/Source/BBAEBIUS/ArenaMode.cpp
+@@ -51,8 +51,8 @@ int ReadButtons(APlayerController* PC)
+ #include "Afterglow.inl"
+ #include "Stable.inl"
+ #include "Host.inl"
+-#include "FrontRow.inl"
+-#include "Gallery.inl"
++#include "D2Theatre.h"
++void BuildD2Forum(AActor* Stage){BuildForum(Stage);}
+ #include "Weather.inl"
+ #include "Squall.inl"
+ #include "FieldCamera.inl"
+@@ -82,8 +82,7 @@ struct FArenaRuntime
+         }
+     } EdgeA,EdgeB;
+     FPerformer Hero, Rival;
+-    FFrontRow FrontRow;
+-    FGallery Gallery;
++    FD2Theatre Gallery;
+     FAfterglow FX;
+     FHost Host;
+     FWarHorse Steed;
+@@ -149,11 +148,25 @@ struct FArenaRuntime
+     }
+     bool Injury=FParse::Param(FCommandLine::Get(),TEXT("ArenaInjury"));
+     bool Tour=FParse::Param(FCommandLine::Get(),TEXT("ArenaTour"));
++    const bool Fitting=FParse::Param(FCommandLine::Get(),TEXT("D2Fitting"));
+     int TourKeys(){
+         using namespace Sand;
+         Title=false;Entrance=Intro=0;
+         int N=++CheckFrame;
+         auto& G=Duel;
++        if(Fitting){
++            if(N==1){
++                G.level=1;G.climate.forced=Climate::Clear;G.round();G.yaw=0;
++                G.a.p={0,0};G.a.face={1,0};G.b.p={5.4f,0};G.b.face={-1,0};G.b.root=90;G.think=98;
++            }
++            if(N>45 && N%45==44 && N<451)
++                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Fitting%d.png"),N/45),false,false);
++            if(N==457){
++                UE_LOG(LogTemp,Display,TEXT("D2_FITTING_END"));
++                FPlatformMisc::RequestExit(false);
++            }
++            return 0;
++        }
+         if(N==1||N==181||N==300||N==401){
+             G.level=N==1?4:N==181?5:N==300?3:1;
+             G.climate.forced=N==1?Climate::Clear:N==181?Climate::Storm:N==300?Climate::Winter:Climate::Clear;
+@@ -517,6 +530,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
+     Runtime->Host.Update(GetWorld(),Game,Runtime->Clock,Dt,Runtime->Title);
+     Hero.Update(GetWorld(),Game.a,-1,Runtime->Clock,Dt,Runtime->Title,Gear);
+     Rival.Update(GetWorld(),Game.b,Game.style(),Runtime->Clock,Dt,Runtime->Title,0);
++    Hero.Rain(Game.climate.water);
++    Rival.Rain(Game.climate.water);
+     Rival.Skin->GetOwner()->SetActorHiddenInGame(Runtime->Title);
+     Hero.Weapons(Game.a,Game.b,Game.debris[3]);
+     Rival.Weapons(Game.b,Game.a,Game.debris[7]);
+@@ -524,7 +539,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
+     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+     Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title);
+     Runtime->Gallery.React(Runtime->Clock,Runtime->Spectators);
+-    Runtime->FrontRow.Update(GetWorld(),Game,Runtime->Spectators,Runtime->Clock,Runtime->Title);
++    Runtime->Gallery.UpdateFront(Game,Runtime->Title);
+     if(Runtime->Spectators.activeFlowers){
+         Runtime->Spectators.petals(Runtime->Petals,Runtime->Clock);
+         Runtime->Upload(Geometry,3,Runtime->Petals);
+@@ -620,7 +635,17 @@ void AArenaHUD::Tick(float DeltaSeconds)
+     if(Runtime->Tour){
+         int N=Runtime->CheckFrame;
+         FVector P=WorldPoint(Game.a.p),Q=WorldPoint(Game.b.p);
+-        if(N<65){Eye=P+FVector(-222,-99,137);Aim=P+FVector(-512,32,147);Lens=65;}
++        if(Runtime->Fitting){
++            const int K=N/45;
++            const bool Opponent=K>=6;
++            const FVector Center=Opponent?Q:P;
++            const FVector Offset[]={{382,179,103},{344,192,104},{-328,-176,116},{63,381,104},
++                {162,-68,147},{-182,57,128},{-354,-126,103},{-152,67,149},{134,-47,126},{-313,204,88}};
++            Eye=Center+Offset[FMath::Min(K,9)];
++            Aim=Center+FVector(0,0,K==4||K==7?146:K==5||K==8?114:91);
++            Lens=K==4||K==7?38:K==5||K==8?47:55;
++            if(N%45==0)Camera->NotifyCameraCut();
++        }else if(N<65){Eye=P+FVector(-222,-99,137);Aim=P+FVector(-512,32,147);Lens=65;}
+         else if(N<300){
+             Eye=P+FVector(331,-536,126);Aim=P+FVector(44,0,133);Lens=49;
+         }else if(N<400){
+diff --git a/Source/BBAEBIUS/BBAEBIUS.Build.cs b/Source/BBAEBIUS/BBAEBIUS.Build.cs
+index b0103e40989c95a10f86fbae4c0fc159f0d1d54a595705c04e505ba504b9147c..ae0028b31351c8563a8fe13d3bc1869eee90f15f1a8ae2fa44b95223c47482ae 100644
+--- a/Source/BBAEBIUS/BBAEBIUS.Build.cs
++++ b/Source/BBAEBIUS/BBAEBIUS.Build.cs
+@@ -11,6 +11,9 @@ public class BBAEBIUS : ModuleRules
+             System.IO.Path.Combine(ModuleDirectory,"..","..","Plugins","RTX","DLSS","DLSS.uplugin"));
+         PrivateDefinitions.Add("ARENA_DLSS="+(DLSS?"1":"0"));
+         if(DLSS)PrivateDependencyModuleNames.Add("DLSSBlueprint");
++        PrivateDependencyModuleNames.AddRange(new[] { "MeshDescription", "StaticMeshDescription" });
++        if (target.bBuildEditor)
++            PrivateDependencyModuleNames.AddRange(new[] { "SkeletalMeshDescription", "SkeletalMeshUtilitiesCommon", "AssetRegistry" });
+         PublicDependencyModuleNames.AddRange(new[] {
+             "Core", "CoreUObject", "Engine", "InputCore", "SlateCore","PhysicsCore","HairStrandsCore","Niagara","AnimationCore", "ProceduralMeshComponent"
+         });

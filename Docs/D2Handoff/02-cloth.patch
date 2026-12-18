@@ -1,0 +1,2496 @@
+diff --git a/Scripts/CheckD2Frames.py b/Scripts/CheckD2Frames.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..cabad909cba265fe13a156c9b4e73b72190f3cc35bfb2197c4e4e8815bf0a450
+--- /dev/null
++++ b/Scripts/CheckD2Frames.py
+@@ -0,0 +1,127 @@
++"""Read-only checks on the full-size, unmodified UE captures (Pillow, NumPy)."""
++from pathlib import Path
++import argparse
++import re
++import numpy as np
++from PIL import Image
++
++parser = argparse.ArgumentParser()
++parser.add_argument("directory", type=Path, help="Saved/D2/ scene directory, or the arena's Saved/Reel")
++parser.add_argument("--log", type=Path, help="native or editor run log")
++args = parser.parse_args()
++root = args.directory
++files = sorted(root.glob("*.png"))
++assert files, root
++w, h = Image.open(files[0]).size
++assert w >= 1280 and h >= 720 and abs(w/h - 16/9) < .001, (w, h)
++
++def pixels(path):
++    with Image.open(path) as img:
++        assert (w,h) == img.size and img.format == 'PNG'
++        data = np.asarray(img, dtype=np.int16)[:,:,:3]
++        assert data.std()>10 and data.max()>90, ("Blank or flat",path)
++        return data
++
++def diff(a, b):
++    return np.abs(a-b).max(axis=2)
++
++def show(d, name):
++    print(f"{name}    pixels > 24/255 = {(d>24).sum():,} ({100*(d>24).mean():.3f}%)    mean = {d.mean():.3f}    p99 = {np.percentile(d,99):.1f}")
++
++probe = root.name.startswith("Probe")
++orbit = root.name=="Orbit"
++profiles = root.name.startswith("Profiles")
++inspect = root.name=="Inspect"
++game = root.name=="Reel" and root.parent.name=="Saved"
++movie = root.name.startswith("Reel") or orbit
++if args.log:
++    raw = args.log.read_bytes()
++    log = raw.decode("utf-16" if raw.startswith(b"\xff\xfe") else "utf-8-sig",errors="replace")
++    assert not re.search(r"Fatal error|D2_FAIL|Failed to compile Material|Error:|Ensure condition failed|Default Material will be used",log,re.I)
++    assert "GALLERY spectators=7317 sectors=22 tiers=5" in log
++    assert "D2_MODELS BCW2 bodies=6 heads=18 lod=3 frames=96" in log
++    if not game:assert "D2_BEGIN" in log and "D2_READY" in log
++if profiles or inspect:
++    expected = [f"Head{i:02d}" for i in range(36)] if profiles else [
++        f"Inspect{i:03d}" for i in (46,88,125,169,214,268)]
++    assert [p.stem for p in files] == expected
++    previous = None
++    changes = []
++    for f in files:
++        frame=pixels(f)
++        center=frame[h//6:5*h//6:3,w//3:2*w//3:3].copy()
++        if previous is not None:changes.append(float(diff(center,previous).mean()))
++        previous=center
++    assert min(changes)>3.,("Repeated portrait",min(changes))
++    if args.log:
++        if profiles:
++            assert f"D2_PROFILES_END count=36 clay={int('Clay' in root.name)}" in log
++        else:
++            assert "D2_INSPECT_END failures=0" in log and "D2_INPUT pick=10 guide=0" in log
++            assert len(re.findall(r"D2_INSPECT f=",log))==6
++            for state in ("angle=72.0 clay=0","angle=72.0 clay=1","angle=171.0 clay=1","seat=235 angle=-12.0 clay=0 wide=1"):
++                assert state in log
++    print(f"Minimum portrait difference {min(changes):.2f}")
++elif probe:
++    assert [p.stem for p in files] == ["Probe040","Probe080","Probe120","Probe160"]
++    off, on, repeat_off, repeat_on = map(pixels,files)
++    base, quiet, active, second = diff(off,on), diff(off,repeat_off), diff(on,repeat_on), diff(repeat_off,repeat_on)
++    show(quiet,"OFF vs OFF")
++    show(active," ON vs ON ")
++    show(base,"OFF vs ON ")
++    show(second,"2nd toggle")
++    signal = np.minimum(base, second)
++    noise = np.maximum(quiet, active)
++    significant = (signal>24) & (signal>noise+16)
++    n = int(significant.sum())
++    print(f"Repeatable signal (>24 and >noise+16)    {n:,} / {w*h:,} ({100*significant.mean():.3f}%)")
++    assert n > w*h*.0015 and np.mean(base>24) > 2*np.mean(noise>24), "No reliable motion signal"
++    for i, strip in enumerate(np.array_split(significant, 9, axis=0)):
++        print(f"rows {i*h//9}-{(i+1)*h//9-1}    {strip.sum():,}")
++elif movie:
++    count = 360 if orbit else 330
++    if game:
++        assert args.log,"Supply the arena recording log"
++        recorded=re.search(r"ARENA_CAPTURE_END frames=(\d+)",log)
++        assert recorded
++        count=int(recorded[1])
++        assert 60<count<=941 and 'D2_CAST models=6 rig=head' in log
++    if orbit and args.log:
++        assert 'D2_SPIN_END frames=360 failures=0' in log
++        for frame,angle,clay in [(0,-22,0),(104,72,0),(122,72,1),(268,-69,1),(281,-69,0),(359,-22,0)]:
++            assert f"D2_SPIN f={frame} seat=234 yaw={angle}.0 clay={clay}" in log
++    assert [p.stem for p in files] == [f"{n:05d}" for n in range(count)],(len(files),count)
++    rms = np.fromfile(root/"Soundtrack.pcm",dtype="<i2").astype(np.float64)
++    assert len(rms)==800*count and 256 < abs(rms).max() < 32768
++    print(f"Audio 24000 Hz, {len(rms)} samples, peak {abs(rms).max()}, RMS {np.sqrt(np.mean(rms**2)):.1f}")
++    prev = None
++    changes=[]
++    for p in files:
++        frame = pixels(p)
++        sample = frame[90:-140:6,::6]
++        if prev is not None:
++            changes.append(float(diff(sample,prev).mean()))
++        prev = sample.copy()
++    assert np.median(changes)>0.
++    if not orbit and not game:assert min(changes)>0
++    if orbit:
++        for a,b in [(104,122),(268,281)]:
++            switch=diff(pixels(files[a]),pixels(files[b]))
++            assert np.mean(switch[h//4:3*h//4,w//3:2*w//3])>18
++        first = pixels(files[0])
++        seam = diff(first,pixels(files[-1]))
++        assert seam.mean()<5.
++        print(f"360 degree return, mean pixel difference {seam.mean():.3f}")
++    print(f"Motion mean absolute RGB max change  min={min(changes):.2f}, median={np.median(changes):.2f}, max={max(changes):.2f}")
++else:
++    numbers = [25,53,69,83,112,169,213,258,276,340,383,420,444,477,504,530,599,600,636]
++    assert [p.stem for p in files] == [f"D2-{n:03}" for n in numbers]
++    for f in files:
++        pixels(f)
++if args.log and not (inspect or profiles or orbit or game):
++    summary=re.search(r"D2_END failures=(\d+) samples=(\d+) arrivals=(\d+) peak=(\d+)",log)
++    assert summary and summary[1]=="0" and int(summary[2])>=110*170
++    if not probe:
++        assert (summary[3],summary[4])==("110","77")
++    print(summary[0])
++print(f"PASS {root.name}    {len(files)} frames at {w} x {h}")
+diff --git a/Scripts/D2CrowdBake.py b/Scripts/D2CrowdBake.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..495a3cb49db13975b7f3f985117fa34e675b87b18ac2e7af2e435c885a332876
+--- /dev/null
++++ b/Scripts/D2CrowdBake.py
+@@ -0,0 +1,630 @@
++"""Local UE audience bake using only the team's unmodified BCW2 / head data.
++Generates Field/D2Theatre.bin in the ignored project copy. No network access.
++"""
++import os
++os.environ.setdefault('OPENBLAS_NUM_THREADS','1')
++import math
++import struct
++from pathlib import Path
++import numpy as np
++from D2Wardrobe import Costume
++
++ROOT=Path(__file__).resolve().parents[1]
++FIELD=ROOT/'Content/Field'
++TURNS=96
++STRIDE=4096
++
++def models():
++ b=(FIELD/'Crowd.bin').read_bytes()
++ magic,num,frames=struct.unpack_from('<4sHH',b)
++ assert (magic,num,frames)==(b'BCW2',18,24)
++ i=8
++ for k in range(num):
++  n,m,r=struct.unpack_from('<III',b,i); i+=12
++  verts=np.frombuffer(b,dtype=[('pos','3f'),('normal','3f'),('uv','2f'),('fabric','2f'),('rgb','4B')],count=n,offset=i);i+=n*44
++  tri=np.frombuffer(b,dtype='<u4',count=m,offset=i).reshape(-1,3); i+=m*4
++  clips=np.frombuffer(b,dtype='<f2',count=1024*r*24*4*4,offset=i).reshape(4,24,1024*r,4)[:,:,:n,:3].astype(float)
++  i+=1024*r*8*24*4
++  yield k,verts,tri,clips
++ assert i==len(b)
++
++def components(v,faces):
++ parent=list(range(len(v)))
++ def root(i):
++  while parent[i]!=i:
++   parent[i]=parent[parent[i]]
++   i=parent[i]
++  return i
++ for a,b,c in faces:
++  for j in [a,b]:parent[root(j)]=root(c)
++ return sorted([np.nonzero(np.array([root(i) for i in range(len(v))])==a)[0] for a in set(root(i) for i in range(len(v)))],key=lambda a:-len(a))
++
++def heads():
++    for name in ('Spectators','Patrons','Heads'):
++        b=(FIELD/(name+'.bin')).read_bytes()
++        p=0
++        for k in range(6):
++            n,t=struct.unpack_from('<II',b,p)
++            p+=8
++            v=np.frombuffer(b,'<f',n*5,p).reshape(-1,5).astype(float)
++            p+=n*20
++            tri=np.frombuffer(b,'<i4',3*t,p).reshape(-1,3).copy()
++            p+=t*12
++            assert 478<n<4096 and tri.min()>=0 and tri.max()<n and np.isfinite(v).all()
++            yield v,tri
++        assert p==len(b)
++
++def norm(v):
++    return v/np.maximum(1e-8,np.linalg.norm(v,axis=-1,keepdims=True))
++
++def smooth(a,b,x):
++    t=np.clip((x-a)/(b-a),0,1)
++    return t*t*(3-2*t)
++
++def orientations(p,t,hint):
++    a,b,c=p[t].transpose(1,0,2)
++    # UE expects clockwise triangles in local space.
++    flip=(np.cross(b-a,c-a)*hint[t].mean(1)).sum(-1)>0
++    t[flip]=t[flip][:,[0,2,1]]
++    return t
++
++def normals(p,t,smart=None):
++    a,b,c=p[t].transpose(1,0,2)
++    n=norm(np.cross(c-a,b-a))
++    angles=np.empty((len(n),3))
++    for i,(v,u,w) in enumerate(((a,b,c),(b,c,a),(c,a,b))):
++        angles[:,i]=np.arccos(np.clip((norm(u-v)*norm(w-v)).sum(-1),-1,1))
++    ns=np.empty_like(p)
++    for i in range(3):
++        ns[:,i]=np.bincount(t.ravel(),(n[:,i,None]*angles).ravel(),minlength=len(p))
++    if smart is not None:
++        ns[np.linalg.norm(ns,axis=1)<.01]=smart[np.linalg.norm(ns,axis=1)<.01]
++    return norm(ns)
++
++def fit(start,final):
++    # Rigid head motion with uniform scale. No projection billboard or
++    # head-facing axis is added, even in the diagnostic camera.
++    a,b=start.mean(0),final.mean(0)
++    u,d,v=np.linalg.svd((start-a).T@(final-b))
++    r=(u@v)*(sum(d)/np.square(start-a).sum())
++    assert np.linalg.det(r)>0
++    return r,b-a@r
++
++def fit_frames(body,clips,source):
++    mask=body['uv'][:,0]>.0001
++    delta=((body['uv'][mask,None,:]-source[None,:507,3:])**2).sum(2)
++    good=delta.min(1)<1e-8
++    assert good.sum()>=60
++    src=source[delta.argmin(1)[good],:3]
++    points=body['pos'][mask][good]
++    rig=fit(src,points)
++    assert np.linalg.norm(src@rig[0]+rig[1]-points,axis=1).mean()<.2
++    anim=clips.reshape(TURNS,-1,3)[:,mask,:][:,good]
++    return rig,[fit(src,points+frame) for frame in anim]
++
++# All accessory geometry is expressed in the original SculptFaces head's
++# centimetre coordinates. Hairline, curls, temples and rear volume follow it.
++class Portrait:
++    def __init__(self,who,reference,skin,helmet=False):
++        v,t=reference
++        self.id=who
++        self.helmet=helmet
++        self.p=list(v[:,:3].copy())
++        self.uv=list(v[:,3:])
++        self.col=[skin]*len(v)
++        self.tags=[]
++        self.hint=list(norm(v[:,:3]-[0,0,3.8]))
++        self.tris=list(t)
++        self.skin=skin
++        self.cheek=v[101,3:5].copy()
++        self.tone=np.clip(np.array([skin[0]*.94,skin[1]*.95,skin[2]*.87]),1.,255.)
++        for j,(x,y,z) in enumerate(self.p):
++            w=smooth(2.5,8.,x)*smooth(-9.,-5.,z)*smooth(13.,9.5,z) if j<507 else 0.
++            self.tags.append([6+who//6,w])
++        self.hair=np.array([(9,4,2),(5,2,1),(20,10,4),(14,5,2),(26,13,7),(6,3,2),
++                            (8,5,4),(17,10,5),(32,22,15),(5,3,2),(12,5,2),(20,11,5),
++                            (13,5,2),(10,6,3),(7,4,2),(38,30,20),(9,5,3),(17,7,4)][who],float)
++        # The back of the head has no portrait pixels. A thin layer of skin
++        # below the hair prevents a second set of eyes or beard at the nape.
++        self.refine()
++        self.ears()
++        self.crown()
++    def speech(self):
++        """Replace the triangulated lip opening by a recessed mouth in speaking poses."""
++        rim=[78,191,80,81,82,13,312,311,310,415,308,324,318,402,317,14,87,178,88,95]
++        if self.p[13][2]-self.p[14][2]<1.08:return
++        opening=set(rim)
++        self.tris=[tri for tri in self.tris if not all(v in opening for v in tri)]
++        edge=np.array(self.p)[rim]
++        mid=edge.mean(0)
++        mouth=np.array([11.,2.,2.])
++        for j,(scale,depth) in enumerate([(1.01,.035),(.921,-.59),(.76,-1.91),(.016,-2.84)]):
++            first=len(self.p)
++            for z,loc in enumerate(edge):
++                n=edge[z]*0+[.7,0.,0.]-.12*(loc-mid)
++                self.pt(mid+(loc-mid)*scale+np.array([depth,0.,0.]),n,mouth*(1.25-.37*j),13)
++            if j:self.strip(first-len(rim),first,len(rim))
++        self.tris.append([first,first+1,first+2])
++        # A curved dental arch with an inset at every joint. Continuous
++        # enamel behind the joint prevents gaps under the front light.
++        rise=edge[5,2]-edge[15,2]
++        for lower in (False,True):
++            if lower and rise<1.32:continue
++            arc=edge[:11] if not lower else edge[[0,19,18,17,16,15,14,13,12,11,10]]
++            count=8
++            points=6*count+1
++            for j in range(4):
++                first=len(self.p)
++                for i in range(points):
++                    u=i/(points-1)*2.-1.
++                    ix=5+u*4.47
++                    a=int(ix)
++                    root=(1-ix+a)*arc[a]+(ix-a)*arc[a+1]
++                    join=(1.,.16,.0,0.,.0,.16)[i%6]
++                    paler=.63 if lower else 1.
++                    h=min(.807,rise*.385)*(1.-.53*abs(u)**1.65)*(.66 if lower else 1.)
++                    tip=(-.21,.26,1.,.97)[j]
++                    loc=root+np.array([(-.274,-.178,-.29,-.45)[j]-.077*join,0.,(1 if lower else -1)*h*(tip-.069*join)])
++                    tone=np.array([136.,110.,78.])*(.59 if j==0 else 1.)*paler*(1.-.46*abs(u)**1.68)*(1.-.265*join)
++                    self.pt(loc,[1.,u*.38,(-1 if lower else 1)*.3],tone,12)
++                if j:self.strip(first-points,first,points,False)
++        if rise>1.23:
++            length=np.linalg.norm(edge[0]-edge[10])
++            self.oval(mid+np.array([-1.42,0.,-.23*rise]),np.array([.93,length*.31,rise*.21]),np.array([44.,7.,8.]),13,14,5)
++    def eyes(self):
++        # Some source heads triangulate through iris landmarks. Collapse
++        # those points onto the lid before inserting the separate cornea.
++        self.lids={}
++        left=[33,246,161,160,159,158,157,173,133,155,154,153,145,144,163,7]
++        right=[263,466,388,387,386,385,384,398,362,382,381,380,374,373,390,249]
++        for rim,iris in ((left,468),(right,473)):
++            edge=np.array(self.p)[rim]
++            mid=edge.mean(0)
++            pupil=.86*self.p[iris]+.14*mid
++            radius=float(np.clip(abs(self.p[iris+1][1]-self.p[iris+3][1])*.50,.49,.662))
++            border=set(rim)
++            redirect={i:rim[np.square(edge[:,1:]-self.p[i][1:]).sum(1).argmin()] for i in range(iris,iris+5)}
++            faces=[]
++            for tri in self.tris:
++                v=[redirect.get(i,i) for i in tri]
++                if len(set(v))==3 and not border.issuperset(v):faces.append(v)
++            self.tris=faces
++            # Closing point moves with the eye corners. The upper lid
++            # travels further than the lower lid, covering the convex iris.
++            def seam(i):
++                k=min(i,16-i)
++                pos=.255*edge[k]+.745*edge[-k]
++                pos[0]+=.114*math.sin(k*math.pi/8)
++                return pos
++            for i,j in enumerate(rim):self.lids[j]=seam(i)-edge[i]
++            centre=seam(4)
++            for j,amount in enumerate((1.014,.868,.665,.44,.22,.018)):
++                first=len(self.p)
++                for i,loc in enumerate(edge):
++                    p=mid+(loc-mid)*amount
++                    p[0]+=.072+.195*(1.-amount*amount)
++                    delta=p[1:]-pupil[1:]
++                    n=np.array([1.,(loc[1]-mid[1])*amount*.427,(loc[2]-mid[2])*amount*.603])
++                    idx=self.pt(p,n,[89,67,47],14)
++                    self.lids[idx]=(centre+(seam(i)-centre)*amount+[-.075,0.,0.])-p
++                    self.uv[idx]=delta/radius
++                    self.tags[idx][1]=1.-amount
++                if j:self.strip(first-16,first,16)
++            for i in range(1,15):self.tris.append([first,first+i,first+i+1])
++            # Tapered upper lashes and a softer lower rim. Each follows
++            # its lid through a blink, including the outside corners.
++            for ordinal,chain in enumerate([rim[:9],rim[8:]+rim[:1]]):
++                pts=np.array(self.p)[chain]
++                for row in range(3):
++                    first=len(self.p)
++                    for index,p in enumerate(pts):
++                        taper=.21+.79*math.sin(index*math.pi/8)
++                        thick=.049 if ordinal==0 else -.033
++                        pos=p+np.array([.084+.044*row,0.,row*thick*taper])
++                        shade=self.hair*.71 if ordinal==0 else self.skin*.248
++                        idx=self.pt(pos,[1.,0.,.17],shade,13)
++                        self.lids[idx]=self.lids[chain[index]]
++                    if row:self.strip(first-9,first,9,False)
++    def blink_delta(self):
++        delta=np.zeros((len(self.p),3))
++        for index,shift in self.lids.items():delta[index]=shift
++        return delta
++    def soft_hair(self):
++        # Fine silhouettes on the cheeks and the brow. These are short
++        # tapered wedges attached in skull space, never screen-aligned.
++        rng=np.random.default_rng(self.id*537+92)
++        def strand(root,along,normal,width,shade):
++            right=norm(np.cross(normal,along))
++            start=len(self.p)
++            self.pt(root-right*width,normal-right*.24,shade*.81,5)
++            self.pt(root+right*width,normal+right*.24,shade*.77,5)
++            self.pt(root+along*.54+normal*width*.31-right*.70*width,normal-right*.46,shade,5)
++            self.pt(root+along*.51+normal*width*.45+right*.58*width,normal+right*.51,shade*1.05,5)
++            self.pt(root+along,normal,shade*1.22,5)
++            self.tris.extend([[start,start+1,start+2],[start+2,start+1,start+3],[start+2,start+3,start+4]])
++        thick={0:.88,2:.34,4:.53,6:1.6,8:1.12,10:.48,12:.88,13:.32,15:1.47,16:.55,17:.43}.get(self.id,0.)
++        if not thick:return
++        jaw=[234,93,132,58,172,136,150,149,176,148,152,377,400,378,379,365,397,288,361,323,454]
++        for i in range(151):
++            u=i/151*19.99+.05*(rng.random()-.5)
++            u=min(19.99,max(.0,u))
++            k=int(u)
++            p=self.p[jaw[k]]*(1.-(u-k))+self.p[jaw[k+1]]*(u-k)
++            n=norm(p-np.array([.1,0.,1.8]))
++            spike=thick*(.13+.44*rng.random())*(1.-abs(10.-u)*.042)
++            direction=norm(n+[rng.uniform(-.35,.23),rng.uniform(-.64,.68),-1.21])
++            p=p-n*.18+np.array([-.06,0.,rng.uniform(.12,.49)])
++            col=self.hair*(1.38+2.61*rng.random())
++            strand(p,direction*(spike+.24)+n*.087,n,rng.uniform(.041,.116),col)
++    def refine(self):
++        # Compress the generated forehead inside the hair cap and widen the
++        # temples, leaving facial landmark positions stable under the eyes.
++        for i,p in enumerate(self.p):
++            if p[2]>8.4:p[2]=8.4+(p[2]-8.4)*.808
++            if p[2]>10.:
++                unit=np.array([10.75,7.96,11.68])
++                q=(p-[1.1,0.,4.21])/unit
++                p[:]=p+(norm(q)*.933-q)*unit*smooth(10.,12.5,p[2])
++            if i>=507:continue
++            side=smooth(4.6,7.6,abs(p[1]))
++            self.tags[i][1]*=1.-side*.78
++        self.speech()
++        self.eyes()
++        self.soft_hair()
++    def pt(self,p,n,col,tag=5):
++        self.p.append(np.array(p))
++        self.hint.append(n)
++        self.col.append(col)
++        self.tags.append([tag,0.])
++        self.uv.append([0.,0.])
++        return len(self.p)-1
++    def strip(self,start,after,m,loop=True):
++        for i in range(m if loop else m-1):
++            j=(i+1)%m
++            self.tris.extend([[start+i,start+j,after+i],[after+i,start+j,after+j]])
++    def oval(self,center,radius,color,tag=5,detail=9,bands=5):
++        for j in range(bands+1):
++            a=(j/bands-.5)*3.129
++            first=len(self.p)
++            for i in range(detail):
++                b=math.tau*i/detail
++                n=np.array([math.cos(b)*math.cos(a),math.sin(b)*math.cos(a),math.sin(a)])
++                self.pt(center+n*radius,n/radius,color,tag)
++            if j:self.strip(first-detail,first,detail)
++    def ears(self):
++        for sign in [-1,1]:
++            center=np.array([.78,sign*7.78,2.0])
++            self.oval(center,np.array([1.63,1.04,3.12]),self.skin*.94,4,11,7)
++            m=13
++            for j,(depth,width,height,shade) in enumerate([(.73,1.44,2.98,.88),(1.26,1.27,2.74,1.11),
++                                                      (1.35,1.01,2.34,.91),(.99,.86,1.91,.52),(.95,.02,.04,.49)]):
++                first=len(self.p)
++                for i in range(m):
++                    a=math.tau*i/m
++                    p=center+[width*math.cos(a)-.35*math.sin(a),sign*(depth-.16*math.cos(a)),height*math.sin(a)]
++                    self.pt(p,[.15,sign,0],self.skin*shade,4)
++                if j:self.strip(first-m,first,m)
++            if self.id%4==1:
++                self.oval(center+[.14,sign*1.,-2.42],np.array([.37,.4,.48]),np.array([156,82,25]),9,8,4)
++    def crown(self):
++        who=self.id
++        style=(who*7+3)%10
++        phase=who*.892
++        cropped=self.helmet or who in (2,4,9,12,14,17)
++        veiled=not self.helmet and who in (3,5,7,11,16)
++        thick=.08 if cropped else .81 if style in (0,2,5,9) else .32
++        def shell(theta,f,extrude=0):
++            front=math.cos(theta)
++            edge=-.21+.76*front+.057*math.cos(3*theta+phase)*(.4+.6*front)
++            if style in (1,8) or who in (0,4,14):edge+=.13*max(0,front)
++            if cropped:edge+=.096+.045*math.sin(theta*3)
++            if who%2==0:edge+=.23*max(0,-front)+.056
++            else:edge-=.19*max(0,-front)
++            edge+=.027*math.sin(8*theta+phase)+.026*math.sin(3*theta)-.088*math.sin(2*theta)
++            el=edge+(math.pi*.499-edge)*f
++            th=theta+(.29 if style%2 else -.29)*f
++            n=np.array([math.cos(el)*math.cos(th),math.cos(el)*math.sin(th),math.sin(el)])
++            h=np.array([1.15,-.05,4.3])+n*np.array([11.6,8.72,12.18])
++            ridge=.21*math.sin(theta*19+phase+f*1.86)*math.cos(f*math.pi*.5)
++            return h+n*(extrude+.09+ridge+thick*(.51+.38*max(front,0))),n
++        count=53
++        for j in range(12):
++            first=len(self.p)
++            f=max(j-1,0)/10
++            for i in range(count):
++                a=math.tau*i/count
++                p,n=shell(a,f,-1.78 if j==0 else 0.)
++                self.pt(p,n,self.hair*(.77+.37*f+.19*math.sin(a*14+phase)))
++            if j:self.strip(first-count,first,count)
++        # Individually tapered locks with three-dimensional cross sections.
++        if not cropped and style not in (8,):
++            curls=67 if style in (2,5,9) else 57
++            for k in range(curls):
++                az=math.tau*k/curls+phase
++                radius=.233+thick*.185+.092*math.sin(k*29.)
++                if veiled and math.cos(az)<.18:continue
++                for j in range(9):
++                    u=j/8
++                    t=az+(.387 if who%2 else -.367)*(1-u)+.083*math.sin(u*5+az+.44*math.cos(k))
++                    f=(.724+.106*math.cos(k*6.48))*(1.-u)-(.057+.046*math.sin(k*13.))*u
++                    if veiled:f=f*.53
++                    p,n=shell(t,f,(-.19 if veiled else .039)+.334*math.sin(u*math.pi))
++                    first=len(self.p)
++                    b=norm(np.cross(n,[0,0,1]))
++                    w=radius*(.08+.96*math.sin(math.pi*u)**.6)
++                    for i in range(5):
++                        a=math.tau*i/5
++                        side=.82*math.cos(a)*n+1.17*math.sin(a)*b
++                        self.pt(p+w*side,side,self.hair*(.88+.24*math.cos(k+phase)+.18*math.cos(a)))
++                    if j:self.strip(first-5,first,5)
++        # Break up the combed outer boundary with finer curved tips.
++        for k in range(0 if cropped else 139):
++            t=math.tau*k/139.+phase
++            if veiled and math.cos(t)<.46:continue
++            start=len(self.p)
++            f=.152+.079*math.sin(67.3*k)
++            for r in range(5):
++                mix=r*.25
++                a=t+(.114 if who%2 else -.117)*(1-mix)+.014*math.sin(k+mix*4.)
++                along=f-mix*(f+.072+.034*math.cos(k*72))
++                p,n=shell(a,along,(-.089 if veiled else .053)+.216*math.sin(mix*2.94)+.067*math.sin(k*3.11))
++                side=norm(np.cross(n,[0,0,1]))
++                s=side*(.111*(1.-mix)+.004)
++                col=self.hair*(.85+.22*math.cos(k*2.59)+.057*r)
++                self.pt(p-s,n-side*.52,col*.825)
++                self.pt(p+s,n+side*.45,col)
++                if r:self.strip(start+2*r-2,start+2*r,2,False)
++        if who%2==1 and style in (0,3,6,9):
++            self.oval(np.array([-9.45,0,9.6]),np.array([4.27,4.78,4.62]),self.hair,5,16,8)
++            for i in range(7):
++                phi=math.tau*i/7
++                self.oval(np.array([-10.1,3.21*math.cos(phi),9.3+3.1*math.sin(phi)]),np.array([3.27,1.91,1.88]),self.hair*(.76+.09*i),5,9,5)
++        if self.helmet:
++            return
++        if veiled:
++            # A cloth veil draped over the skull with a rolled edge and
++            # an open face. Rear folds sit outside the moving neck.
++            palette={3:[92,27,19],5:[119,94,54],7:[37,49,56],11:[81,49,36],16:[77,31,27]}
++            dye=np.array(palette[who],float)
++            size=51
++            for j in range(15):
++                start=len(self.p)
++                z=j/14
++                for i in range(size):
++                    a=math.tau*i/size
++                    face=math.cos(a)
++                    end=.018+.045*math.sin(3*a+who)
++                    p,n=shell(a,1.-z*(.97-end),1.47+z*.92+.34*math.sin(5*a+.52*z))
++                    drop=(1.-smooth(.13,.76,face))*(10.+2.1*math.sin(a*3+who))
++                    p+=np.array([-1.16,1.39*math.sin(a),-drop])*z**3
++                    shade=dye*(.85+.19*math.cos(5*a+.52*z))
++                    self.pt(p,n,shade,15)
++                if j:self.strip(start-size,start,size)
++            prev=start
++            for j in range(3):
++                start=len(self.p)
++                for i in range(size):
++                    p=self.p[prev+i].copy()
++                    n=self.hint[prev+i]
++                    p+=n*(.13 if j==0 else .25 if j==1 else .04)
++                    p[2]-=.36*j
++                    self.pt(p,n,[146.,82.,23.],9)
++                if j:self.strip(start-size,start,size)
++        elif who in (1,6,8,10,15):
++            # Fitted braided fillet, with a laurel on two of the patrons.
++            size=72
++            for j in range(5):
++                start=len(self.p)
++                for i in range(size):
++                    a=math.tau*i/size
++                    h=9.73+1.66*math.cos(a)+.442*j
++                    z=math.asin((h-4.3)/13.41)
++                    n=np.array([math.cos(z)*math.cos(a),math.cos(z)*math.sin(a),math.sin(z)])
++                    p=n*np.array([12.86,10.11,13.41])+[1.15,0.,4.3]
++                    shade=np.array([184.,109.,32.]) if j in (0,4) else np.array([44.,13.,6.])
++                    self.pt(p+n*(.73+.177*math.sin(i*2.4)),n,shade,9 if j in (0,4) else 15)
++                if j:self.strip(start-size,start,size)
++            if who in (6,15):
++                for i in range(28):
++                    ang=math.tau*(i+.5)/28
++                    n=np.array([math.cos(ang),math.sin(ang),.15])
++                    tangent=np.array([-n[1],n[0],0.])
++                    origin=self.p[start+int((i+.5)/28*size)]+n*.149
++                    startLeaf=len(self.p)
++                    for j in range(5):
++                        rise=j/4.
++                        p=origin+np.array([0,0,2.29])*rise+tangent*(2.33*rise*(1. if i>=14 else -1.))+n*.53*rise
++                        w=.083+.61*math.sin(rise*math.pi)
++                        for side in (-1,0,1):
++                            self.pt(p+side*w*tangent+(.212 if not side else 0)*n,n+tangent*.47*side,[156.,107.,28.],9)
++                        if j:self.strip(startLeaf+3*j-3,startLeaf+3*j,3,False)
++    def build(self):
++        p=np.array(self.p)
++        t=orientations(p,np.array(self.tris),np.array(self.hint))
++        n=normals(p,t,np.array(self.hint))
++        # Preserve the head's lip, jaw and brow relief. A small blend toward
++        # the vertex reference prevents bad normals at the rear fan closure.
++        n=norm(n*.88+.12*norm(np.array(self.hint)))
++        info=np.column_stack([p,n,np.array(self.uv),p[:,1:]/75.,np.array(self.tags),np.array(self.col)])
++        # Continue the nearest facial boundary UV into the first cranium
++        # ring instead of running a sample diagonally to the top of the atlas.
++        first=np.nonzero((t.min(1)<507)&(t.max(1)>=507))[0]
++        for ix in np.unique(t[first]):
++            if ix<507 or info[ix,10] not in (6,7,8):continue
++            near=np.square(p[:507]-p[ix]).sum(1).argmin()
++            info[ix,6:8]=info[near,6:8]
++        skin=(info[:,10]==4)
++        info[skin,11]=self.id//6
++        info[(info[:,10]!=5)&(info[:,10]!=9),8:10]=self.cheek
++        hair=info[:,10]==5
++        info[hair,8]=np.arctan2(p[hair,1],p[hair,0]-1.15)/math.tau+.5
++        info[hair,9]=p[hair,2]/25.
++        veil=info[:,10]==15
++        info[veil,8]=(p[veil,1]-.45*p[veil,0])/32.
++        info[veil,9]=(p[veil,2]+.27*p[veil,0])/32.
++        return info,t
++
++def cloth_mapping(v,t,quality):
++    marks=np.zeros((len(v),2))
++    marks[:,1]=np.clip(v['rgb'][:,:3].astype(float).max(-1)/130,.24,1.22)
++    pos=v['pos']
++    abc=v['rgb'][:,:3].astype(float)
++    for ids in components(v,t):
++        p=pos[ids]
++        lo,hi=p[:,2].min(),p[:,2].max()
++        color=abc[ids].mean(0)
++        if (v['uv'][ids,0]>0).any():kind=6
++        elif lo>139:kind=5
++        elif hi<13:kind=3
++        elif lo>120 and hi>147:kind=4
++        elif hi-lo<4:kind=2
++        elif hi-lo<8 and lo>84:kind=3
++        elif (lo<2 and hi>100) or (lo>66 and hi<110 and len(ids)<35):kind=4
++        elif lo>96 and hi>125 and len(ids)<180:kind=1
++        elif hi<87 and lo<12:kind=3
++        elif quality==0 and len(ids)==126:kind=1
++        else:kind=0
++        marks[ids,0]=kind
++        if kind==6:marks[ids,1]=v['uv'][ids,0]>.0001
++    return marks
++
++def generate(who,lod,source,headsets):
++    k,v,t,c=source[lod*6+who%6]
++    rest=v['pos'].astype(float)
++    clips=c.reshape(TURNS,-1,3)
++    tags=cloth_mapping(v,t,lod)
++    mask=np.ones(len(v),bool)
++    rows=np.cumsum(mask)-1
++    tri=t[mask[t].all(1)]
++    tri=rows[orientations(rest,tri.copy(),v['normal'])]
++    base=np.column_stack([rest,v['normal'],v['uv'],v['fabric'],tags,v['rgb'][:,:3]])[mask]
++    p0=base[:,:3]
++    delta=clips[:,mask,:].copy()
++    world=p0[None]+delta
++    if lod==0:
++        skin=np.percentile(v['rgb'][tags[:,0]==4,:3].astype(float),77,axis=0)
++        cheek=headsets[who][0][101,3:5]
++        clothes=Costume(who,v,components(v,t),clips,skin,cheek)
++        base,tri,world=clothes.build(t)
++        p0=base[:,:3]
++        base[:,3:6]=normals(p0,tri)
++        delta=world-p0[None]
++    else:
++        # Lower detail meshes retain their own authored UVs and share
++        # the grade and identity bank of the corresponding base character.
++        base[base[:,10]==4,11]=0.
++        base[(base[:,10]==4)|(base[:,10]==6),8:10]=headsets[who][0][101,3:5]
++    # Compute frame normals from the actual deformed triangles for directional
++    # light, never by painting highlights onto an unlit portrait.
++    ns=[]
++    for p in world:
++        a,b,d=p[tri].transpose(1,0,2)
++        fn=norm(np.cross(d-a,b-a))
++        sn=np.array([np.bincount(tri.ravel(),np.repeat(fn[:,j],3),minlength=len(p)) for j in range(3)]).T
++        sn[np.linalg.norm(sn,axis=1)<1e-4]=base[np.linalg.norm(sn,axis=1)<1e-4,3:6]
++        ns.append(norm(sn))
++    ns=np.array(ns)
++    if lod==0:
++        rig,poses=fit_frames(v,c,headsets[who%6][0])
++        sculpt=Portrait(who,headsets[who],skin)
++        prop,idx=sculpt.build()
++        close_eyes=sculpt.blink_delta()*np.array([1.035,1.074,1.039])
++        hp=prop[:,:3].copy()
++        hp*=np.array([1.035,1.074,1.039])
++        hp+=np.array([.37,0.,.31 if who%2 else -1.34])
++        hn=prop[:,3:6].copy()
++        prop[:,:3]=hp@rig[0]+rig[1]
++        prop[:,3:6]=norm(hn@rig[0])
++        move=[]
++        turn=[]
++        jaw=smooth(-1.6,-5.8,hp[:,2])*smooth(4.,9.,hp[:,0])
++        height=max(0.,hp[13,2]-hp[14,2])
++        mouth_weight=smooth(4.2,8.6,hp[:,0])*smooth(5.7,2.71,abs(hp[:,1]-hp[13,1]))
++        close=mouth_weight*smooth(hp[13,2]+.18,hp[14,2]-.18,hp[:,2])*smooth(-11.,-5.7,hp[:,2])
++        for n,(r,x) in enumerate(poses):
++            opening=(.388+.29*math.sin(n*math.pi/6)) if 24<=n<72 else 0.
++            shape=hp.copy()
++            # Each of the four loops has its own timing. Do not blink on
++            # the boundary, where the clip wraps with linear interpolation.
++            blink=n%24-(4+(who*7+(n//24)*11)%16)
++            if abs(blink)<3:
++                shape+=close_eyes*({-2:.015,-1:.26,0:1.,1:.41,2:.078}[blink])
++            shape[:,2]-=opening*jaw
++            shape[:,0]-=opening*.32*jaw
++            if height>1.16 and (n<24 or n>=72):
++                shape[:,2]+=(.698+.145*math.sin(n*math.pi/6+who))*(height-.31)*close
++            # Keep sight lines on the field when the authored motion throws
++            # the chin back. Tilt is local to each frame, not camera-facing.
++            pitch=math.asin(np.clip(r[0,2]/np.linalg.norm(r[0]),-1.,1.))
++            pitch=np.clip(-.072-.71*pitch+.049*math.cos(who),-.315,.174)
++            cs,sn=math.cos(pitch),math.sin(pitch)
++            r=np.array([[cs,0.,sn],[0.,1.,0.],[-sn,0.,cs]])@r
++            move.append(shape@r+x-prop[:,:3])
++            turn.append(norm(hn@r))
++        tri=np.concatenate((tri,idx+len(base)))
++        base=np.concatenate((base,prop))
++        delta=np.concatenate((delta,np.array(move)),axis=1)
++        ns=np.concatenate((ns,np.array(turn)),axis=1)
++    unique=(tri[:,0]!=tri[:,1])&(tri[:,1]!=tri[:,2])&(tri[:,0]!=tri[:,2])
++    tri=tri[unique]
++    used=np.unique(tri)
++    remap=np.full(len(base),-1,dtype=np.int32)
++    remap[used]=np.arange(len(used))
++    tri=remap[tri]
++    base=base[used]
++    ns=ns[:,used]
++    delta=delta[:,used]
++    assert np.isfinite(base).all() and np.isfinite(delta).all() and np.isfinite(ns).all()
++    assert np.abs(delta).max()<190. and tri.min()>=0 and tri.max()<len(base)
++    return base,tri,delta.astype('<f2'),np.clip(np.rint((ns+1)*127.5),0,255).astype('u1')
++
++def combat_heads(headsets):
++    out=FIELD/'D2Cast.bin'
++    with out.with_suffix('.tmp').open('wb') as writer:
++        writer.write(b'D2H1')
++        for i in range(6):
++            skin=np.array([(120,56,28),(97,48,27),(37,15,9),(90,43,23),(71,29,17),(86,44,31)][i])
++            v,t=Portrait(12+i,headsets[12+i],skin,True).build()
++            # Keep crown volume under the team's original metal helmet.
++            v[:,2]-=np.maximum(v[:,2]-9.,0.)*.24
++            v[:,1]*=1.012
++            assert np.isfinite(v).all() and t.max()<len(v)
++            writer.write(struct.pack('<II',len(v),t.size))
++            writer.write(v.astype('<f4').tobytes())
++            writer.write(t.astype('<i4').tobytes())
++    out.with_suffix('.tmp').replace(out)
++
++def main():
++    source=list(models())
++    headsets=list(heads())
++    combat_heads(headsets)
++    models_by_lod=[]
++    order=[]
++    offset=0
++    for detail,variants in enumerate((18,6,6)):
++        for i in range(variants):
++            m=generate(i,detail,source,headsets)
++            models_by_lod.append(m)
++            order.append((i,detail,offset))
++            offset+=len(m[0])
++        print('D2_MESH lod',detail,'batches',variants,'total vertices',offset,flush=True)
++    rows=(offset+STRIDE-1)//STRIDE
++    assert 0<rows<=160
++    pos=np.zeros((TURNS,rows*STRIDE,4),'<f2')
++    light=np.full((TURNS,rows*STRIDE,4),255,'u1')
++    out=FIELD/'D2Theatre.bin'
++    with out.with_suffix('.tmp').open('wb') as f:
++        f.write(struct.pack('<4sIIII',b'D2V3',len(order),rows,STRIDE,TURNS))
++        for (who,detail,start),(base,tri,d,n) in zip(order,models_by_lod):
++            stop=start+len(base)
++            pos[:,start:stop,:3]=d
++            light[:,start:stop,:3]=n
++            f.write(struct.pack('<IIIII',who,detail,start,len(base),tri.size))
++            f.write(base.astype('<f4').tobytes())
++            f.write(tri.astype('<u4').tobytes())
++        f.write(pos.tobytes())
++        f.write(light.tobytes())
++    out.with_suffix('.tmp').replace(out)
++    print('D2_BAKE_OK positions, normals',STRIDE,rows*TURNS,'bytes',out.stat().st_size)
++
++if __name__=='__main__':main()
+diff --git a/Scripts/D2Materials.py b/Scripts/D2Materials.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..abc77f9c5bca1279da3512cd138e0e6004d7aefbab54f9bf1b06d9121b0eaaf1
+--- /dev/null
++++ b/Scripts/D2Materials.py
+@@ -0,0 +1,243 @@
++"""Local audience and fighter materials. Only writes M_D2Theatre and M_D2Cast."""
++from pathlib import Path
++import unreal as u
++project = Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++exec((project/'Content/Python/init_unreal.py').read_text(encoding='utf-8-sig'))
++
++name = 'M_D2Theatre'
++mat = master(name)
++if not mat:
++    mat = assets.load_asset(folder+'/'+name)
++    lib.delete_all_material_expressions(mat)
++mat.set_editor_property('used_with_instanced_static_meshes', True)
++mat.set_editor_property('tangent_space_normal', False)
++mat.set_editor_property('two_sided', True)
++F = u.CustomMaterialOutputType
++def node(cls,x,y,**kw):
++    return expression(mat,getattr(u,'MaterialExpression'+cls),x,y,**kw)
++def link(arg,target,key):
++    source,pin=arg if isinstance(arg,tuple) else (arg,'')
++    assert lib.connect_material_expressions(source,pin,target,key), (pin,key)
++def hlsl(code,data,x,y,arity=3):
++    inputs=[]
++    for key in data:
++        part=u.CustomInput()
++        part.set_editor_property('input_name',key)
++        inputs.append(part)
++    obj=node('Custom',x,y,inputs=inputs,code=code,output_type=getattr(F,f'CMOT_FLOAT{arity}'))
++    for key,arg in data.items(): link(arg,obj,key)
++    return obj
++def prop(obj,key):
++    assert lib.connect_material_property(obj,'',getattr(mp,'MP_'+key)),key
++def interp(obj,x,y):
++    v=node('VertexInterpolator',x,y)
++    link(obj,v,'')
++    return v
++def history(current,last,pin,y):
++    v=node('PreviousFrameSwitch',-1500,y)
++    a,b=lib.get_material_expression_input_names(v)
++    link((current,pin),v,a)
++    link((last,pin),v,b)
++    return v
++def texture(name,uv,y,kind='COLOR'):
++    tex=assets.load_asset(name if name.startswith('/Game/') else folder+'/'+name)
++    assert tex,name
++    sample=node('TextureSample',-1200,y,texture=tex,sampler_type=getattr(u.MaterialSamplerType,'SAMPLERTYPE_'+kind))
++    link(uv,sample,'UVs')
++    return (sample,'RGB')
++U=[node('TextureCoordinate',-2510,440+i*150,coordinate_index=i) for i in range(6)]
++dye=node('VertexColor',-2420,1230)
++def scalar(key,y,default=0.):
++    return node('ScalarParameter',-2340,y,parameter_name=key,default_value=default)
++dt=scalar('Seconds',-360)
++last=scalar('PrevSeconds',-510)
++stride=scalar('Rows',-670,64.)
++clay=scalar('Clay',-820)
++wet=scalar('Wet',-970)
++seat,seed,ax,ay,wide,tall=[node('PerInstanceCustomData',-2450,1490+i*170,data_index=i) for i in range(6)]
++data={'D2Seat':seat,'D2Seed':seed,'D2X':ax,'D2Y':ay,'D2Width':wide,'D2Height':tall,'D2UV':U[1],'D2Rows':stride}
++past=data.copy()
++data['D2Time']=dt
++past['D2Time']=history(dt,last,'',-450)
++for k in range(5):
++    y=-1450-k*570
++    now=node('VectorParameter',-2440,y,parameter_name=f'Tier{k}',default_value=u.LinearColor(0,0,0,0))
++    prev=node('VectorParameter',-2440,y-250,parameter_name=f'PrevTier{k}',default_value=u.LinearColor(0,0,0,0))
++    for key,pin,dy in [(f'Act{k}','',0),(f'Start{k}','A',-215)]:
++        data[key]=(now,pin)
++        past[key]=history(now,prev,pin,y+dy)
++
++# BCW2 contains 24 samples per clip. Feet, wrists, head and hem all follow
++# the same authored poses. Adjacent rows react at different times.
++motion="""
++    float tier=fmod(round(D2Seat),5.);
++    float4 wave=tier<.5 ? float4(Act0.rgb,Start0) :
++                tier<1.5 ? float4(Act1.rgb,Start1) :
++                tier<2.5 ? float4(Act2.rgb,Start2) :
++                tier<3.5 ? float4(Act3.rgb,Start3) : float4(Act4.rgb,Start4);
++    float rnd=frac(D2Seed*39.31+.19);
++    float onset=.014+.225*rnd+.011*tier;
++    float joy=smoothstep(onset,onset+.42,wave.r*1.46);
++    float jeer=smoothstep(onset,onset+.4,wave.g*1.52);
++    float leap=smoothstep(.025+rnd*.13,.45+rnd*.09,wave.a*1.55);
++    float toss=step(.55,frac(D2Seed*5.29))*smoothstep(.023,.35,wave.b);
++    float weight=max(max(joy,jeer),max(toss,leap));
++    float t=frac(D2Time*(.296+D2Seed*.169)+D2Seed*7.91)*24.;
++    int a=min(23,(int)floor(t));
++    int b=(a+1)%24;
++    int baseClip=(D2Seat>4.5 || frac(D2Seed*9.31)<.085+.036*tier) ? 72:0;
++    int emote=(jeer>joy && jeer>toss) ? 48:24;
++    if(leap>max(joy,jeer) && wave.a>wave.r+.08) emote=72;
++    int2 at=int2(D2UV+.5);
++    int rows=max(1,(int)round(D2Rows));
++    float3 m0=FieldData.Load(int3(at.x,at.y+(a+baseClip)*rows,0)).rgb;
++    float3 m1=FieldData.Load(int3(at.x,at.y+(b+baseClip)*rows,0)).rgb;
++    float3 m2=FieldData.Load(int3(at.x,at.y+(a+emote)*rows,0)).rgb;
++    float3 m3=FieldData.Load(int3(at.x,at.y+(b+emote)*rows,0)).rgb;
++    float3 s=lerp(lerp(m0,m1,frac(t)),lerp(m2,m3,frac(t)),weight);
++"""
++def field(name,y):
++    return node('TextureObjectParameter',-1920,y,parameter_name=name,texture=assets.load_asset(folder+'/Surfaces/T_Linen_D'))
++past['FieldData']=field('Positions',50)
++data['FieldData']=field('LightVectors',300)
++offset=hlsl(motion+"""
++    s*=float3(1.,D2Width,D2Height);
++    return float3(D2X*s.x-D2Y*s.y,D2Y*s.x+D2X*s.y,length(float2(D2X,D2Y))*s.z);
++""",past,-830,-2040)
++prop(offset,'WORLD_POSITION_OFFSET')
++vectors=hlsl(motion+"""
++    s=(s*2.-1.)/float3(1.,max(.6,D2Width),max(.6,D2Height));
++    return normalize(float3(D2X*s.x-D2Y*s.y,D2Y*s.x+D2X*s.y,length(float2(D2X,D2Y))*s.z));
++""",data,-840,-855)
++nrm=interp(vectors,-425,-806)
++pick=interp(seed,-1580,1350)
++robeUV=hlsl("""
++    int choice=clamp((int)floor(frac(Rnd*19.143)*16.),0,15);
++    float2 cell=float2(choice%4,choice/4);
++    return .25*(cell+clamp(ClothMap,float2(.151,.029),float2(.849,.968)));
++""",{'ClothMap':U[0],'Rnd':pick},-1770,1990,2)
++view={'Base':(dye,''),'Mark':U[3],'Weft':U[2],'Rand01':pick,
++      'SpectatorRGB':texture('Spectators',U[0],400),
++      'PatronRGB':texture('Patrons',U[0],710),
++      'CastRGB':texture('Faces',U[0],1020),
++      'LinenRGB':texture('Surfaces/T_Linen_D',U[2],1570),
++      'Robe':texture('D2/T_D2Robes',robeUV,2130),
++      'ToneS':texture('Spectators',U[2],2500),
++      'ToneP':texture('Patrons',U[2],2760),
++      'ToneC':texture('Faces',U[2],3050),
++      'Geo':U[4], 'EyeUV':U[0],
++      'Fleck':texture('/Game/Headland/Sources/T_coast_sand_03_D_9b096d',U[4],3280),
++      'Shade':texture('/Game/Headland/Sources/T_mud_forest_D_5e5e95',U[5],3610),
++      'D2Clay':clay,'Damp':wet}
++color=hlsl("""
++    int tag=(int)round(Mark.x);
++    float hot=frac(Rand01*41.734);
++    float c=frac(Rand01*5.93);
++    float3 shirt=c<.10? float3(.038,.09,.137) : c<.21?float3(.118,.158,.082) :
++        c<.34?float3(.365,.071,.031) : c<.46?float3(.222,.029,.026):
++        c<.56?float3(.088,.139,.146) : c<.67?float3(.319,.148,.052) :
++        c<.78?float3(.176,.084,.053) : c<.89?float3(.398,.28,.132) : float3(.522,.445,.297);
++    float3 linen=lerp(float3(.31,.228,.134),float3(.696,.589,.409),frac(Rand01*37.61));
++    float3 k=Base;
++    float3 cloth=(.54+1.09*LinenRGB)*(.82+.34*hot);
++    if(tag==0) k=lerp(shirt,Base,.18)*cloth*(.67+Mark.y*.45);
++    if(tag==1) k=lerp(linen,shirt*.7,step(.45,frac(Rand01*13.62)))*cloth*(.61+Mark.y*.5);
++    if(tag==2) k=lerp(float3(.61,.344,.095),float3(.19,.03,.03),step(.66,hot))*cloth;
++    if(tag==3) k=Base*(.49+.69*hot)*(.69+.83*Fleck.r+.21*Shade.r);
++    float bank=tag==4 ? Mark.y:float(tag-6);
++    float3 sampleSkin=bank<.5?ToneS:(bank<1.5?ToneP:ToneC);
++    float3 complexion=lerp(Base,clamp(sampleSkin,float3(.048,.018,.009),float3(.72,.49,.36)),.78);
++    complexion*=float3(1.015,.974,.938)*(.935+.126*hot);
++    float warm=sin(Geo.x*2.11+Geo.y*.94)*.04+.09*(Fleck.g-.34);
++    float3 pores=(.78+.51*Fleck.g+.29*Shade.r)*float3(.965,.957-warm,.93-warm*.81);
++    if(tag==4) k=complexion*pores*.86;
++    if(tag==5) {
++        float along=Weft.x+Weft.y*.13+.013*sin(Weft.y*11.+Weft.x*28.);
++        float fine=.12*sin(1261.*along+3.*sin(70.*along))+.095*cos(2581.*along+9.*Weft.y);
++        float locks=sin(301.*along+Weft.y*7.)*.155+sin(along*136.+Weft.y*4.)*.13;
++        k=Base*(.61+.71*hot)*(.75+locks*1.47+fine*2.16+.41*Fleck.r);
++    }
++    if(tag>=6 && tag<=8){
++        float3 features=tag==6 ? SpectatorRGB : (tag==7 ? PatronRGB : CastRGB);
++        float3 albedo=(features*.92+.08*complexion)*float3(.978,.954,.937);
++        k=lerp(complexion*pores*.92,albedo,saturate(Mark.y))*(.926+.086*hot);
++    }
++    if(tag==10) k=Base*(.86+.49*hot);
++    if(tag==11) {
++        k=lerp(Robe*float3(1.04,1.,.971),shirt,.058);
++        k*=clamp(Mark.y,.64,1.19)*(.89+.24*hot)*(.83+.73*LinenRGB);
++    }
++    if(tag==12) k=Base;
++    if(tag==13) k=Base*(.91+.27*hot);
++    if(tag==15) k=Base*(.69+.87*LinenRGB+.21*Fleck.g);
++    if(tag==14) {
++        float r=length(EyeUV);
++        float fiber=cos(atan2(EyeUV.y,EyeUV.x)*47.+r*5.)*.12;
++        float3 iris=lerp(float3(.063,.032,.014),float3(.045,.061,.054),step(.76,hot));
++        iris*=.97+fiber+sin(32.*r)*.12;
++        iris*=smoothstep(.28,.423,r)*(1.-smoothstep(.68,.895,r)*.73);
++        k=lerp(iris,float3(.269,.21,.145),smoothstep(.875,1.08,r));
++        float shine=1.-smoothstep(.05,.116,length(EyeUV-float2(-.207,.22)));
++        k=k*(.27+.73*smoothstep(.02,.58,Mark.y))+shine*.44;
++    }
++    k*=1.-Damp*(tag<4?.31:.1);
++    return lerp(k,float3(.257,.242,.211),D2Clay);
++""",view,-510,353)
++prop(color,'BASE_COLOR')
++prop(hlsl("""
++    float3 n=normalize(Nrm);
++    float3 axis=abs(n.z)>.95?float3(0,1,0):float3(0,0,1);
++    float3 t=normalize(cross(axis,n));
++    float3 b=cross(n,t);
++    float a=(Mark.x<2.5 || abs(Mark.x-11.)<.3 || abs(Mark.x-15.)<.3)?.575:0.;
++    float skin=abs(Mark.x-4.)<.3?.357:(Mark.x>=6. && Mark.x<=8.)?.16:0.;
++    if(abs(Mark.x-5.)<.31) skin=.38;
++    return normalize(n+(1.-D2Clay)*(a*(Woven.x*t+Woven.y*b)+skin*(Pore.x*t+Pore.y*b)));
++""",{'Nrm':nrm,'Woven':texture('Surfaces/T_Linen_N',U[2],1920,'NORMAL'),'Mark':U[3],
++      'Pore':texture('/Game/Headland/Sources/T_coast_sand_03_N_42e3e6',U[4],3900,'NORMAL'),'D2Clay':clay},-215,-300),'NORMAL')
++prop(hlsl("""
++    float r=Mark.x<2.5?.83:Mark.x<3.5?.62:Mark.x<4.5?.59:Mark.x<5.5?.68:Mark.x<8.5?.56:Mark.x<9.5?.26:Mark.x<10.5?.43:Mark.x<11.5?.86:Mark.x<12.5?.26:.72;
++    if(abs(Mark.x-14.)<.25)r=.18;
++    return lerp(r-Damp*.19,.78,D2Clay);
++""",{'Mark':U[3],'Damp':wet,'D2Clay':clay},-190,932,1),'ROUGHNESS')
++prop(hlsl("return abs(Mark.x-9.)<.3?.62*(1.-D2Clay):0.;",{'Mark':U[3],'D2Clay':clay},-190,1150,1),'METALLIC')
++assert assets.save_loaded_asset(mat,False)
++u.log('D2_THEATRE_OK')
++
++# Combat portraits have their own head socket, without instancing or VAT.
++name='M_D2Cast'
++mat=master(name)
++if not mat:
++    mat=assets.load_asset(folder+'/'+name)
++    lib.delete_all_material_expressions(mat)
++mat.set_editor_property('two_sided',True)
++uv=[node('TextureCoordinate',-2610,80+k*170,coordinate_index=k) for k in range(4)]
++base=node('VertexColor',-2520,1150)
++prop(hlsl("""
++    int k=(int)round(Tag.x);
++    float3 result=Dye;
++    float3 skin=.83*Tone+.17*Dye;
++    float grain=.78+.49*Dust.g;
++    if(k==4)result=skin*grain*.87;
++    if(k==8)result=lerp(skin*grain*.925,Albedo*.93+skin*.07,saturate(Tag.y));
++    if(k==5) {
++        float strand=IndexPair.x+.09*IndexPair.y+.013*sin(IndexPair.y*11.+IndexPair.x*28.);
++        result=Dye*(.76+.14*cos(strand*1665.)+.24*sin(strand*322.)+.28*Dust.g);
++    }
++    if(k==14){
++        float d=length(Map);
++        float3 iris=float3(.049,.024,.012)*(.91+.21*cos(atan2(Map.y,Map.x)*43.+d*5.));
++        iris*=smoothstep(.22,.41,d)*(1.-smoothstep(.71,.928,d)*.68);
++        result=lerp(iris,float3(.214,.158,.111),smoothstep(.91,1.06,d));
++        result*=.31+.69*smoothstep(.075,.58,Tag.y);
++        result+=.27*(1.-smoothstep(.028,.115,length(Map-float2(-.21,.219))));
++    }
++    return result;
++""",{'Dye':base,'Map':uv[0],'Tag':uv[1],'IndexPair':uv[2],
++     'Albedo':texture('Faces',uv[0],40),'Tone':texture('Faces',uv[2],400),
++     'Dust':texture('/Game/Headland/Sources/T_coast_sand_03_D_9b096d',uv[3],780)},-405,0),'BASE_COLOR')
++prop(hlsl("return normalize(float3(P.xy*(abs(Tag.x-14.)<.25?0.:.17),1.));",
++     {'P':texture('/Game/Headland/Sources/T_coast_sand_03_N_42e3e6',uv[3],1240,'NORMAL'),'Tag':uv[1]},-350,540),'NORMAL')
++prop(hlsl("return abs(Tag.x-14.)<.25?.165:abs(Tag.x-5.)<.25?.73:.526;",{'Tag':uv[1]},-350,790,1),'ROUGHNESS')
++assert assets.save_loaded_asset(mat,False)
++u.log('D2_CAST_READY')
+diff --git a/Scripts/D2Surfaces.py b/Scripts/D2Surfaces.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..96496c18a70bf143556a5bef558c9e5dac810ce1982a455b95845c5c488dc043
+--- /dev/null
++++ b/Scripts/D2Surfaces.py
+@@ -0,0 +1,47 @@
++"""Import the original artwork and CC0 daylight dome into a local-only subfolder."""
++from pathlib import Path
++import unreal as u
++project=Path(u.Paths.convert_relative_path_to_full(u.Paths.project_dir()))
++exec((project/'Content/Python/init_unreal.py').read_text(encoding='utf-8-sig'))
++
++def load(filename,key):
++    dest=folder+'/D2'
++    if not assets.does_asset_exist(dest+'/'+key):
++        src=project/'ArtSource'/'D2'/filename
++        if not src.is_file():src=project.parent/'D2-ArtSource'/filename
++        assert src.is_file(),src
++        job=u.AssetImportTask()
++        for field,value in [('filename',str(src)),('destination_path',dest),('destination_name',key),
++                            ('automated',True),('save',True),('replace_existing',False),('async_',False)]:
++            if field=='async_':continue
++            job.set_editor_property(field,value)
++        u.AssetToolsHelpers.get_asset_tools().import_asset_tasks([job])
++        u.log(f'D2_IMPORT {key} {job.get_editor_property("imported_object_paths")}')
++    tex=assets.load_asset(dest+'/'+key)
++    assert tex,key
++    u.log(f'D2_TEXTURE {key} {tex.get_class().get_name()}')
++    return tex
++
++robes=load('D2Robes.png','T_D2Robes')
++sky=load('kloofendal_48d_partly_cloudy_puresky_hdri.hdr','T_D2Clouds')
++assert isinstance(sky,u.TextureCube)
++key='M_D2Sky'
++mat=master(key)
++if not mat:
++    mat=assets.load_asset(folder+'/'+key)
++    lib.delete_all_material_expressions(mat)
++mat.set_editor_property('shading_model',u.MaterialShadingModel.MSM_UNLIT)
++mat.set_editor_property('is_sky',True)
++mat.set_editor_property('two_sided',True)
++direction=expression(mat,u.MaterialExpressionCameraVectorWS,-1110,-300)
++source=expression(mat,u.MaterialExpressionTextureObject,-1110,-80,texture=sky,sampler_type=u.MaterialSamplerType.SAMPLERTYPE_LINEAR_COLOR)
++strength=expression(mat,u.MaterialExpressionScalarParameter,-1110,150,parameter_name='Luminance',default_value=3.91)
++calc(mat,"""
++    float3 d=-EyeVec;
++    float3 sky=TextureCubeSampleLevel(CloudSource,CloudSourceSampler,d,0.).rgb;
++    float3 day=sky*float3(.94,.973,1.04)*Exposure;
++    float zenith=smoothstep(-.08,.23,d.z);
++    return lerp(float3(2.87,2.774,2.89),day,zenith*.874+.067);
++""",{'CloudSource':(source,''),'EyeVec':(direction,''),'Exposure':(strength,'')},u.CustomMaterialOutputType.CMOT_FLOAT3,mp.MP_EMISSIVE_COLOR,0)
++assert assets.save_loaded_asset(mat,False)
++u.log("D2_SKY_OK")
+diff --git a/Scripts/D2Wardrobe.py b/Scripts/D2Wardrobe.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..d018c7c49795177d7f3cd310797483fdec59357004befec4529cc578627e9263
+--- /dev/null
++++ b/Scripts/D2Wardrobe.py
+@@ -0,0 +1,283 @@
++"""Geometry fitting routines. Each frame stays in the source model's local space."""
++import numpy as np
++from math import tau,pi
++
++def unit(x):
++    return x/np.maximum(1.e-6,np.linalg.norm(x,axis=-1,keepdims=True))
++
++def interp_rings(data,levels,count):
++    # Bilinear sampling over the original Studio garment rings including
++    # all 96 poses. Fold relief and the stitched edges remain continuous.
++    g=np.asarray(levels)
++    a=np.minimum(np.floor(g).astype(int),data.shape[1]-2)
++    w=(g-a)[None,:,None,None]
++    y=data[:,a]*(1-w)+data[:,a+1]*w
++    u=np.arange(count)*(y.shape[2]/count)
++    b=np.floor(u).astype(int)
++    s=(u-b)[None,None,:,None]
++    return y[:,:,b]*(1-s)+y[:,:,(b+1)%y.shape[2]]*s
++
++class Costume:
++    def __init__(self,who,v,parts,clips,skin,cheek):
++        self.who=who
++        self.k=who%6
++        self.bank=who//6
++        self.small=self.k%2==1
++        self.pos=v['pos'].astype(float)
++        self.motion=np.concatenate((self.pos[None],self.pos[None]+clips))
++        self.pieces=parts
++        self.skin=skin
++        self.cheek=cheek
++        self.buffers=[]
++        self.size=0
++        self.offset=0.
++        self.main=np.array([102.,70.,48.])
++        self.copper=np.array([155.,82.,26.])
++    def slab(self,width):
++        return next(group for group in self.pieces if len(group)==width)
++    def surface(self,p,tag,color,tex=None,level=1.,closed=True,flip=False):
++        frames,n,m,_=p.shape
++        assert frames==97 and p.shape[-1]==3 and n>1 and m>=3
++        index=np.arange(n*m).reshape(n,m)
++        a=index[:-1,:] if closed else index[:-1,:-1]
++        b=np.roll(index[:-1],-1,axis=1) if closed else index[:-1,1:]
++        grid=np.stack([a,a+m,b,b,a+m,b+m],axis=-1).reshape(-1,3)
++        if flip:grid=grid[:,[0,2,1]]
++        v=p[0]
++        if tex is None:tex=np.zeros((n,m,2))
++        uv=v[:,:,[1,2]]/47.+v[:,:,[0]]*np.array([.011,.003])
++        if tag==4:
++            uv=np.broadcast_to(self.cheek,(n,m,2))
++            level=self.bank
++        attr=np.zeros((n,m,2))
++        attr[:,:,0]=tag
++        attr[:,:,1]=level
++        base=np.concatenate((v,np.zeros_like(v),tex,uv,attr,np.broadcast_to(color,(n,m,3))),-1)
++        self.buffers.append((base.reshape(-1,15),grid+self.size,p[1:].reshape(96,-1,3)))
++        self.size+=m*n
++    def line(self,path,x,y,rx,ry,sides,tag,color,tex=None,level=1.):
++        a=tau*np.arange(sides)/sides
++        rx=np.broadcast_to(np.asarray(rx),len(path[0]))
++        ry=np.broadcast_to(np.asarray(ry),len(path[0]))
++        p=path[:,:,None,:]+x[:,None,None,:]*(rx[:,None]*np.cos(a))[None,:,:,None]+y[:,None,None,:]*(ry[:,None]*np.sin(a))[None,:,:,None]
++        self.surface(p,tag,color,tex,level)
++        return p
++    def band(self,a,b,x,y,width,count,tag,color):
++        ring=np.stack([a,b],1)
++        self.line(ring,x,y,width,width,count,tag,color)
++    def orb(self,center,axis,across,up,radius,tag,color,count=12,rings=6):
++        lat=np.linspace(-pi*.496,pi*.496,rings+1)
++        path=center[:,None,:]+axis[:,None,:]*(np.sin(lat)*radius[2])[None,:,None]
++        self.line(path,across,up,np.cos(lat)*radius[0],np.cos(lat)*radius[1],count,tag,color)
++    def robe(self):
++        skirt=self.motion[:,self.slab(140)].reshape(97,5,28,3)
++        chest=self.motion[:,self.slab(120)].reshape(97,5,24,3)
++        neck=self.motion[:,self.slab(45)].reshape(97,3,15,3)
++        # Neck is a shaped continuation of the collar. Retain BCW2 landmarks.
++        center=neck.mean(2,keepdims=True)
++        neck=center+(neck-center)*np.array([.76,.96,.94])[None,:,None,None]
++        throat=interp_rings(neck,[0,.46,.77,1.,1.116,1.23,1.37,1.48,1.65,1.79,2.],36)
++        section=throat.mean(2,keepdims=True)
++        phi=tau*np.arange(36)/36
++        scale=np.array([1.45,1.44,1.36,1.14,1.035,.96,.949,.984,1.,1.025,1.06])
++        sinew=np.exp(-np.square((abs(np.sin(phi))[None,:]-np.linspace(.26,.89,len(scale))[:,None])/.145))
++        sternum=np.exp(-np.square((np.arange(len(scale))[:,None]-6.)/1.1))*np.maximum(0,np.cos(phi)[None,:])**18
++        throat=section+(throat-section)*(scale[:,None]+.074*sinew+.065*sternum)[None,:,:,None]
++        throat[:,:,:,0]-=np.array([0,0,.08,.13,.29,.42,.47,.36,.27,.07,0])[None,:,None]
++        self.surface(throat,4,self.skin)
++        amount=52
++        h=[0.,.48,1.,1.29,1.68,2.,2.52,3.,4.]
++        l=[0.,.17,.56,1.,1.52,2.,2.57,3.,3.42,3.83,4.]
++        drape=interp_rings(skirt,h,amount)
++        gown=interp_rings(chest,l,amount)
++        theta=tau*np.arange(amount)/amount
++        # Close the gap between the original separate skirt and chest.
++        suit=np.concatenate((drape,gown),1)
++        mid=suit.mean(2,keepdims=True)
++        radial=unit(suit-mid)
++        tall=np.array([.964,.95,.936,.79,.64,.57,.507,.476,.449,
++            .427,.40,.355,.285,.216,.148,.113,.084,.064,.050,.038])
++        freq=11+(self.who%4)
++        wave=theta[None]*freq+tall[:,None]*1.66+.9*np.sin(theta[None]*3+tall[:,None]*4)+self.who*.317
++        pleat=np.sin(wave)+.29*np.cos(wave*2.+.2)+.3*np.sin(theta[None]*6.+.4+tall[:,None]*2.41)
++        edges=np.array([1.06,1.,1.,.83,.73,.7,.76,.42,.24,.22,1.14,1.29,1.03,.75,.69,.66,.65,.51,.37,.31])
++        swell=(.46 if self.small else .1)+pleat*edges[:,None]
++        widen=np.array([1.3,1.28,1.18,.89,.64,.26,.04,.08,.33,.32,1.11,1.1,.67,.45,.46,.6,1.0,1.2,.94,.25])
++        # Slightly narrower than the actor's shoulders. The moving sleeve
++        # intersects the covered shoulder instead of exposing a bare hole.
++        elong=np.array([.95,.95,.95,.97,.99,1.,1.,1.,.99,.99,.96,.97,.97,.963,.95,.953,.971,.978,.984,.89])
++        suit=mid+(suit-mid)*elong[None,:,None,None]+radial*(widen[:,None]+swell)[None,:,:,None]
++        suit[:,-1]=suit[:,-1]*.5+neck[:,1].mean(1)[:,None,:]*.5+radial[:,-1]*2.
++        suit[:,-4:,:,2]+=np.array([.21,.59,.87,1.21])[None,:,None]
++        suit[:,-1,:,2]-=np.cos(theta)*1.85
++        suit[:,-2,:,2]-=np.cos(theta)*1.18
++        amp=np.interp(tall,[.035,.104,.26,.44,.69,.97],[.17,.277,.282,.279,.30,.318])
++        uv=np.zeros((len(tall),amount,2))
++        uv[:,:,0]=.5-amp[:,None]*np.sin(theta)[None,:]
++        uv[:,:,1]=tall[:,None]+np.cos(theta)[None,:]*.005
++        self.surface(suit,11,self.main,uv,.93+.085*pleat)
++        # Gathered collar, including a real inside rim around the neck.
++        inner=throat[:,5].mean(1)[:,None]
++        collar=suit[:,[-4,-3,-2,-1,-1]].copy()
++        collar[:,0]-=radial[:,-4]*.21
++        collar[:,1]+=radial[:,-3]*1.26
++        collar[:,2]+=radial[:,-2]*1.04
++        collar[:,3]+=radial[:,-1]*.69
++        collar[:,4]=.71*inner+.29*collar[:,3]
++        collar[:,4,:,2]-=.56
++        collar[:,:,:,2]+=np.array([0.,.29,.44,.87,.15])[None,:,None]+.368*np.cos(5*theta)[None,None]
++        self.surface(collar,11,self.main,uv[[-4,-3,-2,-1,-1]],.82)
++        border=collar[:,2:4].copy()+radial[:,-2:]*.216
++        border[:,0]=.7*border[:,1]+.3*border[:,0]
++        self.surface(border,2,self.copper)
++        # Actual rolled hem in relief and an inset leather belt.
++        hem=suit[:,[0,1]]+.18*radial[:,[0,1]]
++        self.surface(hem,2,self.copper)
++        belt=suit[:,[7,8,9]]+radial[:,[7,8,9]]*.78
++        belt[:,-1]+=radial[:,9]*.18
++        self.surface(belt,3,np.array([32,14,6]))
++        front=unit(belt[:,1,0]-belt[:,1].mean(1))
++        side=unit(belt[:,1,1]-belt[:,1,-1]);up=unit(np.cross(front,side))
++        eye=belt[:,1,0]+front*.58
++        self.orb(eye,front,side,up,(3.,2.,.66),9,self.copper,13,4)
++        self.orb(eye+front*.58,front,side,up,(1.69,1.03,.22),3,np.array([39,13,4]),10,3)
++        if self.who%3!=0:
++            j=(5 if self.who%2 else -5)
++            clasp=suit[:,15,j]+radial[:,15,j]*.37
++            fwd=unit(radial[:,15,j])
++            right=unit(np.cross(up,fwd))
++            self.orb(clasp,fwd,right,up,(2.02,2.,.81),9,self.copper,15,5)
++            self.orb(clasp+fwd*.65,fwd,right,up,(1.27,1.27,.46),3,np.array([61,24,9]),12,4)
++            self.orb(clasp+fwd*1.07,fwd,right,up,(.61,.61,.23),9,self.copper,9,4)
++    def markers(self,sign):
++        p=self.pos
++        if self.small:
++            arm=next(q for q in self.pieces if len(q)==58 and p[q[0],1]*sign>0)
++            hand=next(q for q in self.pieces if len(q)==21 and p[q[0],1]*sign>0)
++            anchors=[arm[p[arm,2]>121],arm[np.abs(103-p[arm,2])<6],arm[p[arm,2]<96],hand[p[hand,2]<87]]
++            if any(not len(a) for a in anchors):raise ValueError(('Missing arm marker',self.k,sign))
++            palmIds=hand
++        else:
++            close=self.k==0
++            points=np.array([(1,27,131),(1 if close else 8,30,103),(8 if close else 22,32 if self.k<4 else 33,83 if close else 91),(12 if close else 35,31 if close else 37,65 if close else 78)])
++            points[:,1]*=sign
++            body=p[:1041]
++            plus=(body[:,1]*sign>23)
++            anchors=[np.argsort(np.linalg.norm(body-x,axis=1)+100*(~plus))[:12] for x in points]
++            palmIds=np.argsort(np.linalg.norm(body-points[-1],axis=1)+100*(~plus))[:40]
++        shoulder,elbow,wrist,tip=[self.motion[:,a].mean(1) for a in anchors]
++        # The posed wrist and palm are sampled directly from the animated
++        # vertices. Keep pronation continuous across the clip seam.
++        hand=self.motion[:,palmIds]
++        local=hand-hand.mean(1,keepdims=True)
++        u,d,vt=np.linalg.svd(local[0].T@local)
++        r=u@vt
++        direction=unit(tip-wrist)
++        x=unit(np.cross(np.array([0.,1.,0.]),-direction[0]))
++        approx=x@r
++        across=unit(approx-direction*(direction*approx).sum(-1,keepdims=True))
++        palm=unit(np.cross(direction,across))
++        return shoulder,elbow,wrist,tip,direction,across,palm
++    def arm(self,sign):
++        shoulder,elbow,wrist,tip,d,x,y=self.markers(sign)
++        # Pull the upper arm into the shoulder seam. Keep the wrist
++        # landmarks untouched, including the two palms in the clap.
++        shoulder[:,1]-=sign*(.86 if self.small else 9.12)
++        shoulder[:,2]+=(.94 if self.small else .73)
++        if not self.small:elbow[:,1]-=sign*3.42
++        small=self.small
++        # Upper and lower arms, with overlapping elbow and wrist rings.
++        fore=unit(wrist-elbow)
++        width=.823 if small else 1.
++        palmCenter=wrist+(tip-wrist)*.47
++        handDir=unit(tip-wrist)
++        joint=palmCenter-handDir*(6.65*width)
++        elbow=(elbow+joint-fore*(22.*width))*.5
++        upper=unit(elbow-shoulder)
++        fore=unit(joint-elbow)
++        side=np.array([0.,float(sign),0.])
++        ax=unit(np.cross(side,upper));ay=unit(np.cross(upper,ax))
++        bx=unit(np.cross(side,fore));by=unit(np.cross(fore,bx))
++        def segment(a,b,x,y,h,w,tag,color,count=12):
++            path=np.stack([a+(b-a)*u for u in h],1)
++            radius=np.asarray(w)*width
++            return self.line(path,x,y,radius,radius*.95,count,tag,color)
++        segment(shoulder,elbow,ax,ay,[.1,.34,.6,.88,1.,1.09,1.15],[7.65,7.41,7.2,5.89,5.65,4.69,.81],4,self.skin)
++        arm=segment(elbow,joint,bx,by,[-.19,-.1,.03,.21,.51,.88,1.08,1.14],[.5,4.75,5.69,6.04,4.99,3.13,3.06,.54],4,self.skin)
++        if (self.who+sign)%4==0:
++            self.surface(arm[:,[4,5]]*1.03-arm[:,[4,5]].mean(2,keepdims=True)*.03,3,np.array([43,17,8]))
++        # The cloth grows from a closed shoulder cap. There are two actual
++        # stitched ridges around the cuff and length varies by costume.
++        h=np.array([-.268,-.246,-.216,-.157,-.073,.08,.33,.56,.60,.66,.69])
++        h[h>0]*=.82+((self.who+2)*7%5)*.095
++        path=np.stack([shoulder+(elbow-shoulder)*u for u in h],1)
++        rad=np.array([.08,3.21,5.38,7.63,8.83,9.23,9.45,9.89,10.15,10.24,10.12])*width
++        cuff=20
++        theta=tau*np.arange(cuff)/cuff
++        radius=rad[:,None]*(1.+.045*np.sin(6*theta+h[:,None]*2)+.025*np.sin(4*theta+h[:,None]))
++        fabric=path[:,:,None]+(ax[:,None,None]*np.cos(theta)[None,None,:,None]+ay[:,None,None]*np.sin(theta)[None,None,:,None])*radius[None,:,:,None]
++        uv=np.zeros((len(h),cuff,2))
++        uv[:,:,0]=.5+sign*(.17+.072*np.sin(theta)[None,:])
++        uv[:,:,1]=np.linspace(.068,.302,len(h))[:,None]
++        shade=np.array([.97,1.,.99,.98,.97,.91,.86,.90,.84,.89,.75])
++        self.surface(fabric,11,self.main,uv,shade[:,None]+.088*np.sin(6*theta)[None,:])
++        self.surface(fabric[:,8:10]+(fabric[:,8:10]-path[:,8:10,None,:])*.03,2,self.copper)
++        lining=path[:,-1:,None]+(fabric[:,-1:]-path[:,-1:,None])*.37
++        self.surface(np.concatenate((fabric[:,-1:],lining),1),3,np.array([38,20,11]))
++        # Palm, knuckles, independent tapered finger segments and thumb.
++        # The grasp follows the authored motion clip. Raised hands spread.
++        h=np.array([-2.,.1,2.9,6.6,8.6,9.6])
++        hand=joint[:,None,:]+d[:,None,:]*h[None,:,None]*width
++        self.line(hand,x,y,np.array([2.8,3.47,4.15,4.39,4.17,2.21])*width,
++                  np.array([2.45,2.59,2.5,2.16,1.57,.38])*width,12,4,self.skin)
++        phase=np.arange(len(d))%24/24*tau
++        curl=(.34+.19*np.sin(phase+self.who))*np.ones(len(d))
++        curl[25:49]*=.22
++        curl[49:73]=1.+.19*np.sin(phase[49:73])
++        for i in range(4):
++            lateral=(1.53-i)*1.99
++            length=[7.64,8.36,7.84,6.28][i]
++            span=np.array([0.,.235,.47,.7,.92,1.])
++            arc=np.array([-.71,.22,1.63,2.5,3.28,3.46])
++            bend=curl[:,None]*(.87+.12*i)*span[None,:]*1.83
++            path=joint[:,None,:]+x[:,None,:]*(lateral*(1.05+.142*span))[None,:,None]*width
++            extension=(7.48+length*span[None,:]*(.91+.19*np.cos(bend)))
++            path+=d[:,None,:]*extension[:,:,None]*width
++            path+=sign*y[:,None,:]*(np.sin(bend)*arc[None,:])[:,:,None]*width
++            rad=np.array([1.12,1.05,1.,.88,.75,.22])*width*(1.-i*.044)
++            self.line(path,x,y,rad,rad,6,4,self.skin)
++        path=joint[:,None,:]+x[:,None,:]*np.array([2.45,3.56,4.08,5.15,5.76,5.81])[None,:,None]*width
++        path+=d[:,None,:]*np.array([1.7,3.1,5.49,7.9,9.07,9.88])[None,:,None]*width
++        path+=sign*y[:,None,:]*np.array([.34,1.,2.1,2.64,3.03,3.28])[None,:,None]*width
++        rad=np.array([1.71,1.93,1.72,1.27,1.,.31])*width
++        self.line(path,x,y,rad,rad,7,4,self.skin)
++    def build(self,tri):
++        self.robe()
++        for s in (-1,1):self.arm(s)
++        # Retain the original lower legs and shoes. Remove the overlapping
++        # undergarment, torso and old hair only from this derived bake.
++        mask=np.zeros(len(self.pos),bool)
++        if self.small:
++            for ids in self.pieces:
++                if self.pos[ids,2].min()<13.:mask[ids]=True
++        else:
++            mask[:1041]=(self.pos[:1041,2]<70.)&(np.abs(self.pos[:1041,1])<21.3)
++        idx=tri[mask[tri].all(1)]
++        m=np.cumsum(mask)-1
++        lower=self.pos[mask].copy()
++        legs=self.motion[1:,mask].copy()
++        # Keep the upper shafts inside the closed garment for every pose.
++        covered=np.clip((lower[:,2]-(23. if self.small else 32.))/17.,0.,1.)
++        lower[:,:2]*=(1.-.16*covered[:,None])
++        legs[:,:,:2]*=(1.-.16*covered[None,:,None])
++        attrs=np.zeros((len(lower),15))
++        attrs[:,:3]=lower
++        attrs[:,8:10]=self.cheek
++        attrs[:,10:12]=[4,self.bank]
++        attrs[:,12:]=self.skin
++        boots=lower[:,2]<8.5
++        attrs[boots,10]=3
++        attrs[boots,12:]=[32.,12.,5.]
++        self.buffers.append((attrs,m[idx]+self.size,legs))
++        p,t,c=zip(*self.buffers)
++        return np.concatenate(p),np.concatenate(t),np.concatenate(c,axis=1)
+diff --git a/Scripts/VerifyD2Geometry.py b/Scripts/VerifyD2Geometry.py
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..d5341a73f1e3edffb516a5876bfc1e89e80924fa77d7fc6f4cc1926183370741
+--- /dev/null
++++ b/Scripts/VerifyD2Geometry.py
+@@ -0,0 +1,105 @@
++"""Read-only consistency checks for the local Studio / UE5.9 integration."""
++from collections import Counter
++from pathlib import Path
++import struct
++import numpy as np
++import hashlib
++
++project=Path(__file__).resolve().parents[1]
++path=project/'Content/Field/D2Theatre.bin'
++
++def check():
++    entries=[]
++    eyes=[]
++    tags=Counter()
++    with path.open('rb') as f:
++        magic,n,rows,stride,steps=struct.unpack('<4s4I',f.read(20))
++        assert magic==b'D2V3' and n==30 and steps==96
++        assert stride==4096 and rows*steps<=8192
++        offset=0
++        for j in range(n):
++            who,lod,start,size,num=struct.unpack('<5I',f.read(20))
++            assert lod==(0 if j<18 else 1 if j<24 else 2)
++            assert who==(j if j<18 else j%6) and start==offset and start+size<=rows*stride
++            assert size<16384 and num%3==0
++            verts=np.frombuffer(f.read(60*size),'<f4').reshape(-1,15)
++            tri=np.frombuffer(f.read(num*4),'<u4').reshape(-1,3)
++            assert np.array_equal(np.unique(tri),np.arange(size))
++            assert np.isfinite(verts).all()
++            assert (np.diff(np.sort(tri,axis=1),axis=1)>0).all()
++            xyz=verts[:,:3]
++            length=np.linalg.norm(verts[:,3:6],axis=1)
++            assert np.isfinite(length).all() and np.min(length)>.98 and np.max(length)<1.02,(j,length.min(),length.max())
++            if not lod:
++                # Each of the 18 actor meshes has an eye surface, a full
++                # original cranium, hair geometry, two sleeves and cloth.
++                ids=verts[:,10].astype(int)
++                eyes.append(np.flatnonzero(ids==14))
++                assert len(eyes[-1])==192
++                face=xyz[ids==6+who//6]
++                assert len(face)>=1030 and np.ptp(face[:,0])>=19 and np.ptp(face[:,1])>13
++                assert np.ptp(face[:,2])>18 and np.count_nonzero(ids==14)>=150
++                assert np.count_nonzero(ids==5)>480 and np.count_nonzero(ids==11)>1300
++                for t in set(ids):tags[int(t)]+=1
++                assert verts[ids==11,6:8].min()>0 and verts[ids==11,6:8].max()<1
++            entries.append((start,xyz,num//3,lod))
++            offset+=size
++        animation=f.tell()
++        assert (rows-1)*stride<offset<=rows*stride
++        assert animation+rows*stride*steps*12==path.stat().st_size
++    shape=(steps,rows*stride,4)
++    position=np.memmap(path,dtype='<f2',mode='r',offset=animation,shape=shape)
++    light=np.memmap(path,dtype='u1',mode='r',offset=animation+rows*stride*steps*8,shape=shape)
++    peak=0.
++    for i,(start,p,faces,lod) in enumerate(entries):
++        data=position[:,start:start+len(p),:3]
++        assert np.isfinite(data).all()
++        xyz=p[None,:,:]+data
++        feet=xyz[:,:,2].min(1)
++        if not lod:
++            # The cheer includes a small hop. Idle, jeer and standing feet
++            # never leave the terrace and never clip through its top.
++            assert np.min(feet)>-.2 and np.max(feet)<5.
++            assert np.max(np.abs(np.delete(feet,np.s_[24:48])))<.24
++            peak=max(peak,float(feet.max()))
++            assert xyz[:24,:,2].max()+16.<xyz[24:48,:,2].max()
++            # Each eye has six concentric 16-point rings. Opposed corners
++            # on the outer ring measure a blink independently of head pose.
++            sockets=xyz[:,eyes[i]]
++            aperture=np.linalg.norm(sockets[:,4::96]-sockets[:,12::96],axis=2).reshape(4,24,2)
++            assert (aperture.max(1)>.21).all() and (aperture.min(1)<.12*aperture.max(1)).all(),i
++        vectors=light[:,start:start+len(p),:3].astype(np.float32)/127.5-1
++        mag=np.linalg.norm(vectors,axis=2)
++        assert np.isfinite(mag).all() and mag.min()>.96 and mag.max()<1.04,(i,mag.min(),mag.max())
++    print('D2_GEOMETRY_OK actors=18 meshes=30 tiers=5 clips=4 frames=96')
++    print(f'vertices={offset} triangles={sum(m[2] for m in entries)} peak_sole_cm={peak:.3f}')
++    print('Geometry per actor: eyes',tags[14],'open mouths',tags[12],'veils and fillets',tags[15])
++    print('D2_BLINK_OK 18 heads x 2 eyes x 4 motion clips')
++    with path.open('rb') as f:
++        print('SHA256',hashlib.file_digest(f,'sha256').hexdigest())
++
++def check_cast():
++    source=path.with_name('D2Cast.bin')
++    signatures=set()
++    with source.open('rb') as f:
++        assert f.read(4)==b'D2H1'
++        for k in range(6):
++            n,m=struct.unpack('<II',f.read(8))
++            assert 478<=n<=16384 and m%3==0 and 3<=m<=n*9
++            data=np.frombuffer(f.read(60*n),'<f4').reshape(n,15)
++            tri=np.frombuffer(f.read(4*m),'<i4').reshape(-1,3)
++            assert tri.min()>=0 and tri.max()<n and np.isfinite(data).all()
++            assert (np.diff(np.sort(tri,axis=1),axis=1)>0).all()
++            assert np.count_nonzero(data[:,10]==14)==192
++            assert np.count_nonzero(data[:,10]==5)>500
++            assert (np.ptp(data[:,:3],axis=0)>[18,14,18]).all()
++            signatures.add(hashlib.sha256(data[:468,:3].tobytes()).digest())
++        assert not f.read(1)
++        assert len(signatures)==6
++    print('D2_CAST_OK distinct=6 eyes=12 socket=head')
++    with source.open('rb') as f:
++        print('SHA256',hashlib.file_digest(f,'sha256').hexdigest())
++
++if __name__=='__main__':
++    check()
++    check_cast()
+diff --git a/Source/BBAEBIUS/D2Exposure.inl b/Source/BBAEBIUS/D2Exposure.inl
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..f68fbfb5c6684c4c9b2bc62c1a410624d01a4a680e1eff8cd399a8421fa4c6a5
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Exposure.inl
+@@ -0,0 +1,9 @@
++// Match the arena camera's exposure for local D2 comparisons.
++    auto& Post=ViewCamera->GetCameraComponent()->PostProcessSettings;
++    Post.bOverride_AutoExposureMinBrightness=Post.bOverride_AutoExposureMaxBrightness=true;
++    Post.AutoExposureMinBrightness=Post.AutoExposureMaxBrightness=1.35f;
++    Post.bOverride_AutoExposureBias=true;Post.AutoExposureBias=.48f;
++    Post.bOverride_BloomIntensity=true;Post.BloomIntensity=.37f;
++    Post.bOverride_VignetteIntensity=true;Post.VignetteIntensity=.49f;
++    Post.bOverride_ColorSaturation=true;Post.ColorSaturation=FVector4(1,.98f,.98f,.91f);
++    Post.bOverride_ColorContrast=true;Post.ColorContrast=FVector4(1,1,1,1.06f);
+diff --git a/Source/BBAEBIUS/D2Inspect.inl b/Source/BBAEBIUS/D2Inspect.inl
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..71db19c927b749fc8cac1fc3b30b9e9639405ed70eed6e45a8cd445ae4d69ae7
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Inspect.inl
+@@ -0,0 +1,162 @@
++// Optional D2-only viewer. The normal arena controls do not load this HUD.
++bool Review=FParse::Param(FCommandLine::Get(),TEXT("D2Inspect"));
++bool ReviewTest=FParse::Param(FCommandLine::Get(),TEXT("D2InspectTest"));
++bool Spin=FParse::Param(FCommandLine::Get(),TEXT("D2Spin"));
++bool Wide=false,Still=true,Legend=true;
++int Pick=11;
++double Orbit=-12.,Elevation=3.,Distance=129.;
++float LocalClock=.13f;
++void ReviewTick(APlayerController* PC,ACameraActor* Camera,UProceduralMeshComponent* Geo,float Delta) {
++    const int I=Frame;
++    const double Step=FMath::Clamp(double(Delta),0.,.0667);
++    if(ReviewTest){
++        // Exercise the same player input queue as the interactive viewer.
++        auto KeyAt=[&](FKey Key,int Begin,int Duration=2){
++            if(I==Begin||I==Begin+Duration){
++                const bool Down=I==Begin;
++                PC->InputKey(FInputKeyEventArgs(nullptr,FInputDeviceId::CreateFromInternalId(0),
++                    Key,Down?IE_Pressed:IE_Released,Down?1.f:0.f,false,FPlatformTime::Cycles64()));
++            }
++        };
++        KeyAt(EKeys::Tab,1);KeyAt(EKeys::MouseScrollUp,4);KeyAt(EKeys::A,6);
++        KeyAt(EKeys::Left,8,6);KeyAt(EKeys::Up,9,5);
++        KeyAt(EKeys::MouseScrollDown,19);KeyAt(EKeys::D,22);
++        KeyAt(EKeys::Tab,23);KeyAt(EKeys::R,24);
++        KeyAt(EKeys::C,93);KeyAt(EKeys::R,179);KeyAt(EKeys::C,182);
++        KeyAt(EKeys::D,186);KeyAt(EKeys::V,221);KeyAt(EKeys::SpaceBar,241);
++        KeyAt(EKeys::P,271);
++    }
++    auto Press=[&](FKey Key){return PC->WasInputKeyJustPressed(Key);};
++    if(Press(EKeys::Escape)){FPlatformMisc::RequestExit(false);return;}
++    if(Press(EKeys::Tab))Legend=!Legend;
++    if(Press(EKeys::V))Wide=!Wide;
++    if(Press(EKeys::C)||(Spin&&(I==112||I==272))){
++        Clay=!Clay;
++        for(auto* MID:Gallery.Fabric)if(MID)MID->SetScalarParameterValue(TEXT("Clay"),Clay?1.f:0.f);
++    }
++    if(Press(EKeys::P))Still=!Still;
++    const int Direction=int(Press(EKeys::D))-int(Press(EKeys::A));
++    if(Direction){
++        Pick=(Pick+Direction+18)%18;
++        Camera->GetCameraComponent()->NotifyCameraCut();
++    }
++    if(Press(EKeys::R)){
++        Orbit=-12.;Elevation=3.;Distance=129.;Wide=false;
++    }
++    double Turn=int(PC->IsInputKeyDown(EKeys::Right))-int(PC->IsInputKeyDown(EKeys::Left));
++    double Tilt=int(PC->IsInputKeyDown(EKeys::Up))-int(PC->IsInputKeyDown(EKeys::Down));
++    float DX=0,DY=0;
++    if(PC->IsInputKeyDown(EKeys::LeftMouseButton))PC->GetInputMouseDelta(DX,DY);
++    Orbit=FMath::UnwindDegrees(Orbit+Turn*Step*78.+DX*.28);
++    Elevation=FMath::Clamp(Elevation+Tilt*Step*41.+DY*.26,-19.,32.);
++    if(Press(EKeys::MouseScrollUp))Distance=FMath::Max(68.,Distance-11.);
++    if(Press(EKeys::MouseScrollDown))Distance=FMath::Min(235.,Distance+11.);
++    if(ReviewTest){
++        if(I==17){
++            Validate(!Legend && Pick==10 && Orbit< -13. && Elevation>4. && Distance==118.,TEXT("Viewer key and wheel input"));
++            UE_LOG(LogTemp,Display,TEXT("D2_INPUT pick=%d guide=%d angle=%.1f pitch=%.1f distance=%.1f"),Pick,Legend,Orbit,Elevation,Distance);
++        }
++        if(I==28)Validate(Legend && Distance==129. && Orbit==-12. && Elevation==3.,TEXT("Viewer reset"));
++        if(I==51)Orbit=72.;
++        if(I==131)Orbit=171.;
++    }
++    if(Spin){
++        // Single continuous orbit. Hold the view still across each
++        // material switch, keeping the same actor and the same pose.
++        const double F=FMath::Max(0.,double(I));
++        double A=F<127.?FMath::Lerp(-22.,72.,FMath::SmoothStep(0.,97.,F)):
++            F<284.?FMath::Lerp(72.,291.,FMath::SmoothStep(127.,261.,F)):
++            FMath::Lerp(291.,338.,FMath::SmoothStep(284.,359.,F));
++        Orbit=FMath::UnwindDegrees(A);
++        Elevation=2.1+4.2*FMath::SmoothStep(88.,171.,A)-4.2*FMath::SmoothStep(171.,262.,A);
++    }
++    const int Seat=223+Pick;
++    const double AngleRad=Seat*2.*UE_DOUBLE_PI/840.;
++    const FVector Out(cos(AngleRad),sin(AngleRad),0.);
++    const float Seed=float((Seat*433+17)%997)/997.f;
++    const FVector Facing=(-Out).RotateAngleAxis(27.*Seed-13.5,FVector::UpVector);
++    const double Scale=(.94+.09*Seed)*(.96+.02*(Seat%5));
++    const bool Cheer=Press(EKeys::SpaceBar);
++    if(Cheer){
++        Still=false;
++        S.applaud(Sand::dir(float(AngleRad))*116.5f,W::Reach::Local);
++    }
++    if(!Still){
++        LocalClock+=float(Step);
++        G.roundTime+=float(Step);
++        G.sounds=0;
++        S.step(G,float(Step),false);
++    }
++    Gallery.UpdateFront(G,false);
++    Gallery.React(LocalClock,S);
++    if(I==-120||(!Still&&I%3==0)){
++        Sand::standards(Flags,LocalClock);
++        Upload(Geo,1,Flags);
++    }
++    if(S.activeFlowers){
++        S.petals(Petals,LocalClock);
++        Upload(Geo,3,Petals);
++    }else if(Petals.size){
++        Geo->ClearMeshSection(3);
++        Petals.size=0;
++    }
++    const FVector U=FVector::UpVector;
++    FVector Eye,Aim;
++    auto* LensCtrl=Camera->GetCameraComponent();
++    if(Wide){
++        Eye=Out*(12224.-Distance*8.9)+U*(288.+Elevation*3.6)+(U^Out)*(Orbit*2.4);
++        Aim=Out*12560.+U*325.;
++    }else{
++        // Move in as the orbit passes the neighbouring seats. Every head
++        // remains on the actual rail, incl. when viewed from behind.
++        const double FromFront=FMath::Abs(Orbit);
++        const double Obstruction=FMath::SmoothStep(30.,78.,FromFront);
++        const double Arm=FMath::Lerp(Distance,FMath::Clamp(64.+(Distance-129.)*.16,53.,70.),Obstruction);
++        const double High=FMath::DegreesToRadians(Elevation);
++        const double H=Scale*((Seat*11%18)%2?148.:158.);
++        Aim=Out*12224.+U*H+Facing*3.;
++        Eye=Aim+Facing.RotateAngleAxis(Orbit,U)*(Arm*cos(High))+U*(Arm*sin(High));
++    }
++    Camera->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
++    LensCtrl->SetFieldOfView(Wide?61.f:float(41.+FMath::SmoothStep(32.,73.,FMath::Abs(Orbit))*16.));
++    auto& Post=LensCtrl->PostProcessSettings;
++    Post.bOverride_DepthOfFieldFocalDistance=Post.bOverride_DepthOfFieldFstop=true;
++    Post.DepthOfFieldFocalDistance=(Aim-Eye).Length()-(Wide?0.f:5.1f);
++    Post.DepthOfFieldFstop=Wide?8.f:5.6f;
++    if(Spin){
++        if(I>=0&&I<360){
++            if(I==0||I==104||I==122||I==194||I==268||I==281||I==359){
++                Validate(Gallery.Ready && Pick==11 && Still && !Wide && Clay==(I>=112&&I<272),TEXT("Orbit state"));
++                UE_LOG(LogTemp,Display,TEXT("D2_SPIN f=%d seat=%d yaw=%.1f clay=%d"),I,Seat,Orbit,Clay);
++            }
++            Capture(FString::Printf(TEXT("%05d"),I));
++            Mixer.atmosphere(0,0,0,0,0);
++            int16 Samples[Sand::ArenaAudio::Rate/30];
++            Mixer.render(Samples,UE_ARRAY_COUNT(Samples),0,false,G.phase,false,false);
++            Audio.Append(reinterpret_cast<uint8*>(Samples),sizeof(Samples));
++        }
++        if(I==365){
++            Validate(FFileHelper::SaveArrayToFile(Audio,*(Dir/TEXT("Soundtrack.pcm"))),TEXT("Orbit audio"));
++            UE_LOG(LogTemp,Display,TEXT("D2_SPIN_END frames=360 failures=%d"),Failures);
++            FPlatformMisc::RequestExit(false);
++        }
++        return;
++    }
++    if(ReviewTest){
++        if(I==46||I==88||I==125||I==169||I==214||I==268){
++            if(!Gallery.Ready){Validate(false,TEXT("Viewer meshes unavailable"));return;}
++            Validate(Clay==(I==125||I==169),TEXT("Viewer clay state"));
++            Validate((Pick==12)==(I>=214),TEXT("Viewer identity"));
++            Validate(Wide==(I==268),TEXT("Viewer camera"));
++            if(I==268)Validate(S.activeFlowers>0,TEXT("Viewer response"));
++            UE_LOG(LogTemp,Display,TEXT("D2_INSPECT f=%d seat=%d angle=%.1f clay=%d wide=%d flowers=%d"),
++                I,Seat,Orbit,Clay,Wide,S.activeFlowers);
++            Capture(FString::Printf(TEXT("Inspect%03d"),I));
++        }
++        if(I==278){
++            Validate(Still,TEXT("Viewer pause"));
++            UE_LOG(LogTemp,Display,TEXT("D2_INSPECT_END failures=%d"),Failures);
++            FPlatformMisc::RequestExit(false);
++        }
++    }
++}
+diff --git a/Source/BBAEBIUS/D2Theatre.cpp b/Source/BBAEBIUS/D2Theatre.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..98b49a29c76171116558488f16333e4a9cde4fbdded53126a7dbbdc6554126be
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Theatre.cpp
+@@ -0,0 +1,276 @@
++#include "D2Theatre.h"
++#include "Components/InstancedStaticMeshComponent.h"
++#include "Engine/StaticMesh.h"
++#include "Engine/Texture2D.h"
++#include "GameFramework/Actor.h"
++#include "MeshDescription.h"
++#include "MeshUVChannelInfo.h"
++#include "Misc/FileHelper.h"
++#include "Misc/Paths.h"
++#include "Serialization/MemoryReader.h"
++#include "StaticMeshAttributes.h"
++#include "StaticMeshResources.h"
++
++namespace D2Mesh
++{
++    constexpr int Width=4096,Steps=96,Levels=3,Base=6;
++    // Float fields are serialized individually by the Python bake as little endian f32.
++    struct Sample { float P[3],N[3],Face[2],Weave[2],Style[2],Dye[3]; };
++    static_assert(sizeof(Sample)==60);
++
++    static bool ReadModel(FMemoryReader& In,FMeshDescription& Desc,int32 Count,int32 Num,int32 Start,
++                          FMeshUVChannelInfo* Streaming){
++        if(Count<3||Count>16384||Num<3||Num>Count*9||Num%3) return false;
++        if(In.TotalSize()-In.Tell()<int64(sizeof(Sample))*Count+int64(Num)*4) return false;
++        FStaticMeshAttributes Attr(Desc);
++        Attr.Register();
++        auto Points=Attr.GetVertexPositions();
++        auto Normals=Attr.GetVertexInstanceNormals();
++        auto Tangents=Attr.GetVertexInstanceTangents();
++        auto Signs=Attr.GetVertexInstanceBinormalSigns();
++        auto Tints=Attr.GetVertexInstanceColors();
++        auto UV=Attr.GetVertexInstanceUVs();
++        UV.SetNumChannels(6);
++        FPolygonGroupID Group=Desc.CreatePolygonGroup();
++        Attr.GetPolygonGroupMaterialSlotNames()[Group]=TEXT("Theatre");
++        Desc.ReserveNewVertices(Count);
++        Desc.ReserveNewVertexInstances(Count);
++        Desc.ReserveNewTriangles(Num/3);
++        TArray<FVertexInstanceID> Verts;
++        Verts.Reserve(Count);
++        for(int32 I=0;I<Count;I++){
++            Sample V;
++            In.Serialize(&V,sizeof(V));
++            const auto Id=Desc.CreateVertex();
++            const auto Corner=Desc.CreateVertexInstance(Id);
++            Verts.Add(Corner);
++            const FVector3f P(V.P[0],V.P[1],V.P[2]);
++            const FVector3f N=FVector3f(V.N[0],V.N[1],V.N[2]).GetSafeNormal(1.e-8f,FVector3f::UpVector);
++            if(P.ContainsNaN()||N.ContainsNaN()||P.SizeSquared()>100000.f)return false;
++            const FVector3f Up=FMath::Abs(N.Z)>.97f?FVector3f::RightVector:FVector3f::UpVector;
++            Points[Id]=P;
++            Normals[Corner]=N;
++            Tangents[Corner]=(Up^N).GetSafeNormal();
++            Signs[Corner]=1.f;
++            auto Byte=[](float Value){return uint8(FMath::Clamp(FMath::RoundToInt(Value),0,255));};
++            const FLinearColor Color=FLinearColor::FromSRGBColor(FColor(Byte(V.Dye[0]),Byte(V.Dye[1]),Byte(V.Dye[2])));
++            Tints[Corner]=FVector4f(Color.R,Color.G,Color.B,1.f);
++            UV.Set(Corner,0,FVector2f(V.Face[0],V.Face[1]));
++            UV.Set(Corner,1,FVector2f(float((Start+I)%Width),float((Start+I)/Width)));
++            UV.Set(Corner,2,FVector2f(V.Weave[0],V.Weave[1]));
++            UV.Set(Corner,3,FVector2f(V.Style[0],V.Style[1]));
++            UV.Set(Corner,4,FVector2f(P.Y+.652f*P.X,P.Z+.431f*P.X)*.072f);
++            UV.Set(Corner,5,FVector2f(P.Y-.37f*P.X,P.Z-.172f*P.X)*.017f);
++        }
++        // The runtime fast-build path does not bake texture streaming metadata.
++        // Use the area-weighted world length of a UV unit on the high-detail mesh.
++        // Channels 1 (motion texel) and 3 (material tag) are not texture coordinates.
++        double Length[4]={},Weight[4]={};
++        for(int I=0;I<Num;I+=3){
++            int32 A=0,B=0,C=0;
++            In<<A<<B<<C;
++            if(!Verts.IsValidIndex(A)||!Verts.IsValidIndex(B)||!Verts.IsValidIndex(C)||A==B||A==C||B==C)return false;
++            const FVertexInstanceID Corners[3]={Verts[A],Verts[B],Verts[C]};
++            Desc.CreateTriangle(Group,Corners);
++            if(Streaming){
++                const FVector3f P=Points[FVertexID(A)];
++                const double Area=((Points[FVertexID(B)]-P)^(Points[FVertexID(C)]-P)).Size();
++                if(Area<1.e-8)continue;
++                for(int Channel:{0,2}){
++                    const FVector2f Origin=UV.Get(Verts[A],Channel);
++                    const FVector2f X=UV.Get(Verts[B],Channel)-Origin,Y=UV.Get(Verts[C],Channel)-Origin;
++                    const double Patch=FMath::Abs(X.X*Y.Y-X.Y*Y.X);
++                    if(Patch<1.e-10)continue;
++                    Length[Channel]+=Area*FMath::Sqrt(Area/Patch);
++                    Weight[Channel]+=Area;
++                }
++            }
++        }
++        if(Streaming){
++            *Streaming=FMeshUVChannelInfo(0.f);
++            for(int Channel:{0,2}){
++                if(Weight[Channel]<=0)return false;
++                Streaming->LocalUVDensities[Channel]=float(Length[Channel]/Weight[Channel]);
++            }
++        }
++        return !In.IsError();
++    }
++}
++
++bool FD2Theatre::LoadModels(UMaterialInterface* Material){
++    using namespace D2Mesh;
++    TArray<uint8> Bytes;
++    if(!FFileHelper::LoadFileToArray(Bytes,*(FPaths::ProjectContentDir()/TEXT("Field/D2Theatre.bin"))))return false;
++    FMemoryReader In(Bytes,true);
++    uint32 Magic=0;
++    int32 Batches=0,Rows=0,Stride=0,Frames=0;
++    In<<Magic<<Batches<<Rows<<Stride<<Frames;
++    if(Magic!=0x33563244u||Batches!=People+Base*2||Stride!=Width||Frames!=Steps||Rows<1||Rows>160)return false;
++    TArray<TUniquePtr<FMeshDescription>> Parts;
++    FMeshUVChannelInfo Streaming[People];
++    int32 VertexTotal=0,TriangleTotal=0;
++    for(int32 I=0;I<Batches;++I){
++        int32 Who=0,LOD=0,Start=0,Count=0,Indices=0;
++        In<<Who<<LOD<<Start<<Count<<Indices;
++        const int32 Level=I<People?0:1+(I-People)/Base;
++        if(LOD!=Level||Who!=(I<People?I:(I-People)%Base)||Start!=VertexTotal||Count>Width*Rows-Start)return false;
++        Parts.Add(MakeUnique<FMeshDescription>());
++        if(!ReadModel(In,*Parts.Last(),Count,Indices,Start,Level==0?&Streaming[Who]:nullptr))return false;
++        VertexTotal+=Count;
++        TriangleTotal+=Indices/3;
++    }
++    int64 Pixels=int64(Rows)*Width*Steps;
++    if(In.IsError()||In.TotalSize()-In.Tell()!=Pixels*12)return false;
++    auto Map=[&](EPixelFormat Format,int64 Size){
++        const TConstArrayView64<uint8> Data(Bytes.GetData()+In.Tell(),Size);
++        auto* Texture=UTexture2D::CreateTransient(Width,Rows*Steps,Format,NAME_None,Data);
++        if(Texture){
++            Texture->SRGB=false;
++            Texture->NeverStream=true;
++            Texture->Filter=TF_Nearest;
++            Texture->UpdateResource();
++        }
++        In.Seek(In.Tell()+Size);
++        return Texture;
++    };
++    auto* Positions=Map(PF_FloatRGBA,Pixels*8);
++    auto* Light=Map(PF_R8G8B8A8,Pixels*4);
++    if(!Positions||!Light||!In.AtEnd())return false;
++    const bool Clay=FParse::Param(FCommandLine::Get(),TEXT("D2Clay"));
++    for(int32 Sector=0;Sector<Sectors;Sector++){
++        auto* M=UMaterialInstanceDynamic::Create(Material,Arena);
++        Fabric[Sector]=M;
++        M->SetTextureParameterValue(TEXT("Positions"),Positions);
++        M->SetTextureParameterValue(TEXT("LightVectors"),Light);
++        M->SetScalarParameterValue(TEXT("Rows"),float(Rows));
++        M->SetScalarParameterValue(TEXT("Clay"),Clay?1.f:0.f);
++    }
++    for(int32 I=0;I<People;I++){
++        auto* Model=NewObject<UStaticMesh>(Arena,NAME_None,RF_Transient);
++        Model->GetStaticMaterials().Add(FStaticMaterial(Material,TEXT("Theatre")));
++        Model->GetStaticMaterials()[0].UVChannelData=Streaming[I];
++        UStaticMesh::FBuildMeshDescriptionsParams Opt;
++        Opt.bMarkPackageDirty=false;
++        Opt.bBuildSimpleCollision=false;
++        Opt.bCommitMeshDescription=false;
++        Opt.bFastBuild=true;
++        Opt.PerLODOverrides.SetNum(Levels);
++        for(auto& L:Opt.PerLODOverrides)L.bUseFullPrecisionUVs=true;
++        const TArray<const FMeshDescription*> LODs={Parts[I].Get(),Parts[People+I%Base].Get(),Parts[People+Base+I%Base].Get()};
++        if(!Model->BuildFromMeshDescriptions(LODs,Opt)||!Model->GetRenderData())return false;
++        auto* Data=Model->GetRenderData();
++        if(Data->LODResources.Num()!=Levels)return false;
++        Data->ScreenSize[0].Default=1.f;
++        Data->ScreenSize[1].Default=.060f;
++        Data->ScreenSize[2].Default=.018f;
++        Performers[I]=Model;
++    }
++    UE_LOG(LogTemp,Display,TEXT("D2_MODELS BCW2 bodies=6 heads=%d lod=%d frames=%d verts=%d tris=%d rows=%d clay=%d"),
++        People,Levels,Steps,VertexTotal,TriangleTotal,Rows,Clay);
++    return true;
++}
++
++UInstancedStaticMeshComponent* FD2Theatre::Batch(int Person,int Sector,bool Movable){
++    auto* Part=NewObject<UInstancedStaticMeshComponent>(Arena);
++    Part->SetMobility(Movable?EComponentMobility::Movable:EComponentMobility::Static);
++    Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    Part->SetCanEverAffectNavigation(false);
++    Part->SetStaticMesh(Performers[Person]);
++    Part->SetNumCustomDataFloats(6);
++    Part->SetMaterial(0,Fabric[Sector]);
++    Part->SetCastShadow(true);
++    Part->SetBoundsScale(1.46f);
++    return Part;
++}
++
++int FD2Theatre::Place(UInstancedStaticMeshComponent* Part,int Tier,float Seed,
++                      const FVector& Origin,const FVector& Forward,float Depth,float Breadth,float Height,int Existing){
++    Breadth*=.95f;
++    const float X=float(Forward.X)*Depth;
++    const float Y=float(Forward.Y)*Depth;
++    const FTransform Transform(Forward.Rotation(),Origin,FVector(Depth,Breadth*Depth,Height*Depth));
++    const float Custom[]={float(Tier),Seed,X,Y,Breadth,Height};
++    int Instance=Existing;
++    if(Instance<0)Instance=Part->AddInstance(Transform);
++    else Part->UpdateInstanceTransform(Instance,Transform,false,false,true);
++    Part->SetCustomData(Instance,Custom,Existing>=0);
++    return Instance;
++}
++
++void FD2Theatre::Build(AActor* Stage){
++    Arena=Stage;
++    auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_D2Theatre.M_D2Theatre"));
++    if(!Mat||!LoadModels(Mat)){
++        UE_LOG(LogTemp,Error,TEXT("D2 missing or invalid Theatre data. Bake the Studio crowd and material before packaging."));
++        return;
++    }
++    Sand::Dice D;
++    int Total=0;
++    for(int Sector=0;Sector<Sectors;Sector++){
++        UInstancedStaticMeshComponent* Cast[People]={};
++        for(int Row=0;Row<12;Row++)for(int Seat=0;Seat<38;Seat++){
++            const double Slot=Seat+(Row%2)*.43+D.roll()*.21;
++            const double Layout=Sand::Tau*(Sector*38+Slot)/836.;
++            if(D.roll()<.21f||FMath::Abs(FMath::Sin(Layout*13))<.13)continue;
++            const double Angle=Sand::gallerySeatAngle(Sector,Slot/38.);
++            const FVector Out(FMath::Cos(Angle),FMath::Sin(Angle),0);
++            const FVector Origin=Out*(12300+Row*74)+FVector(0,0,20+Row*46);
++            const float Seed=D.roll();
++            const FVector Facing=(-Out).RotateAngleAxis(24*D.roll()-12,FVector::UpVector);
++            const float Scale=.91f+D.roll()*.15f;
++            const int Body=int(D.roll()*6);
++            const int Person=Body+6*int(D.roll()*3);
++            const float Width=.91f+.14f*D.roll();
++            const float Height=.965f+.066f*D.roll();
++            // Keep the original seating stream and occupancy byte for byte.
++            // The previous procedural outfit consumed 17 draws per person.
++            for(int Skip=3;Skip<17;++Skip)D.roll();
++            if(!Cast[Person])Cast[Person]=Batch(Person,Sector,false);
++            Place(Cast[Person],Wave::tierForRow(Row),Seed,Origin,Facing,Scale,Width,Height);
++            ++Total;
++        }
++        for(auto* Component:Cast)if(Component)Component->RegisterComponent();
++    }
++    for(int I=0;I<FrontCount;++I)RailSeat[I]=INDEX_NONE;
++    Ready=true;
++    UE_LOG(LogTemp,Display,TEXT("GALLERY spectators=%d sectors=%d tiers=%d"),Total,Sectors,Wave::Tiers);
++}
++
++void FD2Theatre::UpdateFront(const Sand::Game& Game,bool Title){
++    if(!Ready)return;
++    const float Rain=Game.climate.rain;
++    if(FMath::Abs(Rain-LastRain)>.003f){
++        for(auto* MID:Fabric)MID->SetScalarParameterValue(TEXT("Wet"),Rain);
++        LastRain=Rain;
++    }
++    const bool Active=!Title&&Game.field&&Game.a.p.len()>90;
++    if(!Active){
++        for(int I=0;I<FrontCount;++I)if(Rail[I]&&RailSeat[I]!=INDEX_NONE){
++            Rail[I]->SetVisibility(false);
++            RailSeat[I]=INDEX_NONE;
++        }
++        return;
++    }
++    const int Center=FMath::RoundToInt(atan2f(Game.a.p.y,Game.a.p.x)*840/Sand::Tau);
++    for(int K=Center-FrontCount/2;K<Center+FrontCount/2;++K){
++        const int Seat=(K+840)%840;
++        const int I=Seat%FrontCount;
++        if(RailSeat[I]==Seat)continue;
++        const int Sector=Seat*Sectors/840;
++        const int Person=Seat*11%People;
++        const bool Fresh=!Rail[I];
++        if(Fresh)Rail[I]=Batch(Person,Sector,true);
++        auto* Part=Rail[I];
++        Part->SetStaticMesh(Performers[Person]);
++        Part->SetMaterial(0,Fabric[Sector]);
++        const double A=Seat*2.*UE_DOUBLE_PI/840;
++        const FVector Out(cos(A),sin(A),0.);
++        const float Seed=float((Seat*433+17)%997)/997.f;
++        const FVector Facing=(-Out).RotateAngleAxis(27.*Seed-13.5,FVector::UpVector);
++        Place(Part,5,Seed,Out*12224.+FVector(0,0,.5),Facing,.94f+.09f*Seed,
++            .91f+.024f*(Seat%7),.96f+.02f*(Seat%5),Fresh?-1:0);
++        Part->SetVisibility(true);
++        if(Fresh)Part->RegisterComponent();
++        RailSeat[I]=Seat;
++    }
++}
+diff --git a/Source/BBAEBIUS/D2Theatre.h b/Source/BBAEBIUS/D2Theatre.h
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..71ed217df57987052d42928554135e70b14c8f6121a5b724728f0e6f7a627ad4
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Theatre.h
+@@ -0,0 +1,60 @@
++#pragma once
++#include "CoreMinimal.h"
++#include "Materials/MaterialInstanceDynamic.h"
++#include "Terraces.h"
++
++class UInstancedStaticMeshComponent;
++class UStaticMesh;
++class AActor;
++
++// Shared by normal gameplay and the deterministic D2 inspection camera.
++struct FD2Theatre {
++    using Wave=Sand::CrowdWave;
++    static constexpr int People=18,FrontCount=28;
++    static constexpr int Sectors=Wave::Sectors;
++    UMaterialInstanceDynamic* Fabric[Sectors]={};
++    using Pose=std::array<float,Wave::KindCount>;
++    Pose Applied[Sectors][Wave::Tiers]{},Prior[Sectors][Wave::Tiers]{};
++    float LastSeconds=-1;
++    float LastRain=-1;
++    UStaticMesh* Performers[People]={};
++    UInstancedStaticMeshComponent* Rail[FrontCount]={};
++    int RailSeat[FrontCount]={};
++    AActor* Arena=nullptr;
++    bool Ready=false;
++    void Build(AActor* Stage);
++    void UpdateFront(const Sand::Game& Game,bool Title);
++    bool LoadModels(UMaterialInterface* Material);
++    UInstancedStaticMeshComponent* Batch(int Person,int Sector,bool Movable);
++    static int Place(UInstancedStaticMeshComponent* Part,int Tier,float Seed,
++        const FVector& Origin,const FVector& Forward,float Depth,float Breadth,float Height,int Existing=-1);
++    void React(float Seconds,const Sand::Spectacle& S){
++        static const FName Names[Wave::Tiers]={TEXT("Tier0"),TEXT("Tier1"),TEXT("Tier2"),TEXT("Tier3"),TEXT("Tier4")};
++        static const FName PrevNames[Wave::Tiers]={TEXT("PrevTier0"),TEXT("PrevTier1"),TEXT("PrevTier2"),TEXT("PrevTier3"),TEXT("PrevTier4")};
++        auto Color=[](const Pose& L){
++            return FLinearColor(L[Wave::Cheer],L[Wave::Boo],L[Wave::Flowers],L[Wave::Rise]);
++        };
++        const bool First=LastSeconds<0;
++        for(int Sector=0;Sector<Wave::Sectors;++Sector){
++            auto* Material=Fabric[Sector];
++            if(!Material)continue;
++            Material->SetScalarParameterValue(TEXT("PrevSeconds"),First ? Seconds : LastSeconds);
++            Material->SetScalarParameterValue(TEXT("Seconds"),Seconds);
++            for(int T=0;T<Wave::Tiers;++T){
++                const auto L=S.wave.at(Sector,T).level;
++                auto& Last=Applied[Sector][T];
++                auto& Prev=Prior[Sector][T];
++                const auto& Before=First ? L : Last;
++                // Also settle the history on the first frame of a held pose.
++                if(Prev!=Before){
++                    Material->SetVectorParameterValue(PrevNames[T],Color(Before));
++                    Prev=Before;
++                }
++                if(Last==L)continue;
++                Material->SetVectorParameterValue(Names[T],Color(L));
++                Last=L;
++            }
++        }
++        LastSeconds=Seconds;
++    }
++};
+diff --git a/Source/BBAEBIUS/D2Upload.inl b/Source/BBAEBIUS/D2Upload.inl
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..a7215ff13019b2a368b9b05a123a1e69a365dc608fc1ad96803e3c8d5e27cbce
+--- /dev/null
++++ b/Source/BBAEBIUS/D2Upload.inl
+@@ -0,0 +1,24 @@
++// D2's flags and petals follow the same mesh upload path as the arena.
++    void Upload(UProceduralMeshComponent* Geo,int32 Section,const Sand::Mesh& Mesh)
++    {
++        Points.SetNumUninitialized(Mesh.size);
++        Normals.SetNumUninitialized(Mesh.size);
++        Colors.SetNumUninitialized(Mesh.size);
++        Indices.SetNumUninitialized(Mesh.size);
++        for(int i=0;i<Mesh.size;++i){
++            const auto& V=Mesh.data[i];
++            Points[i]=WorldPoint(V.p);
++            Normals[i]=FVector(V.n.x,V.n.y,V.n.z);
++            auto C=V.color;
++            FLinearColor L=FLinearColor::FromSRGBColor(FColor(C>>16,(C>>8)&255,C&255));
++            L.A=(C==Sand::Gold||C==Sand::Brass||C==Sand::Silver||C==Sand::Iron)?.57f:0;
++            Colors[i]=L.ToFColor(false);
++            // Unreal uses clockwise triangle winding.
++            Indices[i]=i%3==0?i:(i%3==1?i+1:i-1);
++        }
++        const auto* Old=Geo->GetProcMeshSection(Section);
++        if(Old && Old->ProcVertexBuffer.Num()==Mesh.size)
++            Geo->UpdateMeshSection(Section,Points,Normals,TArray<FVector2D>(),Colors,TArray<FProcMeshTangent>());
++        else
++            Geo->CreateMeshSection(Section,Points,Indices,Normals,TArray<FVector2D>(),Colors,TArray<FProcMeshTangent>(),false);
++    }
+diff --git a/Source/BBAEBIUS/D2ViewMode.cpp b/Source/BBAEBIUS/D2ViewMode.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..c62e6b60a88ebbc093bf8216ba5846297f93f6c2af4fff89b514baedfa9b19ec
+--- /dev/null
++++ b/Source/BBAEBIUS/D2ViewMode.cpp
+@@ -0,0 +1,420 @@
++#include "D2ViewMode.h"
++#include "CanvasItem.h"
++#include "InputCoreTypes.h"
++#include "Terraces.h"
++#include "Standards.h"
++#include "ArenaAudio.h"
++#include "Camera/CameraActor.h"
++#include "Camera/CameraComponent.h"
++#include "Components/DirectionalLightComponent.h"
++#include "Components/SkyAtmosphereComponent.h"
++#include "Engine/World.h"
++#include "Engine/Canvas.h"
++#include "Engine/Engine.h"
++#include "Engine/Font.h"
++#include "GameFramework/PlayerController.h"
++#include "Materials/MaterialInstanceDynamic.h"
++#include "Misc/FileHelper.h"
++#include "ProceduralMeshComponent.h"
++#include "UnrealClient.h"
++#if WITH_EDITOR
++#include "ShaderCompiler.h"
++#endif
++#include "D2Theatre.h"
++void BuildD2Forum(AActor* Stage);
++
++struct FD2Check
++{
++    using W=Sand::CrowdWave;
++    static constexpr int Source=6;
++    static constexpr int End=660;
++    static constexpr float Dt=1.f/60;
++    static constexpr float Angle=(Source+.135f)*Sand::Tau/W::Sectors;
++    int Frame=-121,Failures=0,Reads=0,Arrivals=0,Peak=0,Active=0;
++    bool Ready=false,Movie=FParse::Param(FCommandLine::Get(),TEXT("D2Reel"));
++    bool Probe=FParse::Param(FCommandLine::Get(),TEXT("D2Probe"));
++    bool Silent=FParse::Param(FCommandLine::Get(),TEXT("D2Control"));
++    bool Clean=FParse::Param(FCommandLine::Get(),TEXT("D2Clean"));
++    bool Profiles=FParse::Param(FCommandLine::Get(),TEXT("D2Profiles"));
++    bool Clay=FParse::Param(FCommandLine::Get(),TEXT("D2Clay"));
++    bool Film=FParse::Param(FCommandLine::Get(),TEXT("D2Film"));
++    UDirectionalLightComponent* Daylight=nullptr;
++    FString Dir;
++    Sand::Game G;
++    Sand::Spectacle S,Quiet;
++    FD2Theatre Gallery;
++    Sand::Mesh Petals,Flags;
++    Sand::ArenaAudio Mixer;
++    TArray<uint8> Audio;
++    TArray<FVector> Points,Normals;
++    TArray<FColor> Colors;
++    TArray<int32> Indices;
++    static FVector WorldPoint(Sand::V P){return FVector(P.x,P.y,P.z)*100.;}
++    #include "D2Upload.inl"
++    #include "D2Inspect.inl"
++    float Weight(int Sector,int T,int Kind) const {return S.wave.at(Sector,T).level[Kind];}
++    void Validate(bool Ok,const TCHAR* What) {
++        if(!Ok && ++Failures<9) UE_LOG(LogTemp,Error,TEXT("D2_FAIL frame=%d %s"),Frame,What);
++    }
++    FLinearColor LastPose[W::Sectors][W::Tiers]{};
++    float PreviousTime=-1;
++    void Readback(const Sand::Spectacle& Expected,float Time) {
++        static const FName Names[5]={TEXT("Tier0"),TEXT("Tier1"),TEXT("Tier2"),TEXT("Tier3"),TEXT("Tier4")};
++        static const FName History[5]={TEXT("PrevTier0"),TEXT("PrevTier1"),TEXT("PrevTier2"),TEXT("PrevTier3"),TEXT("PrevTier4")};
++        Active=0;
++        for(int Sector=0;Sector<W::Sectors;Sector++) {
++            UMaterialInstanceDynamic* Mat=Gallery.Fabric[Sector];
++            if(!Mat){Validate(false,TEXT("Missing dynamic material")); continue;}
++            Validate(FMath::IsNearlyEqual(Mat->K2_GetScalarParameterValue(TEXT("Seconds")),Time,1.e-5f),TEXT("Clock"));
++            Validate(FMath::IsNearlyEqual(Mat->K2_GetScalarParameterValue(TEXT("PrevSeconds")),PreviousTime<0?Time:PreviousTime,1.e-5f),TEXT("Previous clock"));
++            for(int T=0;T<W::Tiers;T++) {
++                auto V=Mat->K2_GetVectorParameterValue(Names[T]);
++                auto L=Expected.wave.at(Sector,T).level;
++                Validate(V.Equals(FLinearColor(L[0],L[1],L[2],L[3]),.00001f),TEXT("RGBA mismatch"));
++                const auto Prior=Mat->K2_GetVectorParameterValue(History[T]);
++                Validate(Prior.Equals(PreviousTime<0?FLinearColor::Transparent:LastPose[Sector][T],.00001f),TEXT("Previous RGBA mismatch"));
++                LastPose[Sector][T]=FLinearColor(L[0],L[1],L[2],L[3]);
++                ++Reads;
++                Active+=V.R+V.G+V.B+V.A>.00001f;
++            }
++        }
++        PreviousTime=Time;
++    }
++    void Place(ACameraActor* Camera,int N) {
++        if(Film){
++            // A continuous dolly within each shot. The event clock, players,
++            // 110 reaction cells and all poses are identical to inspection.
++            const double T=FMath::Max(0,N);
++            double Azimuth=Angle,Radius=0,Slide=0,Focus=0,High=0,Target=0,Fov=0,Aperture=0;
++            auto Between=[T](double A,double B,double Start,double Stop){
++                const double F=FMath::Clamp((T-Start)/(Stop-Start),0.,1.);
++                return A+(B-A)*F;
++            };
++            if(N<174){
++                Azimuth=234.*Sand::Tau/840;
++                Radius=Between(11518.,11740.,0,174);
++                Slide=Between(-335.,-106.,0,174);
++                Focus=12269.;High=Between(127.,167.,0,174);
++                Target=Between(170.,155.,0,174);Fov=43.;Aperture=3.2;
++            }else if(N<328){
++                Azimuth=Between(231.6,233.35,174,328)*Sand::Tau/840;
++                Radius=Between(12026.,12001.,174,328);
++                Slide=Between(202.,105.,174,328);
++                Focus=12222.;High=Between(144.,156.,174,328);
++                Target=147.;Fov=40.;Aperture=2.5;
++            }else if(N<452){
++                Azimuth=Between(6.09,6.17,328,452)*Sand::Tau/W::Sectors;
++                Radius=Between(11130.,10370.,328,452);
++                Slide=Between(253.,685.,328,452);
++                Focus=12620.;High=Between(410.,794.,328,452);
++                Target=Between(301.,425.,328,452);Fov=61.;Aperture=6.;
++            }else if(N<600){
++                Azimuth=(Source+11.14)*Sand::Tau/W::Sectors;
++                Radius=Between(11624.,11477.,452,600);
++                Slide=Between(-371.,-145.,452,600);
++                Focus=12486.;High=Between(211.,187.,452,600);
++                Target=302.;Fov=48.;Aperture=4.8;
++            }else{
++                Azimuth=Angle;
++                Radius=Between(10970.,10920.,600,660);
++                Slide=130.;Focus=12690.;High=244.;Target=393.;Fov=57.;Aperture=6.;
++            }
++            const FVector Axis(cos(Azimuth),sin(Azimuth),0.);
++            const FVector Eye=Axis*Radius+FVector::UpVector*High+(FVector::UpVector^Axis)*Slide;
++            const FVector Aim=Axis*Focus+FVector::UpVector*Target;
++            Camera->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
++            auto* Optics=Camera->GetCameraComponent();
++            Optics->SetFieldOfView(float(Fov));
++            auto& Post=Optics->PostProcessSettings;
++            Post.bOverride_DepthOfFieldFocalDistance=Post.bOverride_DepthOfFieldFstop=true;
++            Post.DepthOfFieldFocalDistance=float((Aim-Eye).Length());
++            Post.DepthOfFieldFstop=float(Aperture);
++            // The opposite stand is in the shade of the arcades.
++            Post.AutoExposureBias=N>=452&&N<600?1.19f:.48f;
++            if(N==174||N==328||N==452||N==600)Optics->NotifyCameraCut();
++            return;
++        }
++        if(Profiles){
++            auto* LensCtrl=Camera->GetCameraComponent();
++            int Key=FMath::Max(0,N)/22;
++            const int Seat=223+(Key%18);
++            const int Body=Seat*11%18;
++            const float Seed=float((Seat*433+17)%997)/997.f;
++            const double Phi=Seat*2.*UE_DOUBLE_PI/840.;
++            const FVector Out(cos(Phi),sin(Phi),0.);
++            const FVector Facing=(-Out).RotateAngleAxis(27.*Seed-13.5,FVector::UpVector);
++            const float Scale=(.94f+.09f*Seed)*(.96f+.02f*(Seat%5));
++            const double H=Scale*(Body%2?148.:158.);
++            const bool Side=Key>=18;
++            const FVector Aim=Out*12224.+FVector::UpVector*H+Facing*3.;
++            const FVector Eye=Aim+Facing.RotateAngleAxis(Side?68.:-12.,FVector::UpVector)*(Side?87.:135.)+
++                FVector::UpVector*(Side?2.:1.);
++            Camera->SetActorLocationAndRotation(Eye,(Aim-Eye).Rotation());
++            LensCtrl->SetFieldOfView(Side?45.f:40.f);
++            auto& Post=LensCtrl->PostProcessSettings;
++            Post.bOverride_DepthOfFieldFstop=Post.bOverride_DepthOfFieldFocalDistance=true;
++            Post.DepthOfFieldFstop=5.6f;
++            Post.DepthOfFieldFocalDistance=(Eye-Aim).Length()-5.;
++            return;
++        }
++        double A=Angle,Range=11170,Height=258,Target=327,Lens=63,Side=265;
++        if(!Probe && N>=180 && N<330) {
++            A=(Source+.02)*2.*UE_DOUBLE_PI/W::Sectors;
++            Range=11350; Height=268; Target=329; Lens=65; Side=-310;
++        } else if(!Probe && N>=330 && N<450) {
++            A=(Source+.08)*2.*UE_DOUBLE_PI/W::Sectors;
++            Range=10200; Height=650; Target=403; Lens=72; Side=0;
++        } else if(!Probe && N>=450 && N<600) {
++            A=(Source+11.14)*2.*UE_DOUBLE_PI/W::Sectors;
++            Range=11140; Height=272; Target=322; Lens=60; Side=-350;
++        }
++        const FVector Axis(cos(A),sin(A),0);
++        const FVector Eye=Axis*Range+FVector::UpVector*Height+(FVector::UpVector^Axis)*Side;
++        const FVector Look=Axis*12560+FVector::UpVector*Target;
++        Camera->SetActorLocationAndRotation(Eye,(Look-Eye).Rotation());
++        Camera->GetCameraComponent()->SetFieldOfView(float(Lens));
++    }
++    void Drive() {
++        const int N=Frame;
++        G.roundTime+=Dt;
++        G.sounds=0;
++        G.a.flash=0;
++        G.climate.bolt=0;
++        G.climate.thunder=FMath::Max(0.f,G.climate.thunder-Dt);
++        if(N==36){++G.parries; G.sounds=Sand::Clash;}
++        if(N==190){G.sounds=Sand::Hit; G.a.flash=.2f;}
++        if(N==247){G.climate.bolt=.37f; G.climate.impact=G.a.p; G.climate.thunder=1;}
++        if(N==350){G.phase=Sand::Champion; G.sounds=Sand::Roar;}
++        if(N==530)G.phase=Sand::Reward;
++        if(N==600)G.round();
++        S.step(G,Dt,false);
++        if(N>=350 && N<600){
++            Peak=FMath::Max(Peak,S.activeFlowers);
++            for(int Sector=0;Sector<22;++Sector)for(int T=0;T<5;++T)
++                Arrivals+=S.wave.at(Sector,T).arrival[W::Flowers]>0;
++        }
++        if(N==53) Validate(Weight(Source,0,W::Cheer)>.999f && Weight(Source,4,W::Cheer)==0 &&
++                            !Weight(Source+11,0,W::Cheer) && S.activeFlowers>0,TEXT("Near parry"));
++        if(N==69) Validate(Weight(Source,4,W::Cheer)>.45f && Weight(Source-1,0,W::Cheer)>.55f &&
++                            !Weight(Source+11,0,W::Cheer),TEXT("Tier or adjacent propagation"));
++        if(N==213) Validate(Weight(Source,0,W::Boo)>.82f && !S.activeFlowers,TEXT("Hit boo"));
++        if(N==258) Validate(Weight(Source,0,W::Rise)>.99f,TEXT("Lightning rise"));
++        if(N==420) Validate(S.cheer>0 && !Weight(Source+11,0,W::Cheer),TEXT("Far stand early"));
++        if(N==477) Validate(Weight(Source+11,0,W::Cheer)>.59f,TEXT("Far stand late"));
++        if(N==599) Validate(Arrivals==110 && Peak==77,TEXT("Wave or duplicate reward"));
++        if(N==600) Validate(!S.activeFlowers && !S.boo && !S.cheer,TEXT("Reset"));
++    }
++
++    void Capture(const FString& Name){
++        FScreenshotRequest::RequestScreenshot(Dir/(Name+TEXT(".png")),false,false);
++    }
++    void Status(){
++        UE_LOG(LogTemp,Display,TEXT("D2_FRAME f=%d active=%d flowers=%d front=%.3f top=%.3f left=%.3f far=%.3f boo=%.3f rise=%.3f arrivals=%d"),
++            Frame,Active,S.activeFlowers,Weight(Source,0,W::Cheer),Weight(Source,4,W::Cheer),
++            Weight(Source-1,0,W::Cheer),Weight(Source+11,0,W::Cheer),Weight(Source,0,W::Boo),Weight(Source,0,W::Rise),Arrivals);
++    }
++    void Save(){
++        if(Probe){
++            if(Frame==40 || Frame==80 || Frame==120 || Frame==160){
++                Status();
++                Capture(FString::Printf(TEXT("Probe%03d"),Frame));
++            }
++        }else{
++            if(Movie && Frame<End){
++                if(Frame%2==0)Capture(FString::Printf(TEXT("%05d"),Frame/2));
++                Mixer.atmosphere(S.boo,S.cheer,G.climate.rain,G.climate.thunder,0);
++                Mixer.trigger(G.sounds,.7f,false);
++                int16 Samples[Sand::ArenaAudio::Rate/60];
++                Mixer.render(Samples,UE_ARRAY_COUNT(Samples),0,false,G.phase,false,false);
++                Audio.Append(reinterpret_cast<uint8*>(Samples),sizeof(Samples));
++            }
++            for(int Shot:{25,53,69,83,112,169,213,258,276,340,383,420,444,477,504,530,599,600,636}){
++                if(Frame==Shot){
++                    Status();
++                    if(!Movie)Capture(FString::Printf(TEXT("D2-%03d"),Frame));
++                }
++            }
++        }
++    }
++};
++
++AD2ViewMode::AD2ViewMode(){
++    DefaultPawnClass=nullptr;
++    HUDClass=AD2ViewHUD::StaticClass();
++}
++
++AD2ViewHUD::AD2ViewHUD(){
++    PrimaryActorTick.bCanEverTick=true;
++    PrimaryActorTick.bStartWithTickEnabled=true;
++}
++
++void AD2ViewHUD::BeginPlay(){
++    Super::BeginPlay();
++    if(!PlayerOwner)return;
++    Check=new FD2Check;
++    auto& R=*Check;
++    FString Label=R.Profiles?TEXT("Profiles"):R.Probe?TEXT("Probe"):R.Movie?TEXT("Reel"):R.Clean?TEXT("Clean"):TEXT("Shots");
++    if(R.Clay)Label+=TEXT("Clay");
++    if(R.Film)Label+=TEXT("Film");
++    if(R.Review||R.ReviewTest)Label=TEXT("Inspect");
++    if(R.Spin)Label=TEXT("Orbit");
++    if(R.Silent)Label+=TEXT("Control");
++    R.Dir=FPaths::ConvertRelativePathToFull(FPaths::ProjectSavedDir()/TEXT("D2")/Label);
++    IFileManager::Get().MakeDirectory(*R.Dir,true);
++    UWorld* World=GetWorld();
++    ViewCamera=World->SpawnActor<ACameraActor>();
++    PlayerOwner->bAutoManageActiveCameraTarget=false;
++    PlayerOwner->SetViewTarget(ViewCamera);
++    PlayerOwner->SetInputMode(FInputModeGameOnly());
++    #include "D2Exposure.inl"
++    R.Place(ViewCamera,0);
++    R.G.field=true; R.G.restart();
++    R.G.a.p=Sand::dir(R.Angle)*116.5f;
++    R.G.b.p=Sand::dir(R.Angle)*118.3f;
++    R.G.roundTime=1.f;
++    AActor* Stage=World->SpawnActor<AActor>();
++    BuildD2Forum(Stage);
++    R.Daylight=Stage->FindComponentByClass<UDirectionalLightComponent>();
++    Geometry=NewObject<UProceduralMeshComponent>(Stage);
++    Geometry->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    auto* Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_ArenaVertex.M_ArenaVertex"));
++    R.Validate(Material!=nullptr,TEXT("Arena material missing"));
++    for(int Section:{0,1,3})Geometry->SetMaterial(Section,Material);
++    Geometry->RegisterComponent();
++    R.Gallery.Build(Stage);
++    // Omit battlefield's foreground spear banners in this inspection mode.
++    // The original moving standards behind the audience are still rendered.
++    R.Validate(R.Gallery.Fabric[0]!=nullptr && R.Gallery.Fabric[21]!=nullptr,TEXT("Gallery material missing"));
++    UE_LOG(LogTemp,Display,TEXT("D2_BEGIN scene=%s frames=%d"),*Label,R.End);
++}
++
++void AD2ViewHUD::EndPlay(const EEndPlayReason::Type Reason){
++    delete Check;
++    Check=nullptr;
++    Super::EndPlay(Reason);
++}
++
++void AD2ViewHUD::Tick(float DeltaSeconds){
++    Super::Tick(DeltaSeconds);
++    if(!Check || !ViewCamera || !Geometry)return;
++    auto& R=*Check;
++#if WITH_EDITOR
++    if(!R.Ready && GShaderCompilingManager && GShaderCompilingManager->IsCompiling())return;
++#endif
++    if(!R.Ready){
++        R.Ready=true;
++        UE_LOG(LogTemp,Display,TEXT("D2_READY"));
++        if(R.Probe)for(R.Frame=0;R.Frame<=53;++R.Frame)R.Drive();
++        R.Frame=-121;
++    }
++    int N=++R.Frame;
++    if(R.Review||R.ReviewTest||R.Spin){
++        R.ReviewTick(PlayerOwner,ViewCamera,Geometry,DeltaSeconds);
++        return;
++    }
++    if(R.Profiles){
++        if(N==-120)R.Gallery.UpdateFront(R.G,false);
++        R.Gallery.React(.13f,R.Quiet);
++        R.Place(ViewCamera,N);
++        if(N>=0 && N%22==20 && N<22*36)R.Capture(FString::Printf(TEXT("Head%02d"),N/22));
++        if(N==22*36+3){
++            UE_LOG(LogTemp,Display,TEXT("D2_PROFILES_END count=36 clay=%d"),R.Clay);
++            FPlatformMisc::RequestExit(false);
++        }
++        return;
++    }
++    bool Muted=R.Silent || (R.Probe && (N<60 || (N>=100 && N<140)));
++    const float Time=(R.Probe?53:FMath::Max(N,0))*R.Dt;
++    if(N>=0 && !R.Probe && N<R.End)R.Drive();
++    if(R.Film && R.Daylight && (N==247||N==251||N==255||N==257)){
++        const bool Flash=N==247||N==255;
++        R.Daylight->SetLightColor(Flash?FLinearColor(.58f,.73f,1.f):FLinearColor(1.f,.81f,.612f));
++        R.Daylight->SetIntensity(Flash?(N==247?29.4f:18.7f):11.5f);
++    }
++    if(N==-120 || (N>=0 && N%3==0 && !R.Probe)){
++        Sand::standards(R.Flags,Time);
++        R.Upload(Geometry,1,R.Flags);
++    }
++    const auto& Visible=Muted?R.Quiet:R.S;
++    R.Gallery.React(Time,Visible);
++    R.Gallery.UpdateFront(R.G,false);
++    if(N>=0)R.Readback(Visible,Time);
++    if(!R.Probe && Visible.activeFlowers){
++        Visible.petals(R.Petals,Time);
++        R.Upload(Geometry,3,R.Petals);
++    }else if(R.Petals.size){
++        Geometry->ClearMeshSection(3);
++        R.Petals.size=0;
++    }
++    R.Place(ViewCamera,N);
++    if(N>=0)R.Save();
++    if(N==(R.Probe?174:R.End+5)){
++        if(R.Movie)R.Validate(FFileHelper::SaveArrayToFile(R.Audio,*(R.Dir/TEXT("Soundtrack.pcm"))),TEXT("PCM save"));
++        UE_LOG(LogTemp,Display,TEXT("D2_END failures=%d samples=%d arrivals=%d peak=%d views=%s"),R.Failures,R.Reads,R.Arrivals,R.Peak,*R.Dir);
++        FPlatformMisc::RequestExit(false);
++    }
++}
++
++void AD2ViewHUD::DrawHUD(){
++    Super::DrawHUD();
++    if(!Check || !Canvas || Check->Probe || Check->Profiles || Check->Clean || Check->Film || Check->Spin || Check->Frame<0)return;
++    auto& R=*Check;
++    using W=Sand::CrowdWave;
++    using C=FLinearColor;
++    if(R.Review||R.ReviewTest){
++        if(!R.Legend)return;
++        const float S=FMath::Min(Canvas->SizeX/1440.f,Canvas->SizeY/810.f);
++        const float H=Canvas->SizeY/S;
++        const C Ink(.009f,.011f,.015f,.89f),Gold(.98f,.69f,.318f),Paper(.98f,.947f,.861f);
++        auto Say=[&](FString Value,float X,float Y,float Size,C Tint){
++            auto Font=UEngine::GetLargeFont()->GetLegacySlateFontInfo();
++            Font.Size=FMath::Max(9.f,Size*S);
++            FCanvasTextItem Item(FVector2D(X*S,Y*S),FText::FromString(Value),Font,Tint);
++            Item.bCentreY=true;
++            Canvas->DrawItem(Item);
++        };
++        DrawRect(Ink,30*S,28*S,306*S,54*S);
++        DrawRect(Gold,30*S,28*S,3*S,54*S);
++        Say(FString::Printf(TEXT("관중석   %02d  /  18"),R.Pick+1),48,54,16,Paper);
++        Say(R.Clay?TEXT("형태"):R.Still?TEXT("정지"):TEXT("동작"),251,54,15,Gold);
++        DrawRect(Ink,30*S,(H-75)*S,1380*S,45*S);
++        Say(TEXT("A / D   인물     드래그   회전     휠   거리     C   재질     V   전체     Space   환호     P   정지     R   시점 복원     Tab   안내     Esc   종료"),48,H-52,14,Paper);
++        return;
++    }
++    const int N=R.Frame;
++    const float Scale=Canvas->SizeX/1600.f;
++    const float H=Canvas->SizeY/Scale;
++    const C Cream(.96f,.91f,.82f),Muted(.60f,.66f,.68f),Gold(1,.55f,.15f);
++    const C Plate(.007f,.012f,.019f,.91f);
++    auto Rect=[&](float X,float Y,float Width,float Height,C Color){
++        DrawRect(Color,X*Scale,Y*Scale,Width*Scale,Height*Scale);
++    };
++    auto Label=[&](float X,float Y,FString Value,C Color,float Size=1.f){
++        DrawText(Value,Color,X*Scale,(Y-3)*Scale,UEngine::GetLargeFont(),Size*Scale*1.34f);
++    };
++    const TCHAR* Event=N<36?TEXT("IDLE"):N<180?TEXT("PARRY"):N<190?TEXT("IDLE"):N<247?TEXT("HIT"):
++        N<330?TEXT("LIGHTNING"):N<350?TEXT("RECOVERY"):N<530?TEXT("VICTORY"):N<600?TEXT("REWARD"):TEXT("NEW ROUND");
++    Rect(32,28,298,46,Plate); Rect(32,28,4,46,Gold);
++    Label(50,39,TEXT("D2    /    CROWD WAVE"),Cream,.93f);
++    Label(253,41,TEXT("UE 5.9"),Muted,.76f);
++    const float Y=H-121;
++    Rect(32,Y,1536,93,Plate);
++    Label(55,Y+14,Event,Cream,1.2f);
++    Label(55,Y+52,FString::Printf(TEXT("F %03d    /    %05.2f s"),N,N*R.Dt),Muted,.8f);
++    Label(302,Y+19,N>=450 && N<600?TEXT("OPPOSITE STAND"):TEXT("NEAR STAND"),Gold,.83f);
++    Label(302,Y+51,FString::Printf(TEXT("Sector %02d    /    22"),N>=450 && N<600?18:7),Cream,.85f);
++    const float GX=559;
++    for(int Col=0;Col<22;++Col)for(int J=0;J<5;++J){
++        const int Sector=(Col+R.Source+16)%22;
++        const auto L=R.S.wave.at(Sector,J).level;
++        C Cell(.05f,.069f,.084f,1.f);
++        Cell+=C(1.f,.5f,.06f,0)*L[W::Cheer]+C(1.f,.05f,.05f,0)*L[W::Boo]+
++              C(.08f,.6f,1.f,0)*L[W::Rise]+C(.1f,.19f,.02f,0)*L[W::Flowers];
++        Rect(GX+Col*22,Y+18+(4-J)*11,19,8,Cell);
++    }
++    Rect(GX+((N>=450 && N<600)?17:6)*22,Y+77,19,3,Gold);
++    Label(1132,Y+16,TEXT("ACTIVE CELLS"),Muted,.8f);
++    Label(1132,Y+47,FString::Printf(TEXT("%03d   /   110"),R.Active),Cream,1.f);
++    Label(1385,Y+16,TEXT("FLOWERS"),Muted,.8f);
++    Label(1385,Y+47,FString::Printf(TEXT("%02d   /   96"),R.S.activeFlowers),Cream,1.f);
++}
+diff --git a/Source/BBAEBIUS/D2ViewMode.h b/Source/BBAEBIUS/D2ViewMode.h
+new file mode 100644
+index 0000000000000000000000000000000000000000000000000000000000000000..4c84ed8f4da9c9f2b86211276699d496d9f9957a80b4041bdb339dd97ac4e728
+--- /dev/null
++++ b/Source/BBAEBIUS/D2ViewMode.h
+@@ -0,0 +1,32 @@
++#pragma once
++
++#include "CoreMinimal.h"
++#include "GameFramework/GameModeBase.h"
++#include "GameFramework/HUD.h"
++#include "D2ViewMode.generated.h"
++
++// The disposable QA project selects this mode explicitly on the command line.
++UCLASS()
++class BBAEBIUS_API AD2ViewMode : public AGameModeBase
++{
++    GENERATED_BODY()
++public:
++    AD2ViewMode();
++};
++
++struct FD2Check;
++UCLASS()
++class BBAEBIUS_API AD2ViewHUD : public AHUD
++{
++    GENERATED_BODY()
++public:
++    AD2ViewHUD();
++    virtual void BeginPlay() override;
++    virtual void Tick(float DeltaSeconds) override;
++    virtual void DrawHUD() override;
++    virtual void EndPlay(const EEndPlayReason::Type Reason) override;
++private:
++    FD2Check* Check = nullptr;
++    UPROPERTY() TObjectPtr<class ACameraActor> ViewCamera;
++    UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Geometry;
++};
