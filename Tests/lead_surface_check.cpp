@@ -16,38 +16,45 @@ int main(){
     int cases=0;
     for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
         s.begin(g,spear,i);
-        assert(!g.b.touchSerial&&g.phase==Fight&&!g.b.block&&!g.a.mounted);
+        auto& target=spear?g.b:g.a;
+        auto& striker=spear?g.a:g.b;
+        assert(!target.touchSerial&&g.phase==Fight&&!target.block&&!striker.mounted);
+        assert(&s.wielder(g)==&striker&& &s.victim(g)==&target);
         assert(g.a.school==(spear?School::Hoplomachus:School::Open));
-        assert(g.a.weapon==int(!spear)&&g.b.school==School::Open);
+        assert(striker.weapon==int(!spear)&&g.b.school==School::Open);
         assert(fabsf((g.a.p-g.b.p).len()-s.setup.range)<.001f);
-        const auto before=g.b;
-        const auto initialHP=g.b.hp;
+        const auto before=target;
+        const auto initialHP=target.hp;
         int frame=0;
         while(!s.expired()){
-            int keys=s.keys();
+            int keys=s.keys(g);
             blade.input(g,keys,1.f/60,s.mouseX()*.003f,0,true);
             g.tick(1.f/60,keys);
-            assert(g.traceMelee&&!g.b.touchSerial&&g.b.hp==initialHP);
-            if(!g.a.edgeDriven||!g.a.swing)continue;
+            assert(g.traceMelee&&!target.touchSerial&&target.hp==initialHP);
+            if(!striker.edgeDriven||!striker.swing)continue;
             ++frame;
-            assert(g.a.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
-            assert(g.a.cut==(spear?BladeLine::Point:i%2?BladeLine::FromRight:BladeLine::FromLeft));
+            if(!spear)assert(dot(target.face,striker.face)>.9f);
+            if(spear&&s.setup.lower&&s.age>=s.setup.lower+12)assert(g.a.posture.duck>.98f);
+            assert(striker.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
+            assert(striker.cut==(spear?BladeLine::Point:i%2?BladeLine::FromRight:BladeLine::FromLeft));
             assert(!s.matches(g,{},1,1,.001f)); // a timed attack alone is never proof
         }
-        assert(frame>0&&g.a.swingSerial==1&&!s.complete());
+        assert(frame>0&&striker.swingSerial==1&&!s.complete());
         // Exercise the verdict with a controlled data sample. Only the UE
         // run obtains a real sweep, a rendered section and capture files.
-        auto& hit=g.b.note(Chest,g.a.move,false,false,.9f);
+        auto& hit=target.note(Chest,striker.move,false,false,.9f);
         hit.measured.time=.42f;hit.measured.zone=Chest;hit.depth=.73f;
         hit.measured.bone=2;hit.measured.relative={8,0,0};hit.measured.normal={-1,0,0};
         BleedTrace trace;trace.reset(g.boutId);
-        auto m=trace.record(g,g.boutId,hit.serial,before,g.b,hit.measured,
-                            Move(hit.action),hit.depth,hit.load,hit.protection).resolved(g.b);
+        auto m=trace.record(g,g.boutId,hit.serial,before,target,hit.measured,
+                            Move(hit.action),hit.depth,hit.load,hit.protection).resolved(target);
         assert(!s.matches(g,m,1,2,.001f));
         m.layer=WoundLayer::Plate;
         assert(!s.matches(g,m,1,2,.001f)); // expired
         s.age=s.Ready+s.Hold+13;
         assert(s.matches(g,m,1,2,.001f));
+        m.point.z=.418f;assert(!s.matches(g,m,1,2,.001f));m.point.z=.16f;
+        m.normal=Up;assert(!s.matches(g,m,1,2,.001f));m.normal={-1,0,0};
         assert(!s.matches(g,m,0,2,.001f)&&!s.matches(g,m,2,2,.001f));
         assert(!s.matches(g,m,1,0,.001f)&&!s.matches(g,m,1,2,.003f));
         assert(!s.matches(g,m,1,2,0));
@@ -57,7 +64,7 @@ int main(){
         hit.measured.time=2;assert(!s.matches(g,m,1,2,.001f));hit.measured.time=.42f;
         s.accepted=s.age;
         assert(!s.complete()&&!s.expired()&&!s.matches(g,m,1,2,.001f));
-        for(int n=0;n<s.Settle;++n)s.keys();
+        for(int n=0;n<s.Settle;++n)s.keys(g);
         assert(s.complete());
         ++cases;
     }

@@ -1,24 +1,28 @@
 // Include inside FArenaRuntime's non-shipping diagnostics. The standalone
 // test also exercises the same input schedule and acceptance criteria.
 struct FSurfaceScenario {
-    struct Plan {float range,yaw;bool heavy;};
+    struct Plan {float range,yaw;bool heavy;int lower;};
     static constexpr int Cases=2,Attempts=10,Ready=18,Hold=37,Timeout=85,Settle=19;
     int trial=0,age=0,accepted=0;
     bool pole=false;
     unsigned round=0;
     Plan setup{};
     static Plan placement(bool spear,int index){
-        // The free mace swing rises through the leg first. Hold the wheel
-        // and sweep horizontally using the ordinary directional input.
+        // An idle rival always turns to face the hero. Reverse the roles
+        // for a rear hit, leaving both forearms intact and fully collidable.
         constexpr Plan club[Attempts]={
-            {1.78f,-.06f,true},{1.78f,-.06f,true},{1.73f,0,false},{1.73f,0,false},
-            {1.65f,-.09f,true},{1.65f,-.09f,true},{1.84f,.015f,true},{1.84f,.015f,true},
-            {1.54f,-.04f,false},{1.54f,-.04f,false}
+            {1.65f, .00f,true,0},{1.65f, .00f,true,0},{1.55f,-.20f,false,0},
+            {1.55f,.20f,false,0},{1.72f,-.36f,true,0},{1.72f,.36f,true,0},
+            {1.42f,-.09f,false,0},{1.42f,.09f,false,0},{1.79f,.15f,true,0},{1.79f,-.15f,true,0}
         };
+        // A standing spear can glance across the very top of the shoulder.
+        // Start lowering at different times. The released thrust remains
+        // straight and the live hand supplies its actual height.
         constexpr Plan point[Attempts]={
-            {2.24f,-.12f,true},{2.22f,-.115f,true},{2.29f,-.125f,true},{2.26f,-.10f,true},
-            {2.20f,-.13f,true},{2.32f,-.13f,true},{2.21f,-.09f,true},{2.21f,-.145f,true},
-            {2.28f,-.11f,true},{2.31f,-.14f,true}
+            {2.24f,-.12f,true,12},{2.24f,-.12f,true,57},{2.24f,-.12f,true,60},
+            {2.29f,-.13f,true,12},{2.34f,-.105f,true,12},{2.16f,-.10f,true,12},
+            {2.22f,-.15f,true,56},{2.30f,-.09f,true,57},{2.25f,-.11f,true,58},
+            {2.24f,-.12f,true,0}
         };
         return spear?point[index]:club[index];
     }
@@ -27,7 +31,8 @@ struct FSurfaceScenario {
         setup=placement(pole,trial);
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
-        g.series=Sand::Series::Classic;g.level=1;g.purse.mace=!pole;
+        g.series=Sand::Series::Classic;g.level=pole?1:2;g.purse.mace=false;
+        g.upgrades[1]=1;
         g.climate.forced=Sand::Climate::Clear;
         g.round();round=g.boutId;
         if(pole){
@@ -36,31 +41,41 @@ struct FSurfaceScenario {
         }
         g.firstView=g.freeLook=false;g.prev=0;
         g.a.p={-.7f,0};g.b.p={-.7f+setup.range,0};
-        g.yaw=g.horseYaw=setup.yaw;g.a.face=g.forward();g.b.face={-1,0};
+        g.yaw=g.horseYaw=setup.yaw+(pole?0.f:Sand::Tau*.5f);g.a.face=g.forward();g.b.face={-1,0};
         g.parked=g.a.p;g.think=g.b.root=95;g.orbit=0;
     }
-    int keys(){
+    int keys(Sand::Game& g){
         ++age;
-        const int wheel=!pole&&age>=5&&age<=Ready+Hold+4?Sand::Focus:0;
-        const int attack=age>=Ready&&age<Ready+Hold?(setup.heavy?Sand::Heavy:Sand::Light):0;
-        return wheel|attack;
+        if(!pole){
+            // Use the same directional attack entry as a released swing.
+            // No requested body part, fabricated sweep or damage callback.
+            if(age==Ready+Hold&&g.b.freeToAct()&&!g.b.cool)
+                g.b.start(setup.heavy?Sand::Smash:Sand::Swing,.91f,false,
+                    trial%2?Sand::BladeLine::FromRight:Sand::BladeLine::FromLeft);
+            return 0;
+        }
+        const int lower=setup.lower&&age>=setup.lower?Sand::Crouch:0;
+        const int attack=age>=Ready&&age<Ready+Hold?Sand::Heavy:0;
+        return lower|attack;
     }
-    float mouseX()const{
-        return !pole&&age==11?(trial%2?32.f:-32.f):0.f;
-    }
+    float mouseX()const{return 0;}
+    const Sand::Fighter& victim(const Sand::Game& g)const{return pole?g.b:g.a;}
+    const Sand::Fighter& wielder(const Sand::Game& g)const{return pole?g.a:g.b;}
     bool matches(const Sand::Game& g,const Sand::WoundMark& mark,int visible,
                  int moved,float displacement)const{
-        const auto& b=g.b;
+        const auto& b=victim(g);
+        const auto& attacker=wielder(g);
         const auto& touch=b.touch(b.touchSerial);
         const int action=pole?Sand::Thrust:setup.heavy?Sand::Smash:Sand::Swing;
-        return !accepted&&age<Timeout&&g.boutId==round&&g.traceMelee&&g.a.swingSerial==1&&
-               g.a.school==(pole?Sand::School::Hoplomachus:Sand::School::Open)&&
-               g.a.weapon==int(!pole)&&b.touchSerial==1&&touch.serial==mark.serial&&
+        return !accepted&&age<Timeout&&g.boutId==round&&g.traceMelee&&attacker.swingSerial==1&&
+               attacker.school==(pole?Sand::School::Hoplomachus:Sand::School::Open)&&
+               attacker.weapon==int(!pole)&&b.touchSerial==1&&touch.serial==mark.serial&&
                touch.measured.valid()&&touch.measured.zone==Sand::Chest&&
                !touch.measured.shield&&!touch.guarded&&!touch.parried&&touch.depth>0&&
                touch.action==action&&mark.action==action&&mark.zone==Sand::Chest&&
                mark.kind==(pole?Sand::WoundKind::Puncture:Sand::WoundKind::Bruise)&&
                mark.layer==Sand::WoundLayer::Plate&&mark.depth==touch.depth&&
+               mark.point.z>-.07f&&mark.point.z<.32f&&fabsf(mark.normal.z)<.88f&&
                visible==1&&moved>0&&displacement>1.e-6f&&displacement<=.001801f;
     }
     bool complete()const{return accepted&&age>=accepted+Settle;}
@@ -72,7 +87,7 @@ bool SurfaceCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaSurfaceCheck"));
 FSurfaceScenario SurfaceRun;
 int SurfaceCase=0,SurfaceTrial=0,SurfacePasses=0,SurfaceFaults=0;
 int SurfaceShots=0,SurfaceWrites=0,SurfaceWait=0,SurfaceRestarts=0;
-bool SurfaceNext=false,SurfaceDone=false;
+bool SurfaceNext=false,SurfaceClearing=false,SurfaceDone=false;
 FString SurfaceDir,SurfaceFile;
 TWeakObjectPtr<UProceduralMeshComponent> SurfacePiece;
 int32 SurfaceIndex=INDEX_NONE;
@@ -109,8 +124,8 @@ int SurfaceKeys(){
         Director.First=false;Director.Fresh=true;
     }
     ++CheckFrame;
-    if(SurfaceCase==FSurfaceScenario::Cases){++SurfaceRun.age;return 0;}
-    return SurfaceRun.keys();
+    if(SurfaceClearing||SurfaceCase==FSurfaceScenario::Cases){++SurfaceRun.age;return 0;}
+    return SurfaceRun.keys(Duel);
 }
 void SurfaceShot(int Stage){
     if(!SurfaceFile.IsEmpty()){++SurfaceFaults;return;}
@@ -122,15 +137,17 @@ void SurfaceShot(int Stage){
 void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,float& Lens,
                  FPostProcessSettings& Post){
     if(SurfaceDone)return;
-    const auto& Victim=Duel.b;
+    const auto& Victim=SurfaceRun.victim(Duel);
+    const auto& Attacker=SurfaceRun.wielder(Duel);
+    auto& Subject=SurfaceRun.pole?Opponent:Hero;
     const int32 Owner=FCuirassContact::Owner(Duel,Victim);
-    if(Owner==INDEX_NONE||!Opponent.Skin){++SurfaceFaults;SurfaceFinish();return;}
+    if(Owner==INDEX_NONE||!Subject.Skin){++SurfaceFaults;SurfaceFinish();return;}
     const auto& PlateState=Cuirass.Tracks[Owner];
     if(SurfaceRun.age==1){
         if(Visible||PlateState.Count||PlateState.Surface.damage.count||Victim.touchSerial)++SurfaceFaults;
         if(SurfaceIndex!=INDEX_NONE){
             auto* Part=SurfacePiece.Get();
-            if(!Part||Part->GetAttachParent()!=Opponent.Skin)Part=FCuirassContact::Find(Opponent);
+            if(!Part||Part->GetAttachParent()!=Subject.Skin)Part=FCuirassContact::Find(Subject);
             const auto* Section=Part?Part->GetProcMeshSection(0):nullptr;
             if(Section&&Section->ProcVertexBuffer.IsValidIndex(SurfaceIndex)&&
                (FCuirassContact::Metres(Section->ProcVertexBuffer[SurfaceIndex].Position)-SurfaceRest).len()<=1.e-6f)
@@ -139,13 +156,17 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             SurfaceIndex=INDEX_NONE;SurfacePiece.Reset();
         }
     }
-    if(SurfaceCase==FSurfaceScenario::Cases){
-        if(SurfaceRun.age>=3&&SurfaceFile.IsEmpty())SurfaceFinish();
+    if(SurfaceClearing||SurfaceCase==FSurfaceScenario::Cases){
+        if(SurfaceRun.age>=3&&SurfaceFile.IsEmpty()){
+            if(SurfaceClearing){++SurfaceCase;SurfaceTrial=0;SurfaceClearing=false;}
+            if(SurfaceCase==FSurfaceScenario::Cases)SurfaceFinish();
+            else SurfaceNext=true;
+        }
         return;
     }
     Sand::WoundMark Seen;
     Trace.visible(Duel,Victim,[&](const Sand::WoundMark& Raw){
-        if(Raw.serial==Victim.touchSerial)Seen=Cuirass.View(Duel,Opponent,Victim,Raw);
+        if(Raw.serial==Victim.touchSerial)Seen=Cuirass.View(Duel,Subject,Victim,Raw);
     });
     const auto& Hit=Victim.touch(Victim.touchSerial);
     if(!SurfaceRun.accepted&&Victim.touchSerial&&Hit.measured.valid()&&
@@ -167,28 +188,30 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             SurfaceCase,SurfaceRun.trial,SurfaceRun.age,SurfaceRun.setup.range,SurfaceRun.setup.yaw,
             Hit.action,Hit.measured.bone,Hit.measured.zone,int(Seen.layer),int(Seen.kind),
             Visible,Hit.depth,Hit.measured.closing,Changed,Maximum*1000,int(Pass));
-        if(Pass){
+        if(Seen.layer==Sand::WoundLayer::Plate){
             UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_POINT case=%d cut=%d xyz=%.3f,%.3f,%.3f normal=%.3f,%.3f,%.3f"),
-                SurfaceCase,int(Duel.a.cut),Seen.point.x,Seen.point.y,Seen.point.z,
+                SurfaceCase,int(Attacker.cut),Seen.point.x,Seen.point.y,Seen.point.z,
                 Seen.normal.x,Seen.normal.y,Seen.normal.z);
+        }
+        if(Pass){
             SurfaceRun.accepted=SurfaceRun.age;
             SurfaceIndex=Peak;SurfacePiece=Part;SurfaceRest=PlateState.Rest.data[Peak].p;
         }else SurfaceRun.age=FSurfaceScenario::Timeout;
     }
     // Use one frontal lens before and after contact. The final frame
     // follows the struck socket through the follow-through.
-    const auto Pose=Opponent.Skin->GetSocketTransform(TEXT("spine_01"));
-    const FVector Front=WorldPoint(Victim.face).GetSafeNormal();
+    const auto Pose=Subject.Skin->GetSocketTransform(TEXT("spine_01"));
+    const FVector Front=WorldPoint(Victim.face).GetSafeNormal()*(SurfaceRun.pole?1.:-1.);
     const FVector Side=FVector::UpVector^Front;
-    Aim=Pose.GetLocation()+Front*22.+FVector(0,0,14);
+    Aim=Pose.GetLocation()+Front*(SurfaceRun.pole?22.:16.)+FVector(0,0,14);
     if(SurfaceRun.accepted&&Seen.valid()&&Seen.bone>0){
-        const auto Frame=Opponent.Skin->GetSocketTransform(Opponent.Skin->GetBoneName(Seen.bone));
+        const auto Frame=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
         Aim=Frame.TransformPositionNoScale(WorldPoint(Seen.point));
     }
     // The opponent carries the shield on the left. Look across the
     // weapon side, under the helmet brim, so the chest stays readable.
-    Eye=Aim+Front*77.+Side*33.+FVector(0,0,-7);
-    Lens=47;
+    Eye=Aim+Front*71.+Side*32.+FVector(0,0,4);
+    Lens=42;
     Post.DepthOfFieldFstop=11;
     Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
     if(SurfaceRun.age==FSurfaceScenario::Ready+FSurfaceScenario::Hold-4)SurfaceShot(0);
@@ -197,10 +220,12 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
         SurfaceShot(2);
         if(Visible!=1||Seen.layer!=Sand::WoundLayer::Plate||
            Victim.touchSerial!=1||PlateState.Surface.damage.count!=1)++SurfaceFaults;
-        ++SurfacePasses;++SurfaceCase;SurfaceTrial=0;SurfaceNext=true;
+        // Reset in the same equipment before swapping roles. Check that the
+        // old component, not a freshly constructed replacement, was restored.
+        ++SurfacePasses;SurfaceClearing=true;SurfaceNext=true;
     }else if(SurfaceRun.expired()){
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_RETRY case=%d attempt=%d distance=%.3f yaw=%.3f swings=%u contacts=%u"),
-            SurfaceCase,SurfaceTrial,SurfaceRun.setup.range,SurfaceRun.setup.yaw,Duel.a.swingSerial,Victim.touchSerial);
+            SurfaceCase,SurfaceTrial,SurfaceRun.setup.range,SurfaceRun.setup.yaw,Attacker.swingSerial,Victim.touchSerial);
         if(++SurfaceTrial==FSurfaceScenario::Attempts){
             ++SurfaceFaults;++SurfaceCase;SurfaceTrial=0;
         }
