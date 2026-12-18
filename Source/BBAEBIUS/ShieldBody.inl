@@ -1,4 +1,47 @@
 #include "ShieldHull.h"
+#include "Scutum.h"
+
+// The loose shield bears on the grip, rear braces and individual rim
+// corners as it rolls. Add only real mesh vertices, once per loadout.
+struct FShieldSupport {
+    static void Complete(Sand::ShieldHull& Hull,const Sand::Mesh& Mesh,Sand::School Kit,bool Distant){
+        using namespace Sand;
+        const bool Tower=Kit==School::Murmillo||Kit==School::Secutor;
+        for(float Side:{-1.f,1.f}){
+            // Steep slopes either side of the transverse grip.
+            for(float Z:{-4.f,-8.f})Hull.addExtreme(Mesh,{0,Side,Z});
+            if(!Tower)continue;
+            // Long rails change supporting corner near the transverse axis.
+            constexpr float HalfSector=Tau/(2*ShieldHull::Sectors);
+            for(float X:{-HalfSector,0.f,HalfSector})
+                for(float Z:{1.5f,1.6f,2.f,2.5f})Hull.addExtreme(Mesh,{X,Side,Z});
+            for(float X:{-.30f,.30f})Hull.addExtreme(Mesh,{X,Side,2.5f});
+        }
+        if(!Tower&&!Distant){
+            // The folded round rim uses 96 rays. The base hull samples 64.
+            for(int I=0;I<Shieldwork::Sectors;++I)if((I*ShieldHull::Sectors)%Shieldwork::Sectors)
+                for(float Z:{-.11f,.11f})Hull.addExtreme(Mesh,Shieldwork::ray(I)+Up*Z);
+        }
+    }
+    template<class TBody,class TOptions>
+    static void Settle(TBody& Body,const TOptions& Default){
+        // A high angular speed at a thin edge needs more contact iterations
+        // than a flat box. Keep global settings and any higher overrides.
+        auto Count=[](int World,int Local,int Minimum){
+            int Value=World>Local?World:Local;
+            return static_cast<unsigned char>(Value>Minimum?Value:Minimum);
+        };
+        if(Default.PositionIterations>255||Default.VelocityIterations>255||Default.ProjectionIterations>255)return;
+        Body.SetPositionSolverIterationCount(Count(Default.PositionIterations,Body.GetPositionSolverIterationCount(),12));
+        Body.SetVelocitySolverIterationCount(Count(Default.VelocityIterations,Body.GetVelocitySolverIterationCount(),4));
+        Body.SetProjectionSolverIterationCount(Count(Default.ProjectionIterations,Body.GetProjectionSolverIterationCount(),0));
+        Body.SetOverrideIterationCounts(true);
+    }
+};
+
+#ifndef BBAEBIUS_SHIELD_SUPPORT_ONLY
+#include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsSettingsCore.h"
 #include "Components/SphereComponent.h"
 #include "PhysicalMaterials/PhysicalMaterial.h"
 
@@ -18,6 +61,7 @@ struct FShieldBody {
         if(auto* Existing=Shapes.Find(Key)){Hull=*Existing;return;}
         Sand::ShieldHull Support;
         Support.fit(Model);
+        FShieldSupport::Complete(Support,Model,Kit,Distant);
         for(auto P:Support.points)Hull.Add(WorldPoint(P));
         if(Hull.Num()>=4)Shapes.Emplace(Key,Hull);
     }
@@ -61,11 +105,16 @@ struct FShieldBody {
         Item->SetMaxDepenetrationVelocity(NAME_None,100.f);
         Item->SetLinearDamping(.46f);Item->SetAngularDamping(1.55f);
         Item->SetSimulatePhysics(true);
+        auto* Simulation=Item->GetBodyInstance(NAME_None,false);
+        if(Simulation)FShieldSupport::Settle(*Simulation,UPhysicsSettingsCore::Get()->SolverOptions);
         const FVector Push=Event.active?WorldPoint(Event.v):Front*43-Side*77+Up*25;
         Item->SetPhysicsLinearVelocity(Push+Carry.GetClampedToMaxSize(235)*.55+
             Initial.GetUnitAxis(EAxis::Z)*FMath::Min(86.,Push.Size()*.52));
         Item->SetPhysicsAngularVelocityInDegrees(Side*(Heavy?-180:-246)+Front*74+Up*65);
-        UE_LOG(LogTemp,Display,TEXT("SHIELD_FREE convex=%d chaos=%d heavy=%d"),Hull.Num(),int(Item->IsSimulatingPhysics()),int(Heavy));
+        UE_LOG(LogTemp,Display,TEXT("SHIELD_FREE convex=%d chaos=%d heavy=%d pos=%d vel=%d"),
+            Hull.Num(),int(Item->IsSimulatingPhysics()),int(Heavy),
+            Simulation?Simulation->GetPositionSolverIterationCount():-1,
+            Simulation?Simulation->GetVelocitySolverIterationCount():-1);
     }
     // QA samples the rendered vertices, not the collider radius.
     static double Lowest(UProceduralMeshComponent* Item){
@@ -141,3 +190,4 @@ struct FGearFeet {
         }
     }
 };
+#endif // BBAEBIUS_SHIELD_SUPPORT_ONLY
