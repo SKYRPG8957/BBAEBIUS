@@ -53,8 +53,28 @@ struct FSlideMotion {
                                 -length*(.285+.16*carry-.024*brake);
         const double front=lead?1.:.46,out=sign*(lead?.21:1.);
         return {reach*c-width*s,reach*s+width*c,front*c-out*s,front*s+out*c,
-            angle+sign*(lead?.09:.66),lead?.19+.24*carry:-.14-.105*carry,
+            angle+sign*(lead?.09:.42),lead?.19+.24*carry:-.75-.32*carry,
             lead?.38f+.15f*brake:.62f-.15f*brake};
+    }
+    // Intersect the horizontal circles swept by the thigh and shin at
+    // guard height. This gives the knee pole without lengthening either
+    // bone or moving the toe that the grip sweep already sampled.
+    struct Knee { double x=0,y=0,z=0,weight=0; };
+    Knee support(int index,double thigh,double shin,double hipZ,double dx,double dy,
+                 double ankleZ,double ground)const{
+        if(index==int(right)||!(blend>.42f&&hipZ<54&&hipZ>10&&
+           ground>=0&&ground<12&&thigh>12&&shin>12&&thigh<70&&shin<70))return {};
+        const double z=ground+9.35; // 8.4 cm knee capsule plus the guard
+        const double a=thigh*thigh-(hipZ-z)*(hipZ-z);
+        const double b=shin*shin-(ankleZ-z)*(ankleZ-z);
+        const double d=std::hypot(dx,dy);
+        if(!(a>0&&b>0&&d>5))return {};
+        const double along=(d*d+a-b)/(2*d);
+        if(!(along*along<a))return {};
+        const double out=(index?1.:-1.)*std::sqrt(a-along*along);
+        const double weight=Sand::Footing::smooth((blend-.42f)/.5f)*
+                            Sand::Footing::smooth(float((54.-hipZ)/20.));
+        return {(along*dx+out*dy)/d,(along*dy-out*dx)/d,z-hipZ,weight};
     }
     // Height needed by the lowest vertex of the rotated sole on flat ground.
     // Each transverse row is a line, so only the downhill end is needed.
@@ -454,8 +474,24 @@ struct FGroundPose {
             FVector Axis=(Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal();
             FVector Bend=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),Axis);
             if(Bend.SizeSquared()<1.)Bend=Facing.RotateVector(FVector(1,Sign*.09,0));
-            const FVector Pole=FMath::Lerp(Knee.GetLocation()+Bend.GetSafeNormal()*45.,
+            FVector Pole=FMath::Lerp(Knee.GetLocation()+Bend.GetSafeNormal()*45.,
                 Thigh.GetLocation()+Open*78.,Fold);
+            if(Skid>.42&&I!=int(Action.right)){
+                const FVector Hip=Thigh.GetLocation(),Span=Target-Hip;
+                const double Upper=(Knee.GetLocation()-Hip).Size(),Shin=(Foot.GetLocation()-Knee.GetLocation()).Size();
+                auto BendAt=[&](double Floor){
+                    return Slide.support(I,Upper,Shin,Hip.Z,Span.X,Span.Y,Target.Z,Floor);
+                };
+                auto Touch=BendAt(0.);
+                if(Touch.weight&&Frame.Stones.count){
+                    const FVector At=World.TransformPosition(Hip+FVector(Touch.x,Touch.y,Touch.z));
+                    Touch=BendAt(Frame.Stones.height(float(At.X),float(At.Y)));
+                }
+                if(Touch.weight){
+                    const auto Direction=FVector(Touch.x,Touch.y,Touch.z).GetSafeNormal();
+                    Pole=FMath::Lerp(Pole,Hip+Direction*78.,Touch.weight);
+                }
+            }
             AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Pole,Target,false,1.,1.);
             Foot.SetRotation((Skid>0?FootAxis:Terrain*FootAxis).GetNormalized());
             Bones[C.Thigh]=Thigh.GetRelativeTransform(Hips);
