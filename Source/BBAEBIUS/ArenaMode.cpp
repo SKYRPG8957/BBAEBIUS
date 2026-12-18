@@ -161,7 +161,7 @@ struct FArenaRuntime
             G.b.p={-71,40};G.b.root=90;G.think=98;
             if(N>=300){G.a.p={0,0};G.b.p={2.7f,0};G.b.skill=.93f;}
         }
-        if(N==32||N==227){Spectators.cheer=1;Spectators.cast(G.a.p,35);}
+        if(N==32||N==227){Spectators.celebrate(G.a.p);}
         if(N==239)G.climate.flash(G.a,G.b,{-96,3});
         if(N==452){G.b.push={-1,0};G.b.loseFoot(true);}
         if(N==560){

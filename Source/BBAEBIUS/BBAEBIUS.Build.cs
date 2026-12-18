@@ -12,7 +12,8 @@ public class BBAEBIUS : ModuleRules
         PrivateDefinitions.Add("ARENA_DLSS="+(DLSS?"1":"0"));
         if(DLSS)PrivateDependencyModuleNames.Add("DLSSBlueprint");
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "SlateCore","PhysicsCore","HairStrandsCore","Niagara","AnimationCore", "ProceduralMeshComponent"
+            "Core", "CoreUObject", "Engine", "InputCore", "SlateCore","PhysicsCore","HairStrandsCore", "RenderCore", "RHI","Niagara","AnimationCore", "ProceduralMeshComponent",
+            "MeshDescription", "StaticMeshDescription"
         });
     }
 }
