@@ -2233,7 +2233,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const auto Motion=Sand::BladeMount::motion(Game.a,Hero.Style,Hero.Pose->Cue);
         const auto Pivot=FFallingWeapon::Point(Hero.Sword->GetComponentLocation());
         const auto Other=Game.a.severed?Sand::V{}:FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("hand_l")));
-        const auto Grip=Sand::BladeMount::solve(Game.a,Motion,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),Pivot,Other);
+        const auto Grip=FitHeldBlade(Game.a,Motion,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),Pivot,Other,Hero.Skin);
         if(Grip.ready)Hero.Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(WorldPoint(Grip.z),WorldPoint(Grip.x)).Rotator());
     }
     if(!AtCourt)Rival.Weapons(ShownRival,Game.a,Game.shieldFor(Game.b));
