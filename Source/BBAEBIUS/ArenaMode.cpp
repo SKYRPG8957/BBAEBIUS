@@ -544,6 +544,7 @@ struct FArenaRuntime
 
 #if !UE_BUILD_SHIPPING
 #include "TeamCheck.inl"
+#include "ReplayCheck.inl"
     bool Reel=FParse::Param(FCommandLine::Get(),TEXT("ArenaReel"));
     Sand::ArenaAudio Recorded;
     TArray<uint8> Soundtrack;
@@ -551,33 +552,27 @@ struct FArenaRuntime
         using namespace Sand;
         ++CheckFrame;
         if(CheckFrame==118){Title=false;Entrance=2.35f;Intro=1.5f;Transition=true;}
-        if(Entrance>0||Title||Duel.phase!=Fight)return 0;
-        int K=Duel.focused?0:Focus;
-        if(Duel.distance()>1.65f)K|=Sand::Forward;
-        if(Duel.distance()>4)return K;
-        if(!Duel.parries && Duel.roundTime<6.6f){
-            if(Duel.b.swing<.49f && Duel.b.swing>.35f)K|=Guard;
-            return K;
-        }
-        if(Duel.a.target!=Head && !(Duel.prev&Aim))K|=Aim;
-        if(Duel.a.freeToAct()&&!Duel.a.cool)K|=Light;
-        return K;
+        return Entrance>0||Title?0:FReplayCheck::ReelKeys(Duel);
     }
     void Capture(){
         if(CheckFrame<46)return;
         FString Dir=FPaths::ProjectSavedDir()/TEXT("Reel");
         if(CheckFrame==46)IFileManager::Get().MakeDirectory(*Dir,true);
         FString File=Dir/FString::Printf(TEXT("%05d.png"),CheckFrame-46);
-        FScreenshotRequest::RequestScreenshot(File,false,false);
+        if(!Replay.Request(File,CheckFrame-46,Duel,CheckFrame,true))return;
         Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
         Recorded.trigger(Duel.sounds,Duel.impact,Transition);
         int16 Samples[800];
         Recorded.render(Samples,800,Duel.cheer,Title,Duel.phase,false,false);
         Soundtrack.Append(reinterpret_cast<uint8*>(Samples),sizeof(Samples));
-        if(CheckFrame>985||(Duel.phase!=Sand::Fight&&Duel.wait>2.6f)){
-            FFileHelper::SaveArrayToFile(Soundtrack,*(Dir/TEXT("Soundtrack.pcm")));
-            UE_LOG(LogTemp,Display,TEXT("ARENA_CAPTURE_END frames=%d phase=%d parries=%d"),CheckFrame-45,Duel.phase,Duel.parries);
-            FPlatformMisc::RequestExit(false);
+        if(Duel.phase!=Sand::Fight&&Duel.wait>2.6f){
+            if(!InArmory()||!Replay.Complete(Duel,true,CheckFrame)){
+                Replay.Fail("reel_outcome",Duel,CheckFrame,true);
+                return;
+            }
+            const FString Track=Dir/TEXT("Soundtrack.pcm");
+            if(Soundtrack.Num()!=Replay.Shots*1600||!FFileHelper::SaveArrayToFile(Soundtrack,*Track)||
+                IFileManager::Get().FileSize(*Track)!=Soundtrack.Num())Replay.Fail("soundtrack",Duel,CheckFrame,true);
         }
     }
     bool Injury=FParse::Param(FCommandLine::Get(),TEXT("ArenaInjury"));
@@ -724,7 +719,7 @@ struct FArenaRuntime
             if(Id<=LastShot)return;
             LastShot=Id;
             UE_LOG(LogTemp,Display,TEXT("Arena verify %d : phase %d, round %d, wins %d"),Id,G.phase,G.level,G.wins());
-            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Arena%02d.png"),Id),false,false);
+            Replay.Request(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Arena%02d.png"),Id),Id,G,CheckFrame,false);
         };
         if(CheckFrame==90)Snap(0);
         if(CheckFrame==120){Title=false;Intro=1.5f;}
@@ -740,29 +735,20 @@ struct FArenaRuntime
         if(G.phase==Reward && G.wait>1){
             if(G.level==1)Snap(3);
             if(G.level==5)Snap(6);
-            return G.wait>1.3f?One|ContinueRun:0;
         }
         if(G.phase==Champion && G.wait>1){
             Snap(5);
-            return G.wait>1.3f?ContinueRun:0;
         }
         if(G.phase==Defeat && G.wait>1){
             Snap(7);
-            return G.wait>1.3f?Restart:0;
         }
         if(LastShot==7 && G.level==1 && G.phase==Fight){
             Snap(8);
-            UE_LOG(LogTemp,Display,TEXT("ARENA_VERIFY_END"));
+            if(!Replay.Complete(G,false,CheckFrame))Replay.Fail("verify_outcome",G,CheckFrame,false);
+            return 0;
         }
-        if(LastShot==8 || CheckFrame>14000){FPlatformMisc::RequestExit(false);return 0;}
-        if(G.phase!=Fight || G.level>5)return 0;
-        if(G.level==5 && G.elapsed>1)Snap(4);
-        int Keys=G.focused?0:Focus;
-        if(G.a.target!=Head && !(G.prev&Aim))Keys|=Aim;
-        if((G.b.p-G.a.p).len()>1.7f)Keys|=Sand::Forward;
-        if(G.level>=4 && G.b.swing>.38f && G.b.swing<.54f && G.distance()<2.5f)Keys|=Guard;
-        else if(G.distance()<3.2f&&G.a.freeToAct()&&!G.a.cool&&(G.level<4||G.b.swing<=.38f))Keys|=Light;
-        return Keys;
+        if(G.phase==Fight&&G.level==5&&G.elapsed>1)Snap(4);
+        return FReplayCheck::VerifyKeys(G);
     }
 #else
     static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
@@ -1805,7 +1791,11 @@ void AArenaHUD::EndPlay(const EEndPlayReason::Type Reason)
 void AArenaHUD::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
-    if(!Runtime || !PlayerOwner)return;
+    if(!Runtime)return;
+#if !UE_BUILD_SHIPPING
+    if(Runtime->Replay.BeforeTick(Runtime->Duel,Runtime->CheckFrame,Runtime->Reel))return;
+#endif
+    if(!PlayerOwner)return;
 #if WITH_EDITOR
     if(Runtime->Lab){Runtime->Lab->Step();return;}
 #endif
@@ -1854,6 +1844,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Store.Frame(GetWorld(),ViewCamera,Runtime->Visit,Height>0?float(Width)/Height:1.77778f);
         Runtime->Mixer.listen(Game,Runtime->Spectators.wave,Dt,{},Runtime->Visit.direction(),true);
 #if !UE_BUILD_SHIPPING
+        if(Runtime->Reel)Runtime->Capture();
         if(Runtime->ShopTest)Runtime->ShopObserve();
         if(Runtime->Chapters)Runtime->ChapterObserve(Runtime->Rival);
 #endif
