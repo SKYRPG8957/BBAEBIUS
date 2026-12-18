@@ -173,32 +173,43 @@ struct AttackMotion {
     }
     static AttackMotion pose(const Fighter& f,int variant,bool slide=false,float pulse=0){
         AttackMotion m;
-        if(!(f.hp>0&&f.swing>0&&f.wind>0)||f.throwing!=Throw::None||f.headLost||
+        const bool preparing=!f.swing&&f.held&&f.charging>0&&f.cut!=BladeLine::Free&&!f.prone();
+        const int action=preparing?(f.weapon?(f.held==Light?Swing:Smash):(f.held==Light?Slash:Thrust)):f.move;
+        if(!(f.hp>0&&(preparing||(f.swing>0&&f.wind>0)))||f.throwing!=Throw::None||f.headLost||
            f.dodge||f.trauma.falling()||f.trauma.ending!=Condition::Active||
-           f.school==School::Slinger||f.move==Net)return m;
+           f.school==School::Slinger||action==Net)return m;
         // A settled veteran can still strike with the weapon hand. Never
         // use freeToAct here: an active swing itself makes it false.
         const bool crawl=f.prone();
         if(crawl&&(!f.crawling()||f.knock||f.stun||f.broken||f.mounted||f.move==Trip||
                    (f.move==Bash&&!f.canBlock())))return m;
         const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
-        const bool heavy=f.weapon||f.force>.65f;
-        const bool lowCut=crawl?(f.move!=Thrust):(slide||f.move==Trip);
+        const bool heavy=f.weapon||(preparing?f.charging:f.force)>.65f;
+        const bool lowCut=crawl?(action!=Thrust):(slide||action==Trip);
         float anchor=.5f;
-        if(f.move==Bash){m.line=Line::Shield;m.clip=15;}
-        else if(lowCut){m.line=Line::Low;m.clip=14;anchor=.48f;}
-        else if(f.move==Thrust){m.line=Line::Point;m.clip=13;anchor=.37f;}
-        else if(f.move==Smash||(heavy&&f.move!=Swing)){m.line=Line::Down;m.clip=13;anchor=.51f;}
-        else if(f.move==Swing){m.line=Line::Rise;m.clip=12;anchor=.49f;}
+        if(action==Bash){m.line=Line::Shield;m.clip=15;}
+        else if(lowCut||f.cut==BladeLine::LowLeft){m.line=Line::Low;m.clip=14;anchor=.48f;}
+        else if(action==Thrust){m.line=Line::Point;m.clip=13;anchor=.37f;}
+        else if(f.cut==BladeLine::FromRight){m.line=Line::RightCut;m.clip=10;}
+        else if(f.cut==BladeLine::FromLeft){m.line=Line::LeftCut;m.clip=11;anchor=.515f;}
+        else if(f.cut==BladeLine::LowRight){m.line=Line::Rise;m.clip=12;anchor=.49f;}
+        else if(f.cut==BladeLine::High||action==Smash||(heavy&&action!=Swing)){m.line=Line::Down;m.clip=13;anchor=.51f;}
+        else if(action==Swing){m.line=Line::Rise;m.clip=12;anchor=.49f;}
         else if(variant&1){m.line=Line::RightCut;m.clip=10;}
         else {m.line=Line::LeftCut;m.clip=11;anchor=.515f;}
         const bool thrust=m.line==Line::Point;
-        const float t=ContactAt-f.swing;
-        m.lead=fminf(f.wind*.54f,thrust?.087f:pole?.115f:.101f);
+        // Lead the selected take into its attack from the held pose. Do not
+        // restart at frame zero after charging or change the contact frame.
+        const float wind=preparing?.145f+.11f*f.charging:f.wind;
+        const float t=preparing?-wind:ContactAt-f.swing;
+        m.lead=fminf(wind*.54f,thrust?.087f:pole?.115f:.101f);
         m.follow=thrust?.072f:heavy||pole?.122f:.097f;
-        m.phase=clockAt(t,f.wind,anchor);
-        m.take=clockAt(t,f.wind,thrust||m.line==Line::Shield?2.f/11:.5f);
-        const float fade=ease((t+f.wind)/fminf(pole?.20f:.14f,f.wind*.70f))*ease(f.swing/.17f);
+        const float lift=ease(f.chamber);
+        const float fromReady=lift*ease(-t/wind);
+        m.phase=clockAt(t,wind,anchor)+.15f*fromReady;
+        m.take=clockAt(t,wind,thrust||m.line==Line::Shield?2.f/11:.5f);
+        const float onset=ease((t+wind)/fminf(pole?.20f:.14f,wind*.70f));
+        const float fade=(onset+(1-onset)*lift*.85f)*(preparing?1.f:ease(f.swing/.17f));
         const float tired=cap(.70f*f.exhaustion()+.30f*f.trauma.fatigue);
         m.weight=(thrust?.22f:m.line==Line::Shield?.31f:.66f)*fade*(1-.21f*tired);
         const V look={f.face.x,f.face.y,0};
@@ -212,10 +223,10 @@ struct AttackMotion {
         switch(m.line){
             case Line::RightCut: yaw=-arc;pitch=.12f*arc;break;
             case Line::LeftCut: yaw=arc;pitch=.055f*arc;break;
-            case Line::Rise: yaw=-.71f*arc;pitch=.78f*arc-.045f;break;
+            case Line::Rise: yaw=-.71f*arc;pitch=.78f*arc-(f.cut==BladeLine::LowRight?.32f:.045f);break;
             case Line::Down: pitch=.055f-arc;break;
             case Line::Point: pitch=.13f*arc*arc+kick;break;
-            case Line::Low: yaw=arc;pitch=slide?-.39f:-.68f;break;
+            case Line::Low: yaw=arc;pitch=f.cut==BladeLine::LowLeft?-.56f:slide?-.39f:-.68f;break;
             case Line::Shield: yaw=.61f;pitch=.65f;break;
             default:break;
         }
@@ -337,7 +348,7 @@ struct PerformanceCue {
             const float leave=f.prone()?1-rise:1-sq(sq(rise));
             return {id,f.prone()?0:rise,blend*leave*.96f};
         }
-        if(f.swing>0&&f.throwing==Throw::None){
+        if((f.swing>0||(f.held&&f.charging>0&&f.cut!=BladeLine::Free))&&f.throwing==Throw::None){
             const auto swing=AttackMotion::pose(f,variant,slide,pulse);
             if(swing.clip<0||(f.prone()&&swing.line==AttackMotion::Line::Shield))return {};
             PerformanceCue cue{swing.clip,swing.phase,swing.weight};
