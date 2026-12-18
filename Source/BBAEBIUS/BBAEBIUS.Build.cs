@@ -11,6 +11,7 @@ public class BBAEBIUS : ModuleRules
             System.IO.Path.Combine(ModuleDirectory,"..","..","Plugins","RTX","DLSS","DLSS.uplugin"));
         PrivateDefinitions.Add("ARENA_DLSS="+(DLSS?"1":"0"));
         if(DLSS)PrivateDependencyModuleNames.Add("DLSSBlueprint");
+        PrivateDependencyModuleNames.AddRange(new[] { "MediaAssets", "AudioMixer", "Slate" });
         PublicDependencyModuleNames.AddRange(new[] {
             "Core", "CoreUObject", "Engine", "InputCore", "SlateCore","PhysicsCore","HairStrandsCore","Niagara","AnimationCore", "ProceduralMeshComponent"
         });
