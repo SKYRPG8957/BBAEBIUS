@@ -6,6 +6,7 @@
 #include "ReadOpponent.h"
 #include "Hemorrhage.h"
 #include "HeadImpactClock.h"
+#include "DirectionInput.h"
 
 namespace Sand {
 constexpr float Tau = 6.283185307f;
@@ -120,7 +121,14 @@ struct Fighter {
     float recoil=0,parry=0;
     int lastZone=Chest,bleedingZone=Chest;
     V push;
+    // A single decision per swing. Latch the source of contact even if a
+    // target change or a mount transition occurs mid-animation.
+    BladeLine cut=BladeLine::Free;
+    float chamber=0;
+    unsigned swingSerial=0;
+    bool edgeDriven=false,edgeClosed=false;
     void interrupt(){
+        cut=BladeLine::Free;chamber=0;edgeClosed=true;
         held=0;charging=swing=dodge=0;block=false;
         throwing=Throw::None;finisher=false;parry=0;
     }
@@ -167,7 +175,10 @@ struct Fighter {
     float reach()const{return (prone()?-.34f:0.f)+(mounted?1.03f:0.f)+(move==Bash?1.48f:(move==Thrust?2.35f:2.06f)+weaponLength(school))+force*.24f;}
     float exhaustion()const{return cap((28.f-breath)/28.f);}
     float progress()const{return swing>0?1-swing/(wind+.38f):0;}
-    void start(int action,float charge,bool npc){
+    void start(int action,float charge,bool npc,BladeLine line=BladeLine::Free){
+        ++swingSerial;edgeDriven=false;edgeClosed=false;
+        cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
+        if(cut==BladeLine::Free)chamber=0;
         finisher=false;throwing=Throw::None;
         move=action; force=charge; held=0; charging=0; block=false;
         wind=(npc?.53f:.145f)+.11f*charge+.13f*trauma.grip+.1f*trauma.dizzy;
@@ -412,6 +423,10 @@ struct Game {
         rememberImpact(victim);
     }
     bool endless=false,veteran=false;
+    // Set by the live socket adapter. Scripted fixtures can still use the
+    // legacy combat clock without an evaluated skeletal mesh.
+    bool traceMelee=false;
+    BladeLine requestedCut=BladeLine::Free,bufferedCut=BladeLine::Free;
     int exposed=-1,pendingAttack=0;
     float bufferTime=0;
     float readCooldown=0,countered=0,opening=0;
@@ -480,6 +495,7 @@ struct Game {
         card=longStory()?storyFixture(level):fixture(series,level);
         entry.reset(series==Series::Classic&&requestEntry&&playerView&&field&&level==1&&!endless);
         a=Fighter{}; b=Fighter{};
+        requestedCut=bufferedCut=BladeLine::Free;
         yaw=elevation=0;focused=false;
         a.p={-1.65f,0,0}; b.p={1.65f,0,0}; a.face={1,0,0};b.face={-1,0,0};
         travel={};dashBuild=engage=roundTime=mountDelay=0;
@@ -556,32 +572,64 @@ struct Game {
         if(f.bothLegsLost||(f.ankle&&f.rightFoot))emit(Leg,true);
         if(!f.severed&&!f.legLost&&!f.ankle&&!f.bothLegsLost)emit(f.bleedingZone,f.bleedRight);
     }
+    bool edgePair(const Fighter& f,const Fighter& t)const{
+        const bool pair=(&f==&a && &t==&b)||(&f==&b && &t==&a);
+        return traceMelee&&field&&phase==Fight&&pair&&!f.mounted&&!t.mounted&&
+               f.throwing==Throw::None&&f.move!=Bash&&f.move!=Net&&f.school!=School::Slinger;
+    }
+    bool measuredHit(Fighter& f,Fighter& t,unsigned bout,unsigned serial,const Contact& edge){
+        if(!edgePair(f,t)||bout!=boutId||serial!=f.swingSerial||!f.swing||!f.edgeDriven||
+           f.edgeClosed||!edge.valid()||!(edge.closing>0&&edge.velocity>0)||
+           !bodyAllows(f,f.move)||f.stun||t.hp<=0||t.headLost||t.trauma.ending!=Condition::Active||
+           !fallPartPresent(t,edge.zone,edge.right,edge.foot)||(edge.shield&&!fallGuard(t)))return false;
+        const V line=t.p-f.p;
+        if(line.len()>f.reach()+.2f||dot(line,f.face)<=0)return false;
+        f.edgeClosed=true;
+        if(t.dodge>.08f){observeMelee(f,t,-1.f,true);return false;}
+        // Only the swept rim may block. Striking an exposed ankle bypasses
+        // a raised shield. Never turn a missing region into a chest hit.
+        f.target=edge.zone;
+        resolveMelee(f,t,line.unit(),edge.zone,edge.shield,&edge);
+        return true;
+    }
     void strike(Fighter& f,Fighter& t,float dt){
         if(f.swing<=0||!f.hp||!t.hp)return;
         float old=f.swing;
         f.swing=fmaxf(0,f.swing-dt);
+        if(!f.edgeClosed&&edgePair(f,t))f.edgeDriven=true;
+        if(f.edgeDriven&&!f.edgeClosed&&!f.swing){
+            f.edgeClosed=true;observeMelee(f,t,-1.f);
+        }
         if(old>.38f && f.swing<=.38f){
             if(!bodyAllows(f,f.move)){f.interrupt();return;}
             sounds|=Whoosh;
             swishes|=voiceBit(f);
             if(&f==&b&&f.throwing!=Throw::None){castMissile(f,t);return;}
+            if(f.edgeDriven)return;
+            f.edgeClosed=true;
             V line=t.p-f.p;
             if(line.len()>f.reach()){observeMelee(f,t,-1.f);return;}
             V toward=line.unit();
             if(dot(toward,f.face)<(f.move==Thrust?.74f:.39f)){observeMelee(f,t,-1.f);return;}
             bool frontal=dot(t.face,toward)<-.25f;
-            bool timed=t.parry>0 && t.block && frontal;
             int zone=((f.target==Arm&&t.severed)||(f.target==Leg&&t.bothLegsLost))?Chest:f.target;
-            const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
-            bool rightLeg=zone==Leg && t.legLost;
             if(t.dodge>.08f){observeMelee(f,t,-1.f,true);return;}
+            resolveMelee(f,t,toward,zone,frontal,nullptr);
+        }
+    }
+    void resolveMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
+            const bool timed=t.parry>0 && t.block && frontal;
+            const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
+            const bool rightLeg=zone==Leg&&(edge?edge->right:t.legLost);
+            const int side=edge&&(zone==Arm||zone==Leg)?int(edge->right):-1;
             t.push=toward;
             t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,f.move==Smash||f.move==Swing);
-            float d=t.receive(f.move,zone,f.power,f.force,frontal);
+            float d=t.receive(f.move,zone,f.power,f.force,frontal,side,edge&&edge->foot);
+            if(edge&&d>=0&&t.touchSerial)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
             observeMelee(f,t,d,timed);
             if(d>0&&f.finisher&&t.hp>0&&!t.trauma.falling())t.topple(.96f);
             if(field && zone==Leg && f.move==Slash && d>.68f && !t.legLost && !t.ankle &&
-                (f.ankle || f.force>.92f))t.loseFoot(dot(t.face.right(),toward)<0);
+                (edge?edge->foot:f.ankle||f.force>.92f))t.loseFoot(edge?edge->right:dot(t.face.right(),toward)<0);
             if(d<0)return;
             detach(t,toward*((.7f+.7f*f.force)*t.trauma.kick));
             if(d>0 && t.trauma.descending())t.trauma.impulse=t.trauma.impulse*t.trauma.kick;
@@ -600,12 +648,13 @@ struct Game {
             contacts|=struck;
             if(!d)blocks|=struck;
             if(!d&&timed)deflections|=struck;
-            if(struck)strikeSpeed[struck-1]=5.f+6.f*cap(f.force)+f.speed;
+            if(struck)strikeSpeed[struck-1]=edge?edge->velocity:5.f+6.f*cap(f.force)+f.speed;
             if(t.lung>0)sounds|=Gasp;
             shake=.13f+d*.13f;cheer=.6f+d;impact=d;
             V hit=t.p-toward*.19f+Up*(zone==Head?1.74f:zone==Leg?.61f:1.28f);
             if(zone==Arm)hit=hit-t.face.right()*.3f;
             if(zone==Leg)hit=hit+t.face.right()*(rightLeg?.14f:-.14f);
+            if(edge)hit=edge->point;
             if(d>0)contact(t);
             const bool now=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
             lastContact=impactLook(f.move,zone,d,(!separated&&now)||
@@ -615,7 +664,9 @@ struct Game {
             burst(hit,d==0?2:lastContact.drops?1:0,27);
             // Reposition this burst once, after animation. Nearby duels and
             // debris sparks must keep their own impact points across frames.
-            const int owner=&t==&a?1:card.teams()?2+t.slot:2;
+            // The animated contact point is already in world space. Only
+            // approximate impacts need the later socket-centre alignment.
+            const int owner=edge?0:&t==&a?1:card.teams()?2+t.slot:2;
             if(!d){
                 for(int j=0;j<27;++j)dust[(first+j)%360].hitOwner=owner;
             }else{
@@ -624,14 +675,13 @@ struct Game {
                     if(j>=(lastContact.drops?lastContact.drops:7)){particle.life=0;continue;}
                     if(!lastContact.drops)continue;
                     particle.hitOwner=owner;particle.hitZone=zone;
-                    particle.rightSide=t.lastSide==1||(zone==Leg&&(rightLeg||(t.ankle&&t.rightFoot)));
+                    particle.rightSide=edge?edge->right:(t.lastSide==1||(zone==Leg&&(rightLeg||(t.ankle&&t.rightFoot))));
                     particle.v=particle.v*lastContact.scatter+
                         (toward*.58f+f.face.right()*(f.move==Slash?.75f:.12f))*d;
                     particle.size*=lastContact.scale;
                 }
             }
             burst(t.p,0,18);
-        }
     }
     void walk(Fighter& f,V v,float dt){
         if(f.prone())v=f.crawling()?v.unit()*.79f:V{};
@@ -770,8 +820,9 @@ struct Game {
                 a.guardZone=elevation>.34f?Leg:elevation<-.09f?Head:Chest;
             }
             if(a.prone())a.target=Leg;
-            if((tap&Aim) && !a.prone() && !a.swing)a.target=(a.target+1)%4;
-            if(b.severed && a.target==Arm && !a.swing)a.target=Leg;
+            if(!traceMelee&&(tap&Aim)&&!a.prone()&&!a.swing)a.target=(a.target+1)%4;
+            if(traceMelee&&!a.prone()&&!a.swing&&!a.held)a.target=Chest;
+            if(!traceMelee&&b.severed&&a.target==Arm&&!a.swing)a.target=Leg;
             if((tap&Guard) && a.freeToAct() && a.canBlock() && !a.held && !a.cool){
                 a.parry=.145f;a.cool=.33f;
             }
@@ -780,6 +831,7 @@ struct Game {
             bufferTime=fmaxf(0,bufferTime-dt);
             if((tap&(Light|Heavy))&&!a.held&&a.cool<=.16f){
                 pendingAttack=(tap&Light)?Light:Heavy;
+                bufferedCut=requestedCut;
                 bufferTime=.17f;
             }
             if(!bufferTime||a.stun||a.broken||a.knock||(keys&Guard)||(tap&(Dodge|Shove))){
@@ -795,12 +847,24 @@ struct Game {
                     else{
                         if(!a.held && pendingAttack){
                             a.held=pendingAttack;pendingAttack=0;
+                            a.cut=bufferedCut;a.chamber=0;
                         }
                         if(a.held){
+                            const int action=a.weapon?((a.held&Light)?Swing:Smash):((a.held&Light)?Slash:Thrust);
+                            if(traceMelee&&!a.prone()){
+                                const auto next=action==Thrust?BladeLine::Point:
+                                    requestedCut==BladeLine::Free?a.cut:requestedCut;
+                                if(next!=a.cut)a.chamber=0;
+                                a.cut=next;a.chamber=cap(a.chamber+dt/.15f);
+                                // Anticipation hint for the opponent. The actual region
+                                // is supplied later by the evaluated blade and body.
+                                a.target=next==BladeLine::High?Head:
+                                    next==BladeLine::LowLeft||next==BladeLine::LowRight?Leg:
+                                    next==BladeLine::FromLeft||next==BladeLine::FromRight?Arm:Chest;
+                            }
                             a.charging=cap(a.charging+dt*1.4f);
                             if(!(keys&a.held)||a.charging>=1){
-                                const int action=a.weapon?((a.held&Light)?Swing:Smash):((a.held&Light)?Slash:Thrust);
-                                a.start(action,a.charging,false);
+                                a.start(action,a.charging,false,a.cut);
                             }
                         }
                     }
