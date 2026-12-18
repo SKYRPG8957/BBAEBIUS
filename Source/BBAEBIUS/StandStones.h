@@ -1,5 +1,5 @@
 #pragma once
-#include "Audience.h"
+#include "RailAct.h"
 #include "Fieldstone.h"
 #include <array>
 #include <cmath>
@@ -21,7 +21,48 @@ struct StandStones {
     std::array<Shot,Capacity> shots{};
     unsigned serial=0;
     float remaining=0;
-    void reset(){shots={};remaining=0;}
+    struct Reservation {
+        Shot shot{};
+        int slot=-1;
+        float age=0; // negative during windup, zero at release
+        bool held=false;
+        RailAct::Pose pose()const{return RailAct::pose(shot.seat,age,shot.rock.v);}
+    } act;
+    void reset(){shots={};remaining=0;act={};}
+    void cancel(){if(act.held)act={};}
+    // One visual actor, one reserved slot. Never advance the ballistic
+    // solver or publish a serial while the stone is still in the palm.
+    bool prepare(V player,unsigned seed,float ice,float lead){
+        if(act.slot>=0)return false;
+        StandStones probe=*this;
+        const auto* draft=probe.cast(player,seed,ice);
+        if(!draft)return false;
+        act={*draft,int(draft-probe.shots.data()),-cap(lead,.86f,RailAct::Lead),true};
+        act.shot.rock.p=act.pose().centre;
+        return true;
+    }
+    void advanceAct(float dt){
+        if(act.slot<0||!(dt>0&&dt<=.1f))return;
+        act.age+=dt;
+        if(act.held){
+            act.age=fminf(0,act.age);
+            act.shot.rock.p=act.pose().centre;
+        }else if(act.age>=RailAct::Follow)act={};
+    }
+    const Shot* release(){
+        if(!act.held||act.slot<0||act.age<-.001f)return nullptr;
+        act.held=false;act.age=0;
+        act.shot.rock.p=act.shot.hand;
+        auto& launched=shots[act.slot];
+        launched=act.shot;
+        serial=launched.serial;
+        return &launched;
+    }
+    const Shot& visible(int index)const{
+        // The hand first drops to the belt. Reveal the prop only when the
+        // gesture has fully mixed into the take, avoiding a floating pickup.
+        return act.held&&act.age>=-.80f&&index==act.slot?act.shot:shots[index];
+    }
     int count()const{
         int n=0;
         for(const auto& s:shots)n+=s.serial!=0;
@@ -31,6 +72,7 @@ struct StandStones {
     // existing front-row plan (including gate exclusions), in world metres.
     const Shot* cast(V player,unsigned seed,float ice){
         using Seats=AudienceSeats;
+        if(act.held)return nullptr;
         player.z=0;
         const float distance=player.len();
         if(!(distance>=104.f&&distance<=Game::FieldRadius+.1f))return nullptr;
@@ -56,7 +98,7 @@ struct StandStones {
             if(Seats::open(id))seat=id;
         }
         if(seat<0)return nullptr;
-        const V hand=dir(Seats::angle(seat))*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(seat%4));
+        const V hand=RailAct::release(seat);
         const V travel=aim-hand;
         const V horizontal{travel.x,travel.y,0};
         const float range=horizontal.len();
