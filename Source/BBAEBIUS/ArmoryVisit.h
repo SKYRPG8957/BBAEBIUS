@@ -73,6 +73,64 @@ struct Visit {
         if(stage==Wake)return .78f*(1-ease(elapsed/.48f));
         return 1-ease(age/.40f);
     }
+    // One destination at a time. Return a hint for the HUD, never inject
+    // a key into walk(). Angles match the player's input axes even while
+    // the short entry camera is settling.
+    struct Guide {
+        enum Target {Hidden,Arrive,Rest,Exit};
+        Target target=Hidden;
+        int movement=0;
+        const wchar_t* task=nullptr;
+        const wchar_t* action=nullptr;
+        const wchar_t* saving=nullptr;
+        static const wchar_t* keys(int step){
+            switch(step){
+                case Forward:return L"W    앞으로";
+                case Forward|Right:return L"W + D    오른쪽 앞으로";
+                case Right:return L"D    오른쪽으로";
+                case Back|Right:return L"S + D    오른쪽 뒤로";
+                case Back:return L"S    뒤로";
+                case Back|Left:return L"S + A    왼쪽 뒤로";
+                case Left:return L"A    왼쪽으로";
+                case Forward|Left:return L"W + A    왼쪽 앞으로";
+            }
+            return nullptr;
+        }
+        template<class Line> void draw(Line line)const{
+            if(task)line(task,675,17,false);
+            if(action)line(action,713,20,true);
+            if(saving)line(saving,752,14,false);
+        }
+    };
+    Guide guide()const{
+        if(stage!=Explore)return {};
+        const bool bed=needsBed();
+        const auto target=bed?Guide::Rest:Guide::Exit;
+        const wchar_t* save=L"진행과 장비는 게임을 종료하거나 새로 시작하면 초기화됩니다.";
+        if(!sold&&!seen&&!steering&&age<5.75f&&!atDoor()&&!atCounter())
+            return {Guide::Arrive,0,L"검투사, 이리 와 봐.  쓸 만한 게 좀 있어.",
+                L"창구에서 거래하거나 문으로 바로 나갈 수 있습니다.",save};
+        if(bed&&atBed())return {target,0,L"휴식 후 출정할 수 있습니다.",L"E    침대에 눕기",save};
+        if(!bed&&atDoor())return {target,0,rested?L"아침이 밝았습니다.":L"구매 없이도 나갈 수 있습니다.",
+            rested?L"E    출정":L"E    경기장으로",save};
+        V goal=bed?V{-2.915f,.985f,0}:V{-2.60f,1.905f,0};
+        // Approach the two collision corners from the clear aisle.
+        if(position.x< -3.16f)goal={-2.86f,-.017f,0};
+        else if(position.x> -1.73f&&position.y>1.43f)goal={-2.055f,1.37f,0};
+        const V to=goal-position,f=dir(yaw);
+        const float along=dot(to,f),across=dot(to,f.right());
+        // Octants switch at 22.5 degrees from the nearest axis.
+        const float threshold=.41421356f*fmaxf(fabsf(along),fabsf(across));
+        int step=0;
+        if(fabsf(along)>threshold)step|=along>0?Forward:Back;
+        if(fabsf(across)>threshold)step|=across>0?Right:Left;
+        const wchar_t* task=nullptr;
+        if(bed)task=atDoor()?L"지금은 출정할 수 없습니다. 먼저 침대에서 쉬세요.":L"침대에서 휴식";
+        else if(rested)task=L"출정할 문으로 이동";
+        else if(atCounter()&&!sold)task=L"E    말 걸기     ·     구매 없이 나가려면 아래 방향으로 이동";
+        else task=L"경기장으로 가는 문";
+        return {target,step,task,Guide::keys(step),save};
+    }
     struct RestSave {
         unsigned version,bout;
         int state;
