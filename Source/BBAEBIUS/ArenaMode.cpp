@@ -93,6 +93,7 @@ int ReadButtons(APlayerController* PC)
 }
 
 #include "Performer.inl"
+#include "ReactionProbe.inl"
 #include "Armory.inl"
 #include "CuirassContact.inl"
 #include "CourtPerformance.inl"
@@ -825,6 +826,7 @@ struct FArenaRuntime
         const auto& Ground=Hero.Pose->GroundResult;
         const auto& Stance=Player.posture.pose;
         const int Test=StepCase(),N=StepFrame();
+        FReactionProbe::Observe(Rival,Duel.b,Test,N,FrameStep,StepSub);
         const FVector Root=Hero.Skin->GetComponentLocation();
         auto Bone=[&](const FName& Name){return Hero.Skin->GetSocketLocation(Name)-Root;};
         const FVector L=Bone(TEXT("foot_l")),R=Bone(TEXT("foot_r")),H=Bone(TEXT("pelvis"));
@@ -913,6 +915,9 @@ struct FArenaRuntime
         }
         if(StepFilm){
             PhysicsShot(TEXT("StepFilm"),CheckFrame-23);
+        }else if(StepSub){
+            if(Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+                FString::Printf(TEXT("FootAct%d_%03d_half.png"),Test,N),false,false);
         }else if(Observe||Fresh||(FParse::Param(FCommandLine::Get(),TEXT("ArenaStepDetail"))&&StepLast&&
                  (N%2==0)&&Duel.b.flash>0))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
@@ -920,6 +925,10 @@ struct FArenaRuntime
     bool DirectionTest=FootActionCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
     bool InputTest=GateTest||ViewTest||DirectionTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
     int DirectionFailures=0;
+    // The input sequence is expressed in 60 Hz key times. In the high-rate
+    // pass advance poses twice but never repeat the press, reset or release.
+    const bool Step120=FootActionCheck&&!StepFilm&&FParse::Param(FCommandLine::Get(),TEXT("ArenaStep120"));
+    int StepSub=0;
     int CheckFrame=0, LastShot=-1;
     void TestController(APlayerController* PC){
         ++CheckFrame;
@@ -1035,6 +1044,7 @@ struct FArenaRuntime
         return FReplayCheck::VerifyKeys(G);
     }
 #else
+    static constexpr bool Step120=false;
     static constexpr bool Verify=false,PoleCheck=false,SurfaceCheck=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
 #endif
     void WeatherStep(int Step){
@@ -1372,7 +1382,11 @@ struct FArenaRuntime
     }
     void Play(APlayerController* PC,float Dt){
 #if !UE_BUILD_SHIPPING
-        if(InputTest){Dt=1.f/60;TestController(PC);}
+        if(InputTest){
+            Dt=Step120?1.f/120:1.f/60;
+            StepSub=Step120&&CheckFrame&&StepSub==0?1:0;
+            if(!StepSub)TestController(PC);
+        }
         if(TeamTest&&!Arrival.active()){Dt=1.f/60;TeamInput(PC);}
 #endif
 #if !UE_BUILD_SHIPPING
@@ -1789,7 +1803,7 @@ struct FArenaRuntime
         }
 #endif
         if(SilentDevice){
-            MixVoices(nullptr,Verify||InputTest?800:FMath::RoundToInt(FrameStep*48000));
+            MixVoices(nullptr,Step120?400:Verify||InputTest?800:FMath::RoundToInt(FrameStep*48000));
             return;
         }
         while(Wave->GetAvailableAudioByteCount()<Sand::ArenaMix::QueueBytes){
@@ -2108,6 +2122,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Meter.Run||Runtime->Probe.Frame>=0)DeltaSeconds=.01f;
     if(Runtime->TeamTest&&Runtime->Arrival.active()&&!Runtime->Story.active())
         DeltaSeconds=1.f/30;
+    if(Runtime->Step120)DeltaSeconds=1.f/120;
     Runtime->FrameStep=FMath::Clamp(DeltaSeconds,0.f,.12f);
     if(TickPrologue(DeltaSeconds))return;
     if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
@@ -2335,7 +2350,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // blade and the accidental falling-edge checks below share one ledger.
     const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
-        const float PoseDt=(Runtime->DirectionTest||Runtime->PoleCheck||Runtime->SurfaceCheck)?1.f/60:Dt;
+        const float PoseDt=(Runtime->DirectionTest||Runtime->PoleCheck||Runtime->SurfaceCheck)?(Runtime->Step120?1.f/120:1.f/60):Dt;
         const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
         if(Accepted&1u)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
@@ -2382,7 +2397,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     };
     RecordContact(Hero,PreHero,Game.a);
     RecordContact(Rival,PreRival,Game.b);
-    Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title,
+    Runtime->Spectators.step(Game,Runtime->InputTest&&!Runtime->Step120?1.f/60:Dt,Runtime->Title,
         !Runtime->Arrival.active()&&!ShowingBoss,&Runtime->Gravel.Floor);
     Runtime->CrowdStones.Update(Runtime->Spectators,Runtime->Gravel);
     Runtime->SpectatorSound();
