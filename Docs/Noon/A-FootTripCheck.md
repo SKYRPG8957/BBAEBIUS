@@ -7,3 +7,5 @@
 - `ARENA_TRIP`의 walker, owner, part와 각 `ARENA_TRIP_CASE`의 결투 번호를 대조한다. 접촉 1회, 낙상, 낮은 자세와 기상, 기존 부상 유지, 새 타격 미발생, 같은 물체 이동 0.8 cm 초과를 모두 만족해야 한다.
 - `Saved/FootTrip_장면번호_프레임.png`의 착지 직후, 발 접촉, 휘청임, 낙상 및 기상을 육안으로 확인한다. `ARENA_TRIP_END failures=0`은 물리·상태 검사의 통과 조건이다. 실패 시 프로세스는 5로 종료한다.
 - 루트에서 `c++ -std=c++17 -Wall -Wextra -Werror -O2 -UNDEBUG Tests/lead_foot_trip_check.cpp -o tripcheck`를 빌드해 실행한다. 검사용 좌표로 정상 4건과 물체 없음, 움직이지 않음, 공중, 소유자 불일치, 추가 타격, 다른 물체로 교체 등 거부 24건을 확인했다. UE 5.9 실행 및 화면 판정은 별도다.
+
+- 공통 기술 검사의 Trial과 이 검사에서 읽는 Crossing을 구분했다. 정상 조건에서 이중 접촉과 이동량 0.8cm 경계도 거부해야 한다.

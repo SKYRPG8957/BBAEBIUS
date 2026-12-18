@@ -81,8 +81,8 @@ int TripKeys(){
 }
 void TripView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
     const int Case=(CheckFrame-1)/FTripReview::Span,N=(CheckFrame-1)%FTripReview::Span;
-    auto& Trial=TripReview;
-    Trial.observe(Duel,Trips.Solver,N);
+    auto& Crossing=TripReview;
+    Crossing.observe(Duel,Trips.Solver,N);
     const auto& Walker=Duel.a;
     const auto& Watch=N<FTripReview::Stage&&(Case&1)?Duel.b:Walker;
     Aim=WorldPoint(Watch.p)+FVector(38,0,73-41*Walker.trauma.low);
@@ -90,16 +90,16 @@ void TripView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
     Lens=58;
     Post.DepthOfFieldFstop=12;
     Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
-    if(N==FTripReview::Stage-1||N==Trial.first||(Trial.first>=0&&
-       (N==Trial.first+8||N==Trial.first+33))||N==Trial.rose){
+    if(N==FTripReview::Stage-1||N==Crossing.first||(Crossing.first>=0&&
+       (N==Crossing.first+8||N==Crossing.first+33))||N==Crossing.rose){
         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootTrip_%d_%03d.png"),Case,N),false,false);
     }
     if(N!=FTripReview::Span-1)return;
-    if(!Trial.passed())++TripFaults;
+    if(!Crossing.passed())++TripFaults;
     UE_LOG(LogTemp,Display,TEXT("ARENA_TRIP_CASE case=%d bout=%u owner=%d deck=%d ready=%d contacts=%d fall=%d down=%d rose=%d clean=%d travel_cm=%.2f passed=%d"),
-        Case,Duel.boutId,Trial.owner,int(Duel.card.bridge()),int(Trial.ready),Trial.contacts,
-        int(Trial.fall),int(Trial.down),Trial.rose,int(Trial.clean),Trial.travel*100,int(Trial.passed()));
+        Case,Duel.boutId,Crossing.owner,int(Duel.card.bridge()),int(Crossing.ready),Crossing.contacts,
+        int(Crossing.fall),int(Crossing.down),Crossing.rose,int(Crossing.clean),Crossing.travel*100,int(Crossing.passed()));
     if(Case==3){
         UE_LOG(LogTemp,Display,TEXT("ARENA_TRIP_END failures=%d"),TripFaults);
         FPlatformMisc::RequestExitWithStatus(false,TripFaults?5:0);

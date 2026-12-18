@@ -50,6 +50,11 @@ void caseRun(Rig& rig,int index,Mode mode){
         trial.observe(g,rig.sensor,i);
     }
     assert(trial.passed()==(mode==Mode::Nominal));
+    if(mode==Mode::Nominal){
+        auto twice=trial;
+        ++twice.contacts;assert(!twice.passed());
+        twice=trial;twice.travel=.008f;assert(!twice.passed());
+    }
     if(mode==Mode::Missing||mode==Mode::Hung||mode==Mode::Other)
         assert(!trial.ready&&!signals);
     else{
