@@ -4,6 +4,8 @@
 #include "RivalRhythm.h"
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
+#include "ImpactAcoustics.h"
+#include "ImpactCadence.h"
 #include "WoundSurface.h"
 #include "BleedTrace.h"
 #include "WoundPaint.h"
@@ -445,9 +447,43 @@ struct FArenaRuntime
     FArenaMeter Meter;
     FFallingWeapon EdgeA,EdgeB;
     Sand::DirectionLive Blade;
+    Sand::ImpactAcoustics Impacts;
+    Sand::ImpactCadence Cadence;
     FPerformer Hero, Rival;
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
+    unsigned GearScene=0;
+    void RetireGear(){
+        Hero.ResetGearView();
+        Rival.ResetGearView();
+        for(auto& Soldier:Team.Member)Soldier.ResetGearView();
+        EdgeA.Live.cut();
+        EdgeB.Live.cut();
+        GearScene=0;
+    }
+    void ResolveGear(FFallingWeapon& Edge,FPerformer& OwnerCast,FPerformer& TargetCast,
+                     Sand::Fighter& Wielder,Sand::Fighter& Victim){
+        using Surface=Sand::ImpactRoute::Surface;
+        auto& Tool=Wielder.gear;
+        auto& Guard=Victim.gear;
+        const auto GearHit=Edge.Live.takeGear(Blade.poseTick,Tool.weaponId,Guard.shieldId);
+        if(!GearHit.touch.valid()||GearHit.bout!=Duel.boutId||
+            GearHit.owner!=Tool.owner||GearHit.victim!=Guard.owner)return;
+        const auto Result=Tool.strike(Guard,GearHit);
+        if(!Result.accepted)return;
+        Wielder.applyGearDamage();
+        Victim.applyGearDamage();
+        const unsigned Serial=static_cast<unsigned>(Blade.poseTick);
+        OwnerCast.WeaponView.Contact(Tool.bout,Tool.weaponId,Serial,Result,
+            Edge.Live.gearWorldVelocity,Edge.Live.gearWorldNormal);
+        TargetCast.ShieldView.Contact(Guard.bout,Guard.shieldId,Serial,Result,0.f);
+        Impacts.panels.set(Duel,Victim,GearHit.material==Sand::GearStress::Material::Metal?
+                          Surface::Metal:Surface::Wood,Result);
+#if !UE_BUILD_SHIPPING
+        if(FractureCheck && &Wielder==&Duel.a)Fracture.Watch(GearHit,Result);
+#endif
+        if(Result.weaponBroke||Result.shieldBroke)Edge.Live.cut();
+    }
     FRaisedBridge Bridge;
     FRollingStones Gravel;
     FArenaTracks Tracks;
@@ -508,8 +544,15 @@ struct FArenaRuntime
 #endif
     Sand::Shop::Visit Visit;
     float ReturnFade=0;
+    float VictorySpan() const {
+#if !UE_BUILD_SHIPPING
+        if(StandEncore)return 2.65f;
+        if(Verify||NoonCheck||Reel||InputTest||TeamTest||Meter.Run||Probe.Frame>=0)return .85f;
+#endif
+        return 2.65f;
+    }
     bool InArmory() const {
-        return !Title&&Duel.phase==Sand::Reward&&Duel.wait>.85f&&!Arrival.active();
+        return !Title&&Duel.phase==Sand::Reward&&Duel.wait>VictorySpan()&&!Arrival.active();
     }
     TWeakObjectPtr<UAudioComponent> Output;
     bool Transition=false;
@@ -627,8 +670,9 @@ struct FArenaRuntime
 #include "ArmoryCheck.inl"
 #include "ImpactCheck.inl"
 #include "ShieldCheck.inl"
+#include "FractureCheck.inl"
 #include "StandCheck.inl"
-    bool Verify=StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+    bool Verify=FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -777,7 +821,7 @@ struct FArenaRuntime
         return FReplayCheck::VerifyKeys(G);
     }
 #else
-    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
+    static constexpr bool Verify=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
 #endif
     void WeatherStep(int Step){
         auto& Sky=Duel.climate;
@@ -1311,7 +1355,7 @@ struct FArenaRuntime
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1334,6 +1378,7 @@ struct FArenaRuntime
             Duel.firstView=Director.First;
             Duel.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!Director.First;
 #if !UE_BUILD_SHIPPING
+            if(FractureCheck)FractureMouse(MouseX,MouseY);
             if(DirectionTest){
                 MouseX=MouseY=0;
                 if(CheckFrame==45)MouseX=24;
@@ -1351,7 +1396,7 @@ struct FArenaRuntime
 #endif
         }
         const auto Look=Tune.look(MouseX,MouseY,Duel.phase==Sand::Fight&&!!(Keys&Sand::Focus));
-        const bool LiveBlade=!Verify&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
+        const bool LiveBlade=(!Verify||FractureCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
             !TeamTest&&!NoonCheck&&Probe.Frame<0;
         const bool Selecting=Blade.input(Duel,Keys,Dt,Look.yaw,-Look.pitch,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
@@ -1371,7 +1416,11 @@ struct FArenaRuntime
 #if !UE_BUILD_SHIPPING
             if(ShopTest){Turn=ShopTurn;Pitch=0;Wheel=0;}
 #endif
-            Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel);
+            if(InArmory())Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel);
+            else if(!Verify&&Duel.wait>.55f&&(Keys&Sand::ContinueRun)){
+                Duel.wait=FMath::Max(Duel.wait,VictorySpan()-.28f);
+                BlockedButtons|=PressedHere;
+            }
             Keys=0;
         }
         Duel.tick(Dt,Keys);
@@ -1477,12 +1526,13 @@ struct FArenaRuntime
         }else{
             Mixer.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
             if(!Paused)Mixer.bed.gravel(Gravel.Loud,Gravel.Rumble);
-            Mixer.trigger(Duel,Title,Paused,Transition);
+            Impacts.trigger(Mixer,Duel,Title,Paused,Transition,Track.voices.active());
         }
         Transition=false;
 #if !UE_BUILD_SHIPPING
         if(Reel){CaptureSound();return;}
         if(StandMix())return;
+        if(FractureCheck){FractureMix();return;}
         if(RideFilm){RideMix();return;}
         const bool ImpactMovie=ImpactCheck&&ImpactFilm&&CheckFrame>0&&CheckFrame<=3*ImpactFrames;
         const bool ShieldMovie=ShieldCheck&&ShieldFilm&&CheckFrame>0;
@@ -1814,7 +1864,7 @@ void AArenaHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
     ClosePrologue();
     if(Runtime && Runtime->Output.IsValid())Runtime->Output->Stop();
-    if(Runtime){Runtime->EndingAudio.Stop(CrowdSound);Runtime->Ending.Close();Runtime->Store.Close();}
+    if(Runtime){Runtime->RetireGear();Runtime->EndingAudio.Stop(CrowdSound);Runtime->Ending.Close();Runtime->Store.Close();}
     delete Runtime;
     Runtime=nullptr;
     Super::EndPlay(Reason);
@@ -1838,6 +1888,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->FrameStep=FMath::Clamp(DeltaSeconds,0.f,.12f);
     if(TickPrologue(DeltaSeconds))return;
     if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
+    const bool OutOfField=Runtime->Title||Runtime->InArmory()||Runtime->Curtain.active()||
+        Runtime->Arrival.active()||Runtime->Boss.active();
+    if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField))Runtime->RetireGear();
+    if(!OutOfField)Runtime->GearScene=Game.boutId;
     Runtime->Graphics.Count(!Runtime->Paused&&!Runtime->Title&&!Runtime->Arrival.active());
     const bool MouseMenu=Runtime->Menu()!=Folio::Page::Outside;
     if(MouseMenu!=bool(PlayerOwner->bShowMouseCursor))TitleCursor(MouseMenu);
@@ -1999,7 +2053,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->OtherPerformance.Update(Rival,Game.b,Dt,Runtime->Arrival);
     if(!Runtime->Title&&!Runtime->Arrival.active()){
         FLooseGuards Free;
-        auto CollectShield=[&](FPerformer& Man){Free.Add(Man.GroundShield,Man.Shield);};
+        auto CollectShield=[&](FPerformer& Man){Man.CollectGear(Free);};
         auto StepOver=[&](FPerformer& Man,const Sand::Fighter& F){
             Man.Contacts.Step(F,Man.Pose->GroundResult,Free,Dt);
         };
@@ -2034,8 +2088,15 @@ void AArenaHUD::Tick(float DeltaSeconds)
     const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
         const float PoseDt=Runtime->DirectionTest?1.f/60:Dt;
-        Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
+        const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
+        if(Accepted&1u)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
+        if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
     }else Runtime->Blade.cancel();
+    const bool LiveImpact=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Paused&&Game.traceMelee&&
+        (!Runtime->Verify||Runtime->FractureCheck)&&(!Runtime->InputTest||Runtime->DirectionTest)&&
+        !Runtime->Reel&&!Runtime->TeamTest&&!Runtime->Meter.Run;
+    Runtime->Cadence.step(Game,Dt,Runtime->Director.Mode,LiveImpact,
+        Runtime->Blade.shift(Game),Hero.Pose,Rival.Pose,Runtime->Impacts.panels);
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
     // The skeletal head is deliberately scaled to zero under a visible
@@ -2246,7 +2307,16 @@ void AArenaHUD::Tick(float DeltaSeconds)
         int32 ViewWidth=0,ViewHeight=0;
         PlayerOwner->GetViewportSize(ViewWidth,ViewHeight);
         Runtime->Director.Correction(Game,Hero,Rival,GetWorld(),Dt,ViewHeight>0?float(ViewWidth)/ViewHeight:1.77778f,Eye,Aim,Lens);
-        const FVector ContactOffset=WorldPoint(Runtime->Blade.shift(Game));
+        auto ImpactSweep=[&](Sand::V From,Sand::V To){
+            FHitResult ContactWall;
+            FCollisionQueryParams ImpactQuery;
+            if(Hero.Skin)ImpactQuery.AddIgnoredActor(Hero.Skin->GetOwner());
+            const bool HitWall=GetWorld()->SweepSingleByChannel(ContactWall,WorldPoint(From),WorldPoint(To),
+                FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(8.f),ImpactQuery);
+            return HitWall?FMath::Max(0.f,ContactWall.Time-.02f):1.f;
+        };
+        const FVector ContactOffset=WorldPoint(Runtime->Cadence.place(Game,
+            FFallingWeapon::Point(Eye),FFallingWeapon::Point(Aim),Runtime->Blade.cursor.capture,ImpactSweep));
         Eye+=ContactOffset;Aim+=ContactOffset;
         ViewCamera->GateOffset=Runtime->Director.GateOffset;
         Post.DepthOfFieldFocalDistance=800.f;Post.DepthOfFieldFstop=16.f;
@@ -2281,6 +2351,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         ViewCamera->GateOffset=FVector2D::ZeroVector;
     if(Runtime->Cards)Runtime->CardView(Rival,Eye,Aim,Lens,Post);
     if(Runtime->ShieldCheck)Runtime->ShieldView(Eye,Aim,Lens,Post);
+    if(Runtime->FractureCheck){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->FractureView(Rival,Eye,Aim,Lens,Post);
+    }
     if(Runtime->ImpactCheck)Runtime->ImpactView(Eye,Aim,Lens,Post);
     if(Runtime->StandCheck){
         Runtime->StandView(Eye,Aim,Lens,Post);
@@ -2356,7 +2430,7 @@ void AArenaHUD::DrawHUD()
 #endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
-    if(R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
+    if((R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
 #endif
     const auto& G=R.Duel;
     float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
@@ -2502,8 +2576,8 @@ void AArenaHUD::DrawHUD()
         DrawRect(C(0,0,0,Sand::Shop::Visit::ease(R.ReturnFade/.36f)),0,0,W,H);
         return;
     }
-    if(G.phase==Sand::Reward&&G.wait>.57f){
-        DrawRect(C(0,0,0,Sand::Shop::Visit::ease((G.wait-.57f)/.28f)),0,0,W,H);
+    if(G.phase==Sand::Reward&&G.wait>R.VictorySpan()-.28f){
+        DrawRect(C(0,0,0,Sand::Shop::Visit::ease((G.wait-R.VictorySpan()+.28f)/.28f)),0,0,W,H);
         return;
     }
     if(R.KingSpeaking()||!SpokenLine.IsEmpty()){
@@ -2518,6 +2592,7 @@ void AArenaHUD::DrawHUD()
         }
         Say(Who,Words,Base);
     }
+    if(G.phase==Sand::Reward&&G.wait>=.85f)return;
     const TCHAR* Ranks[]={TEXT("NOVICIUS"),TEXT("TIRO"),TEXT("GLADIATOR"),TEXT("VETERANUS"),TEXT("PRIMUS PALUS")};
     const TCHAR* Titles[]={TEXT("훈련생"),TEXT("신인 검투사"),TEXT("일반 검투사"),TEXT("유명 검투사"),TEXT("최고 검투사")};
     const TCHAR* Classes[]={TEXT("검투사"),TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("레티아리우스"),TEXT("세쿠토르"),TEXT("투석병")};
