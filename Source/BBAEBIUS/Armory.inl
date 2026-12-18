@@ -94,11 +94,71 @@ struct BladeMount {
         if(!(local.blade.radius>0))return {};
         BladeMount out;
         out.origin=pivot;out.z=motion.axis.unit();
+        if(f.mounted)out.z=flankCut(f,front,pivot,out.z,local);
         const bool club=f.school==School::Open&&blunt;
         if(!f.severed&&!out.avoid(local,other,front,club))return {};
         if(!out.align(front)||(!f.severed&&!out.clear(local,other)))return {};
         out.ready=true;
         return out;
+    }
+    // Keep the authored wind-up and recovery. Pass a downward strike on the
+    // weapon side of the War Horse's jaw, not across the horse's neck.
+    static V flankCut(const Fighter& f,V front,V pivot,V axis,const FallingBlade::Frame& local){
+        if(!f.swing||!f.mounted||f.saddleAim.high)return axis;
+        auto ease=[](float t){t=cap(t);return t*t*(3-2*t);};
+        const V side=front.right(),grip=pivot-f.p;
+        const float height=grip.z;
+        const float t=AttackMotion::ContactAt-f.swing;
+        const float down=ease((t+f.wind)/fmaxf(.01f,.8f*f.wind))*ease(f.swing/.20f);
+        const float span=fmaxf(.50f,local.edge(local.extras).b.z);
+        const float lower=cap(atan2f(1.45f-height,.90f*span),-.85f,-.16f);
+        const float pitch=asinf(cap(axis.z,-1,1));
+        const float dip=cap(pitch+down*(lower-.12f*pitch),-1.31f,1.31f);
+        const float y=dot(grip,side);
+        const float reach=fmaxf(.40f,1.73f-dot(grip,front));
+        const float jaw=cap(atan2f(.30f-y,reach),-.46f,.70f);
+        const float target=cap(atan2f(f.saddleAim.lateral-y,span),-.32f,.69f);
+        const float yaw=atan2f(dot(axis,side),dot(axis,front))+target*down;
+        const float turn=fminf(1.40f,jaw+.12f*log1pf(expf((yaw-jaw)/.12f)));
+        return ((front*cosf(turn)+side*sinf(turn))*cosf(dip)+Up*sinf(dip)).unit();
+    }
+    // FRotationMatrix::MakeFromZX uses the vertical projection for the
+    // local X axis. Test the equipped shield's actual Chaos support points
+    // in centimetres. A tilt about the retained grip leaves its socket fixed.
+    template<class Points>
+    static float shieldTilt(float height,float pitch,const Points& hull){
+        constexpr float limit=1.51f;
+        if(height>70||pitch>=limit)return pitch;
+        auto clears=[&](float a){
+            const float vertical=cosf(a),outward=sinf(a);
+            for(const auto& p:hull)
+                if(height+float(p.X)*vertical+float(p.Z)*outward<1.6f)return false;
+            return true;
+        };
+        if(clears(pitch))return pitch;
+        float lo=pitch,hi=limit;
+        for(int i=0;i<11;++i){
+            const float mid=(lo+hi)*.5f;
+            if(clears(mid))hi=mid;else lo=mid;
+        }
+        return hi;
+    }
+    // Do not drive the point through the floor while the owner stands up.
+    static V clearTip(const Fighter& f,bool blunt,float height,V axis){
+        FallingBlade::Frame shape;
+        FallingBlade::weapon(shape,f.school,blunt);
+        if(!(shape.blade.radius>0))return axis;
+        axis=axis.unit();
+        float minimum=-1.f;
+        for(int i=0;i<=shape.extras;++i){
+            const auto edge=shape.edge(i);
+            const float depth=.018f+edge.radius+fmaxf(fabsf(edge.a.y),fabsf(edge.b.y))-height;
+            minimum=fmaxf(minimum,depth/(depth>0?edge.a.z:edge.b.z));
+        }
+        if(axis.z>=minimum)return axis;
+        const V planar{axis.x,axis.y,0};
+        const float tilt=cap(minimum,-.99f,.99f);
+        return (planar.len()>.001f?planar.unit():f.face)*sqrtf(1-sq(tilt))+Up*tilt;
     }
 private:
     static bool finite(V p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
@@ -403,6 +463,12 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
         if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
         if(F.block&&F.guardZone==Sand::Leg)Dir-=Up*.38;
+        if((F.trauma.falling()||F.prone())&&Sand::usesShield(Kit)&&!F.severed){
+            const float Height=float(Shield->GetComponentLocation().Z)-F.p.z*100.f;
+            const float Pitch=atan2f(float(Dir.Z),float(Dir.Size2D()));
+            const float Lift=Sand::BladeMount::shieldTilt(Height,Pitch,GroundShield.Hull);
+            if(Lift>Pitch)Dir=Dir.GetSafeNormal2D()*double(cosf(Lift))+Up*double(sinf(Lift));
+        }
         Shield->SetWorldRotation(FRotationMatrix::MakeFromZX(Dir,Up).Rotator());
         GroundShield.Hold(Shield);
     }
@@ -441,6 +507,9 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     if(F.trauma.falling()&&!F.swing){
         double U=F.trauma.low;
         Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
+        const auto Raised=Sand::BladeMount::clearTip(F,Sand::BladeMount::mace(Equipment,Style),
+            Metres(Sword->GetComponentLocation()).z-F.p.z,{float(Axis.X),float(Axis.Y),float(Axis.Z)});
+        Axis=WorldPoint(Raised)*.01;
     }
     Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Lateral).Rotator());
 }
