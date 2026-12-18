@@ -2,6 +2,9 @@
 // starting positions, ordinary button presses and enemy windups.
 struct FRideScenario {
     static constexpr int Last=840;
+    static const Sand::Fighter& subject(const Sand::Game& G,int N){
+        return N>=721?G.lanes[0].rival:G.b;
+    }
     static bool Start(int N){return N==1||N==121||N==283||N==721;}
     static int Keys(Sand::Game& G,int N){
         using namespace Sand;
@@ -85,8 +88,7 @@ void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,F
     const auto& G=Duel;
     const auto& A=G.a;
     const auto& B=G.b;
-    const bool Team=N>=721;
-    const auto& Target=Team?G.lanes[0].rival:B;
+    const auto& Target=FRideScenario::subject(G,N);
     const FVector P=WorldPoint(A.p),Q=WorldPoint(Target.p);
     if(N==1){
         RideDir=FPaths::ProjectSavedDir()/TEXT("RideCheck")/FGuid::NewGuid().ToString();

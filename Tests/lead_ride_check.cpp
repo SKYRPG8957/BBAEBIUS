@@ -17,6 +17,7 @@ int main(){
     for(int n=1;n<=Script::Last+6;++n){
         const int keys=Script::Keys(g,n);
         g.tick(1.f/60,keys);
+        assert(&Script::subject(g,n)==(n<721?&g.b:&g.lanes[0].rival));
         if(n<283)speed=fmaxf(speed,g.a.speed);
         if(n>=121&&n<283)peak=fmaxf(peak,g.b.launchHeight());
         if(g.mount.hits!=oldHits||int(g.hurtHero)!=oldHurt||n==112||n==276||n==553||n==639||n==709||n==836){
