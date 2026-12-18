@@ -129,6 +129,109 @@ struct GuardStride {
         return joint==2;
     }
 };
+// One countdown drives the retargeted upper body, attached weapon and C03.
+// Inputs are in seconds and world metres. No aim zone or enemy position.
+struct AttackMotion {
+    enum class Line { None, RightCut, LeftCut, Rise, Down, Point, Low, Shield };
+    struct Window {
+        float from=0,to=0;
+        bool valid()const{return to>from;}
+    };
+    static constexpr float ContactAt=.38f;
+    Line line=Line::None;
+    int clip=-1;
+    float phase=0,take=0,weight=0,lead=0,follow=0;
+    V axis{};
+    // Subinterval of the current tick. Do not promote the entire tick to active.
+    Window window(float previous,float current)const{
+        if(line==Line::None||line==Line::Shield||!(previous>current&&current>=0))return {};
+        const float dt=previous-current;
+        return {cap((previous-ContactAt-lead)/dt),cap((previous-ContactAt+follow)/dt)};
+    }
+    // Evaluated only for an actual contact on this swing, never a timed miss.
+    static float rebound(float age,float strength,bool blocked){
+        const float span=blocked?.175f:.136f;
+        if(!(age>0&&age<span))return 0;
+        const float t=age/span;
+        return cap(strength)*(blocked?1.f:.62f)*(256.f/27)*t*(1-t)*sq(1-t);
+    }
+    // Constrain the ray at the sword socket, leaving the grip in place.
+    // Return false when the wrist already covers the origin. In that case
+    // the animator must separate the arms before permitting a weapon sweep.
+    static bool clearHand(V origin,V other,float clearance,V& direction){
+        const V span=other-origin;
+        const float d=span.len();
+        if(!(clearance>0&&d>clearance&&direction.len()>.001f))return false;
+        const V aim=direction.unit(),toHand=span*(1/d);
+        const float sine=clearance/d,cosine=sqrtf(fmaxf(0,1-sq(sine)));
+        const float cosineNow=dot(aim,toHand);
+        if(cosineNow<=cosine){direction=aim;return true;}
+        V tangent=aim-toHand*cosineNow;
+        if(tangent.len()<.0001f)tangent=cross(fabsf(toHand.z)<.9f?Up:V{1,0,0},toHand);
+        direction=(toHand*cosine+tangent.unit()*sine).unit();
+        return true;
+    }
+    static AttackMotion pose(const Fighter& f,int variant,bool slide=false,float pulse=0){
+        AttackMotion m;
+        if(!(f.hp>0&&f.swing>0&&f.wind>0)||f.throwing!=Throw::None||f.headLost||
+           f.dodge||f.prone()||f.trauma.falling()||f.school==School::Slinger||f.move==Net)return m;
+        const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
+        const bool heavy=f.weapon||f.force>.65f;
+        float anchor=.5f;
+        if(f.move==Bash){m.line=Line::Shield;m.clip=15;}
+        else if(slide||f.move==Trip){m.line=Line::Low;m.clip=14;anchor=.48f;}
+        else if(f.move==Thrust){m.line=Line::Point;m.clip=13;anchor=.37f;}
+        else if(f.move==Smash||(heavy&&f.move!=Swing)){m.line=Line::Down;m.clip=13;anchor=.51f;}
+        else if(f.move==Swing){m.line=Line::Rise;m.clip=12;anchor=.49f;}
+        else if(variant&1){m.line=Line::RightCut;m.clip=10;}
+        else {m.line=Line::LeftCut;m.clip=11;anchor=.515f;}
+        const bool thrust=m.line==Line::Point;
+        const float t=ContactAt-f.swing;
+        m.lead=fminf(f.wind*.54f,thrust?.087f:pole?.115f:.101f);
+        m.follow=thrust?.072f:heavy||pole?.122f:.097f;
+        m.phase=clockAt(t,f.wind,anchor);
+        m.take=clockAt(t,f.wind,thrust||m.line==Line::Shield?2.f/11:.5f);
+        const float fade=ease((t+f.wind)/fminf(pole?.20f:.14f,f.wind*.70f))*ease(f.swing/.17f);
+        const float tired=cap(.70f*f.exhaustion()+.30f*f.trauma.fatigue);
+        m.weight=(thrust?.22f:m.line==Line::Shield?.31f:.66f)*fade*(1-.21f*tired);
+        const V look={f.face.x,f.face.y,0};
+        const V forward=look.len()>.001f?look.unit():V{1,0,0};
+        const V side=forward.right();
+        // Use a bounded angular speed at contact, independent of wind-up.
+        // Recoil turns against travel, with a shorter lever for a polearm.
+        const float kick=cap(pulse)*(pole?.084f:.145f);
+        const float arc=1.22f*tanhf(t*(pole?6.4f:heavy?7.f:8.4f))-kick;
+        float yaw=0,pitch=0;
+        switch(m.line){
+            case Line::RightCut: yaw=-arc;pitch=.12f*arc;break;
+            case Line::LeftCut: yaw=arc;pitch=.055f*arc;break;
+            case Line::Rise: yaw=-.71f*arc;pitch=.78f*arc-.045f;break;
+            case Line::Down: pitch=.055f-arc;break;
+            case Line::Point: pitch=.13f*arc*arc+kick;break;
+            case Line::Low: yaw=arc;pitch=slide?-.39f:-.68f;break;
+            case Line::Shield: yaw=.61f;pitch=.65f;break;
+            default:break;
+        }
+        const float idleYaw=pole?.3805f:.3912f,idlePitch=pole?.4192f:-.4975f;
+        yaw=idleYaw+(yaw-idleYaw)*fade;
+        pitch=idlePitch+(pitch-idlePitch)*fade;
+        m.axis=(forward*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch);
+        return m;
+    }
+private:
+    static float ease(float u){u=cap(u);return u*u*(3-2*u);}
+    // Cubic segments have matching slopes at contact and ease at both ends.
+    static float clockAt(float t,float wind,float key){
+        const float rate=fminf(1.87f,2.25f*fminf(key/wind,(1-key)/ContactAt));
+        if(t<0){
+            const float u=cap(1+t/wind);
+            return cap(key*ease(u)-wind*rate*u*u*(1-u));
+        }
+        const float u=cap(t/ContactAt);
+        return cap(key+(1-key)*ease(u)+ContactAt*rate*u*sq(1-u));
+    }
+};
+
 struct PerformanceCue {
     int clip=-1;
     float phase=0,weight=0;
@@ -136,6 +239,9 @@ struct PerformanceCue {
     float running=0,mass=0,weak=0;
     bool shield=false;
     GuardStride guard{};
+    AttackMotion::Line attack=AttackMotion::Line::None;
+    float glance=0,kick=0;
+    bool lostShieldArm=false;
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}
@@ -159,6 +265,20 @@ struct PerformanceCue {
             // not also erase the rolling shoulders and opposing arm swing.
             if(upperBlend())alpha=fmaxf(alpha,fminf(.78f,alpha*2.35f));
             return arm?alpha*armCapture(id):alpha;
+        }
+        if(attack!=AttackMotion::Line::None){
+            // Leave the gaze with BodyReaction and the wrist with the base
+            // weapon take. A look at a wound never steers either hand.
+            if(id==3||id==4)return alpha*(id==4?.34f:.53f)*(1-glance);
+            if(id>=12&&id<=15){
+                if(lostShieldArm)return 0;
+                return alpha*(shield?.28f:.71f)*(id==15?.40f:1.f);
+            }
+            if(id>=5&&id<=8){
+                const bool lunge=attack==AttackMotion::Line::Point;
+                const float strength=id==8?(lunge?.23f:.57f):lunge?.42f:1.f;
+                return alpha*strength*(1-.43f*weak)*(1-(id==8?0:.15f)*kick);
+            }
         }
         if(!upperJoint(id)&&!recovery())alpha*=gesture()?.16f:.23f;
         return alpha;
@@ -186,7 +306,8 @@ struct PerformanceCue {
         return V{.30f*x-6*running+3*mass,.54f*y+3*running,
             .68f*z+4*running-11*weak}*t;
     }
-    static PerformanceCue actor(const Fighter& f,int variant,bool moving,float cycle){
+    static PerformanceCue actor(const Fighter& f,int variant,bool moving,float cycle,
+                                bool slide=false,float pulse=0){
         if(!f.hp||f.mounted||f.dodge||f.headLost||f.hop)return {};
         const auto& damage=f.trauma;
         if(damage.falling()&&damage.contact>0){
@@ -202,13 +323,16 @@ struct PerformanceCue {
         }
         if(f.prone())return {};
         if(f.swing>0&&f.throwing==Throw::None){
-            const int id=f.move==Bash?15:f.move==Thrust?13:f.move==Trip?14:
-                f.force>.65f?12:variant%2?10:11;
-            const float contact=id==13?.55f:.5f;
-            const float at=f.swing>.38f?contact*cap(1-(f.swing-.38f)/fmaxf(.01f,f.wind)):
-                contact+(1-contact)*cap(1-f.swing/.38f);
-            const float envelope=cap(at*6)*cap((1-at)*6);
-            return {id,at,envelope*(f.move==Thrust?.41f:.61f)};
+            const auto swing=AttackMotion::pose(f,variant,slide,pulse);
+            if(swing.clip<0)return {};
+            PerformanceCue cue{swing.clip,swing.phase,swing.weight};
+            cue.attack=swing.line;cue.kick=cap(pulse);
+            cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
+            cue.lostShieldArm=f.severed;
+            cue.shield=usesShield(f.school)&&!f.severed;
+            if(f.lastZone!=Head)
+                cue.glance=cap((f.hitAge-.09f)/.19f)*cap((.84f-f.hitAge)/.37f)*(1-cap(f.swing*4));
+            return cue;
         }
         if(!moving||f.held||f.stun||f.knock)return {};
         const bool limp=f.slow||f.trauma.limp>.3f;
