@@ -100,23 +100,97 @@ struct Visit {
         }
         *this=v;return true;
     }
-    bool hasProduct()const{return !sold||(stage==Handover&&lift<1);}
-    float focus()const{return blend;}
-    // One continuous dolly, preserving yaw wrap and the player's previous
-    // eye on cancellation. The delivered item crosses the counter first.
-    V eye()const{
-        if(resting())return mix(position+Up*1.605f,V{-3.83f,2.01f,.735f},prone());
-        return mix(position+Up*(1.605f+bob*.019f),V{-1.525f-.26f*push,0,1.655f+.12f*push},blend);
-    }
-    V direction()const{
-        if(resting()){
-            const float t=prone(),a=yaw+t*remainderf(-1.28f-yaw,Tau),b=pitch+(.81f-pitch)*t;
-            return dir(a)*cosf(b)+Up*sinf(b);
+    bool hasProduct()const{return !resting()&&(!sold||(stage==Handover&&lift<1));}
+    float focus()const{return resting()?0.f:blend;}
+    // Camera-only blocking. No rotation or movement is fed back into
+    // the player, even when a key is held across the end of a night.
+    struct View {
+        V eye;
+        float bearing,tilt;
+        V forward()const{return dir(bearing)*cosf(tilt)+Up*sinf(tilt);}
+        View toward(View other,float t)const{
+            if(t<=0)return *this;
+            if(t>=1)return other;
+            const V start=forward(),end=other.forward(),origin=mix(eye,other.eye,t);
+            const float d=dot(start,end);
+            // Interpolate the actual view ray, so a turn past the zenith
+            // cannot spin the visible room around the player's feet.
+            const V delta=end.right()-start.right();
+            const V nearAxis=start.right()+delta*cap(-dot(start.right(),delta)/fmaxf(.00001f,dot(delta,delta)));
+            if(d>-.985f&&d<.9999f&&dot(nearAxis,nearAxis)>.020f){
+                const float a=acosf(d);
+                const V ray=start*sinf((1-t)*a)+end*sinf(t*a);
+                return look(origin,origin+ray);
+            }
+            return {origin,bearing+t*remainderf(other.bearing-bearing,Tau),tilt+t*(other.tilt-tilt)};
         }
-        V look=dir(yaw)*cosf(pitch)+Up*sinf(pitch);
-        return mix(look,(V{-.25f-.43f*push,0,1.11f+(display==2?.064f:0)*reach}-eye()).unit(),blend).unit();
+        static View look(V eye,V mark){
+            const V d=mark-eye;
+            return {eye,atan2f(d.y,d.x),atan2f(d.z,sqrtf(d.x*d.x+d.y*d.y))};
+        }
+    };
+    static constexpr V Pillow{-3.83f,2.01f,.735f},Door{-2.60f,2.48f,1.22f};
+    bool steering=false;
+    float steerTime=0;
+    View walkView()const{return {position+Up*(1.605f+.019f*bob),yaw,pitch};}
+    View restView()const{
+        const View stand=walkView();
+        // The headboard is at +Y. Look down at the quilt first, then
+        // roll away from the forge towards the west clerestory.
+        const V seat=mix(position,V{-3.47f,1.45f,0},.49f)+Up*1.25f;
+        const View lower=View::look(seat,{-3.83f,1.83f,.526f});
+        const View ceiling={Pillow,-1.79f,1.364f};
+        if(stage==Recline||stage==SitUp){
+            // Settle the glance before sitting. Integrate a 60 ms ramp up
+            // and 120 ms ramp down instead of snapping the yaw on E.
+            const float t=cap(elapsed,0,.365f);
+            const float look=(t<.06f?sq(t)/.12f:t<.245f?t-.03f:.275f-sq(.365f-t)/.24f)/.275f;
+            const float sit=ease(elapsed/.612f);
+            View glance=stand.toward(lower,look);
+            glance.eye=mix(stand.eye,seat,sit);
+            return glance.toward(ceiling,ease((elapsed-.55f)/(LieTime-.55f)));
+        }
+        if(stage==Night)return ceiling;
+        const View daylight=View::look(Pillow,{-4.365f,1.42f,2.946f});
+        if(stage==Dawn)return ceiling.toward(daylight,ease(elapsed/DawnTime));
+        // Open on the light well, sit up facing the exit and recover the
+        // exact player aim before input returns. Cancelling retraces Recline.
+        const View raised=View::look(mix(seat,stand.eye,.57f),Door);
+        auto wake=daylight.toward(raised,ease((elapsed-.29f)/.74f));
+        return wake.toward(stand,ease((elapsed-1.03f)/(WakeTime-1.03f)));
+    }
+    View view()const{
+        const auto stand=walkView();
+        if(resting())return restView();
+        if(stage==Depart){
+            const V near=position+Up*1.59f;
+            // Iron ring on Exit.at(-.4,1.142) in ArmorerRoom.
+            const V latch={-3,2.405f,1.08f};
+            return stand.toward(View::look(mix(near,Door+Up*.34f,.24f),latch),ease(elapsed/.26f));
+        }
+        if(stage==Explore&&lodging&&!seen&&age<1.12f){
+            const View entry={{-3.68f,-1.51f,1.69f},1.006f,-.225f};
+            return entry.toward(stand,ease((age-.42f+steerTime*2.5f)/.70f));
+        }
+        if(blend<=0)return stand;
+        const auto at=View::look({-1.525f-.26f*push,0,1.655f+.12f*push},
+                                 {-.25f-.43f*push,0,1.11f+(display==2?.064f:0)*reach});
+        return stand.toward(at,blend);
+    }
+    V eye()const{return view().eye;}
+    V direction()const{return view().forward();}
+    // ArenaMode owns the light components and the audio device. Feed
+    // absolute weights to the existing room lights and sheltered ambience.
+    struct RoomMix {float highWindow,exit,hearth,shelter;};
+    RoomMix atmosphere()const{
+        const float dark=night();
+        const float dawn=stage==Dawn?1-dark:stage==Wake?1-ease(elapsed/WakeTime):0;
+        return {155-147*dark+48*dawn,215-203*dark-37*dawn,398-247*dark,
+                .84f+.16f*dark-.17f*dawn};
     }
     void walk(float dt,int keys,float dx,float dy){
+        if(dx||dy||(keys&(Forward|Back|Left|Right|TurnLeft|TurnRight)))steering=true;
+        if(steering)steerTime=fminf(.5f,steerTime+dt);
         yaw=remainderf(yaw+dx+2.1f*dt*(!!(keys&TurnRight)-!!(keys&TurnLeft)),Tau);
         // ArenaMode supplies the duel's positive-down delta. Shop pitch is positive up.
         pitch=cap(pitch-dy,-1.20f,.9f);
@@ -137,7 +211,15 @@ struct Visit {
         if(int(pace)!=int(before))cue=Foot;
         bob+=(meters>.001f?sinf(pace*Tau)-bob:-bob)*cap(dt*16);
     }
-    void next(Stage to){stage=to;elapsed=0;denial=0;}
+    void next(Stage to){
+        stage=to;elapsed=0;denial=0;
+        // Also handles the QA cut from a fully extended display. A
+        // partial camera blend, merchant hand or item must not survive.
+        if(to==Recline||to==Depart||to==Explore){
+            blend=reach=lift=push=bob=0;
+            drawBack=1;wanted=display;
+        }
+    }
     // Return true only after the player used the exit. Settlement happens
     // in Game on victory and payment happens here once, at the counter.
     bool advance(Game& g,float dt,int keys,float dx=0,float dy=0,int wheel=0){
@@ -152,10 +234,10 @@ struct Visit {
         if(stage==Explore){
             walk(dt,keys,dx,dy);
             // The merchant rests behind the opening until spoken to.
-            if(needsBed()&&atBed()&&(tap&Shove)){bob=0;next(Recline);}
+            if(needsBed()&&atBed()&&(tap&Shove)){g.purse.cancel();next(Recline);}
             else if(use&&atDoor()){
                 if(needsBed()){cue=Refuse;denial=1.6f;}
-                else{next(Depart);cue=Latch;}
+                else{g.purse.cancel();next(Depart);cue=Latch;}
             }
             else if(use&&atCounter()&&!sold){next(Approach);seen=true;cue=Slide;}
         }else if(resting()){
@@ -178,7 +260,7 @@ struct Visit {
             const int step=!!(tap&(Right|TurnRight))-!!(tap&(Left|TurnLeft))+wheel;
             if(tap&(Heavy|Back)){
                 if(stage==Exchange)wanted=display;
-                drawBack=reach;
+                g.purse.cancel();drawBack=reach;
                 next(Withdraw);cue=Slide;
             }else if(step||(tap&(One|Two|Three))||(catalog&&(tap&Aim))){
                 browse(tap,step);
@@ -213,7 +295,7 @@ struct Visit {
         }else if(stage==Withdraw){
             reach=drawBack*(1-ease(elapsed/.65f));
             blend=1-ease((elapsed-.12f)/.58f);
-            if(elapsed>=.70f){push=0;next(Explore);}
+            if(elapsed>=.70f){g.purse.cancel();next(Explore);}
         }
         departed=stage==Depart&&elapsed>=.40f;
         return departed;
