@@ -3,6 +3,7 @@
 #include "Scene.h"
 #include "RivalRhythm.h"
 #include "ContactDrops.h"
+#include "ImpactFlow.h"
 #include "Standards.h"
 #include "Terraces.h"
 #include "ArenaAudio.h"
@@ -470,6 +471,7 @@ struct FArenaRuntime
     Sand::RivalRhythm Rhythm;
     Sand::Mesh Characters;
     Sand::ContactDrops Drops;
+    Sand::ImpactFlow Flow;
     float Entrance=0,Slow=0;
     TArray<FVector> Points,Normals;
     TArray<FColor> Colors;
@@ -1910,11 +1912,20 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
         Drop.hitOwner=0;
     }
-    Runtime->Drops.align(Game,Dt,Game.a.p.z,[&](const Sand::Fighter& Victim,int Zone,bool Right){
+    const float ArenaFloor=Game.card.bridge()?Sand::DeckZ:0.f;
+    auto WoundPoint=[&](const Sand::Fighter& Victim,int Zone,bool Right){
         auto& Actor=&Victim==&Game.a?Hero:Game.card.teams()?Runtime->Team.Member[Victim.slot]:Rival;
         return Meters(Actor.ImpactLocation(Zone,Victim,Right));
-    });
+    };
+    Runtime->Drops.align(Game,Dt,ArenaFloor,WoundPoint);
+    Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
     Runtime->Drops.draw(Runtime->Characters,Game);
+    Runtime->Flow.draw(Runtime->Characters);
+#if !UE_BUILD_SHIPPING
+    if(Runtime->ImpactCheck&&Game.contacts)
+        UE_LOG(LogTemp,Display,TEXT("ARENA_FLOW frame=%d hits=%u jets=%u landed=%u verts=%d"),
+            Runtime->CheckFrame,Runtime->Flow.events,Runtime->Flow.emitted,Runtime->Flow.landed,Runtime->Characters.size);
+#endif
     Runtime->Gravel.Grains(Runtime->Characters);
     Runtime->Upload(Geometry,0,Runtime->Characters);
     Sand::Camera Cam(Game);
