@@ -90,14 +90,25 @@ void captures(){
         frames,minimum,movement(Swing,0).z,movement(Smash,0).z);
 }
 void clocks(int hz){
+    int started=0,refused=0;
     const float dt=1.f/hz;
     for(int move:{Slash,Swing,Smash,Thrust,Trip,Bash})
     for(auto kit:{School::Open,School::Murmillo,School::Hoplomachus,School::Retiarius,School::Thraex})
     for(bool npc:{false,true})for(int style:{0,1}){
         Fighter f;f.school=kit;f.face=dir(.4f);
+        const unsigned serial=f.swingSerial;
+        const float breath=f.breath;
         f.start(move,.54f,npc);
         const float start=f.swing;
         auto a=Attack::pose(f,style);
+        if(move==Bash&&kit==School::Retiarius){
+            assert(!f.canBlock()&&start==0&&f.swingSerial==serial&&f.breath==breath);
+            assert(a.clip<0&&!a.window(.5f,.1f).valid());
+            ++refused;
+            continue;
+        }
+        assert(f.swingSerial==serial+1);
+        ++started;
         assert(a.clip>=10&&a.clip<=15&&a.phase<1.e-5f&&a.weight<1.e-5f);
         float duration=0;
         while(f.swing>0){
@@ -121,6 +132,63 @@ void clocks(int hz){
         assert(fabsf(duration-(move==Bash?0:a.lead+a.follow))<.00001f);
         assert(Attack::pose(f,style).clip<0);
     }
+    assert(started==116&&refused==4);
+}
+// A missing board frees the left arm. A missing arm must not be animated
+// by the same fallback. Exercise the published equipment state on both sides
+// of applyGearDamage(), then give this fighter a replacement board.
+void shieldLoss(int hz){
+    const float dt=1.f/hz;
+    int runs=0;
+    for(auto kit:{School::Open,School::Murmillo,School::Thraex,School::Hoplomachus})
+    for(bool npc:{false,true})for(int style:{0,1})for(float speed:{1.2f,3.f,5.f}){
+        Fighter f;f.school=kit;f.speed=speed;f.face=dir(.4f);
+        f.gear.equip(1,2,3,4);
+        auto step=[&](const Fighter& x){return Cue::actor(x,style,true,.35f);};
+        const auto loaded=step(f);
+        assert(loaded.move()&&loaded.shield);
+        auto delayed=f;delayed.shieldDelay=.15f;
+        assert(!delayed.canBlock()&&step(delayed).shield);
+        auto bash=f;bash.start(Bash,.4f,npc);
+        assert(step(bash).attack==Line::Shield);
+        auto cut=f;cut.start(Slash,.4f,npc);cut.swing=.38f;
+        const auto intact=step(cut);
+        assert(intact.shield&&intact.attack!=Line::None);
+
+        f.block=true;
+        GuardStride guard;guard.update(f,dt,1,3,true,0);
+        assert(guard.weight>0);
+        f.gear.shieldBroken=true;f.applyGearDamage();
+        guard.update(f,dt,1,3,true,0);
+        assert(!f.block&&!guard.weight&&!f.hasShield());
+        const auto free=step(f);
+        assert(free.clip==loaded.clip&&free.phase==loaded.phase&&!free.shield);
+        assert(free.follow(15,dt)>loaded.follow(15,dt));
+        assert(free.follow(8,dt)==loaded.follow(8,dt));
+        auto carry=[](const Cue& c,bool left){return c.carry(left,.5f,0,0,84.5f);};
+        assert(carry(free,true).z<carry(loaded,true).z);
+        assert((carry(free,false)-carry(loaded,false)).len()==0);
+
+        cut.gear.shieldBroken=true;cut.applyGearDamage();
+        const auto armed=step(cut);
+        assert(!armed.shield&&!armed.lostShieldArm&&armed.attack==intact.attack);
+        assert(armed.clip==intact.clip&&armed.phase==intact.phase&&armed.weight==intact.weight);
+        assert(armed.influence(14,1)>intact.influence(14,1));
+        for(int id=5;id<=8;++id)assert(armed.influence(id,1)==intact.influence(id,1));
+        cut.severed=true;assert(step(cut).influence(14,1)==0);
+
+        bash.gear.shieldBroken=true;
+        assert(bash.swing>0&&Attack::pose(bash,style).clip<0&&step(bash).attack==Line::None);
+        bash.applyGearDamage();assert(bash.swing==0);
+        bash.start(Slash,.4f,npc);
+        assert(step(bash).attack!=Line::None&&!step(bash).shield);
+        f.gear.equip(1,2,3,4);assert(!step(f).shield);
+        f.gear.equip(1,2,3,0);assert(!step(f).shield);
+        f.gear.equip(1,2,3,5);assert(step(f).shield);
+        f.start(Bash,.4f,npc);assert(step(f).attack==Line::Shield);
+        ++runs;
+    }
+    std::printf("C04c %d Hz %d shield losses, guard release, free arm and refit OK\n",hz,runs);
 }
 void motion(){
     auto f=actor(Slash);
@@ -302,9 +370,9 @@ void blade(int hz,int move,int style){
 int main(){
     captures();motion();reaction();
     for(int hz:{30,60,120}){
-        clocks(hz);grounded(hz);
+        clocks(hz);shieldLoss(hz);grounded(hz);
         for(int move:{Slash,Swing,Smash,Trip})for(int style:{0,1})blade(hz,move,style);
-        std::printf("C04 %d Hz 120 clocks, 8 animated blade paths OK\n",hz);
+        std::printf("C04 %d Hz 116 attacks, 4 refused bashes, 8 animated blade paths OK\n",hz);
     }
     groundedLimits();
 }
