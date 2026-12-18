@@ -54,6 +54,10 @@ private:
             if(v<-.0001f||u+v>1.0001f)continue;
             const V surface=face*((det<0?-1.f:1.f)/face.len());
             if(dot(surface,n)<.40f||dot(surface,velocity)>=0)continue;
+            // Face winding is ambiguous after backtracking the hit ray.
+            // Reject the inward lining using the original surface normals.
+            const V facing=rest.data[i].n+rest.data[i+1].n+rest.data[i+2].n;
+            if(dot(surface,facing)<0)continue;
             if((origin+ray*lambda-mark.point).len()>.18001f)continue;
             best=lambda;
             axis=surface;
@@ -107,7 +111,7 @@ public:
             Tint& paint=pigment[i];
             if(paint!=source.color)color=paint;
             const V delta=source.p-hit.point;
-            if(dot(delta,delta)>extent)continue;
+            if(dot(delta,delta)>extent||dot(source.n,hit.normal)<0)continue;
             const float x=dot(delta,hit.tangent)/along;
             const float y=dot(delta,side)/across;
             const float z=dot(delta,hit.normal)/depth;
@@ -181,7 +185,7 @@ public:
         const auto profile=hit.kind==WoundKind::Puncture?
             ArmorResponse::Profile::Point:ArmorResponse::Profile::Broad;
         if(!next.strike(damage.bout,damage.item,hit.serial,c,hit.pressure(),profile))return false;
-        const bool partial=retain&&out.size==rest.size&&out.size>0;
+        const bool partial=retain&&damage.count>0&&out.size==rest.size&&out.size>0;
         if(!(partial?updateNear(rest,out,next,hit.point):next.rebuild(rest,out,Travel)))return false;
         damage=next;
         return true;
