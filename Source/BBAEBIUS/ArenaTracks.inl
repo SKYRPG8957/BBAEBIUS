@@ -68,9 +68,10 @@ struct FArenaTracks {
             Pair(Team.Member[Lane.ally.slot],1+Lane.ally.slot,Lane.ally);
             Pair(Team.Member[Lane.rival.slot],1+Lane.rival.slot,Lane.rival);
         }
+        const Sand::V HoofDirection=G.a.mounted?G.a.face:Sand::dir(G.horseYaw);
         for(int K=0;K<4;++K){
             const auto& H=Gravel.Track[40+K];
-            StepAt(Sand::SurfaceContact::HoofStart+K,H.P,G.a.face,G.a.mounted&&H.Valid,H.P.z<.103f,1);
+            StepAt(Sand::SurfaceContact::HoofStart+K,H.P,HoofDirection,G.horseMoving()&&H.Valid,H.P.z<.103f,1);
         }
         for(const auto& S:Gravel.Field.stones){
             if(!S.awake||!S.grounded||S.v.len()<.15f)continue;
