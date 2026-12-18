@@ -1,3 +1,54 @@
+#include "CourtDress.h"
+
+namespace Sand {
+// The six combat portraits share the skull pins used for the king's speech.
+// A combat collar is the last 32-sided neck_01 strip built in Armory.inl.
+struct CastNeck {
+    using Profile=Court::Throat;
+    // Armory's top strip is a capped, tapered 32-gon. Seat the throat
+    // inside that cap. Stretching it out to the 19.4 cm armour diameter
+    // makes an upward-facing shelf with a strong grazing highlight.
+    static constexpr float Seat=-.020f;
+    static V collar(int i){
+        const auto n=dir(Tau*i/Profile::Sides);
+        return {.003f+.067f*n.x,.069f*n.y,Seat};
+    }
+    static V turn(V p,V axis){
+        return axis*p.x+axis.right()*p.y+Up*p.z;
+    }
+    // Interpolating the endpoints in a straight line shortens the throat
+    // on the inside of a turn. Untwist the rim, loft the skin, then restore
+    // the yaw gradually along the neck. Keep both end rings pinned.
+    struct Frame {
+        V centre,undo,slice[Profile::Rows+1];
+        Frame(V origin,float yaw):centre(origin),undo(dir(yaw)){
+            for(int j=0;j<=Profile::Rows;++j)slice[j]=dir(-yaw*j/Profile::Rows);
+        }
+    };
+    struct Pattern {
+        V shape[Profile::Count]{},edge[Profile::Sides]{};
+        Pattern(){
+            for(int i=0;i<Profile::Sides;++i){
+                const float a=Tau*i/Profile::Sides;
+                edge[i]=collar(i);
+                for(int j=0;j<=Profile::Rows;++j)
+                    shape[Profile::offset(i,j)]=Profile::section({},{},dir(a),a,float(j)/Profile::Rows);
+            }
+        }
+    };
+    static const Pattern& pattern(){
+        static const Pattern p;
+        return p;
+    }
+    static V surface(int i,int row,V jaw,V straight,const Frame& frame){
+        const float t=float(row)/Profile::Rows;
+        const V local=mix(jaw,straight,t)+pattern().shape[Profile::offset(i,row)];
+        return turn(local,frame.slice[row])+frame.centre*t;
+    }
+};
+} // namespace Sand
+
+#ifndef BBAEBIUS_NECK_GEOMETRY_ONLY
 #include "CastMotion.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Animation/AnimSequence.h"
@@ -18,7 +69,104 @@ template<class T> static T* Island(const FString& Name){
 }
 
 #include "ShieldBody.inl"
+// The head bone is hidden by Equip, but CastHead retains absolute scale.
+// ProjectedJaw runs after the skeletal refresh on some frames. Sample once
+// both updates have finished, before the world's render updates are sent.
+// A weak delegate and weak component handles survive neither a wardrobe
+// change nor a detached head. Never capture a reusable FPerformer.
+struct FCombatThroat {
+    using Join=Sand::CastNeck;
+    using Profile=Join::Profile;
+    TWeakObjectPtr<USkeletalMeshComponent> Body;
+    TWeakObjectPtr<UProceduralMeshComponent> Portrait;
+    FDelegateHandle Handle;
+    ~FCombatThroat(){
+        if(Handle.IsValid())FWorldDelegates::OnWorldPostActorTick.Remove(Handle);
+    }
+    Profile Pins;
+    TArray<FVector> Points,Normals;
+    TArray<FVector2D> UV;
+    TArray<int32> Triangles;
+    static Sand::V Metres(const FVector& P){
+        return {float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};
+    }
+    bool Bind(UProceduralMeshComponent* Face){
+        const auto* S=Face->GetProcMeshSection(0);
+        if(!S||S->ProcVertexBuffer.Num()<478)return false;
+        if(!Pins.fit(S->ProcIndexBuffer.Num(),
+            [S](int I){return Metres(S->ProcVertexBuffer[I].Position);},
+            [S](int I){return int(S->ProcIndexBuffer[I]);}))return false;
+        Points.SetNumUninitialized(Profile::Count);
+        Normals.SetNumUninitialized(Profile::Count);
+        UV.SetNumUninitialized(Profile::Count);
+        Triangles.Reserve(Profile::Sides*Profile::Rows*6);
+        const FVector2D Cheek=S->ProcVertexBuffer[123].UV0;
+        for(int I=0;I<Profile::Sides;++I){
+            const auto Axis=Sand::dir(Sand::Tau*I/Profile::Sides);
+            for(int J=0;J<=Profile::Rows;++J){
+                const int A=Profile::offset(I,J);
+                UV[A]=Cheek+FVector2D(.007*Axis.y,.010*(double(J)/Profile::Rows-.5));
+                if(J==Profile::Rows)continue;
+                const int B=Profile::offset(I+1,J),C=A+Profile::Sides,D=B+Profile::Sides;
+                Triangles.Append({A,B,C,B,D,C});
+            }
+        }
+        return true;
+    }
+    void Refresh(USkeletalMeshComponent* Skin,UProceduralMeshComponent* Face){
+        if(Face->GetAttachParent()!=Skin)return;
+        const auto* S=Face->GetProcMeshSection(0);
+        if(!S||S->ProcVertexBuffer.IsEmpty())return;
+        const auto Neck=Skin->GetSocketTransform(TEXT("neck_01"));
+        const auto Skull=Skin->GetSocketTransform(TEXT("head"));
+        const auto Relative=Skull.GetRotation().Inverse()*Neck.GetRotation();
+        const auto Forward=Relative.UnrotateVector(FVector::ForwardVector);
+        const auto Local=[&](Sand::V V){
+            return Metres(Skull.InverseTransformPositionNoScale(
+                Neck.TransformPositionNoScale(WorldPoint(V))));
+        };
+        const Join::Frame Frame(Local(Sand::Up*Join::Seat),float(FMath::Atan2(Forward.Y,Forward.X)));
+        const auto Vertex=[S](int I){return Metres(S->ProcVertexBuffer[I].Position);};
+        for(int I=0;I<Profile::Sides;++I){
+            const auto Jaw=Pins.ring[I].sample(Vertex);
+            const auto Straight=Join::turn(Local(Join::pattern().edge[I])-Frame.centre,Frame.undo);
+            for(int J=0;J<=Profile::Rows;++J)
+                Points[Profile::offset(I,J)]=WorldPoint(Join::surface(I,J,Jaw,Straight,Frame));
+        }
+        for(int I=0;I<Profile::Sides;++I)for(int J=0;J<=Profile::Rows;++J){
+            const auto Across=Points[Profile::offset(I+1,J)]-Points[Profile::offset(I-1,J)];
+            const auto Vertical=Points[Profile::offset(I,FMath::Max(J-1,0))]-
+                Points[Profile::offset(I,FMath::Min(J+1,Profile::Rows))];
+            Normals[Profile::offset(I,J)]=(Across^Vertical).GetSafeNormal();
+        }
+        if(!Face->GetProcMeshSection(1)){
+            Face->SetMaterial(1,Face->GetMaterial(0));
+            Face->CreateMeshSection(1,Points,Triangles,Normals,UV,
+                TArray<FColor>(),TArray<FProcMeshTangent>(),false);
+        }else Face->UpdateMeshSection(1,Points,Normals,UV,TArray<FColor>(),TArray<FProcMeshTangent>());
+    }
+    void EndPose(UWorld* W,ELevelTick,float){
+        auto* Skin=Body.Get();
+        auto* Face=Portrait.Get();
+        if(Skin&&Face&&Skin->GetWorld()==W&&Skin->IsRegistered()&&Face->IsRegistered())
+            Refresh(Skin,Face);
+    }
+    static TSharedPtr<FCombatThroat> Attach(USkeletalMeshComponent* Skin,UProceduralMeshComponent* Face){
+        auto Fit=MakeShared<FCombatThroat>();
+        if(!Fit->Bind(Face)){
+            UE_LOG(LogTemp,Warning,TEXT("Combat neck cannot bind the current portrait"));
+            return nullptr;
+        }
+        Fit->Body=Skin;
+        Fit->Portrait=Face;
+        Fit->Refresh(Skin,Face);
+        Fit->Handle=FWorldDelegates::OnWorldPostActorTick.AddSP(Fit,&FCombatThroat::EndPose);
+        return Fit;
+    }
+};
+
 struct FPerformer {
+    TSharedPtr<FCombatThroat> CombatNeck;
     FShieldBody GroundShield;
     FGearFeet Contacts;
     USkeletalMeshComponent* Skin=nullptr;
@@ -107,12 +255,18 @@ struct FPerformer {
                 if(Surface)if(auto* MI=Skin->CreateDynamicMaterialInstance(Part,Surface))
                     MI->SetVectorParameterValue("Variation",Tint);
             };
-            int Portrait=Style>=10?(5*(Style-10)+3)%6:FMath::Max(0,Style);
+            int Portrait=Style>=10?(5*(Style-10)+3)%6:FMath::Max(0,Style)%6;
             FLinearColor Complexion[]={{.91f,.76f,.66f},{.74f,.54f,.47f},{.24f,.16f,.15f},
                 {.64f,.43f,.37f},{.49f,.32f,.27f},{.52f,.39f,.31f}};
             FLinearColor Cloth[]={{.46f,.17f,.115f},{.86f,.65f,.38f},{.27f,.33f,.42f},
                 {.61f,.53f,.38f},{.31f,.13f,.145f},{.24f,.31f,.24f},{.93f,.91f,.79f}};
-            if(Style>=0)Dye(TEXT("Skin"),TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade"),Complexion[Portrait]);
+            if(Style>=0){
+                const TCHAR* BodySurface=TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade");
+                Dye(TEXT("Skin"),BodySurface,Complexion[Portrait]);
+                // Face includes the trapezius above the straps. Hiding the material
+                // removes the shoulder too. Keep those vertices and match the body.
+                if(Style<10&&!Extra&&!(Equipment&8))Dye(TEXT("Face"),BodySurface,Complexion[Portrait]);
+            }
             const TCHAR* Linen=TEXT("/Game/BBAEBIUS/Generated/M_ClothShade.M_ClothShade");
             Dye(TEXT("Weave"),Linen,(Equipment&8)?FLinearColor(.123f,.012f,.046f):Style<0?FLinearColor(.28f,.043f,.024f):Cloth[Style%7]);
             if(!Extra){
@@ -121,6 +275,8 @@ struct FPerformer {
             }
         }
         if(Style<10)Equip();
+        // The king has his own tunic opening and speech fit in FCourtPerformance.
+        if(CastHead&&!Extra&&!(Equipment&8))CombatNeck=FCombatThroat::Attach(Skin,CastHead);
     }
     void Equip();
     void Separate(FName Bone,Sand::V Push);
@@ -158,7 +314,12 @@ struct FPerformer {
         };
         Lose(F.ankle,Foot,F.rightFoot?"foot_r":"foot_l");
         Lose(F.severed,Arm,"upperarm_l");Lose(F.legLost,Leg,"thigh_l");
-        Lose(F.bothLegsLost,OtherLeg,"thigh_r");Lose(F.headLost,Head,"head");
+        Lose(F.bothLegsLost,OtherLeg,"thigh_r");
+        if(F.headLost&&!Head&&CombatNeck){
+            CombatNeck.Reset();
+            if(CastHead)CastHead->ClearMeshSection(1);
+        }
+        Lose(F.headLost,Head,"head");
         if(F.hp<=0){
             Fallen=true;
             Pose->Body={};Pose->Cue={};
@@ -244,3 +405,4 @@ struct FPerformer {
         for(FName N:{FName("FoldL"),FName("FoldR")})Skin->SetMorphTarget(N,.88f);
     }
 };
+#endif // BBAEBIUS_NECK_GEOMETRY_ONLY
