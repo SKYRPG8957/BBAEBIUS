@@ -34,7 +34,7 @@ def test(box):
         return cmd(path, sys.executable, "-B", "Scripts/Claim.py", *args, want=want)
 
     def board():
-        return json.loads(cmd(origin, "git", "show", "team/queue:Docs/Assignments.json"))
+        return json.loads(cmd(origin, "git", "show", "codex/checkpoint-queue-c923:Docs/Assignments.json"))
 
     git("init", "--object-format=sha256", "-b", "main")
     for f in ("Docs/Jobs.json", "Docs/Production.json", "Docs/Workshop.json", "Docs/Assignments.json",
@@ -49,7 +49,7 @@ def test(box):
     git("switch", "-c", start)
     git("commit", "--allow-empty", "-qm", "development base")
     base = git("rev-parse", "HEAD")
-    git("switch", "-c", "team/queue", "main")
+    git("switch", "-c", "codex/checkpoint-queue-c923", "main")
     live = home/"Docs/Assignments.json"
     data = json.loads(live.read_text(encoding="utf-8-sig"))
     data["claims"]["B1"] = dict(ticket="f"*24, branch="work/b1/arena-01-"+"f"*10, base=old,
@@ -73,7 +73,7 @@ def test(box):
     assert board() == data
     data["directive"]["accept_new"] = True
     publish()
-    git("push", str(origin), "team/queue")
+    git("push", str(origin), "codex/checkpoint-queue-c923")
     with ThreadPoolExecutor(max_workers=2) as pool:
         out = list(pool.map(lambda p: claim(p, "start", "--job", "CP3", want=None), (a,b)))
     assert sum(reply.startswith("CP3 ") for reply in out) == 1, out

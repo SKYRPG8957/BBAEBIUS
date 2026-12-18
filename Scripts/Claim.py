@@ -45,8 +45,9 @@ if BATCH:
     JOBS.update(FOCUS)
 ROUND = SPEC["round"]
 FILE = "Docs/Assignments.json"
-REF = "refs/heads/team/queue"
-TRACK = "refs/remotes/origin/team/queue"
+QUEUE_BRANCH = "codex/checkpoint-queue-c923" if BATCH else "team/queue"
+REF = "refs/heads/" + QUEUE_BRANCH
+TRACK = "refs/remotes/origin/" + QUEUE_BRANCH
 HOME = "SKYRPG8957/BBAEBIUS"
 BOT = {"GIT_AUTHOR_NAME": "BBAEBIUS queue", "GIT_AUTHOR_EMAIL": "queue@example.invalid",
        "GIT_COMMITTER_NAME": "BBAEBIUS queue", "GIT_COMMITTER_EMAIL": "queue@example.invalid"}
@@ -324,7 +325,7 @@ def reserve(jobs, supplied, choice, directive):
         if (directive.get("mode") != "checkpoint" or directive.get("accept_new") is not True or
                 directive.get("base") != base or directive.get("branch") != START_BRANCH or
                 json.loads(git("show", base + ":Docs/Checkpoint.json")) != BATCH):
-            fail("기준 커밋 또는 신규 배정 상태가 바뀌었습니다. team/queue와 #1을 확인하세요.")
+            fail("기준 커밋 또는 신규 배정 상태가 바뀌었습니다. codex/checkpoint-queue-c923와 #1을 확인하세요.")
         if choice and choice not in FOCUS:
             fail("Unknown checkpoint job. Use status.")
         if choice and choice in jobs:
@@ -368,7 +369,7 @@ def run(action, supplied, choice=None):
     if action == "status":
         _, board = read()
         if BATCH:
-            print(START_BRANCH, board.get("directive", {}).get("base", "대기"))
+            print(START_BRANCH, board.get("directive", {}).get("base", "대기"), QUEUE_BRANCH)
         for key, job in (FOCUS or JOBS).items():
             entry = board["claims"].get(key, {})
             print(key, entry.get("state", "available"), job["title"], entry.get("branch", ""))

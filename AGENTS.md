@@ -2,7 +2,7 @@
 
 ## 중간저장본에서 재개한 CP 작업
 
-이 브랜치에서 CP 작업을 배정받는 세션은 [팀 안내 맨 위](Docs/TEAM.md)의 CP 절차를 따른다. 신규 배정 기준은 `codex/checkpoint-team-c923`의 고정 커밋이고 실시간 표는 `team/queue`의 `checkpoint`다. 아래 main 기반 배정 절차는 이전 라운드 참고용이다. 공통부 통합은 총괄이 맡는다.
+이 브랜치에서 CP 작업을 배정받는 세션은 [팀 안내 맨 위](Docs/TEAM.md)의 CP 절차를 따른다. 신규 배정 기준은 `codex/checkpoint-team-c923`의 고정 커밋이고 실시간 표는 `codex/checkpoint-queue-c923`의 `checkpoint`다. 이전 team/queue는 동결 상태로 보존한다. 아래 main 기반 배정 절차는 이전 라운드 참고용이다. 공통부 통합은 총괄이 맡는다.
 
 ## 팀 작업을 배정받아 시작하라는 요청
 
