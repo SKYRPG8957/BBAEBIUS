@@ -3,10 +3,15 @@
 struct FPoleScenario {
     using Hook=Sand::PoleHook;
     using V=Sand::V;
-    enum Mode { Dry, Miss, Lift, Reset };
+    enum Mode { Dry, Miss, Lift, Reset, GroundDry, GroundMiss, GroundLift };
+    static Mode select(int index,bool ground){
+        if(index<6)return Mode(index%3);
+        return ground&&index<9?Mode(int(GroundDry)+index-6):Reset;
+    }
     static constexpr int Ready=22,Hold=37,Fixture=12,Duration=156,Advance=5,Attempts=5;
     struct Record {V point{},axis{};float remaining=0;};
-    Record path[Duration]{};
+    static constexpr int Delay=84,GroundReady=Delay+Ready,GroundEnd=Delay+Duration+36;
+    Record path[GroundEnd]{};
     static constexpr int Profiles=4;
     enum class Gate { Outside, Partial, History, Low, Retreat, Glance, Jump, Candidate };
     struct Probe {
@@ -25,20 +30,51 @@ struct FPoleScenario {
         bool clean=true;
         float hpA=0,hpB=0,spin=0,releaseZ=0,drop=0,handoff=0,bottom=10;
         V aim{};
+        bool ground()const{return mode>=GroundDry;}
+        int low=0,rest=0;
+        bool landingShot=false;
+        float baseline=0,rise=0,highest=-1,depth=0;
+        // A ground fixture must already be at rest before any attack input.
+        // Measure centre rise separately from clearance of the entire piece.
+        void floorRead(bool held,float rotate,float speed,float z,float gap){
+            if(age<=GroundReady){
+                if(fabsf(gap)<.012f&&speed<.05f&&rotate<.6f)++rest;
+                else rest=0;
+                if(age==GroundReady){baseline=z;clean&=rest>=12;}
+                return;
+            }
+            if(held||first||mode==GroundMiss){
+                rise=fmaxf(rise,z-baseline);
+                highest=fmaxf(highest,gap);
+            }
+        }
         void observe(bool held,float rotate,float speed,float z,float gap){
             bottom=fminf(bottom,gap);
             if(held){
-                if(released||mode!=Lift||!placed)clean=false;
+                if(released||(mode!=Lift&&mode!=GroundLift)||!placed)clean=false;
                 if(!first)first=age;
                 ++ticks;spin=fmaxf(spin,rotate);
             }else if(first&&!released){
                 released=age;releaseZ=z;handoff=speed;
             }
             if(released)drop=fmaxf(drop,releaseZ-z);
-            if(placed&&!held&&age>placed+18&&gap<.032f&&speed<.65f)++settled;
+            if(ground()){
+                floorRead(held,rotate,speed,z,gap);
+                if((released||mode==GroundMiss)&&age>GroundReady+Hold+24&&
+                   !held&&fabsf(gap)<.014f&&speed<.10f&&rotate<1.f)++settled;
+                else settled=0;
+            }else if(placed&&!held&&age>placed+18&&gap<.032f&&speed<.65f)++settled;
         }
         bool valid()const{
             if(!clean||samples<3||bottom<-.028f)return false;
+            if(ground()){
+                if(!id||!low)return false;
+                if(mode==GroundDry)return !first&&!placed;
+                if(placed!=Fixture||rest<12||settled<6)return false;
+                if(mode==GroundMiss)return !first&&!ticks&&rise<.015f;
+                return first>GroundReady+Hold&&ticks>=3&&ticks<=20&&released>first&&
+                    depth>=.008f&&spin>.20f&&handoff>.025f&&rise>.020f;
+            }
             if(mode==Dry)return !first&&!placed;
             if(!id||!placed||settled<3)return false;
             if(mode==Miss)return !first&&!ticks;
@@ -49,7 +85,7 @@ struct FPoleScenario {
     void begin(Sand::Game& g,Sand::School kit,Mode mode,int number=0){
         run={};run.kit=kit;run.mode=mode;run.number=number;
         probe={};
-        if(mode==Dry){profile=number;at=0;score=0;for(auto& r:path)r={};}
+        if(mode==Dry||mode==GroundDry){profile=number;at=0;score=0;for(auto& r:path)r={};}
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=1;g.purse.mace=false;
@@ -72,9 +108,11 @@ struct FPoleScenario {
         // Make the whole body step into the point. Pitching a stationary
         // pole mostly moves its endpoint across, not along, the weapon.
         const int charge=profile==1?21:profile==2?29:Hold;
-        const int release=Ready+charge;
+        const int start=Ready+(run.ground()?Delay:0);
+        const int release=start+charge;
         const int strafe=profile==2?Sand::Left:profile==3?Sand::Right:0;
-        int keys=run.age>=Ready&&run.age<release?Sand::Heavy:0;
+        int keys=run.age>=start&&run.age<release?Sand::Heavy:0;
+        if(run.ground()&&run.age>Delay&&run.age<release+50)keys|=Sand::Crouch;
         if(run.age>=release-16&&run.age<release+20)keys|=Sand::Forward|strafe;
         return keys;
     }
@@ -87,7 +125,7 @@ struct FPoleScenario {
     void measure(const Hook::Sample& actual,V tip){
         auto& t=run;
         ++t.samples;
-        if(t.age<1||t.age>=Duration)return;
+        if(t.age<1||t.age>=(t.ground()?GroundEnd:Duration))return;
         const auto prev=probe.previous;
         const auto window=actual.motion.window(prev.remaining,actual.remaining);
         const V delta=tip-prev.point;
@@ -95,23 +133,36 @@ struct FPoleScenario {
         const float length=delta.len();
         const bool adjacent=probe.frame+1==t.age;
         probe={{tip,actual.grip.z,actual.remaining},window.from,window.to,forward,length,t.age,Gate::Outside};
-        if(t.mode==Dry)path[t.age]=probe.previous;
+        if(t.mode==Dry||t.mode==GroundDry)path[t.age]=probe.previous;
         if(!window.valid())return;
+        if(t.ground()&&tip.z>=.060f&&tip.z<=.130f)++t.low;
         if(window.from>.12f||window.to<.88f){probe.reason=Gate::Partial;return;}
         if(!adjacent||t.age<=Advance||!path[t.age-Advance].remaining){probe.reason=Gate::History;return;}
-        if(tip.z<.60f){probe.reason=Gate::Low;return;}
+        if(t.ground()?tip.z<.060f||tip.z>.13f||prev.point.z>.13f:tip.z<.60f){
+            probe.reason=Gate::Low;return;
+        }
         if(forward<.007f){probe.reason=Gate::Retreat;return;}
         if(forward<.48f*length){probe.reason=Gate::Glance;return;}
         if(length>.19f){probe.reason=Gate::Jump;return;}
         probe.reason=Gate::Candidate;
-        if(t.mode!=Dry)return;
-        const float quality=forward/length/(1+12*fabsf(forward-.045f));
+        if(t.mode!=Dry&&t.mode!=GroundDry)return;
+        const float quality=forward/length/(1+12*fabsf(forward-(t.ground()?.012f:.045f)));
         if(quality>score){score=quality;at=t.age;}
+    }
+    // The empty low pass fixes one strip of ground. Only the lateral
+    // coordinate changes for the miss. No tracking or live grip is read.
+    bool floorSetup(V half,V& center){
+        if((run.mode!=GroundMiss&&run.mode!=GroundLift)||run.age!=Fixture||run.placed||
+           at<=GroundReady+Hold||at>=GroundEnd||!path[at-1].remaining||!path[at].remaining)return false;
+        run.aim=Sand::mix(path[at-1].point,path[at].point,.25f);
+        center={run.aim.x+half.x,run.aim.y+(run.mode==GroundMiss?half.z+.55f:.03f),half.y+.04f};
+        run.placed=run.age;
+        return true;
     }
     // Select a ballistic starting position once from the dry pass. Do
     // not reposition the body during the sweep or hook it in the fixture.
     bool launch(V tip,V half,float gravity,V& center,V& velocity,V& axis,V& across){
-        if(run.mode==Dry||run.mode==Reset||run.placed||at<=Advance||
+        if(run.ground()||run.mode==Dry||run.mode==Reset||run.placed||at<=Advance||
            run.age!=at-Advance||!(gravity>0&&gravity<30))return false;
         const V offset=tip-path[run.age].point;
         if(offset.len()>.25f)return false;
@@ -132,6 +183,7 @@ struct FPoleScenario {
 
 #ifndef BBAEBIUS_POLE_SCENARIO_ONLY
 bool PoleCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleCheck"));
+bool PoleGround=FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleGround"));
 FPoleScenario PoleRun;
 int PoleCase=0,PoleAttempt=0,PolePasses=0,PoleFaults=0,PoleShots=0,PoleFiles=0,PoleWait=0;
 bool PoleNext=false,PoleDone=false;
@@ -140,7 +192,7 @@ FString PoleDir,PoleFile;
 void PoleFinish(){
     if(PoleDone)return;
     PoleDone=true;
-    if(PolePasses!=6||PoleShots<8||PoleFiles!=PoleShots)++PoleFaults;
+    if(PolePasses!=(PoleGround?9:6)||PoleShots<8||PoleFiles!=PoleShots)++PoleFaults;
     UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_END fixture=1 cases=%d captures=%d written=%d failures=%d"),
         PolePasses,PoleShots,PoleFiles,PoleFaults);
     FPlatformMisc::RequestExitWithStatus(false,PoleFaults?7:0);
@@ -160,8 +212,8 @@ int PoleKeys(){
     }
     if(!CheckFrame||PoleNext){
         PoleNext=false;
-        const auto Kit=PoleCase<3?Sand::School::Hoplomachus:Sand::School::Retiarius;
-        const auto Mode=PoleCase==6?FPoleScenario::Reset:FPoleScenario::Mode(PoleCase%3);
+        const auto Mode=FPoleScenario::select(PoleCase,PoleGround);
+        const auto Kit=PoleCase<3||Mode>=FPoleScenario::GroundDry?Sand::School::Hoplomachus:Sand::School::Retiarius;
         PoleRun.begin(Duel,Kit,Mode,PoleAttempt);
         Director.First=false;Director.Fresh=true;
     }
@@ -198,6 +250,15 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         }
         if(!T.id)T.id=Body->GetUniqueID();
         T.clean&=T.id==Body->GetUniqueID()&&FMath::Abs(Body->GetMass()-3.8f)<.10f;
+        Sand::V Start{};
+        if(PoleRun.floorSetup(FFallingWeapon::Point(Body->GetScaledBoxExtent()),Start)){
+            // Only the initial transform is prepared. Keep Separate's velocity,
+            // mass, gravity, CCD and collisions. Never reposition it again.
+            const auto R=FRotationMatrix::MakeFromXZ(FVector(1,0,0),FVector(0,1,0)).ToQuat();
+            Body->SetWorldLocationAndRotation(WorldPoint(Start),R,false,nullptr,ETeleportType::TeleportPhysics);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_FLOOR_SETUP case=%d frame=%d part=%u pilot=%d start_m=(%.4f %.4f %.4f)"),
+                PoleCase,T.age,T.id,PoleRun.at,Start.x,Start.y,Start.z);
+        }
     }
     if(Actual.swing&&Hero.Sword){
         Sand::FallingBlade::Frame Shape;
@@ -213,6 +274,7 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
             Actual.bout==T.bout&&Actual.swing==1&&Actual.weapon==Duel.a.gear.weaponId&&
             Hero.Kit==T.kit&&Actual.kit==T.kit&&Actual.mesh==Hero.Sword->GetUniqueID()&&
             Hero.Sword->GetAttachParent()==Hero.Skin&&Hero.Sword->IsVisible();
+        if(T.ground())T.clean&=Duel.a.posture.pose.duck>.99f;
         PoleRun.measure(Actual,Tip);
         if(Actual.remaining<.51f&&Actual.remaining>.26f){
             const auto& ProbeData=PoleRun.probe;
@@ -241,7 +303,8 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         const auto Position=Body->GetComponentLocation();
         const bool Held=Lane.State.held!=0;
         if(Held)T.clean&=PoleHook.Held(Body);
-        if(T.age<=PoleRun.at+8){
+        if(Held&&T.ground())T.depth=fmaxf(T.depth,Lane.State.depth);
+        if(T.age<=PoleRun.at+8&&(!T.ground()||T.age>=PoleRun.at-8)){
             const auto Tip=PoleRun.probe.previous.point;
             const auto Local=Body->GetComponentTransform().InverseTransformPosition(WorldPoint(Tip));
             UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_PART case=%d attempt=%d age=%d local_cm=(%.2f %.2f %.2f) held=%d spent=%d"),
@@ -250,19 +313,24 @@ void PoleView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostPr
         T.observe(Held,float(Body->GetPhysicsAngularVelocityInRadians().Size()),
             float(Body->GetPhysicsLinearVelocity().Size()*.01),float(Position.Z*.01),Piece.bottom);
         if(T.first)Aim=FMath::Lerp(Aim,Position,T.released?.76:.40);
-        if(T.mode==Scenario::Miss&&T.age==PoleRun.at)PoleShot(TEXT("miss"));
+        if(T.ground()&&T.age==Scenario::GroundReady)PoleShot(TEXT("settled_before"));
+        if((T.mode==Scenario::Miss||T.mode==Scenario::GroundMiss)&&T.age==PoleRun.at)PoleShot(TEXT("miss"));
         if(T.first==T.age)PoleShot(TEXT("caught"));
         if(Held&&T.first&&T.age==T.first+7)PoleShot(TEXT("swing"));
         if(T.released==T.age)PoleShot(TEXT("free"));
-        if(T.first&&T.settled==1)PoleShot(TEXT("ground"));
+        if(T.first&&T.settled==(T.ground()?6:1)&&!T.landingShot){
+            PoleShot(TEXT("ground"));T.landingShot=true;
+        }
     }
     Eye=Aim+FVector(-95,-212,49);Lens=49;
     Post.DepthOfFieldFstop=12;Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
-    if(T.age<Scenario::Duration)return;
+    if(T.age<(T.ground()?Scenario::GroundEnd:Scenario::Duration))return;
     const bool Passed=T.valid()&&PoleRun.at>0&&Duel.a.swingSerial==1;
     UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_CASE case=%d attempt=%d pilot_tick=%d part=%u samples=%d placed=%d first=%d held=%d release=%d spin=%.2f speed=%.3f drop_cm=%.2f low_cm=%.2f settled=%d clean=%d pass=%d"),
         PoleCase,PoleAttempt,PoleRun.at,T.id,T.samples,T.placed,T.first,T.ticks,T.released,
         T.spin,T.handoff,T.drop*100,T.bottom*100,T.settled,int(T.clean),int(Passed));
+    if(T.ground())UE_LOG(LogTemp,Display,TEXT("ARENA_POLE_FLOOR case=%d before=%d low=%d depth_mm=%.1f rise_cm=%.2f clearance_cm=%.2f after=%d pass=%d"),
+        PoleCase,T.rest,T.low,T.depth*1000,T.rise*100,(T.highest<-.5f?0.f:T.highest*100),T.settled,int(Passed));
     if(Passed){++PolePasses;++PoleCase;PoleAttempt=0;PoleNext=true;return;}
     if(T.mode==Scenario::Dry&&!PoleRun.at&&T.valid()&&Duel.a.swingSerial==1&&
        ++PoleAttempt<Scenario::Profiles){
