@@ -78,9 +78,9 @@ struct CuirassSurface {
         const bool graze=hit.kind==WoundKind::Graze;
         const float load=hit.pressure(),slant=1-hit.incidence;
         const float along=crush?.036f+.032f*load:
-                          point?.019f+.013f*load+.017f*slant:.035f+.053f*load;
+                          point?.022f+.014f*load+.014f*slant:.035f+.053f*load;
         const float across=crush?.028f+.023f*load:
-                           point?.012f+.010f*load:graze?.007f:.012f+.006f*load;
+                           point?.014f+.010f*load:graze?.007f:.012f+.006f*load;
         const float depth=crush?.046f:.030f;
         const float extent=sq(fmaxf(along,fmaxf(across,depth)));
         int covered=0;
@@ -105,25 +105,27 @@ struct CuirassSurface {
             const float scrape=crush?r:point?.54f*r+.46f*(fabsf(x)+fabsf(y)):fabsf(y);
             const float fleck=sinf(16*ridgeSide+5*edge+2*z);
             const float grain=.83f+.17f*sinf(25*ridgeSide-4*edge+fleck);
-            const float ridge=sq(cap(1-sq((scrape-.53f-.072f*fleck)/(point?.33f:.25f))));
+            const float ridge=sq(cap(1-sq((scrape-.53f-.072f*fleck)/(point?.36f:.29f))));
             const float feather=cap((1-r)*4);
             const float pressure=cap(1-sq(scrape/(point?.50f:.58f)));
             const float shadeIn=(graze?.32f:.83f)*pressure+.15f;
-            const float lead=cap(.21f+edge*(1.19f+.34f*slant)+.16f*fleck);
+            const float lead=cap(.19f+edge*(1.52f+.28f*slant)+.17f*fleck);
             const float rub=sq(cap(1-sq((ridgeSide-.08f*fleck)/.19f)))*cap(1.4f*edge);
-            const float catchLight=(ridge*lead+.29f*rub)*(leather?.59f:.85f);
+            // Bare facets sit on the advancing rim. Keep the lip and
+            // the darker core distinct even under an arm's shadow.
+            const float catchLight=(ridge*lead+.34f*rub)*(leather?.59f:1.f);
             // ForgePart stores linear RGB bytes, with material identity in A.
             const bool warm=leather||((source.color>>16)>(source.color&255)*1.2f);
-            const Tint bare=leather?0x613014:warm?0xbe7738:0xa1a1a0;
+            const Tint bare=leather?0x613014:warm?0xeaa44e:0xe1ded8;
             const Tint dark=leather?0x080301:0x020204;
             const Tint base=mixColor(paint,dark,shadeIn);
-            paint=mixColor(paint,mixColor(base,bare,catchLight),feather*grain*(.49f+.51f*load));
+            paint=mixColor(paint,mixColor(base,bare,catchLight),feather*grain*(.62f+.38f*load));
             if(paint!=source.color){color=paint;++covered;}
         }
         return covered;
     }
 
-    // A cuirass dent influences a 55 mm radius. A hit less than 12 mm
+    // A cuirass dent influences at most a 55 mm radius. A hit less than 12 mm
     // from a previous centre merges into that dent. Include the complete
     // triangle for each affected vertex so its lighting normal and the
     // inversion guard match the full ArmorResponse rebuild.
@@ -159,7 +161,9 @@ struct CuirassSurface {
         c.point=hit.point;c.relative=hit.relative;c.normal=hit.normal;
         c.time=0;c.zone=hit.zone;c.bone=hit.bone;
         ArmorResponse next=damage;
-        if(!next.strike(damage.bout,damage.item,hit.serial,c,hit.pressure()))return false;
+        const auto profile=hit.kind==WoundKind::Puncture?
+            ArmorResponse::Profile::Point:ArmorResponse::Profile::Broad;
+        if(!next.strike(damage.bout,damage.item,hit.serial,c,hit.pressure(),profile))return false;
         const bool partial=retain&&out.size==rest.size&&out.size>0;
         if(!(partial?updateNear(rest,out,next,hit.point):next.rebuild(rest,out,Travel)))return false;
         damage=next;
