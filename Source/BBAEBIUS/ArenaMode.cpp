@@ -722,7 +722,14 @@ struct FArenaRuntime
     bool GateTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaGateTest"));
     // FArenaRuntime development replay. The target is held in place between hits.
     // Inputs travel through APlayerController and the measured blade. Never synthesize a hit.
-    bool FootActionCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootActionCheck"));
+    const bool StepFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaStepFilm"));
+    const bool TripFilm=TestTrips&&RivalTripCheck&&FParse::Param(FCommandLine::Get(),TEXT("ArenaTripFilm"));
+    static void PhysicsShot(const TCHAR* Series,int Frame){
+        const auto Dir=FPaths::ProjectSavedDir()/Series;
+        if(!Frame)IFileManager::Get().MakeDirectory(*Dir,true);
+        FScreenshotRequest::RequestScreenshot(Dir/FString::Printf(TEXT("Frame%05d.png"),Frame),false,false);
+    }
+    bool FootActionCheck=StepFilm||FParse::Param(FCommandLine::Get(),TEXT("ArenaFootActionCheck"));
     static constexpr int StepSpan=146;
     unsigned StepLast=0;
     int StepMask=0,StepZones=0;
@@ -816,7 +823,9 @@ struct FArenaRuntime
             const double Side=FParse::Param(FCommandLine::Get(),TEXT("ArenaStepGrip"))?1.:-1.;
             Aim=Focus;Eye=Aim+FVector(-94,Side*506,30);Lens=56;
         }
-        if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+        if(StepFilm){
+            if(Test<4)PhysicsShot(TEXT("StepFilm"),CheckFrame-23);
+        }else if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
     }
     bool DirectionTest=FootActionCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
@@ -1656,7 +1665,9 @@ struct FArenaRuntime
         const bool ImpactMovie=ImpactCheck&&ImpactFilm&&CheckFrame>0&&CheckFrame<=3*ImpactFrames;
         const bool ShieldMovie=ShieldCheck&&ShieldFilm&&CheckFrame>0;
         const bool ShopMovie=ShopTest&&ShopFilm&&CheckFrame>0&&CheckFrame<=840;
-        if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie){
+        const bool StepMovie=StepFilm&&CheckFrame>=23&&CheckFrame<23+4*StepSpan;
+        const bool TripMovie=TripFilm&&CheckFrame>0&&CheckFrame<=2*FTripReview::Span;
+        if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie){
             // -nosound has no device pulling the queue. Run the same stereo
             // mixer into a bounded buffer and verify the horn has a signal.
             int16 ProbePCM[1024];
@@ -1667,13 +1678,15 @@ struct FArenaRuntime
                 const int N=FMath::Min(Remain,512);
                 Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
                 MixVoices(ProbePCM,N);
-                if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie)
+                if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie)
                     ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
                 if(Arrival.shot==Sand::StoryEntrance::Shot::Horn){
                     TeamSamples+=N;
                     for(int I=0;I<2*N;++I)StereoPeak=FMath::Max(StereoPeak,FMath::Abs(int(ProbePCM[I])));
                 }
             }
+            if(StepMovie&&CheckFrame==22+4*StepSpan)SaveProofAudio(TEXT("StepFilm"));
+            if(TripMovie&&CheckFrame==2*FTripReview::Span)SaveProofAudio(TEXT("TripFilm"));
             if(ShopMovie&&CheckFrame==840)SaveProofAudio(TEXT("ShopFilm"));
             if(ImpactMovie&&CheckFrame==3*ImpactFrames)SaveProofAudio(TEXT("ImpactFilm"));
             if(ShieldMovie&&CheckFrame==4*ShieldSpan)SaveProofAudio(TEXT("ShieldFilm"));
@@ -2178,7 +2191,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         FLooseGuards Free;
         auto CollectShield=[&](FPerformer& Man){Man.CollectGear(Free);};
         auto StepOver=[&](FPerformer& Man,const Sand::Fighter& F){
-            Man.Contacts.Step(F,Man.Pose->GroundResult,Free,Dt);
+            Man.Contacts.Step(F,Man.Pose->GroundResult,Free,Dt,Man.Skin);
         };
         CollectShield(Hero);
         if(Game.card.teams()){
@@ -2492,6 +2505,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->TestTrips){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->TripView(Eye,Aim,Lens,Post);
+        if(Runtime->TripFilm)Runtime->PhysicsShot(TEXT("TripFilm"),Runtime->CheckFrame-1);
     }
     if(Runtime->FractureCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
