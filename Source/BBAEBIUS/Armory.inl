@@ -521,6 +521,97 @@ struct LooseFit {
         return h;
     }
 };
+// Once the torso no longer fills the shoulder, open the attached garment
+// in the same plane used by the two socket faces. No live pose is edited.
+struct LooseSleeve {
+    // Soft cloth loses its shoulder support. Ease the excess fabric onto
+    // the upper arm while retaining the original cuff and surface folds.
+    // The axial, radial and tangent factors form the normal correction.
+    static Vertex drape(Vertex v,V axis){
+        const float z=dot(v.p,axis);
+        const V radial=v.p-axis*z;
+        const float r=radial.len();
+        if(r<.0001f)return v;
+        const V u=radial*(1/r);
+        const float span=fmaxf(0,r-.077f),back=fmaxf(0,-z-.023f);
+        const float a=1/(1+span/.016f),b=1/(1+back/.020f);
+        const float scale=(r-span*(1-a))/r;
+        const V axial=axis*dot(axis,v.n),across=u*dot(u,v.n);
+        v.p=radial*scale+axis*(z+back*(1-b));
+        v.n=((v.n-axial-across)*(1/scale)+axial*(1/(b*b))+across*(1/(a*a))).unit();
+        return v;
+    }
+    static constexpr float Seat=.0235f;
+    template<class Dress>
+    static bool open(const Mesh& original,V outward,V arm,const Dress& cut,float radius,Mesh& loose,Mesh& collar){
+        if(loose.size||collar.size||&loose==&collar||original.size<3||original.size%3||
+           !(outward.len()>.99f&&outward.len()<1.01f&&arm.len()>.99f&&arm.len()<1.01f&&
+             radius>.04f&&radius<.09f))return false;
+        // RivalDress emits the full fabric panel first, followed by the
+        // scales and their rivets. Only the shoulder strap retains metal.
+        int metal=original.size;
+        if(cut.left){
+            for(int i=0;i<original.size;i+=3)if(original.data[i].color==cut.plate){metal=i;break;}
+            if(!metal||metal==original.size)return false;
+        }
+        const V normal=outward.unit();
+        arm=arm.unit();
+        // A small continuous variation keeps neighbouring triangles
+        // on the same cut edge, including across the wrapped UV seam.
+        auto plane=[&](V p,bool rigid){
+            const float lift=dot(p,normal);
+            const float d=rigid?Seat+.010f-lift:lift;
+            return d-.003f-.0017f*sinf(115*p.x+90*p.y)-.0013f*cosf(141*p.y+54*p.z);
+        };
+        auto face=[](Mesh& output,Vertex a,Vertex b,Vertex c){
+            const V direction=cross((b.p-a.p)*1000,(c.p-a.p)*1000);
+            if(direction.len()<.0005f)return;
+            auto put=[&](Vertex p){output.put(p.p,p.n,p.color);};
+            put(a);
+            if(dot(direction,a.n+b.n+c.n)<0){put(c);put(b);}else{put(b);put(c);}
+        };
+        auto strip=[&](Mesh& output,V n,V a,V b,V c,V d,Tint tint){
+            auto tri=[&](V x,V y,V z){
+                V axis=cross((y-x)*1000,(z-x)*1000).unit();
+                if(dot(axis,n)<0)axis=axis*(-1);
+                face(output,{x,axis,tint},{y,axis,tint},{z,axis,tint});
+            };
+            tri(a,b,c);tri(a,c,d);
+        };
+        int borders=0;
+        for(int i=0;i<original.size;i+=3){
+            const bool rigid=i>=metal;
+            Mesh& output=rigid?collar:loose;
+            const V n=rigid?normal*(-1):normal;
+            Vertex v[3],poly[4],edge[2];int points=0,cuts=0;
+            for(int k=0;k<3;++k){
+                v[k]=original.data[i+k];
+                if(!rigid)v[k]=drape(v[k],arm);
+            }
+            for(int k=0;k<3;++k){
+                const Vertex a=v[k],b=v[(k+1)%3];
+                const float s=plane(a.p,rigid),t=plane(b.p,rigid);
+                if(s<=0)poly[points++]=a;
+                if((s<=0)==(t<=0))continue;
+                const float u=s/(s-t);
+                const Vertex p{mix(a.p,b.p,u),mix(a.n,b.n,u).unit(),a.color};
+                edge[cuts++]=p;poly[points++]=p;
+            }
+            for(int k=2;k<points;++k)face(output,poly[0],poly[k-1],poly[k]);
+            if(cuts!=2)continue;
+            ++borders;
+            const V a=edge[0].p,b=edge[1].p;
+            const V x=(a-n*dot(a,n)).unit(),y=(b-n*dot(b,n)).unit();
+            const V c=b-y*.004f-n*.003f,d=a-x*.004f-n*.003f;
+            // Retain the plate finish on the cut lip. Only the fabric
+            // edge turns under the recessed socket. Never cap its centre.
+            strip(output,n,a,b,c,d,edge[0].color);
+            if(!rigid&&edge[0].color==cut.cloth)
+                strip(output,n,d,c,y*(radius*.82f)-n*.013f,x*(radius*.82f)-n*.013f,shade(cut.cloth,.54f));
+        }
+        return borders>0&&loose.size>0;
+    }
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_GRIP_TEST
@@ -1234,6 +1325,7 @@ struct ArenaHelm {
 #include "Portrait.inl"
 #include "Components/BoxComponent.h"
 #include "PhysicsEngine/BodySetup.h"
+#include "WoundSurface.h"
 #include "PhysicsEngine/SphylElem.h"
 #include "CollisionQueryParams.h"
 // A detached helmet follows the existing physics piece. Only partition
@@ -1315,10 +1407,7 @@ struct FHelmFringe {
     }
 };
 
-static UProceduralMeshComponent* ForgePart(USceneComponent* Parent,FName Socket,const Sand::Mesh& Source,int32 HelmVertices=0){
-    auto* Item=NewObject<UProceduralMeshComponent>(Parent->GetOwner());
-    Item->SetupAttachment(Parent,Socket);
-    Item->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+static void FillForgedSection(UProceduralMeshComponent* Item,FName Socket,const Sand::Mesh& Source,int32 HelmVertices){
     TArray<FVector> P,N;
     TArray<FColor> Colors;
     TArray<FVector2D> UV;
@@ -1352,6 +1441,12 @@ static UProceduralMeshComponent* ForgePart(USceneComponent* Parent,FName Socket,
         Index.Add(I%3==0?I:I%3==1?I+1:I-1);
     }
     Item->CreateMeshSection(0,P,Index,N,UV,Colors,Tangents,false);
+}
+static UProceduralMeshComponent* ForgePart(USceneComponent* Parent,FName Socket,const Sand::Mesh& Source,int32 HelmVertices=0){
+    auto* Item=NewObject<UProceduralMeshComponent>(Parent->GetOwner());
+    Item->SetupAttachment(Parent,Socket);
+    Item->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    FillForgedSection(Item,Socket,Source,HelmVertices);
     Item->SetMaterial(0,LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_Patina.M_Patina")));
     Item->RegisterComponent();
     return Item;
@@ -1771,7 +1866,8 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     }
     Shape->SetWorldTransform(Frame);
     Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle);
-    if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*2.35);
+    if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*(Sand::LooseSleeve::Seat*100.));
+    if(LeftArm)Source.Part=Frame.InverseTransformPosition(SocketParent.TransformPosition(Source.Offset));
     Shape->SetCollisionProfileName("PhysicsActor");
     Shape->SetCollisionResponseToAllChannels(ECR_Ignore);
     Shape->SetCollisionObjectType(ECC_PhysicsBody);
@@ -1812,6 +1908,42 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
         if(Socket.IsNone()||Item==Sword||Item==Shield)continue;
         if(Socket==Bone || Skin->BoneIsChildOf(Socket,Bone)){
             Item->AttachToComponent(Piece,FAttachmentTransformRules::KeepRelativeTransform,Socket);
+            if(LeftArm&&Socket==Bone&&CastHead&&Sand::RivalDress::applies(Style,Equipment,Extra,Ally)&&
+               Skin->GetNumBones()==65&&Skin->GetMaterialIndex(TEXT("Weave"))!=INDEX_NONE){
+                auto* Panel=Cast<UProceduralMeshComponent>(Item);
+                const auto* Section=Panel&&Panel->GetNumSections()==1?Panel->GetProcMeshSection(0):nullptr;
+                if(Section&&Panel->GetRelativeTransform().Equals(FTransform::Identity,.0001)){
+                    const auto Cut=Sand::RivalDress::cut(Kit,Equipment);
+                    Sand::Mesh Intact,Open,Collar;
+                    Cut.shoulder(Intact,-1.f);
+                    // Match the issued garment, not another accessory on
+                    // the same socket. Leave unrecognised meshes untouched.
+                    bool Matched=Section->ProcVertexBuffer.Num()==Intact.size;
+                    for(int32 I=0;Matched&&I<Intact.size;I+=97)
+                        Matched=Section->ProcVertexBuffer[I].Position.Equals(WorldPoint(Intact.data[I].p),.001);
+                    const auto Facing=Pivot.InverseTransformVectorNoScale(-Axis.GetSafeNormal());
+                    const auto Along=Pivot.InverseTransformVectorNoScale((Skin->GetSocketLocation(Bend)-Pivot.GetLocation()).GetSafeNormal());
+                    if(Matched&&Sand::LooseSleeve::open(Intact,FLooseFit::Metres(Facing*100.),
+                        FLooseFit::Metres(Along*100.),Cut,Sand::WoundSurface::radius(Sand::Arm),Open,Collar)){
+                        // Match the donor's hidden vest section. Material
+                        // instances transfer to the piece, visibility does not.
+                        const int32 Vest=Skin->GetMaterialIndex(TEXT("Weave"));
+                        for(int32 L=0;L<Piece->GetSkeletalMeshAsset()->GetLODNum();++L)
+                            Piece->ShowMaterialSection(Vest,Vest,false,L);
+                        FillForgedSection(Panel,Socket,Open,0);
+                        if(Collar.size){
+                            // Keep the surviving rigid fragment on the harness.
+                            // Same owner, no collision, no weld and no new tick.
+                            auto* Trim=ForgePiece(Skin,Source.Parent,Collar);
+                            Trim->SetRelativeTransform(Pivot.GetRelativeTransform(SocketParent));
+                        }
+#if !UE_BUILD_SHIPPING
+                        UE_LOG(LogTemp,Display,TEXT("LOOSE_SLEEVE part=%u layers=%d original=%d open=%d collar=%d"),
+                            Shape->GetUniqueID(),Cut.left,Intact.size,Open.size,Collar.size);
+#endif
+                    }
+                }
+            }
             if(Item==Hair){Item->RemoveTickPrerequisiteComponent(Skin);Item->AddTickPrerequisiteComponent(Piece);}
         }
     }
