@@ -144,4 +144,72 @@ inline float roseLowest(const Mesh& mesh,V pivot,V upLocal){
     for(int i=1;i<mesh.size;++i)low=fminf(low,dot(mesh.data[i].p-pivot,n));
     return low;
 }
+
+// The victory row uses the same cut rose and garland as the distant crowd.
+// The extra buds are a tied spray, never extra flights or scoring events.
+struct VictoryFlowers {
+    static RoseMount bind(Mesh& m,bool wreath,int lod,unsigned dye){
+        using namespace Florist;
+        const int first=m.size;
+        const auto mount=roseGarland(m,wreath,lod,dye);
+        const V pivot=mount.pivot;
+        for(int i=first;i<m.size;++i){
+            auto& v=m.data[i];
+            if(wreath)v.p=v.p*1.29f;
+            else if(v.p.z>-.013f)v.p=(v.p+Up*.013f)*1.18f-Up*.013f;
+            if(v.color==Gold||v.color==Brass)v.color=0xffd869;
+            else if(((v.color>>16)&255)>((v.color>>8)&255)){
+                // Keep the folds dark, with warm, pale petal rims in the
+                // shaded rows. The base vertex material treats metal dyes
+                // specially. Use ordinary nonmetallic colour for pollen.
+                const float edge=cap((v.p.z+.008f)*15);
+                const unsigned c=shade(v.color,1.14f+.28f*edge);
+                const float light=.16f*edge;
+                const auto channel=[&](int b,int peak){
+                    return unsigned(((c>>b)&255)*(1-light)+light*peak);
+                };
+                v.color=(channel(16,255)<<16)|(channel(8,237)<<8)|channel(0,165);
+            }
+            if(v.color==Gold||v.color==Brass||v.color==Silver||v.color==Iron)v.color=0xffd869;
+        }
+        if(wreath)return {pivot,mount.calyx*1.29f};
+        constexpr Tint accents[]={0xffeca0,0xed4360,0xff973f,0xfff2dd,0xffbe4d};
+        const V radial=dir(.89f*dye+.28f);
+        const int start=m.size;
+        for(int i=0;i<2;++i){
+            const V axis=radial*(i?-1.f:1.f);
+            const V tip=axis*(i?.081f:.093f)+radial.right()*.022f-Up*(i?.054f:.031f);
+            const float scale=i?.82f:.91f;
+            post(m,pivot,tip-Up*(.013f*scale),.003f,.0024f,0x6e8d39,4);
+            bloom(m,tip,scale,accents[(dye+2*i)%5],lod?2:1,.62f*i+.94f*dye);
+            if(lod<2)leaf(m,mix(pivot,tip,.48f),axis,.083f,2);
+        }
+        post(m,pivot-Up*.012f,pivot+Up*.018f,.007f,.008f,0xe1bd65,6);
+        for(int i=start;i<m.size;++i){
+            auto& c=m.data[i].color;
+            if(c==Gold||c==Brass||c==Silver||c==Iron)c=0xffd869;
+        }
+        return mount;
+    }
+
+    struct Pose {
+        V x,y,z;
+        V turn(V v)const{return x*v.x+y*v.y+z*v.z;}
+        V vertical()const{return {x.z,y.z,z.z};}
+    };
+    static Pose pose(bool wreath,V path,float angle,float height,float rest){
+        const float u=cap(height/1.24f),air=u*u*(3-2*u);
+        // A wreath turns about its own axis while its plane precesses
+        // towards the sand. The soft rim rocks briefly on first contact.
+        const float bounce=rest>0&&rest<.36f?expf(-17*rest)*sinf(36*rest):0;
+        const float heading=wreath?atan2f(path.y,path.x)+.24f*sinf(angle*.67f):angle;
+        const float roll=wreath?angle:air*.64f*sinf(angle*.88f);
+        const float tilt=wreath?air*(1.02f+.28f*sinf(angle*.76f))+.32f*bounce:
+            Tau*.25f-.17f+air*.94f*sinf(angle)+.22f*bounce;
+        const V forward=dir(heading),lateral=forward.right();
+        const V high=forward*cosf(tilt)-Up*sinf(tilt);
+        return {high*cosf(roll)+lateral*sinf(roll),lateral*cosf(roll)-high*sinf(roll),
+            forward*sinf(tilt)+Up*cosf(tilt)};
+    }
+};
 } // namespace Sand
