@@ -161,11 +161,42 @@ struct BladeMount {
         BladeMount out;
         out.origin=pivot;out.z=motion.axis.unit();
         if(f.mounted)out.z=flankCut(f,front,pivot,out.z,local);
+        const auto& stance=f.posture.pose;
+        const bool footwork=!f.mounted&&!f.prone()&&(stance.duck+stance.slide+stance.jump+stance.land>0);
+        if(footwork)out.z=footCut(f,front,pivot,out.z,local,motion.line);
         const bool club=f.school==School::Open&&blunt&&!f.gear.weaponBroken;
         if(!f.severed&&!out.avoid(local,other,front,club))return {};
+        if(footwork)out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
         if(!out.align(front)||(!f.severed&&!out.clear(local,other)))return {};
         out.ready=true;
         return out;
+    }
+    // Change planes with the attacker's own wrist. No opponent, target zone
+    // or damage input is read here. A sidestep can still evade the whole swing.
+    static V footCut(const Fighter& f,V front,V pivot,V axis,const FallingBlade::Frame& local,
+                     AttackMotion::Line line){
+        const auto& stance=f.posture.pose;
+        const bool low=line==AttackMotion::Line::Low;
+        const bool high=line==AttackMotion::Line::Down;
+        if(!low&&!high)return axis;
+        const float amount=low?cap(stance.duck+stance.slide):stance.jump;
+        if(amount<=0)return axis;
+        const V side=front.right(),grip=pivot-f.p;
+        const float span=fmaxf(.50f,local.edge(local.extras).b.z);
+        float pitch=asinf(cap(axis.z,-1,1));
+        float yaw=atan2f(dot(axis,side),dot(axis,front));
+        if(low){
+            // The captured low sweep already bends the arm. Applying another
+            // standing cut angle after dropping the pelvis buried the blade.
+            const float contact=.44f-.09f*stance.slide;
+            const float dip=asinf(cap((contact-grip.z)/(.88f*span),-.62f,.29f));
+            pitch+=amount*(dip-pitch);
+        }
+        // Cross the sagittal plane in front of the shoulder during the apex.
+        const float weight=amount*(f.swing>0?cap(f.swing/.17f):cap(f.chamber));
+        const float reach=fmaxf(.45f,.87f*span*cosf(pitch));
+        yaw-=weight*cap(atan2f(dot(grip,side),reach),-.52f,.52f);
+        return ((front*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch)).unit();
     }
     // Keep the authored wind-up and recovery. Pass a downward strike on the
     // weapon side of the War Horse's jaw, not across the horse's neck.
@@ -1146,7 +1177,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
         if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
         if(F.block&&F.guardZone==Sand::Leg)Dir-=Up*.38;
-        if((F.trauma.falling()||F.prone())&&Sand::usesShield(Kit)&&!F.severed){
+        if((F.trauma.falling()||F.prone()||F.posture.pose.drop()>0)&&Sand::usesShield(Kit)&&!F.severed){
             const float Height=float(Shield->GetComponentLocation().Z)-F.p.z*100.f;
             const float Pitch=atan2f(float(Dir.Z),float(Dir.Size2D()));
             const float Lift=Sand::BladeMount::shieldTilt(Height,Pitch,GroundShield.Hull);
@@ -1196,9 +1227,11 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Lateral=WorldPoint(Grip.x)*.01;
         }
     }
-    if(F.trauma.falling()&&!F.swing){
-        double U=F.trauma.low;
-        Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
+    if(!F.swing&&(F.trauma.falling()||F.posture.pose.drop()>0)){
+        if(F.trauma.falling()){
+            double U=F.trauma.low;
+            Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
+        }
         const auto Raised=Sand::BladeMount::clearTip(F,Sand::BladeMount::mace(Equipment,Style),
             Metres(Sword->GetComponentLocation()).z-F.p.z,{float(Axis.X),float(Axis.Y),float(Axis.Z)});
         Axis=WorldPoint(Raised)*.01;
