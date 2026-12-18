@@ -267,6 +267,14 @@ struct BladeMount {
             const float contact=.44f-.09f*stance.slide;
             const float dip=asinf(cap((contact-grip.z)/(.88f*span),-.62f,.29f));
             pitch+=amount*(dip-pitch);
+            // The initial Low pose carries a standing-cut pitch of -32 deg.
+            // As the pelvis descends, tip down from the upright running grip
+            // over 60 ms of chamber time. Leave released attacks unchanged.
+            if(!f.swing&&f.held&&f.chamber<.40f){
+                const float readyPitch=.085f+.12f*stance.duck;
+                const float turn=CombatStep::ease(f.chamber/.40f);
+                pitch=readyPitch+(pitch-readyPitch)*turn;
+            }
         }
         // Cross the sagittal plane in front of the shoulder during the apex.
         const float weight=amount*(f.swing>0?cap(f.swing/.17f):cap(f.chamber));
