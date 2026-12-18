@@ -127,6 +127,63 @@ struct StrideWarp {
         return offset;
     }
 };
+// Reuse the existing saddle, impact and recovery clocks. No live fighter
+// access or separate fall timer is needed on the animation worker.
+struct SaddleAction {
+    bool wasSeated=false,ejected=false,lifted=false;
+    int sequence=0;
+    float strike=0,peel=0,twist=0,fold[2]={},reach[2]={};
+    static float ease(float t){t=cap(t);return t*t*(3-2*t);}
+    void step(const BodyReaction& body,float seat,float rootCm,float descent,
+              int take,float phase,float brace,float recovery){
+        strike=peel=twist=0;
+        for(int i=0;i<2;++i)fold[i]=reach[i]=0;
+        const bool leaving=wasSeated&&seat<=.5f;
+        wasSeated=seat>.5f;
+        if(!body.active||wasSeated||!body.low||!body.sequence){
+            sequence=0;ejected=lifted=false;
+            // Portrait24 slots Cut, Lunge, Heavy, with their authored
+            // contact frames. The gait and rein arms stay free on idle.
+            if(body.active&&wasSeated&&take>=4&&take<=6){
+                const float impact=take==6?11.f/24:8.f/17;
+                strike=ease((phase-.04f)/(impact-.04f))*ease((.89f-phase)/(.89f-impact))*(1-cap(brace));
+            }
+            return;
+        }
+        if(sequence!=body.sequence){
+            sequence=body.sequence;ejected=leaving;lifted=false;
+        }
+        // A gallop throw lifts only the root. The ordinary knockdown stays
+        // at sand height, and the bridge is 360 cm above this plane.
+        if(!body.support.grounded&&rootCm>1&&rootCm<105)lifted=true;
+        if(!landing()||body.support.grounded)return;
+        const float side=body.support.orientation==4?-1.f:1.f;
+        const float free=1-.68f*cap(recovery);
+        peel=ejected?1-ease((descent-.02f)/.43f):0;
+        for(int i=0;i<2;++i){
+            const float bias=(i?1.f:-1.f)*side;
+            const auto& limb=body.support.usable[i];
+            const float load=cap(body.buckle[i]/.52f)*free;
+            if(limb.knee)fold[i]=load*(.71f+.22f*bias);
+            if(limb.palm)reach[i]=load*(.60f-.17f*bias);
+        }
+        twist=side*.5f*(fold[0]+fold[1]);
+    }
+    bool landing()const{return ejected||lifted;}
+    // Sole coordinates in cm. The tread is linear across each row, so
+    // its two outer vertices suffice even when the boot rolls on its side.
+    static float bootLift(float bottom,float rise,float bank,float normal,float outside){
+        using Shoe=Footing::Sole;
+        float low=1000;
+        for(int row=0;row<Shoe::Rows;++row){
+            const float x=Shoe::x(row);
+            const float y=Shoe::y(row,bank<0?Shoe::Cols-1:0,outside);
+            low=fminf(low,bottom+x*rise+y*bank+Shoe::curve(x)*normal);
+        }
+        return cap(.25f-low,0,16);
+    }
+};
+
 // Right arm only. The proxy receives the current cue directly, including a
 // cancel, even if the captured overlay is still fading out or unavailable.
 struct CrawlArm {
@@ -349,6 +406,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::CrawlArm LowArm;
     Sand::HurtBlend Hurt;
     UAnimSequence* HurtBase=nullptr;
+    Sand::SaddleAction Saddle;
     FReinPose Rein;
     FTreadPose Treads;
     Sand::RiderBalance Balance;
@@ -410,6 +468,9 @@ struct FCastProxy final : FAnimInstanceProxy {
             if(A)TimeA=Gait.cycle*A->GetPlayLength();
             if(B&&T<1&&State->Previous>=1&&State->Previous<=3)TimeB=Gait.cycle*B->GetPlayLength();
         }
+        const float TakeSpan=A?A->GetPlayLength():0.f;
+        Saddle.step(Body,Seat,float(Root.Z),Crawl,State->Current,
+            TakeSpan>.001f?TimeA/TakeSpan:0.f,Brace,Measured.Recovery());
         SupportPose=Landing.sample(Body,Measured.Recovery());
         const float Free=1-Measured.Recovery();
         Crawl*=Free;Ready*=Free;Down*=Free;
@@ -609,6 +670,41 @@ struct FCastProxy final : FAnimInstanceProxy {
             AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Bend,Goal,false,1.,1.);
             Foot.SetRotation(Rotation);
             Bones[Upper]=Thigh.GetRelativeTransform(Shifted);
+            Bones[Lower]=Knee.GetRelativeTransform(Thigh);
+            Bones[End]=Foot.GetRelativeTransform(Knee);
+        }
+    }
+    // GroundPose suspends planting while knocked down. Correct only an
+    // intruding sole on the way down and up. Preserve ankle rotation and
+    // segment lengths, and leave the other leg and hip in the captured pose.
+    void LandBoots(FCompactPose& Bones){
+        if(!Saddle.landing()||!Footwork||!Footwork->Bound||Bones.GetNumBones()!=65)return;
+        using Index=FCompactPoseBoneIndex;
+        const auto& World=Footwork->World;
+        const FTransform Hips=Bones[Index(1)]*Bones[Index(0)];
+        for(int I=0;I<2;++I){
+            if(!Body.support.usable[I].sole||!Body.support.usable[I].knee)continue;
+            const Index Upper(I?9:16),Lower(I?10:17),End(I?11:18);
+            FTransform Thigh=Bones[Upper]*Hips,Knee=Bones[Lower]*Thigh,Foot=Bones[End]*Knee;
+            const FTransform Base=Footwork->Legs[I].Offset*Foot*World;
+            const float Raise=Sand::SaddleAction::bootLift(float(Base.GetLocation().Z),
+                float(Base.GetUnitAxis(EAxis::X).Z),float(Base.GetUnitAxis(EAxis::Y).Z),
+                float(Base.GetUnitAxis(EAxis::Z).Z),I?1.f:-1.f);
+            if(Raise<=.01f)continue;
+            const auto Angle=Foot.GetRotation();
+            const FVector Root=Thigh.GetLocation(),From=Foot.GetLocation()-Root;
+            const double Range=(Knee.GetLocation()-Root).Size()+(Foot.GetLocation()-Knee.GetLocation()).Size()-.05;
+            if(Range<1)continue;
+            const FVector Want=From+World.InverseTransformVectorNoScale(FVector(0,0,Raise));
+            const double Dz=FMath::Clamp(Want.Z,-Range,Range);
+            const double Flat=FMath::Min(Want.Size2D(),FMath::Sqrt(FMath::Max(0.,Range*Range-Dz*Dz)));
+            const FVector Goal=Root+Want.GetSafeNormal2D()*Flat+FVector(0,0,Dz);
+            FVector Pole=FVector::VectorPlaneProject(Knee.GetLocation()-Root,From.GetSafeNormal());
+            if(Pole.SizeSquared()<.01)Pole=FVector::UpVector;
+            const FVector Bend=Knee.GetLocation()+Pole.GetSafeNormal()*45.;
+            AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Bend,Goal,false,1.,1.);
+            Foot.SetRotation(Angle);
+            Bones[Upper]=Thigh.GetRelativeTransform(Hips);
             Bones[Lower]=Knee.GetRelativeTransform(Thigh);
             Bones[End]=Foot.GetRelativeTransform(Knee);
         }
@@ -831,6 +927,47 @@ struct FCastProxy final : FAnimInstanceProxy {
                 Twist(11,FVector::RightVector,-.39f+.27f*Body.hop);
                 Twist(6,FVector::ForwardVector,.64f-.22f*Body.hop);
             }
+            if(Saddle.strike>.001f){
+                // The existing take supplies the wind-up. Extend outside the
+                // mane, with the shield arm still beside the other rein.
+                Twist(2,FVector::RightVector,.16f*Saddle.strike);
+                Twist(2,FVector::ForwardVector,-.12f*Saddle.strike);
+                Twist(3,FVector::RightVector,.075f*Saddle.strike);
+                Reach(Out,6,FVector(98,41,123),.94f*Saddle.strike,1);
+                if(Body.shieldArm)Reach(Out,13,FVector(39,-39,121),.57f*Saddle.strike,-1);
+            }
+            if(Saddle.landing()&&!Body.support.grounded){
+                Twist(2,FVector::UpVector,.28f*Saddle.twist);
+                Twist(3,FVector::RightVector,.19f*FMath::Abs(Saddle.twist));
+                Twist(2,FVector::ForwardVector,-.23f*Saddle.twist);
+                for(int I=0;I<2;++I){
+                    const auto& Limb=Body.support.usable[I];
+                    const int Leg=I?9:16;
+                    const double Side=I?1.:-1.;
+                    if(Limb.knee&&Saddle.peel>.001f){
+                        // Release the stirrups over the first part of the
+                        // existing fall instead of snapping both legs closed.
+                        const auto PoseLeg=[&](int Id,FQuat Target){
+                            auto& Joint=Out.Pose[FCompactPoseBoneIndex(Id)];
+                            Joint.SetRotation(FQuat::Slerp(Joint.GetRotation(),Target,double(Saddle.peel)).GetNormalized());
+                        };
+                        const FQuat Mounted=FQuat(FVector::ForwardVector,.84*Side)*FQuat(FVector::RightVector,-.71);
+                        PoseLeg(Leg,Mounted);
+                        PoseLeg(Leg+1,Mounted.Inverse()*FQuat(FVector::RightVector,.44));
+                        if(Limb.sole)PoseLeg(Leg+2,FQuat(FVector::RightVector,-.36));
+                    }
+                    if(Limb.knee){
+                        const float Load=Saddle.fold[I]*(1-.66f*Saddle.peel);
+                        Twist(Leg,FVector::RightVector,-.69f*Load);
+                        Twist(Leg+1,FVector::RightVector,1.06f*Load);
+                        if(Limb.sole)Twist(Leg+2,FVector::RightVector,-.27f*Load);
+                    }
+                    if(Saddle.reach[I]>.001f){
+                        const FVector Goal=I?FVector(23,59,103):FVector(18,-53,123);
+                        Reach(Out,I?6:13,Goal,Saddle.reach[I],I?1:-1);
+                    }
+                }
+            }
             // One target per available arm, after torso and pelvis adjustments.
             for(int I=0;I<2;++I){
                 if(I==1&&LowArm.active){
@@ -846,6 +983,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         WarpStride(Out.Pose);
         if(Footwork)Footwork->Apply(Out.Pose);
+        LandBoots(Out.Pose);
         if(SealHand>0&&Out.Pose.GetNumBones()==65){
             // ClaspR closes around local +X. Constrain the centre of that
             // grasp to the stamp, then express its rotation in forearm space.
