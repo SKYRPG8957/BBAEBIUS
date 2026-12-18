@@ -1,0 +1,153 @@
+#define BBAEBIUS_SUPPER_MATH_ONLY
+#include "../Source/BBAEBIUS/StoryEpilogueScene.inl"
+#include <cassert>
+#include <cstdio>
+#include <memory>
+
+using namespace Sand;
+using namespace Sand::SupperAct;
+namespace {
+struct RayFace {float t=100;Tint color=0;};
+RayFace first(const Mesh& mesh,V eye,V mark){
+    const V ray=(mark-eye).unit();
+    RayFace result;
+    for(int i=0;i<mesh.size;i+=3){
+        const auto* v=mesh.data+i;
+        const V a=v[0].p,b=v[1].p-a,c=v[2].p-a;
+        const V h=cross(ray,c),d=eye-a;
+        const float det=dot(b,h);
+        if(fabsf(det)<1.e-9f)continue;
+        const float x=dot(d,h)/det;
+        if(x<0||x>1)continue;
+        const V n=cross(d,b);
+        const float y=dot(ray,n)/det;
+        if(y<0||x+y>1)continue;
+        const float t=dot(c,n)/det;
+        if(t>.01f&&t<result.t)result={t,v[0].color};
+    }
+    return result;
+}
+
+void valid(const Mesh& m){
+    assert(m.size>0&&m.size%3==0);
+    for(int i=0;i<m.size;i+=3){
+        const auto* v=m.data+i;
+        assert(cross(v[1].p-v[0].p,v[2].p-v[0].p).len()>1.e-10f);
+        for(int j=0;j<3;++j){
+            assert(std::isfinite(v[j].p.len()));
+            assert(fabsf(v[j].n.len()-1)<.002f);
+        }
+    }
+}
+// The non-hand vertices of each skin copy must stay inside its own
+// cuff, independently of the other hand and its attachment chain.
+void wrists(){
+    constexpr int bones[]={-1,0,1,2,3,4,5,5,2,8,9,10,10,1,13,14,2,16};
+    auto parent=[&](int i){return bones[i];};
+    for(int w:{5,10})for(int i=0;i<18;++i){
+        assert(belongs(i,w,parent)==(i>=w&&i<=w+2));
+        assert(!belongs(i,5,parent)||!belongs(i,10,parent));
+    }
+    auto wool=std::make_unique<Wool>();
+    Mesh m;
+    float bend=0,reach=0,contact=1;
+    for(int tick=0;tick<=120;++tick){
+        Film f;f.won=f.live=true;f.time=9.65+tick*.0825;
+        Cut cut;
+        auto& rig=cut.body;
+        rig.origin=stage({0,0,.42f});
+        rig.head=stage({.10f,0,1.077f});
+        rig.neck=stage({.06f,0,.955f});
+        const auto pose=at(f);
+        const V root=stage({.044f,.19f,.855f});
+        const auto s=grasp(f,pose,rig.head+V{-.105f,0,-.02f},root,.310326f,.316305f);
+        const auto r=solve(root,.310326f,.316305f,s.wrist,ElbowPole);
+        const V left=stage({.044f,-.19f,.855f});
+        rig.arms[0].shoulder=left;rig.arms[1]={root,r.mid,r.end};
+        for(int j=0;j<2;++j)cut.knees[j]=stage({.41f,j?.213f:-.213f,.451f});
+        cut.align();
+        const auto hand=cut.support(f,pose,.31f,.316f);
+        const auto l=solve(left,.31f,.316f,hand.wrist,Cut::LeftPole);
+        rig.arms[0]={left,l.mid,l.end};
+        assert(fabsf(dot(hand.x,hand.z))<1.e-4f);
+        bend=fmaxf(bend,360/Tau*acosf(cap(dot((l.mid-l.end).unit(),hand.z),-1,1)));
+        reach=fmaxf(reach,(l.end-hand.wrist).len());
+        m.size=0;cut.wear(m,*wool,pose);
+        valid(m);
+        if(f.time<=12.8||(f.time>=13.62&&f.time<=18.23)){
+            Game g;
+            const auto eye=inspect(f,g,rig.head,false).eye;
+            const V palm=l.end+hand.palm();
+            contact=fminf(contact,first(m,eye,palm).t-(eye-palm).len());
+        }
+        assert((tuck(rig.arms[0])-tuck(rig.arms[1])).len()>.18f);
+        m.size=0;cuff(m,*wool,rig);
+        assert(m.size==2*Wool::Sides*5*6);
+        for(int side=0;side<2;++side){
+            const auto& arm=rig.arms[side];
+            const V anchor=tuck(arm);
+            const V axis=(arm.wrist-arm.elbow).unit();
+            assert(dot(arm.wrist-anchor,axis)>.054f);
+            for(int i=0;i<Wool::Sides;++i){
+                const auto* rim=m.data+(side*Wool::Sides+i)*30;
+                assert((rim[0].p-wool->sleeves[side].at(i,Wool::Length).p).len()<1.e-5f);
+                const V inward=rim[24].p-anchor;
+                assert((inward-axis*dot(inward,axis)).len()>.015f);
+            }
+            for(int a:{-1,1})for(int b:{-1,1})for(int c:{-1,1}){
+                const V delta=V{1.8f*a,2.2f*b,2.6f*c}*InsideCuff;
+                assert((anchor+delta-anchor).len()<.001f);
+            }
+        }
+    }
+    std::printf("left wrist %.2f deg, residual %.4f mm, palm to cloth sight margin %.2f mm\n",
+        bend,1000*reach,1000*contact);
+    assert(bend<30&&reach<.0001f&&contact>.001f);
+}
+}
+int main(){
+    wrists();
+    Mesh was,now;
+    Film::buildSet(was);
+    courtyard(now);
+    valid(now);
+    Film f;f.won=f.live=true;
+    Game g;
+    const V head=stage({.10f,0,1.077f});
+    int rays=0,previous=0,covered=0,arches=0,visible=0;
+    float furthest=0;
+    for(double t:{9.65,10.81,14.35,17.41})for(bool side:{false,true})for(float aspect:{16.f/9,21.f/9}){
+        f.time=t;
+        const auto c=inspect(f,g,head,side);
+        const V forward=(c.aim-c.eye).unit(),right=forward.right().unit(),up=cross(forward,right);
+        const float lens=tanf(fov(c.lens,aspect)*Tau/720);
+        int above=0,inside=0,keys=0;
+        // Cast all the way to both frame edges. Only include rays with
+        // the horizon or the sky at their far end, so the floor cannot pass.
+        for(int col=-17;col<=17;++col)for(int row=-1;row<=12;++row){
+            const V d=forward+(right*(col/17.f)+up*(row/(12*aspect)))*lens;
+            if(d.z<0)continue;
+            const RayFace h=first(now,c.eye,c.eye+d);
+            previous+=first(was,c.eye,c.eye+d).t<7;
+            ++above;inside+=h.t<7;
+            furthest=fmaxf(furthest,h.t);
+            keys+=h.color==0xdcc49e;
+        }
+        rays+=above;covered+=inside;arches+=keys;
+        assert(above>80&&inside==above);
+        assert(keys>0);
+    }
+    // Check the full camera move with the new opaque bays in place.
+    for(int rate:{30,60,120})for(int i=0;i<Film::End*rate;++i){
+        f.time=double(i)/rate;
+        const auto c=inspect(f,g,head,false);
+        V target=c.aim;
+        if(f.shot()==Film::Drift)target=Film::flight((float(f.time)-2.65f)/5.63f);
+        if(f.shot()==Film::Supper||f.shot()==Film::Plea)target=head+V{-.105f,0,-.02f};
+        assert(first(now,c.eye,target).t>(target-c.eye).len()+.05f);
+        ++visible;
+    }
+    std::printf("arcade %d triangles, horizon %d -> %d/%d, max %.2f m, keystone %d, sightlines %d\n",
+        now.size/3,previous,covered,rays,furthest,arches,visible);
+    assert(previous<covered/2);
+}

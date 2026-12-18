@@ -2,6 +2,7 @@
 #include "FacePerformance.h"
 #include "CourtPerformance.h"
 #include "RoyalCloth.h"
+#include "ArmorerRoom.h"
 
 // Absolute film time, metres, +Z up. Neither scrubbing nor an extra draw
 // at the same time may advance a constraint, a blink or a grain of ash.
@@ -249,18 +250,53 @@ inline Film::Camera inspect(const Film& f,const Game& g,V head,bool side){
     if(f.shot()==Film::Supper||f.shot()==Film::Plea){
         // Keep the spoon arm on the far side. The alternate angle looks
         // across the lips, clear of the handle, without turning the actor.
-        c.eye=side?V{-.065f,1.93f,1.04f}:V{-1.51f,.89f,1.19f};
+        c.eye=side?V{-.065f,1.93f,1.015f}:V{-1.51f,.89f,1.097f};
+        c.aim.z+=f.shot()==Film::Supper?.073f:.039f;
     }else if(f.shot()==Film::Release)c.eye.y=-c.eye.y;
     return c;
+}
+using Wool=Court::RoyalCloth;
+
+// One skinned instance per cuff. The other hand must not share its
+// collapse point, or skin triangles can bridge across the entire chest.
+constexpr float InsideCuff=.0001f;
+inline V tuck(const Wool::Arm& arm){return mix(arm.wrist,arm.elbow,.205f);}
+template<class Parent> inline bool belongs(int bone,int wrist,Parent parent){
+    for(int i=bone;i>=0;i=parent(i))if(i==wrist)return true;
+    return false;
+}
+inline void cuff(Mesh& m,Wool& wool,const Wool::Rig& rig){
+    for(int arm=0;arm<2;++arm){
+        const auto& a=rig.arms[arm];
+        const V axis=(a.wrist-a.elbow).unit(),center=mix(a.elbow,a.wrist,.94f);
+        auto loop=[&](int i,int k){
+            const auto raw=wool.sleeves[arm].at(i,Wool::Length).p;
+            const auto n=(raw-center).unit();
+            if(k==0)return raw;
+            if(k==1)return a.wrist+axis*.005f+n*.052f;
+            if(k==2)return a.wrist+axis*.014f+n*.049f;
+            if(k==3)return a.wrist+axis*.016f+n*.033f;
+            return tuck(a)+n*.019f;
+        };
+        for(int i=0;i<Wool::Sides;++i){
+            for(int j=0;j<4;++j){
+                const V radial=loop(i,0)-center;
+                const V normal=j==3?radial*(-1):j==2?axis:radial;
+                Court::patch(m,loop(i,j),loop(i+1,j),loop(i+1,j+1),loop(i,j+1),
+                    normal,j==1?0x987147u:j==3?0x36251cu:0x543929u);
+            }
+            Court::patch(m,loop(i,4),loop(i+1,4),loop(i+1,4)-axis*.007f,loop(i,4)-axis*.007f,
+                center-loop(i,0),0x312016);
+        }
+    }
 }
 
 // Cut the front over both raised thighs. The back ends at the seat.
 // The shoulder line, neck, pelvis and knees all come from this pose.
-using Wool=Court::RoyalCloth;
 struct Cut {
     Wool::Rig body;
     V knees[2];
-    static constexpr int Width=64,Rows=17;
+    static constexpr int Width=64,Rows=20;
     static constexpr Tint Dye=0x604839,Seam=0x876745;
     void align(){
         body.side=(body.arms[1].shoulder-body.arms[0].shoulder).unit();
@@ -268,7 +304,8 @@ struct Cut {
         body.up=cross(body.front,body.side);
     }
     static float square(float x){return x*(1.50f-.50f*x*x);}
-    void wear(Mesh& m,Wool& cloth,const Pose& p)const{
+    using Panel=Wool::Panel<Width,Rows>;
+    void drape(Panel& panel,const Pose& p)const{
         const auto& r=body;
         const V mid=mix(r.arms[0].shoulder,r.arms[1].shoulder,.5f);
         const V lap=mix(knees[0],knees[1],.5f);
@@ -277,7 +314,6 @@ struct Cut {
         const float breath=.009f*p.belly+.012f*p.belch+.006f*p.breath;
         // A continuous loom from the neckline to the hem. Use one ring
         // per station so a loose front never grows a pointed centre seam.
-        Wool::Panel<Width,Rows> panel;
         for(int i=0;i<Width;++i){
             const float a=Tau*i/Width,c=cosf(a),s=sinf(a);
             const float fold=.0045f*sinf(11*a+.53f)+.002f*sinf(23*a);
@@ -314,13 +350,53 @@ struct Cut {
             panel.at(i,15).p=hem+Up*(drape-.065f)+radial*.017f;
             panel.at(i,16).p=hem+Up*(drape-.142f)+radial*.029f;
             panel.at(i,17).p=hem+Up*(drape-.158f)+radial*.031f;
+            // Let the hem hang beyond the seated knees and stool.
+            const V edge={hem.x,hem.y,.068f+.009f*sinf(3*a)+fold};
+            panel.at(i,18).p=mix(panel.at(i,17).p,edge,.55f)+radial*(.011f+fold);
+            panel.at(i,19).p=edge+Up*.023f+radial*(.023f+fold);
+            panel.at(i,20).p=edge+radial*(.022f+fold);
         }
+    }
+    struct Support {
+        V x,z,wrist;
+        V palm()const{
+            const auto p=CourtAct::palm(true);
+            return x*p.x+cross(z,x)*p.y+z*p.z;
+        }
+    };
+    static constexpr V LeftPole{.28f,.79f,-1};
+    Support support(const Film& f,const Pose& p,float a,float b)const{
+        // Touch the drape, not the knee joint inside it. Move across
+        // the tunic with the breath, lifting over the edge of the belt.
+        Panel panel;
+        drape(panel,p);
+        const float u=f.phase(12.80f,.82f)-f.phase(18.23f,.86f);
+        const V root=body.arms[0].shoulder;
+        const V thigh=panel.at(-5,13).p,belly=panel.at(-2,10).p;
+        const V outward=mix(Up,body.front,u).unit();
+        const V goal=mix(thigh,belly,u)+outward*(.005f+.061f*sinf(u*Tau*.5f));
+        Support hand{{},{},goal};
+        for(int i=0;i<9;++i){
+            const auto l=solve(root,a,b,hand.wrist,LeftPole);
+            const V back=(l.mid-l.end).unit();
+            hand.x=cross(back,outward).unit();
+            hand.z=(back-outward*(dot(outward,back)*.59f)).unit();
+            hand.wrist=goal-hand.palm();
+        }
+        return hand;
+    }
+    void wear(Mesh& m,Wool& cloth,const Pose& p)const{
+        Panel panel;
+        drape(panel,p);
+        const auto& r=body;
+        const V mid=mix(r.arms[0].shoulder,r.arms[1].shoulder,.5f);
         const int start=m.size;
         panel.surface(m,Wool::Rig{},[](int i,int j){
-            return shade(j==1||j==16?Seam:j==10?0x493127u:Dye,
+            return shade(j==1||j==19?Seam:j==10?0x493127u:Dye,
                 .93f+.049f*sinf(3.3f*i+j*.21f)+.046f*cosf(.7f*i-j*.28f));
         },false);
         sleeves(m,cloth,r);
+        cuff(m,cloth,r);
         // Fold the sleeve caps into the yoke. Each outer vertex is the
         // actual sleeve root, including at the maximum elbow flexion.
         for(int arm=0;arm<2;++arm){
@@ -339,18 +415,97 @@ struct Cut {
         for(int i=start;i<m.size;++i)m.data[i].n=m.data[i].n.unit();
     }
 };
+
+// The old colonnade is on the camera side of the diner. Continue it
+// around the lane, beyond the actor, without crossing the flight of ash.
+inline void courtyard(Mesh& m){
+    using Plane=Shop::Interior::Plane;
+    constexpr V X{1,0,0},Y{0,1,0};
+    Shop::Interior::ShopRoom set{m};
+    auto bay=[&](const Plane& p,int index){
+        constexpr float spring=1.133f,r=.573f,w=.142f,half=.89f;
+        // Recessed shutters stand behind the reveal, with a worn sill.
+        set.slab(p,0,2.58f,half*2,5.2f,-.305f,.042f,0x382831);
+        for(int i=-4;i<=4;++i){
+            set.slab(p,i*.123f,.91f,.121f,1.82f,-.243f,.036f,
+                shade(index%2?0x504239u:0x49362eu,.84f+.11f*cosf(i*4.9f)));
+        }
+        for(float z:{.29f,1.33f})set.slab(p,0,z,1.13f,.051f,-.207f,.029f,0x2d2224);
+        for(float side:{-1.f,1.f}){
+            // A deep jamb and a low plinth below the reused stone arch.
+            set.slab(p,side*(r+w*.5f),(spring-.017f)*.5f,w,spring-.017f,-.258f,.268f,0x7a5943);
+            set.slab(p,side*(half+r+w)*.5f,.971f,half-r-w,1.942f,-.222f,.22f,0x956b51);
+            for(int j=0;j<4;++j){
+                set.slab(p,side*(r+w*.5f),.128f+.256f*j,w+.015f,.251f,0,.104f,
+                    shade(0xbe926au,.85f+.047f*j));
+            }
+            set.slab(p,side*(r+w*.5f),.102f,w+.113f,.202f,.007f,.158f,0x856347);
+        }
+        for(int k=0;k<22;++k){
+            auto stone=[&](int i,float radius,float depth){
+                const float a=Tau*.5f*i/22;
+                return p.at(radius*cosf(a),spring+radius*sinf(a),depth);
+            };
+            const V a=stone(k,r,-.21f),b=stone(k+1,r,-.21f);
+            Court::patch(m,a,b,stone(k+1,r,.006f),stone(k,r,.006f),
+                p.origin+Up*spring-a,0x77503b);
+            auto fill=[&](int i){return p.at((r+w)*cosf(Tau*.5f*i/22),1.942f);};
+            Court::patch(m,stone(k,r+w,0),stone(k+1,r+w,0),fill(k+1),fill(k),p.front(),0x986f53);
+        }
+        set.arch(p,spring,r,w,11);
+        set.slab(p,0,.17f,1.14f,.34f,-.137f,.136f,0x73533b);
+        set.slab(p,0,.36f,1.18f,.068f,-.15f,.235f,0x9b7650);
+        set.slab(p,0,2.04f,1.78f,.193f,-.17f,.27f,0x71503b);
+        set.slab(p,0,3.66f,1.78f,3.08f,-.167f,.169f,0x967254);
+        for(int j=0;j<7;++j)set.course(p,-half,half,2.142f+j*.407f,2.549f+j*.407f,.71f,
+            j==1?0x93573bu:0xb68c65u);
+        if(index%2==0){
+            set.jar(p.at(-.28f,.394f,-.04f),.79f,0x9d593a,true);
+            set.jar(p.at(.025f,.394f,-.045f),.58f,0x835134,false);
+            set.jar(p.at(.29f,.394f,-.045f),.69f,0x805e40,true);
+        }else{
+            for(int i=-4;i<=4;++i){
+                const float h=.68f+.022f*cosf(i*3.1f);
+                set.slab(p,i*.099f,.396f+h*.5f,.099f,h,-.098f,.026f+.012f*cosf(i*2.f),
+                    shade(0x694034,.83f+.093f*cosf(i*3.2f)));
+            }
+            set.slab(p,0,1.11f,.98f,.045f,-.12f,.093f,0x50311e);
+        }
+    };
+    for(int i=-2;i<=2;++i){
+        if(i>-2)bay({{2.63f,-.68f+1.78f*i,0},Y*(-1),Up},i+2);
+        if(i<2)bay({{1.12f+1.78f*i,-2.33f,0},X*(-1),Up},i+5);
+    }
+    // A low hearth bench, water jars and woven rushes break up the
+    // floor grid. Reuse the shop's pottery and the cast's metalwork.
+    for(float x:{-.61f,.53f})for(float y:{-1.94f,-1.59f})
+        set.box({x,y,.173f},.063f,.069f,.346f,0x523323);
+    set.box({-.04f,-1.765f,.351f},1.336f,.47f,.052f,0x794b2c);
+    set.jar({-.45f,-1.77f,.377f},1.32f,0xa85f38,false);
+    set.jar({-.062f,-1.79f,.377f},.76f,0x825139,true);
+    set.jar({1.70f,-.90f,0},1.66f,0x98543b,true);
+    set.jar({1.93f,-.47f,0},1.10f,0x805941,false);
+    for(int j=0;j<24;++j){
+        V base={1.49f,-.21f+.042f*j,.007f};
+        set.box(base,.82f,.042f,.010f,shade(j%9==1?0x644436u:0x9c7850u,.87f+.07f*sinf(1.9f*j)));
+    }
+}
 } // namespace Sand::SupperAct
 
 #if !defined(BBAEBIUS_SUPPER_MATH_ONLY)
 #if defined(WITH_ENGINE) && WITH_ENGINE
 #include "AnimationRuntime.h"
 #include "Components/PoseableMeshComponent.h"
+#if !UE_BUILD_SHIPPING
+#include "Rendering/SkeletalMeshRenderData.h"
+#include "SkeletalRenderPublic.h"
+#endif
 
 // Keep this poseable copy separate from the champion. Its head is the
 // team's projected cast portrait on the sampled, unscaled skull frame.
 struct FEpilogueDiner {
     using V=Sand::V;
-    UPoseableMeshComponent* Body=nullptr;
+    UPoseableMeshComponent *Body=nullptr,*LeftHand=nullptr;
     USkeletalMesh* Model=nullptr;
     UProceduralMeshComponent* Face=nullptr;
     TUniquePtr<FCombatThroat> Join;
@@ -401,17 +556,26 @@ struct FEpilogueDiner {
         const auto& Rest=FPortrait::For(Sand::SupperAct::DinerRole);
         auto* Material=FPortrait::Surface();
         if(!Material||Rest.Points.Num()<478)return false;
-        // Face also carries the trapezius. Keep it and Skin, suppress only
-        // the skinned head and the modern uniform, including its hair cards.
-        const int Skin=Body->GetMaterialIndex(TEXT("Skin")),Trap=Body->GetMaterialIndex(TEXT("Face"));
+        // Skin is shared by the torso, knees and hands in this asset.
+        // Keep one isolated wrist subtree per copy, not two full bodies.
+        const int Skin=Body->GetMaterialIndex(TEXT("Skin"));
         const int Nails=Body->GetMaterialIndex(TEXT("Nails"));
-        if(Skin==INDEX_NONE||Trap==INDEX_NONE)return false;
-        for(int I=0;I<Body->GetNumMaterials();++I)if(I!=Skin&&I!=Trap&&I!=Nails)
-            for(int L=0;L<Model->GetLODNum();++L)Body->ShowMaterialSection(I,I,false,L);
-        if(auto* SkinShade=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade")))
-            for(int I:{Skin,Trap})if(auto* Dye=Body->CreateDynamicMaterialInstance(I,SkinShade))
+        if(Skin==INDEX_NONE)return false;
+        LeftHand=NewObject<UPoseableMeshComponent>(Owner);
+        LeftHand->SetupAttachment(Root);
+        LeftHand->SetRelativeLocationAndRotation(WorldPoint(Sand::SupperAct::Seat),FRotator(0,180,0));
+        LeftHand->SetSkinnedAssetAndUpdate(Model);
+        LeftHand->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        LeftHand->SetForcedLOD(1);
+        LeftHand->SetBoundsScale(1.55f);
+        LeftHand->RegisterComponent();
+        auto* SkinShade=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_SkinShade.M_SkinShade"));
+        for(auto* Part:{Body,LeftHand}){
+            for(int I=0;I<Part->GetNumMaterials();++I)if(I!=Skin&&I!=Nails)
+                for(int L=0;L<Model->GetLODNum();++L)Part->ShowMaterialSection(I,I,false,L);
+            if(SkinShade)if(auto* Dye=Part->CreateDynamicMaterialInstance(Skin,SkinShade))
                 Dye->SetVectorParameterValue(TEXT("Variation"),FLinearColor(.64f,.43f,.37f));
-        Body->HideBoneByName(TEXT("head"),PBO_None);
+        }
         Face=NewObject<UProceduralMeshComponent>(Owner);
         Face->SetupAttachment(Body);
         Face->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -541,6 +705,79 @@ struct FEpilogueDiner {
         }
         return here(Sand::SupperAct::bite(Vertex(13),Vertex(14)));
     }
+    void Isolate(UPoseableMeshComponent* Part,FName Hand,const FTransform& Real,V center){
+        const auto& Ref=Model->GetRefSkeleton();
+        const int Wrist=Part->GetBoneIndex(Hand);
+        FTransform Anchor;
+        Anchor.SetLocation(WorldPoint(Sand::SupperAct::actor(center)));
+        Anchor.SetScale3D(FVector(Sand::SupperAct::InsideCuff));
+        auto& Pose=Part->BoneSpaceTransforms;
+        auto Parent=[&](int bone){return Ref.GetParentIndex(bone);};
+        // Restore the wrist in component space. Its descendants retain
+        // their original parent-relative transforms and finger morphs.
+        // Everything else is identity under the same tiny root frame.
+        for(int I=0;I<Pose.Num();++I){
+            if(I==Wrist)Pose[I]=Real.GetRelativeTransform(Anchor);
+            else if(!Sand::SupperAct::belongs(I,Wrist,Parent))
+                Pose[I]=Parent(I)==INDEX_NONE?Anchor:FTransform();
+        }
+        Part->ActiveMorphTargets.Reset();
+        Part->MorphTargetWeights.Reset();
+        FAnimationRuntime::AppendActiveMorphTargets(Model,Curves,Part->ActiveMorphTargets,Part->MorphTargetWeights);
+        Part->RefreshBoneTransforms();
+    }
+#if !UE_BUILD_SHIPPING
+    unsigned Probed=0;
+    void InspectVertices(UPoseableMeshComponent* Part,FName Hand,V center,int side,double time){
+        using namespace Sand::SupperAct;
+        const auto& Ref=Model->GetRefSkeleton();
+        const int Wrist=Part->GetBoneIndex(Hand);
+        const auto& Transforms=Part->GetComponentSpaceTransforms();
+        if(Transforms.Num()!=Ref.GetNum())return;
+        const auto Bounds=Model->GetImportedBounds();
+        // Enclose every non-hand influence, even if a cooked vertex
+        // buffer is GPU-only. Linear skinning preserves this convex hull.
+        float hull=0;
+        for(int I=0;I<Ref.GetNum();++I){
+            if(belongs(I,Wrist,[&](int J){return Ref.GetParentIndex(J);}))continue;
+            const auto BindPose=FTransform(Model->GetComposedRefPoseMatrix(I));
+            for(int K=0;K<8;++K){
+                const FVector Sign(K&1?1.:-1.,K&2?1.:-1.,K&4?1.:-1.);
+                const FVector Corner=Bounds.Origin+Bounds.BoxExtent*Sign;
+                const auto P=Transforms[I].TransformPosition(BindPose.InverseTransformPosition(Corner));
+                hull=fmaxf(hull,(stage(M(P))-center).len());
+            }
+        }
+        int total=0,inside=0,outside=0;
+        float farthest=0;
+        const auto* Data=Model->GetResourceForRendering();
+        if(Data&&!Model->HasPendingInitOrStreaming()&&Data->LODRenderData.Num()&&Data->PendingFirstLODIdx==0){
+            const auto& LOD=Data->LODRenderData[0];
+            const auto& Positions=LOD.StaticVertexBuffers.PositionVertexBuffer;
+            const auto* Weights=LOD.GetSkinWeightVertexBuffer();
+            if(Positions.GetAllowCPUAccess()&&Positions.GetVertexData()&&Weights&&
+               Weights->GetNeedsCPUAccess()&&Weights->GetNumVertices()==Positions.GetNumVertices()){
+                // A synchronous CPU fetch includes the actual finger
+                // morphs. Run only at two explicit QA poses, never in play.
+                TArray<FFinalSkinVertex> Vertices;
+                const V palm=stage(M(Transforms[Wrist].GetLocation()));
+                Part->GetCPUSkinnedVertices(Vertices,0);
+                for(const auto& Vertex:Vertices){
+                    const auto P=stage(M(FVector(Vertex.Position)));
+                    ++total;
+                    if((P-center).len()<=.001f)++inside;
+                    const float reach=(P-palm).len();
+                    if(!std::isfinite(reach)||reach>.255f)++outside;
+                    farthest=fmaxf(farthest,reach);
+                }
+            }
+        }
+        UE_LOG(LogTemp,Display,TEXT("E_DINER_OUTLINE t=%.3f arm=%d nonhand_hull_mm=%.3f cpu_vertices=%d tucked=%d max_wrist_mm=%.2f over_255mm=%d"),
+            time,side,hull*1000.,total,inside,farthest*1000.,outside);
+        if(outside||hull>.001f)UE_LOG(LogTemp,Warning,TEXT("E_DINER_OUTLINE unexpected skin beyond cuff or hand."));
+        if(!total)UE_LOG(LogTemp,Warning,TEXT("E_DINER_OUTLINE CPU vertices unavailable. Check editor LOD0 with Allow CPU Access."));
+    }
+#endif
     void Perform(const Sand::StoryEpilogue& f,Sand::Mesh& m,V& head,V& lip){
         using namespace Sand::SupperAct;
         const Pose p=at(f);
@@ -572,24 +809,10 @@ struct FEpilogueDiner {
         const FQuat R=FRotationMatrix::MakeFromXZ(facing(grip.x),facing(grip.z)).ToQuat();
         Limb(TEXT("upperarm_r"),TEXT("lowerarm_r"),TEXT("hand_r"),Sand::SupperAct::actor(grip.wrist),
              {-ElbowPole.x,-ElbowPole.y,ElbowPole.z},R);
-        const float press=f.phase(12.80f,.82f)-f.phase(18.23f,.86f);
-        const FQuat L=FQuat(FVector::UpVector,1.12*press)*FQuat(FVector::RightVector,-.31);
-        const V rest=Sand::mix({.32f,-.24f,.535f},{.26f+.025f*p.belly,-.085f,.595f},press);
-        Limb(TEXT("upperarm_l"),TEXT("lowerarm_l"),TEXT("hand_l"),
-             rest-M(L.RotateVector(WorldPoint(Sand::CourtAct::palm(true)))),{-.28f,-.79f,-1},L);
         Curves.Add(TEXT("ClaspR"),1.f);
         Curves.Add(TEXT("FoldR"),.86f);
         Curves.Add(TEXT("ClaspL"),.13f);
         Curves.Add(TEXT("FoldL"),.23f);
-        // No duplicate facial morphs on the hidden head.
-        Body->BoneSpaceTransforms[Body->GetBoneIndex(TEXT("head"))].SetScale3D(FVector(.0001));
-        Body->ActiveMorphTargets.Reset();
-        Body->MorphTargetWeights.Reset();
-        FAnimationRuntime::AppendActiveMorphTargets(Model,Curves,Body->ActiveMorphTargets,Body->MorphTargetWeights);
-        Body->RefreshBoneTransforms();
-        const auto Hand=Body->GetSocketTransform(TEXT("hand_r"),RTS_Component);
-        const V actual=stage(M(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(false)))));
-        utensil(m,s,p.food,actual);
         Cut cut;
         auto& rig=cut.body;
         rig.origin=joint(TEXT("pelvis"));
@@ -601,7 +824,29 @@ struct FEpilogueDiner {
             cut.knees[i]=joint(i?"calf_r":"calf_l");
         }
         cut.align();
+        auto& bare=rig.arms[0];
+        const auto hold=cut.support(f,p,(bare.shoulder-bare.elbow).len(),(bare.wrist-bare.elbow).len());
+        const auto pole=Cut::LeftPole;
+        const FQuat L=FRotationMatrix::MakeFromXZ(facing(hold.x),facing(hold.z)).ToQuat();
+        Limb(TEXT("upperarm_l"),TEXT("lowerarm_l"),TEXT("hand_l"),
+             Sand::SupperAct::actor(hold.wrist),{-pole.x,-pole.y,pole.z},L);
+        bare.elbow=joint(TEXT("lowerarm_l"));bare.wrist=joint(TEXT("hand_l"));
+        const FTransform Left=Bone(TEXT("hand_l")),Right=Bone(TEXT("hand_r"));
+        LeftHand->BoneSpaceTransforms=Body->BoneSpaceTransforms;
+        Isolate(LeftHand,TEXT("hand_l"),Left,tuck(rig.arms[0]));
+        Isolate(Body,TEXT("hand_r"),Right,tuck(rig.arms[1]));
+        const auto Hand=Body->GetSocketTransform(TEXT("hand_r"),RTS_Component);
+        const V actual=stage(M(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(false)))));
+        utensil(m,s,p.food,actual);
         cut.wear(m,*Cloth,p);
+#if !UE_BUILD_SHIPPING
+        const unsigned Key=f.time>=14.05?2u:f.time>=10.79?1u:0u;
+        if(Key&&!(Probed&Key)&&FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerProbe"))){
+            Probed|=Key;
+            InspectVertices(LeftHand,TEXT("hand_l"),tuck(rig.arms[0]),0,f.time);
+            InspectVertices(Body,TEXT("hand_r"),tuck(rig.arms[1]),1,f.time);
+        }
+#endif
 #if !UE_BUILD_SHIPPING
         if(FParse::Param(FCommandLine::Get(),TEXT("ArenaNoonCheck"))&&f.time>=9.50&&f.time<=12.30)
             UE_LOG(LogTemp,Display,TEXT("E_DINER t=%.3f portrait=%d lip_vertices=13,14 grip_mm=%.2f lip_mm=%.2f wrist_deg=%.2f side=%d"),
@@ -651,6 +896,9 @@ struct FStoryEpilogueScene {
         Root->SetWorldLocation(Origin());
         Sand::Mesh StaticSet;
         Sand::StoryEpilogue::buildSet(StaticSet);
+#if defined(WITH_ENGINE) && WITH_ENGINE
+        Sand::SupperAct::courtyard(StaticSet);
+#endif
         const auto Seat=Sand::SupperAct::Seat;
         StaticSet.rod(Seat+Sand::Up*.264f,Seat+Sand::Up*.30f,.224f,.223f,0x634735,32);
         for(float x:{-.139f,.139f})for(float y:{-.128f,.128f}){
@@ -661,6 +909,7 @@ struct FStoryEpilogueScene {
 #if defined(WITH_ENGINE) && WITH_ENGINE
         if(!Diner.Bind(Set,Root)){
             UE_LOG(LogTemp,Warning,TEXT("E_DINER missing Headland rig, keeping subtitles and set"));
+            if(Diner.LeftHand)Diner.LeftHand->DestroyComponent();
             if(Diner.Face)Diner.Face->DestroyComponent();
             if(Diner.Body)Diner.Body->DestroyComponent();
             Diner=FEpilogueDiner{};
@@ -682,6 +931,7 @@ struct FStoryEpilogueScene {
         Lamp(FVector(-490,-164,803),FLinearColor(1,.71f,.43f),2330,930,86,true);
         Lamp(FVector(-56,-137,225),FLinearColor(1,.82f,.65f),805,560,71,true);
 #if defined(WITH_ENGINE) && WITH_ENGINE
+        Lamp(FVector(121,-129,187),FLinearColor(1,.66f,.40f),321,322,54,false);
         Lamp(FVector(-73,162,156),FLinearColor(.94f,.88f,.78f),286,370,66,false);
 #endif
         Lamp(FVector(-295,247,593),FLinearColor(.58f,.71f,1),3510,1360,143,false);
