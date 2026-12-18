@@ -1,5 +1,6 @@
 #include "Engine/Texture2D.h"
 #include "SurfaceContact.h"
+#include "SkidSpray.h"
 
 // Small non-streamed surface patch. The material holds the texture alive and
 // the render thread owns each upload until the update callback releases it.
@@ -8,6 +9,7 @@ struct FArenaTracks {
     Trace Prints;
     UTexture2D* Map=nullptr;
     Sand::SurfaceContact Surface;
+    Sand::SkidSpray Skid;
     unsigned Bout=0;
     int Steps=0,Hooves=0,Scuffs=0;
     void Send(Trace::Box B){
@@ -43,15 +45,24 @@ struct FArenaTracks {
         if(Id>=Sand::SurfaceContact::HoofStart)++Hooves;
         else ++Steps;
     }
-    void Pair(const FPerformer& Actor,int Id,const Sand::Fighter& F){
+    void Pair(const FPerformer& Actor,int Id,const Sand::Fighter& F,const Sand::Game& G){
         const auto& Contact=Actor.Pose->GroundResult;
         if(!Actor.Pose->Ground.Active||!Contact.Evaluated)return;
+        const bool Sliding=F.sliding()&&!F.mounted&&!F.prone()&&!F.legLost&&!F.ankle&&F.hp>0;
+        Sand::V Slip[2];
+        float Pressure[2];
         for(int I=0;I<2;++I){
             const auto& Toe=Contact.Forefoot[I];const auto& Heel=Contact.Heel[I];
-            const bool Down=Contact.Load[I]>.55f&&FMath::Min(Toe.Z,Heel.Z)<2.6;
-            StepAt(2*Id+I,FRollingStones::Metric(Toe*.57+Heel*.43),FRollingStones::Metric(Toe-Heel),
+            // A tilted sliding shoe rests on its front or heel, never
+            // on the midpoint suspended between both samples.
+            Slip[I]=FRollingStones::Metric(Toe.Z<Heel.Z?Toe:Heel);
+            Pressure[I]=Contact.Load[I];
+            const bool Down=Sliding?Pressure[I]>.15f&&Slip[I].z<=.054f:
+                Pressure[I]>.55f&&FMath::Min(Toe.Z,Heel.Z)<2.6;
+            StepAt(2*Id+I,Sliding?Slip[I]:FRollingStones::Metric(Toe*.57+Heel*.43),FRollingStones::Metric(Toe-Heel),
                 true,Down,.59f+.41f*Sand::cap(F.speed*.28f));
         }
+        if(Sliding)Skid.sample(Id,F.p,Slip,Pressure,G.climate,F.posture.pose.slide,(F.p-G.a.p).len());
     }
     void Update(const Sand::Game& G,UMaterialInstanceDynamic* Ground,const FPerformer& Hero,
                 const FPerformer& Rival,const FTeamPerformers& Team,const FRollingStones& Gravel,float Dt){
@@ -60,13 +71,14 @@ struct FArenaTracks {
             Surface.reset();
             Bout=G.boutId;
         }
+        Skid.begin(G.boutId,Dt,G.card.bridge());
         Prints.window(G.a.p.x*100,G.a.p.y*100,Clear);
         if(G.card.bridge()){Upload(Ground);return;}
         Surface.begin(G.climate,Dt);
-        Pair(Hero,0,G.a);Pair(Rival,1+G.b.slot,G.b);
+        Pair(Hero,0,G.a,G);Pair(Rival,1+G.b.slot,G.b,G);
         if(Team.Visible)for(const auto& Lane:G.lanes){
-            Pair(Team.Member[Lane.ally.slot],1+Lane.ally.slot,Lane.ally);
-            Pair(Team.Member[Lane.rival.slot],1+Lane.rival.slot,Lane.rival);
+            Pair(Team.Member[Lane.ally.slot],1+Lane.ally.slot,Lane.ally,G);
+            Pair(Team.Member[Lane.rival.slot],1+Lane.rival.slot,Lane.rival,G);
         }
         const Sand::V HoofDirection=G.a.mounted?G.a.face:Sand::dir(G.horseYaw);
         for(int K=0;K<4;++K){
