@@ -83,6 +83,8 @@ inline void fitPlayer(Game& g){
     g.a.weapon=p.mace?1:0;
     g.a.school=spear?School::Hoplomachus:
         guard&&!p.mace?School::Murmillo:School::Open;
+    // The final shop selection can change after round() issues the loaner.
+    g.equipGear(g.a,1);
     g.a.armor=cap(.10f*g.upgrades[1],0,.58f)+cap(.04f*guard,0,.16f);
 }
 } // namespace Sand::Shop
