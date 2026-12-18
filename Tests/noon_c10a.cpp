@@ -1,4 +1,5 @@
 #include "../Source/BBAEBIUS/BodyReaction.h"
+#include "../Source/BBAEBIUS/LandingPose.h"
 #include "../Source/BBAEBIUS/HitMotion.h"
 #include <cassert>
 #include <cstdio>
@@ -205,8 +206,89 @@ void ownership(){
     assert(f.severed&&!q.shieldArm&&!q.release&&q.lookYaw<0&&!q.support.usable[0].palm);
     assert(q.reaction.hand[0].down==0&&bodyAllows(f,Slash)&&!bodyAllows(f,Bash));
 }
+// Keep the hand when a board breaks. Ground contact uses the equipped
+// item's height in local centimetres, independent of temporary guard delay.
+void supportHeight(int hz,int divisor){
+    enum KitState { Equipped, Broken, Empty, Replaced, MissingArm };
+    const int ticks=hz*divisor;
+    const float dt=1.f/ticks;
+    int runs=0,bareSamples=0,loadedSamples=0;
+    for(auto school:{School::Open,School::Thraex,School::Hoplomachus,School::Murmillo,School::Secutor})
+    for(bool enemy:{false,true})for(bool crawl:{false,true})
+    for(auto state:{Equipped,Broken,Empty,Replaced,MissingArm}){
+        Game g;Fighter& f=enemy?g.b:g.a;
+        f.school=school;f.face={1,0};f.push={0,1};f.skill=.89f;f.hp=250;f.ankle=crawl;
+        const unsigned owner=f.gear.owner;
+        g.equipGear(f,owner);
+        const unsigned board=f.gear.shieldId;
+        assert(board&&f.hasShield());
+        if(state==Broken||state==Replaced){
+            f.gear.shieldBroken=true;f.applyGearDamage();
+            g.equipGear(f,owner);
+            assert(f.gear.shieldId==board&&!f.hasShield());
+        }
+        if(state==Replaced)f.gear.equip(g.boutId,owner,f.gear.weaponId,g.issueGear());
+        if(state==Empty)f.gear.equip(g.boutId,owner,f.gear.weaponId,0);
+        f.severed=state==MissingArm;
+        const bool carried=state==Equipped||state==Replaced;
+        const float height=!carried?9.f:(school==School::Murmillo||school==School::Secutor?40.f:28.f);
+        f.shieldDelay=.4f;
+        assert(!f.canBlock()&&f.hasShield()==carried);
+        f.topple(.85f);
+        LandingMotion motion;
+        bool reached=false;
+        for(int tick=1;tick<=3*ticks;++tick){
+            f.decay(dt);
+            if(f.crawling())g.walk(f,f.face,dt);
+            const auto body=BodyReaction::derive(f,tick*dt,0);
+            const auto pose=motion.sample(body,0);
+            const auto& left=pose.side[0];
+            assert(body.shieldArm==!f.severed&&body.support.usable[0].palm==!f.severed);
+            if(f.severed)assert(!left.reach&&!pose.load.side[0].palm);
+            if(left.reach>.1f){
+                assert(!f.severed&&left.wrist.z==height);
+                if(carried)++loadedSamples;else ++bareSamples;
+                reached=true;
+            }
+            if(pose.side[1].reach>0)assert(pose.side[1].wrist.z==12.f);
+        }
+        assert(reached==!f.severed&&!f.trauma.falling()&&f.crawling()==crawl);
+        assert(f.hp==250&&f.gear.owner==owner);
+        ++runs;
+    }
+    assert(runs==100&&bareSamples&&loadedSamples);
+    std::printf("C10 support %d Hz x1/%d, %d falls, bare %d, shield %d, absent arm off\n",
+                hz,divisor,runs,bareSamples,loadedSamples);
+}
+void supportSwap(){
+    Game g;g.field=true;g.series=Series::Story;g.level=7;g.round();
+    assert(g.card.teams());
+    auto& lane=g.lanes[0];
+    auto fit=[&](Fighter& f,School school){
+        f.mounted=false;f.school=school;g.equipGear(f,f.gear.owner);
+    };
+    auto height=[](const Fighter& f){return BodyReaction::derive(f,0,0).leftHeight;};
+    fit(g.a,School::Open);fit(g.b,School::Murmillo);fit(lane.rival,School::Secutor);
+    const unsigned lost=g.b.gear.shieldId,next=lane.rival.gear.shieldId;
+    assert(lost&&next&&lost!=next);
+    g.b.gear.shieldBroken=true;g.b.applyGearDamage();
+    for(int i=0;i<4;++i){
+        g.swapFocus(lane);
+        const auto& broken=i%2?g.b:lane.rival;
+        const auto& intact=i%2?lane.rival:g.b;
+        assert(broken.gear.shieldId==lost&&height(broken)==9);
+        assert(intact.gear.shieldId==next&&height(intact)==40&&height(g.a)==28);
+    }
+    for(auto school:{School::Retiarius,School::Slinger}){
+        fit(g.b,school);assert(!g.b.gear.shieldId&&height(g.b)==9);
+    }
+    g.round();fit(g.b,School::Murmillo);
+    assert(g.b.gear.shieldId!=lost&&height(g.b)==40);
+}
 }
 int main(){
     originalCall();ownership();
+    for(int hz:{30,60,120})for(int divisor:{1,4})supportHeight(hz,divisor);
+    supportSwap();
     for(int hz:{30,60,120}){repeated(hz);guardSequence(hz);glance(hz);}
 }
