@@ -6,6 +6,7 @@
 #include "ImpactFlow.h"
 #include "WoundSurface.h"
 #include "BleedTrace.h"
+#include "WoundPaint.h"
 #include "Standards.h"
 #include "Terraces.h"
 #include "ArenaAudio.h"
@@ -2037,6 +2038,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }else Runtime->Blade.cancel();
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+    // The skeletal head is deliberately scaled to zero under a visible
+    // cast face. Keep both contact and playback in that face's frame.
+    auto HasFace=[](const FPerformer& Actor,int Zone,const Sand::Fighter& F){
+        return Zone==Sand::Head&&!F.headLost&&Actor.CastHead&&Actor.CastHead->IsVisible();
+    };
     auto RecordContact=[&](FPerformer& Actor,const Sand::Fighter& Before,const Sand::Fighter& After){
         if(!Actor.Skin||Before.slot!=After.slot||After.touchSerial==Before.touchSerial)return;
         const auto& Hit=After.touch(After.touchSerial);
@@ -2044,7 +2050,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(!Local.valid())return;
         if(!Local.shield){
             if(Local.bone<1||Local.bone>=Actor.Skin->GetNumBones())return;
-            const auto Frame=Actor.Skin->GetSocketTransform(Actor.Skin->GetBoneName(Local.bone));
+            const auto Frame=HasFace(Actor,Local.zone,Before)?Actor.CastHead->GetComponentTransform():
+                Actor.Skin->GetSocketTransform(Actor.Skin->GetBoneName(Local.bone));
             auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
             Local.point=Metres(Frame.InverseTransformPositionNoScale(WorldPoint(Local.point)));
             Local.normal=Metres(Frame.InverseTransformVectorNoScale(WorldPoint(Local.normal)));
@@ -2109,6 +2116,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
         auto& Actor=&Victim==&Game.a?Hero:Game.card.teams()?Runtime->Team.Member[Victim.slot]:Rival;
         if(Mark.valid()&&Actor.Skin&&Mark.bone>0&&Mark.bone<Actor.Skin->GetNumBones()){
             const FName Bone=Actor.Skin->GetBoneName(Mark.bone);
+            if(HasFace(Actor,Mark.zone,Victim))
+                return Meters(Actor.CastHead->GetComponentTransform().TransformPositionNoScale(WorldPoint(Mark.point)));
             if(!Actor.Skin->IsBoneHiddenByName(Bone)){
                 const auto Frame=Actor.Skin->GetSocketTransform(Bone);
                 return Meters(Frame.TransformPositionNoScale(WorldPoint(Mark.point)));
@@ -2125,15 +2134,41 @@ void AArenaHUD::Tick(float DeltaSeconds)
     int Joined=0,Loose=0;
     auto AppendCut=[&](FVector At,FVector Out,FVector Along,int Zone,float Seconds,bool Ankle,bool Detached){
         if(Sand::WoundSurface::append(Runtime->Characters,Meters(At),Meters(Out).unit(),Meters(Along).unit(),
-            Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached)){
+            Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached,true)){
             if(Detached)++Loose;else ++Joined;
         }
     };
+    int SurfaceMarks=0;
+    auto DrawMarks=[&](const FPerformer& Actor,const Sand::Fighter& Victim){
+        if(!Actor.Skin||!Actor.Skin->IsVisible())return;
+        Runtime->Trace.visible(Game,Victim,[&](const Sand::WoundMark& Mark){
+            if(Mark.bone>=Actor.Skin->GetNumBones())return;
+            const auto Bone=Actor.Skin->GetBoneName(Mark.bone);
+            const bool UseFace=HasFace(Actor,Mark.zone,Victim);
+            if(!UseFace&&Actor.Skin->IsBoneHiddenByName(Bone))return;
+            const auto PoseAt=UseFace?Actor.CastHead->GetComponentTransform():Actor.Skin->GetSocketTransform(Bone);
+            const bool Covered=Mark.zone==Sand::Chest||
+                (Mark.zone==Sand::Head&&Actor.Helm&&Actor.Helm->IsVisible())||
+                (Mark.zone==Sand::Arm&&Mark.right&&Victim.school!=Sand::School::Retiarius);
+            if(Sand::WoundPaint::append(Runtime->Characters,Mark,
+                Meters(PoseAt.TransformPositionNoScale(WorldPoint(Mark.point))),
+                Meters(PoseAt.TransformVectorNoScale(WorldPoint(Mark.normal))),
+                Meters(PoseAt.TransformVectorNoScale(WorldPoint(Mark.tangent))),Covered))++SurfaceMarks;
+        });
+    };
     Hero.VisitCuts(Dt,AppendCut);
+    DrawMarks(Hero,Game.a);
     if(Game.card.teams()){
         for(auto& Member:Runtime->Team.Member)Member.VisitCuts(Dt,AppendCut);
-    }else Rival.VisitCuts(Dt,AppendCut);
+        for(int I=0;I<Sand::ContactDrops::Owners-1;++I)
+            if(const auto* Other=Game.bySlot(I))DrawMarks(Runtime->Team.Member[I],*Other);
+    }else{
+        Rival.VisitCuts(Dt,AppendCut);
+        DrawMarks(Rival,Game.b);
+    }
 #if !UE_BUILD_SHIPPING
+    if(Runtime->DirectionTest&&SurfaceMarks>0&&Runtime->CheckFrame%24==0)
+        UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE frame=%d marks=%d"),Runtime->CheckFrame,SurfaceMarks);
     if((Runtime->ImpactCheck||Runtime->Reel)&&Joined&&
        (Runtime->CheckFrame%12==0||Game.contacts))
         UE_LOG(LogTemp,Display,TEXT("ARENA_WOUND frame=%d parent=%d part=%d jets=%u floor=%u"),
