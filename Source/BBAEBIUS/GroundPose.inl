@@ -368,7 +368,7 @@ struct FGroundPose {
         if(!State||State->Seat>.01f||State->Drive.mounted||State->Body.low||
            (State->Cue.attack!=Sand::AttackMotion::Line::Low&&State->Cue.attack!=Sand::AttackMotion::Line::None)||
            Skin->IsBoneHiddenByName(TEXT("hand_r")))return;
-        for(const auto* Item:Skin->GetAttachChildren()){
+        for(const USceneComponent* Item:Skin->GetAttachChildren()){
             if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||
                Item->GetAttachSocketName()!=TEXT("hand_r")||!Item->ComponentHasTag(TEXT("ArenaWeaponGrip")))continue;
             WeaponOffset=Item->GetRelativeLocation();break;
