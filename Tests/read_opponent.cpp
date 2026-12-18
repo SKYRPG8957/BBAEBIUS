@@ -1,4 +1,5 @@
 #include "../Source/BBAEBIUS/ReadOpponent.h"
+#include "../Source/BBAEBIUS/Duel.h"
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -156,12 +157,146 @@ static void skillAndFatigue() {
 	std::printf("Guard proposals / 256: novice %d, expert %d, tired expert %d\n", novice, expert, tired);
 }
 
+static void readiness() {
+	auto reader = repeatedAttack(42);
+	Sand::Fighter npc;
+	npc.skill = .97f;
+	auto blocked = [&](const Sand::Fighter& observer) {
+		REQUIRE(reader.suggestFor(2.4, observer, false).tactic == Tactic::None);
+	};
+	REQUIRE(reader.suggestFor(2.4, npc, true).tactic == Tactic::None);
+	auto hurt = npc;
+	hurt.topple(.8f);
+	blocked(hurt);
+	hurt.knock = 0;
+	REQUIRE(hurt.freeToAct() && hurt.trauma.falling());
+	blocked(hurt);
+	hurt = npc;
+	hurt.stun = .2f;
+	blocked(hurt);
+	hurt.stun = 0;
+	hurt.broken = .2f;
+	blocked(hurt);
+	hurt = npc;
+	hurt.ankle = hurt.grounded = true;
+	REQUIRE(hurt.crawling() && hurt.freeToAct());
+	blocked(hurt);
+	hurt = npc;
+	hurt.finish(Sand::Condition::Immediate);
+	blocked(hurt);
+	hurt = npc;
+	hurt.severed = true;
+	blocked(hurt);
+	npc.parry = .1f;
+	blocked(npc);
+	npc.parry = 0;
+	npc.guard = 14;
+	blocked(npc);
+	npc.guard = 15;
+	// A blocked observation can still be used once the observer recovers.
+	REQUIRE(reader.suggestFor(2.4, npc, false).tactic == Tactic::SwitchGuard);
+}
+
+// These fixtures allow only one attacker. In live combat the sound flags are shared,
+// so record at the corresponding strike branches, never from the audio mix.
+static void committedAttacks(int hz) {
+	Sand::Game game;
+	game.think = 60;
+	game.orbit = 0;
+	game.b.skill = .97f;
+	game.a.target = Sand::Leg;
+	Reader reader;
+	reader.beginRound(42, game.b.weapon, game.a.weapon);
+	int attacks = 0;
+	auto run = [&](int keys, int frames) {
+		for (int frame = 0; frame < frames; ++frame) {
+			game.tick(1.f / hz, keys);
+			if (!(game.sounds & Sand::Whoosh)) continue;
+			REQUIRE(!game.b.swing && game.a.move == Sand::Thrust);
+			REQUIRE(reader.recordAttack(game.roundTime, game.a.move, game.a.target));
+			++attacks;
+		}
+	};
+	for (int i = 0; i < 2; ++i) {
+		run(Sand::Heavy, 1);
+		run(0, hz * 4 / 5);
+	}
+	REQUIRE(attacks == 2 && reader.confidence(game.roundTime) == 0);
+
+	game.a.cool = .12f;
+	run(Sand::Heavy, 1);
+	REQUIRE(game.pendingAttack == Sand::Heavy);
+	run(Sand::Guard, 1);
+	REQUIRE(!game.pendingAttack);
+	run(0, hz / 5);
+	run(Sand::Heavy, hz / 10);
+	REQUIRE(game.a.held && game.a.charging > 0);
+	run(Sand::Dodge, 1);
+	REQUIRE(game.a.dodge && !game.a.held);
+	run(0, hz / 2);
+	run(Sand::Heavy, 1);
+	run(0, 1);
+	REQUIRE(game.a.swing > .38f);
+	game.a.interrupt();
+	run(0, hz * 2 / 3);
+	REQUIRE(attacks == 2 && reader.confidence(game.roundTime) == 0);
+
+	run(Sand::Heavy, 1);
+	run(0, hz / 5);
+	REQUIRE(attacks == 3 && reader.confidence(game.roundTime) > 0);
+	REQUIRE(reader.suggestFor(game.roundTime, game.b, false).tactic == Tactic::None);
+	run(0, hz / 4);
+	const unsigned before = game.rng.seed;
+	auto guard = reader.suggestFor(game.roundTime, game.b, false);
+	REQUIRE(guard.tactic == Tactic::SwitchGuard && guard.move == Sand::Thrust && guard.zone == Sand::Leg);
+	REQUIRE(!game.b.block && game.rng.seed == before);
+}
+
+static void heldGuard(int hz) {
+	Sand::Game game;
+	game.think = 60;
+	game.orbit = 0;
+	game.b.skill = .97f;
+	Reader reader;
+	reader.beginRound(42, game.b.weapon, game.a.weapon);
+	int blocks = 0;
+	auto guard = [&](int frames) {
+		for (int frame = 0; frame < frames; ++frame) {
+			game.tick(1.f / hz, Sand::Guard);
+			if (!(game.sounds & Sand::Clash)) continue;
+			REQUIRE((game.sounds & Sand::Whoosh) && game.a.block && !game.parries);
+			REQUIRE(reader.recordDefense(game.roundTime, Defense::Block));
+			++blocks;
+		}
+	};
+	guard(hz);
+	REQUIRE(!blocks && game.a.block);
+	for (int i = 1; i <= 3; ++i) {
+		game.b.start(Sand::Slash, 0, true);
+		guard(i == 3 ? hz : hz * 2);
+		REQUIRE(blocks == i);
+		REQUIRE((reader.confidence(game.roundTime) > 0) == (i == 3));
+	}
+	REQUIRE(game.b.freeToAct() && game.b.cool > 0);
+	REQUIRE(reader.suggestFor(game.roundTime, game.b, false).tactic == Tactic::None);
+	guard(hz / 2);
+	REQUIRE(!game.b.cool && blocks == 3);
+	auto feint = reader.suggestFor(game.roundTime, game.b, false);
+	REQUIRE(feint.tactic == Tactic::Feint && feint.defense == Defense::Block);
+}
+
 int main() {
 	patterns();
 	timingAndReset();
 	forgetting();
 	invalidObservations();
 	skillAndFatigue();
+	readiness();
+	for (int hz = 30; hz <= 120; hz *= 2) {
+		committedAttacks(hz);
+		heldGuard(hz);
+	}
+	std::puts("Duel input cancellation, committed strikes, held guard and NPC readiness passed");
 	const unsigned reference = replay(42, 60, .72f, .3f);
 	REQUIRE(reference == 0xc8f8 && reference != replay(17, 60, .72f, .3f));
 	REQUIRE(reference == replay(42, 60, .72f, .3f));

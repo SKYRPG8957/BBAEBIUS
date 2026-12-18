@@ -48,6 +48,16 @@ public:
 		return evidence * static_cast<float>((ForgetAfter - age) / (ForgetAfter - 0.75));
 	}
 
+	// For Game::update's melee decision, after the existing parry check.
+	// Take only the observer. No opponent state or input buffer is available here.
+	template<class Observer>
+	Advice suggestFor(double now, const Observer& npc, bool opening) {
+		if (opening || !npc.freeToAct() || npc.prone() || npc.trauma.falling() || npc.parry > 0)
+			return {};
+		return suggest(now, npc.skill, npc.trauma.fatigue,
+			!npc.severed && npc.guard >= 15, npc.cool <= 0);
+	}
+
 	// Skill and fatigue describe the observer. Both range from 0 to 1.
 	Advice suggest(double now, float skill, float fatigue, bool canGuard, bool canFeint) {
 		if (consumed || now < nextAllowed || !std::isfinite(skill) || !std::isfinite(fatigue))
