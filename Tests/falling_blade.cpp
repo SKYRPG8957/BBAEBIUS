@@ -145,6 +145,11 @@ static void onePerFall(){
     g.a.topple(.8f);
     assert(g.fallHit(g.a,g.b,chest));
     assert(g.hits==1&&g.hurtRival==1&&(g.contacts&2)&&!(g.blocks&2));
+    const auto touch=g.b.touch(g.b.touchSerial);
+    assert(touch.serial==1&&!touch.guarded&&touch.measured.valid());
+    assert(touch.measured.bone==chest.bone&&!touch.measured.shield);
+    assert((touch.measured.point-chest.point).len()<1e-6f);
+    assert((touch.measured.relative-chest.relative).len()<1e-6f);
     g.swapFocus(g.lanes[0]);g.clearAudioEvents();
     assert(!g.fallHit(g.a,g.b,chest)&&!g.sounds&&g.hurtRival==1);
     g.b.topple(.8f);
@@ -161,6 +166,9 @@ static void onePerFall(){
     assert(!g.fallHit(g.a,g.b,rim));
     g.debris[7].active=false;
     assert(g.fallHit(g.a,g.b,rim)&&g.b.broken>0&&!g.b.guard);
+    const auto guard=g.b.touch(g.b.touchSerial);
+    assert(guard.guarded&&guard.measured.shield&&guard.measured.valid()&&!guard.depth);
+    assert(guard.measured.bone==rim.bone);
     assert(!g.hurtRival&&g.b.hp==g.b.maxHp&&!g.fallHit(g.a,g.b,chest));
     g.round();g.a.topple(.89f);g.b.block=true;
     assert(g.fallHit(g.a,g.b,chest)&&g.b.guard==100&&g.b.hp<g.b.maxHp);

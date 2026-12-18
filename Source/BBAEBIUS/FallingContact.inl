@@ -39,9 +39,14 @@ bool fallHit(Fighter& source,Fighter& victim,const Contact& hit){
                            victim.stride*victim.speed,cap(hit.closing/9.f),action==Swing);
     // Only the swept shield can block this contact. A raised shield does
     // not absorb a blow that actually passed underneath its rim.
+    const unsigned PreviousTouch=victim.touchSerial;
     const float depth=victim.receive(action,hit.zone,source.power*force,load,
                                      hit.shield,int(hit.right),hit.foot);
     if(depth<0)return false;
+    // The falling edge is already a resolved sweep. Keep its real bone,
+    // side, velocity and shield flag for the same consumers as a hand strike.
+    if(victim.touchSerial!=PreviousTouch)
+        victim.touches[victim.touchSerial%Fighter::TouchCount].measured=hit;
     impact=depth;
     fallStamps[&source==&a?0:1+source.slot]={boutId,source.trauma.sequence};
     if(depth>0){
