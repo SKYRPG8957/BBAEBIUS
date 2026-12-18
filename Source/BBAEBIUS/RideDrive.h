@@ -43,7 +43,7 @@ public:
         float pace=0;                 // m/s, negative backs up
         ArenaSurface::Sample soil{};  // previous completed surface sample
     };
-    struct Ground {float grip=1,mud=0,limit=Game::Gallop;};
+    using Ground=Game::MountGround;
     enum class Stop { None,Wall,Pole,Bridge,Walker,Horse };
     struct Motion {
         bool owns=false;
@@ -97,11 +97,8 @@ public:
     static Ground ground(const Climate& sky,const ArenaSurface::Sample& soil,bool deck){
         // Water and ice already have persistence in Climate/ArenaSurface.
         // Never advance a shared surface a second time for the opponent.
-        const float water=cap(fmaxf(sky.water,soil.water));
-        const float ice=cap(fmaxf(sky.ice,soil.ice));
-        const float mud=deck?0:water*(.76f+.24f*cap(soil.depthMm()/30))*(1-ice);
-        const float grip=fminf(soil.traction,1-.45f*water-.72f*ice)-.17f*mud;
-        return {cap(grip,.20f,1.f),mud,Game::Gallop*(1-.162f*water-.04f*ice-.06f*mud)};
+        return Game::mountGround(fmaxf(sky.water,soil.water),fmaxf(sky.ice,soil.ice),
+                                 soil.depthMm(),soil.traction,deck);
     }
     // Aim beside the opposing shoulder: two nose-to-nose horses stop beyond
     // sword reach. Only observed positions and facing enter this approach.
@@ -210,24 +207,8 @@ private:
     static Body advance(const Game& game,const Fighter& f,const Body& b,const Input& in,
                         Ground ground,float dt,float at,Motion& out){
         if(!b.ridden)return b;
-        V want=in.heading;want.z=0;
-        want=want.len()>.001f?want.unit():b.front;
-        const float rate=2.95f*ground.grip/(1+.081f*fabsf(b.speed));
-        const float error=atan2f(dot(want,b.front.right()),dot(want,b.front));
-        const float turn=cap(error,-rate*dt,rate*dt);
-        const V front=(b.front*cosf(turn)+b.front.right()*sinf(turn)).unit();
-        const float pace=f.block||f.swing||f.held?5.6f:ground.limit;
-        float goal=cap(in.pace,-2.25f,pace)*cap(1.18f*dot(front,want),0,1);
-        if(f.root||f.stun||f.broken)goal=0;
-        if(f.slow)goal*=.43f;
-        const bool brake=b.speed*goal<0||fabsf(goal)<fabsf(b.speed);
-        const float acceleration=(brake?40.f:32.f)*ground.grip;
-        // Integrate through the exact instant of reaching the target speed,
-        // including a full stop partway through this substep.
-        const float time=fminf(dt,fabsf(goal-b.speed)/acceleration);
-        const float speed=time<dt?goal:b.speed+cap(goal-b.speed,-acceleration*dt,acceleration*dt);
-        const float distance=(b.speed+speed)*.5f*time+speed*(dt-time);
-        Body next{b.p+(b.front+front).unit()*distance,front,speed,true};
+        const auto motion=Game::rideMotion(f,b.front,b.speed,in.heading,in.pace,ground,dt);
+        Body next{b.p+(b.front+motion.front).unit()*motion.distance,motion.front,motion.speed,true};
         const auto block=obstacle(game,next.p,next.front);
         if(block==Stop::None)return next;
         float lo=0,hi=1;

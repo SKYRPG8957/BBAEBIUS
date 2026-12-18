@@ -392,9 +392,22 @@ static void checkExits(const RideTrial& start, int side, int keys) {
 			nearPose(after, expected);
 			continue;
 		}
-		assert(a.ankle && a.rightFoot == (side > 0));
-		assert(!a.mounted && trial.g.parkedHorse && !a.held && !a.swing);
-		nearPose(after, {});
+		assert(!a.ankle && a.hp == start.g.a.hp && a.mounted && after.contactWeight == 1);
+		assert(trial.g.mount.hits == 1 && !trial.g.parkedHorse);
+		// The same leg cut on a fresh attack lands on the mount twice
+		// more. After the third, the rider leaves the saddle unharmed.
+		for (int hit = 2; hit <= 3; ++hit) {
+			for (Game* game : {&trial.g, &trial.control}) {
+				game->b.p = game->a.p + game->a.face.right() * (distance * side);
+				game->b.start(Slash, 1, true);
+				game->b.swing = .38f + trial.dt * .5f;
+			}
+			const auto next = trial.tick(keys);
+			assert(trial.g.mount.hits == hit && !a.ankle && a.hp == start.g.a.hp);
+			if (hit == 2) assert(a.mounted && next.contactWeight == 1);
+			else nearPose(next, {});
+		}
+		assert(!a.mounted && trial.g.mount.fled && !a.held && !a.swing);
 		nearPose(trial.tick(Ride), {});
 		assert(!a.mounted);
 	}
