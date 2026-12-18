@@ -13,6 +13,12 @@
       "state": "active",
       "branch": "work/d2/arena-01-dc3f779388",
       "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced"
+    },
+    "C2": {
+      "ticket": "b5aaf5cd89e02918ebbc8d73",
+      "state": "active",
+      "branch": "work/c2/arena-01-b5aaf5cd89",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced"
     }
   }
 }
