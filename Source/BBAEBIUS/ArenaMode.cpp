@@ -39,6 +39,7 @@
 #include "UnrealClient.h"
 #include "Camera/CameraActor.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Components/AudioComponent.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
@@ -60,6 +61,17 @@ void AArenaView::CalcCamera(float DeltaTime,FMinimalViewInfo& Out){
 namespace
 {
 FVector WorldPoint(Sand::V P){return FVector(P.x,P.y,P.z)*100.;}
+
+// A cut can expose a stand that the previous foreground fighter occluded.
+// Let the renderer drop only that view's temporal visibility history.
+void PlaceArenaCamera(APlayerController* PC,AArenaView* Camera,const FVector& Eye,
+                      const FRotator& Facing,bool FramingCut=false){
+    const double Shift=(Camera->GetActorLocation()-Eye).SizeSquared();
+    const double Heading=FVector::DotProduct(Camera->GetActorForwardVector(),Facing.Vector());
+    if((FramingCut||Shift>280.*280.||Heading<.32)&&PC&&PC->PlayerCameraManager)
+        PC->PlayerCameraManager->SetGameCameraCutThisFrame();
+    Camera->SetActorLocationAndRotation(Eye,Facing);
+}
 
 int ReadButtons(APlayerController* PC)
 {
@@ -2076,7 +2088,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
                         if(Item&&Item->IsVisible())AddPoint(Item->GetComponentLocation());
                     const auto Shot=Runtime->Curtain.follow(Game,Point(Runtime->FallenFocus),Extents,Count);
                     const FVector ShotEye=WorldPoint(Shot.eye);
-                    ViewCamera->SetActorLocationAndRotation(ShotEye,(WorldPoint(Shot.aim)-ShotEye).Rotation());
+                    PlaceArenaCamera(PlayerOwner,ViewCamera,ShotEye,(WorldPoint(Shot.aim)-ShotEye).Rotation());
                 }
             }
             Runtime->Audio(CrowdSound);return;
@@ -2566,7 +2578,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Weather.Render(Geometry,Game,Eye,Aim,Runtime->Clock,Dt,AtCourt);
     FRotator Angle=(Aim-Eye).Rotation();
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Game.phase==Sand::Fight&&Runtime->Entrance<=0)Angle.Roll=Runtime->Director.Bank;
-    ViewCamera->SetActorLocationAndRotation(Eye,Angle);
+    bool ShotChange=false;
+#if !UE_BUILD_SHIPPING
+    ShotChange=Runtime->SurfaceCheck&&Runtime->SurfaceRun.capture()==3;
+#endif
+    PlaceArenaCamera(PlayerOwner,ViewCamera,Eye,Angle,ShotChange);
     int32 W,H;PlayerOwner->GetViewportSize(W,H);
     // The lens already includes the aspect adjustment. Reserve the authored
     // gate for story shots and let player-controlled views use the full window.
