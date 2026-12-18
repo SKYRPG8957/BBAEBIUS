@@ -58,5 +58,13 @@
       "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
       "revision": "00dc9c82d4a1ef66e14ddaff8554ccdc6e9deb96bfbbcef8365eaf4b0062df68"
     }
+  },
+  "backlog": {
+    "E1": {
+      "ticket": "20298283301f87d7ce1893b8",
+      "state": "active",
+      "branch": "work/e1/arena-01-2029828330",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+    }
   }
 }
