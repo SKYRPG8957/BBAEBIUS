@@ -5,6 +5,9 @@ TArray<uint8> SpeechBank;
 TArray<uint8> StandBank;
 Sand::StandSound Stands;
 Sand::SceneVoices Track;
+#if !UE_BUILD_SHIPPING
+unsigned LastSpoken=0;
+#endif
 FCrowdStoneView CrowdStones;
 bool SilentDevice=FParse::Param(FCommandLine::Get(),TEXT("nosound"));
 static FString CueText(std::string_view Span){
@@ -94,7 +97,15 @@ void SceneSound(){
     if(Arrival.active())Track.entrance(Arrival.shot);
     else if(Boss.active()&&Boss.call)Track.introduce(Duel.level);
     else if(InArmory())Track.merchant(Visit);
-    else Track.contact(Duel);
+    else if(!Curtain.active()){Track.contact(Duel);Track.exchange(Duel);}
+#if !UE_BUILD_SHIPPING
+    const auto CurrentCue=Track.voices.caption();
+    if(CurrentCue.id!=LastSpoken){
+        LastSpoken=CurrentCue.id;
+        if(LastSpoken)UE_LOG(LogTemp,Display,TEXT("ARENA_SPEECH frame=%d cue=%s id=%u duration=%.3f space=%d"),
+            CheckFrame,*CueText(CurrentCue.event),unsigned(LastSpoken),CurrentCue.duration,int(Track.space));
+    }
+#endif
 }
 void MixVoices(int16* Stereo,int Frames){
     Stands.mix(Stereo,Frames,Muted);
