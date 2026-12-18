@@ -820,7 +820,16 @@ struct FArenaRuntime
                     const auto Knee=Hero.Skin->GetSocketLocation(Right?TEXT("calf_r"):TEXT("calf_l"));
                     const auto Ankle=Hero.Skin->GetSocketLocation(Right?TEXT("foot_r"):TEXT("foot_l"));
                     const Sand::Segment Shin{FRollingStones::Metric(Knee),FRollingStones::Metric(Ankle),.065f};
-                    return 100.f*(sqrtf(Sand::closest(Edge,Shin).dist2)-Edge.radius-Shin.radius);
+                    const auto Dist=Sand::closest(Edge,Shin);
+                    const auto Palm=Sand::closest({Held.origin,Held.origin,0},Shin);
+                    const auto Guard=Sand::closest({Held.origin,Edge.a,0},Shin);
+                    const auto A=Shin.a-Player.p,B=Shin.b-Player.p,P=Held.origin-Player.p;
+                    const auto Base=Edge.a-Player.p;
+                    UE_LOG(LogTemp,Display,TEXT("ARENA_KNEE c=%d f=%d right=%d k=%.5f,%.5f,%.5f foot=%.5f,%.5f,%.5f grip=%.5f,%.5f,%.5f start=%.5f,%.5f,%.5f axis=%.5f,%.5f,%.5f u=%.4f v=%.4f hand_cm=%.3f handle_cm=%.3f"),
+                        Test,N,int(Right),A.x,A.y,A.z,B.x,B.y,B.z,P.x,P.y,P.z,Base.x,Base.y,Base.z,
+                        Held.z.x,Held.z.y,Held.z.z,Dist.u,Dist.v,100.f*(sqrtf(Palm.dist2)-Shin.radius),
+                        100.f*(sqrtf(Guard.dist2)-Shin.radius));
+                    return 100.f*(sqrtf(Dist.dist2)-Edge.radius-Shin.radius);
                 };
                 UE_LOG(LogTemp,Display,TEXT("ARENA_SELF_EDGE c=%d f=%d left_cm=%.3f right_cm=%.3f"),
                     Test,N,Clearance(false),Clearance(true));
