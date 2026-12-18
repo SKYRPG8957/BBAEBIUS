@@ -4,7 +4,20 @@ if(R.InArmory()){
     Visit.openCatalog(G);
     Visit.enterRoom(G);
     using State=Sand::Shop::Visit;
+    // Quantise shared edges exactly once. A one-pixel overlap darkened every
+    // seam on the counter and also covered the small serif strokes.
+    auto Shade=[&](float Low,float High,float Opacity,bool Reverse=false){
+        const int First=int(Low+.5f),Last=int(High+.5f);
+        for(int I=0;I<64;++I){
+            const int L=First+(Last-First)*I/64;
+            const int U=First+(Last-First)*(I+1)/64;
+            const float T=(I+.5f)/64;
+            const float A=Opacity*State::ease((Reverse?1-T:T)*(Reverse?1.67f:2.32f));
+            if(U>L)DrawRect(C(.008f,.004f,.002f,A),0,L,W,U-L);
+        }
+    };
     if(Visit.resting()){
+        Shade(H*.782f,H,.61f);
         // Keep the controls legible over the eyelid fade, not behind it.
         DrawRect(C(0,0,0,Visit.fade()),0,0,W,H);
         if(Visit.stage==State::Recline)
@@ -15,51 +28,68 @@ if(R.InArmory()){
     }
     const auto& Wallet=G.purse;
     const int Item=Visit.display;
-    auto Shade=[&](float Top,float Height,float Alpha){
-        for(int I=0;I<32;++I){
-            float T=(I+.5f)/32;
-            DrawRect(C(.002f,.001f,.001f,T*T*Alpha),0,Top+I*Height/32.f,W,Height/32.f+1.f);
+    // Use a continuous feather under the captions. The brass figure must
+    // read against the brightest lit wood without hiding either merchant hand.
+    const bool Trading=Visit.stage==State::Inspect||Visit.stage==State::Exchange;
+    // Align the dimmer to the same 16:9 safe area as the labels.
+#if WITH_ENGINE
+    const float Top=Y0+S*(Trading?488.f:545.f);
+    const float Bottom=Y0+810*S;
+    const float Upper=Y0+202*S;
+#else
+    const float Top=H*(Trading?.602f:.672f),Bottom=H,Upper=H*.25f;
+#endif
+    Shade(Top,Bottom,Trading?.84f:.69f);
+    if(Bottom<H)DrawRect(C(.008f,.004f,.002f,Trading?.84f:.69f),0,int(Bottom+.5f),W,H-int(Bottom+.5f));
+    if(!Trading&&Visit.stage!=State::Approach&&Visit.stage!=State::Handover)Shade(0,Upper,.71f,true);
+    const auto Candle=C(.99f,.78f,.43f,1);
+    auto MerchantLine=[&](float Y,bool WithName){
+#if WITH_ENGINE
+        if(!SpokenLine.IsEmpty()&&Spoken.event.substr(0,5)=="shop."){
+            Say(WithName?Speaker:FString(),SpokenLine,Y);
+            return true;
         }
+#else
+        (void)Y;(void)WithName;
+#endif
+        return false;
     };
-    Shade(H*.68f,H*.32f,.92f);
     const float CoinX=1440.f-50;
     FString Cash=FString::Printf(TEXT("%d 금화"),Wallet.gold);
-    Text(Cash,CoinX-68,60,20,Gold);
+    // Keep the balance on the shadow side of the till.
+    Text(Cash,CoinX-68,70,21,Candle);
     if(Visit.age<3.8f&&!Visit.seen){
         const float T=1-Sand::Shop::Visit::ease((Visit.age-2.8f)/1.f);
         Text(FString::Printf(TEXT("승리 보상   +%d"),Wallet.earned),CoinX-68,96,14,C(.97f,.84f,.59f,T));
     }
-    if(Visit.stage==State::Explore||Visit.stage==State::Depart){
-        if(Visit.needsBed()){
-            if(Visit.atBed())Text(TEXT("E    침대에 눕기"),720,713,20,Paper);
-            else{
-                const Sand::V ToBed=Sand::V{-3.05f,1.06f,0}-Visit.position;
-                const auto Facing=Sand::dir(Visit.yaw);
-                const float Across=Sand::dot(ToBed,Facing.right());
-                if(Visit.atDoor()&&Visit.denial>0)
-                    Text(TEXT("출정 전에 침대에서 쉬어야 합니다."),720,675,17,Paper);
-                Text(Sand::dot(ToBed.unit(),Facing)>.9f?TEXT("침대에서 휴식"):
-                    Across>0?TEXT("침대에서 휴식    ›"):TEXT("‹    침대에서 휴식"),720,718,18,Gold);
-            }
-        }else if(Visit.atDoor())Text(Visit.rested?TEXT("E    출정"):TEXT("E    경기장으로"),720,713,20,Paper);
-        else if(Visit.atCounter()&&!Visit.sold)Text(TEXT("E    말 걸기"),720,713,20,Paper);
-        else if(!Visit.seen&&Visit.age<5.75f)
-            Text(TEXT("검투사, 이리 와 봐.  쓸 만한 게 좀 있어."),720,710,21,Paper);
-        else if(Visit.sold||Visit.seen||Visit.age>7){
-            const Sand::V ToDoor=Sand::V{-2.6f,2.55f,0}-Visit.position;
-            const auto Ahead=Sand::dir(Visit.yaw);
-            const float Side=Sand::dot(ToDoor,Ahead.right());
-            const bool Centered=Sand::dot(ToDoor.unit(),Ahead)>.90f;
-            Text(Centered?TEXT("경기장으로 가는 문"):Side>0?TEXT("경기장으로 가는 문    ›"):TEXT("‹    경기장으로 가는 문"),720,718,17,Gold);
+    if(Visit.stage==State::Explore){
+        const auto Guide=Visit.guide();
+        // Give the nearby shopkeeper priority over distant door guidance.
+        if(Visit.atCounter()&&!Visit.sold){
+            Text(TEXT("E    말 걸기"),720,713,21,Candle);
+        }else if(Visit.needsBed()&&Visit.atBed()){
+            Text(TEXT("E    침대에 눕기"),720,713,21,Candle);
+        }else if(!Visit.needsBed()&&Visit.atDoor()){
+            Text(Visit.rested?TEXT("E    출정"):TEXT("E    경기장으로"),720,713,21,Candle);
+        }else if(Guide.target==State::Guide::Arrive){
+            Text(Guide.task,720,706,21,Paper);
+        }else if(Guide.action&&Guide.task){
+            Text(Guide.task,720,678,19,Paper);
+            Text(Guide.action,720,721,17,Candle);
         }
+#if WITH_ENGINE
+        if(Guide.saving&&R.ShowDebug)Text(Guide.saving,720,757,14,Ash);
+#endif
+    }else if(Visit.stage==State::Depart){
+        if(Visit.fade()<.35f)Text(TEXT("경기장으로 출정합니다."),720,713,20,Paper);
     }else if(Visit.stage==State::Handover||(Visit.stage==State::Withdraw&&Visit.sold)){
-        Text(Item==0?TEXT("자, 받아.  날은 방금 갈아 뒀어."):
+        if(!MerchantLine(709,true))Text(Item==0?TEXT("자, 받아.  날은 방금 갈아 뒀어."):
             Item==1?TEXT("손잡이는 꽉 쥐어.  꽤 묵직할 거야."):
             Item==4?TEXT("테두리 쪽으로 받아내게."):
             Item==5?TEXT("창끝이 땅에 닿지 않게 조심해."):TEXT("자네 몸에 맞춰 끈을 조여 뒀어."),720,699,22,Paper);
     }else if(Visit.stage==State::Approach){
-        Text(TEXT("뭘 찾나?"),720,700,22,Paper);
-    }else if(Visit.stage==State::Inspect||Visit.stage==State::Exchange){
+        if(!MerchantLine(709,true))Text(TEXT("뭘 찾나?"),720,700,22,Paper);
+    }else if(Trading){
         using Stock=Sand::Armorer;
         if(!Stock::item(Item))return;
         const TCHAR* Goods[Stock::Count]={TEXT("글라디우스"),TEXT("군용 철퇴"),TEXT("흉갑"),
@@ -70,17 +100,23 @@ if(R.InArmory()){
         const int Tier=Wallet.tier(Item);
         const bool Worn=Tier&&(!Stock::primary(Item)||Wallet.weapon==Item);
         const bool Limit=State::atLimit(Wallet,Item);
-        const TCHAR* Action=!Tier?TEXT("E   구매"):Worn?TEXT("장착 중"):TEXT("E   무료 장착");
-        if(Visit.denial>0&&!Limit&&Wallet.gold<Wallet.price(Item))
-            Text(FString::Printf(TEXT("그 돈으론 안 돼.  금화 %d개가 더 있어야 해."),Wallet.price(Item)-Wallet.gold),720,681,21,Paper);
-        else Text(Pitch[Item],720,681,19,Paper);
-        const TCHAR* Page=Item>=Stock::Shield?TEXT("2 / 2"):TEXT("1 / 2");
-        if(Limit)Text(FString::Printf(TEXT("%s     ·     %s     %d단계 (최대)"),Page,Goods[Item],Tier),720,630,18,Gold);
-        else Text(FString::Printf(TEXT("%s     ·     %s     ·     %d단계     ·     %s %d 금화"),
-            Page,Goods[Item],Tier?Tier:1,Tier?TEXT("강화"):TEXT("구매"),Wallet.price(Item)),720,630,18,Gold);
-        if(Visit.stage==State::Inspect)
-            Text(FString::Printf(TEXT("Q   진열대 전환      A  ‹  물건  ›  D      %s%s      S   물러서기"),
-                Action,Tier&&!Limit?TEXT("      왼쪽 Shift + E   강화"):TEXT("")),720,749,15,Ash);
+        const int Price=Wallet.price(Item);
+        const bool Short=!Limit&&Wallet.gold<Price;
+        const bool Refused=Visit.denial>0&&Short;
+        const FString Offer=Limit?FString::Printf(TEXT("%s     ·     %d단계   최대"),Goods[Item],Tier):
+            Tier?FString::Printf(TEXT("%s     ·     %d단계 강화     %d 금화"),Goods[Item],Tier+1,Price):
+                 FString::Printf(TEXT("%s     ·     %d 금화"),Goods[Item],Price);
+        Text(Offer,720,616,24,Refused?C(1,.57f,.38f,1):Candle);
+        if(!MerchantLine(690,false)){
+            if(Refused)Text(FString::Printf(TEXT("그 돈으론 안 돼.  금화 %d개가 더 있어야 해."),Price-Wallet.gold),720,677,20,Paper);
+            else Text(Pitch[Item],720,677,20,Paper);
+        }
+        if(Visit.stage==State::Inspect){
+            const TCHAR* Action=!Tier?TEXT("E   구매"):Worn?TEXT("장착 중"):TEXT("E   무료 장착");
+            const TCHAR* Improve=Tier&&!Limit?TEXT("      Shift + E   강화"):TEXT("");
+            Text(FString::Printf(TEXT("A   ‹      ›   D         %s%s         Q   진열대 전환         S   물러서기"),
+                Action,Improve),720,749,16,Paper);
+        }
     }
     if(Visit.fade()>0)DrawRect(C(0,0,0,Visit.fade()),0,0,W,H);
     return;

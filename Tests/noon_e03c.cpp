@@ -20,21 +20,31 @@ struct Hud {
     Sand::Game G;
     int W=1440,H=810,Paper=0,Gold=1,Ash=2;
     int C(float,float,float,float){return 0;}
-    void DrawRect(int,float,float,float,float){}
+    int shading=0,previous=0,upper=0;
+    void DrawRect(int,float x,float y,float w,float depth){
+        if(depth>=H)return; // black transition belongs to the room
+        assert(x==0&&w==W&&y>=0&&y+depth<=H);
+        if(y<H*.3f){++upper;return;}
+        if(shading)assert(previous==y);
+        ++shading;previous=int(y+depth);
+        assert(y>=H*.6f&&previous==y+depth);
+    }
     std::wstring labels;
     void Text(const FString& s,int,int,int,int){labels+=s+L"\n";}
     void render(){
-        labels.clear();
+        labels.clear();shading=previous=upper=0;
         #include "../Source/BBAEBIUS/ArmoryCaption.inl"
     }
     bool has(const wchar_t* s){return labels.find(s)!=std::wstring::npos;}
 };
 int main(){
     Hud h;auto& v=h.R.Visit;auto& p=h.G.purse;
-    h.render();assert(v.catalog);
+    h.render();assert(v.catalog&&h.upper==64&&h.previous==h.H);
     v.stage=Sand::Shop::Visit::Inspect;
     for(int id:{0,1,2,4,5}){
-        v.display=id;h.render();
+        v.display=id;h.render();assert(h.shading==64&&h.previous==h.H&&!h.upper);
+        assert(h.has((std::to_wstring(p.price(id))+L" 금화").c_str()));
+        assert(!h.has(L"무기 상점")&&!h.has(L"다음 결투"));
         assert(h.has(L"Q")&&h.has(L"구매")&&h.has(std::to_wstring(p.price(id)).c_str()));
         if(id==4)assert(h.has(L"방패"));
         if(id==5)assert(h.has(L"창"));
@@ -44,5 +54,9 @@ int main(){
     p.equip(5);h.render();assert(h.has(L"장착 중")&&!h.has(L"구매"));
     p.levels[4]=4;v.display=4;h.render();assert(h.has(L"최대")&&!h.has(L"Shift"));
     v.display=3;h.render();assert(!h.has(L"구매"));
+    v.stage=Sand::Shop::Visit::Handover;v.display=1;
+    h.render();assert(h.has(L"손잡이")&&!h.has(L"구매"));
+    v.stage=Sand::Shop::Visit::Approach;
+    h.render();assert(h.has(L"뭘 찾나")&&!h.has(L"거래"));
     puts("5 price labels, free and active states, denial, cap, pass OK");
 }
