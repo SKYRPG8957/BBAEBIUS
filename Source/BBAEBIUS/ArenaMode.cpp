@@ -9,6 +9,7 @@
 #include "ArenaAudio.h"
 #include "ArenaMix.h"
 #include "SceneVoices.h"
+#include "StandSound.h"
 #include "Prologue.h"
 #include "FolioControls.h"
 #include "FrameHistory.h"
@@ -2224,6 +2225,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Mixer.listen(Game,Runtime->Spectators.wave,Dt,
         {float(Eye.X*.01),float(Eye.Y*.01),float(Eye.Z*.01)},
         {float(Aim.X-Eye.X),float(Aim.Y-Eye.Y),float(Aim.Z-Eye.Z)},Runtime->Title||Runtime->Arrival.active());
+    Runtime->Stands.listen({float(Eye.X*.01),float(Eye.Y*.01),float(Eye.Z*.01)},
+        {float(Aim.X-Eye.X),float(Aim.Y-Eye.Y),float(Aim.Z-Eye.Z)});
     Runtime->Audio(CrowdSound);
     if(Runtime->Meter.Run&&Runtime->Meter.Observe(Game,Runtime->Video,W,H))return;
     if(Runtime->PortableFrame>=0){
