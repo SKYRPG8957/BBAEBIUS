@@ -6,7 +6,36 @@
 
 using namespace Sand;
 
+// Read a strip through the actual impression. Exposed metal should
+// turn with the projected velocity without a bright ring on the far lip.
+static void directional(WoundKind kind,float sign){
+    const Tint metal=0x282832;
+    Mesh rest,bent;
+    std::vector<Tint> ink;
+    for(int y=-3;y<=3;++y)for(int x=-25;x<=25;++x){
+        const V p{x*.002f,y*.002f,0};
+        rest.put(p,Up,metal);bent.put(p,Up,metal);ink.push_back(metal);
+    }
+    WoundMark hit;
+    hit.kind=kind;hit.bone=2;hit.zone=Chest;hit.serial=1;
+    hit.normal=Up;hit.tangent={sign,0,0};hit.relative={sign*2,0,-8};
+    hit.severity=.95f;hit.depth=.93f;hit.incidence=.97f;
+    hit.layer=WoundLayer::Plate;
+    assert(CuirassSurface::imprint(rest,bent,hit,ink.data(),rest.size)>0);
+    int lead=0,trail=0;
+    for(int i=0;i<rest.size;++i){
+        const auto& p=rest.data[i].p;
+        assert(ink[i]==bent.data[i].color);
+        const int light=int((ink[i]>>8)&255);
+        if(!p.len())assert(light<20);
+        if(light>50)++(p.x*sign>0?lead:trail);
+    }
+    assert(lead>10&&lead>4*trail);
+}
+
 int main(){
+    for(float sign:{-1.f,1.f})for(auto k:{WoundKind::Bruise,WoundKind::Puncture})
+        directional(k,sign);
     Mesh rest,bent;
     int total=0;
     for(bool plated:{false,true}){

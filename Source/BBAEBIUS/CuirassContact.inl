@@ -97,20 +97,27 @@ struct CuirassSurface {
             const float radial=sq(x)+sq(y)+sq(z);
             if(!(radial<1))continue;
             const float r=sqrtf(radial);
-            const float signedEdge=crush||point?x:y;
-            const float scrape=crush||point?r:fabsf(y);
-            const float ridge=sq(cap(1-sq((scrape-.61f)/.32f)));
+            // Flaked finish is strongest on the lip in the motion
+            // direction. A uniform light rim reads as a painted circle,
+            // especially in shadow. Leave the trailing edge in patina.
+            const float edge=crush||point?x:y;
+            const float ridgeSide=crush||point?y:x;
+            const float scrape=crush?r:point?.54f*r+.46f*(fabsf(x)+fabsf(y)):fabsf(y);
+            const float fleck=sinf(16*ridgeSide+5*edge+2*z);
+            const float grain=.83f+.17f*sinf(25*ridgeSide-4*edge+fleck);
+            const float ridge=sq(cap(1-sq((scrape-.53f-.072f*fleck)/(point?.33f:.25f))));
             const float feather=cap((1-r)*4);
-            const float pressure=cap(1-sq(scrape/.54f));
-            const float grain=.88f+.12f*sinf(19*x+7*y+3*z);
-            const float shadeIn=(graze?.32f:.81f)*pressure+.17f;
-            const float catchLight=ridge*cap(.51f+signedEdge*(.27f+.32f*slant))*(leather?.56f:.83f);
+            const float pressure=cap(1-sq(scrape/(point?.50f:.58f)));
+            const float shadeIn=(graze?.32f:.83f)*pressure+.15f;
+            const float lead=cap(.21f+edge*(1.19f+.34f*slant)+.16f*fleck);
+            const float rub=sq(cap(1-sq((ridgeSide-.08f*fleck)/.19f)))*cap(1.4f*edge);
+            const float catchLight=(ridge*lead+.29f*rub)*(leather?.59f:.85f);
             // ForgePart stores linear RGB bytes, with material identity in A.
             const bool warm=leather||((source.color>>16)>(source.color&255)*1.2f);
-            const Tint edge=leather?0x613014:warm?0xbe7738:0x919dac;
+            const Tint bare=leather?0x613014:warm?0xbe7738:0xa1a1a0;
             const Tint dark=leather?0x080301:0x020204;
             const Tint base=mixColor(paint,dark,shadeIn);
-            paint=mixColor(paint,mixColor(base,edge,catchLight),feather*grain*(.49f+.51f*load));
+            paint=mixColor(paint,mixColor(base,bare,catchLight),feather*grain*(.49f+.51f*load));
             if(paint!=source.color){color=paint;++covered;}
         }
         return covered;
@@ -257,7 +264,10 @@ struct FCuirassContact {
         if(Scale.GetAbsMin()<.001)return false;
         Sand::WoundMark Local=Mark;
         Local.point=Metres(Frame.InverseTransformPosition(Source.TransformPositionNoScale(WorldPoint(Mark.point))));
-        Local.normal=Metres(Frame.InverseTransformVector(Source.TransformVectorNoScale(WorldPoint(Mark.normal)))).unit();
+        // World-to-local normals use the transpose of the component
+        // basis. Velocities and tangents below use its inverse instead.
+        Local.normal=Metres(Frame.InverseTransformVectorNoScale(
+            Source.TransformVectorNoScale(WorldPoint(Mark.normal)))*Scale).unit();
         Local.tangent=Metres(Frame.InverseTransformVector(Source.TransformVectorNoScale(WorldPoint(Mark.tangent)))).unit();
         Local.relative=Metres(Frame.InverseTransformVector(Source.TransformVectorNoScale(WorldPoint(Mark.relative))));
         if(!Sand::CuirassSurface::project(Track.Rest,Local))return false;
