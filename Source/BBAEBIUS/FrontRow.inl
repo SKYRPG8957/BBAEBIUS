@@ -9,12 +9,14 @@ struct FFrontRow {
     std::optional<Sand::SpectatorFocus> Focus[Count];
     int SeatIds[Count]{};
     unsigned Bout=0;
-    // Only the nominated actor is evaluated synchronously. As with the
-    // merchant, solve over a fresh team take before submitting the skin.
+    // One stone throw or two front-row bouquets use synchronous wrists.
+    // Solve over the fresh team take before submitting the skin.
     Sand::RailAct::Response Responses[Count]{};
     bool Controlled[Count]{};
     int ThrowSeat=-1;
     float PalmErrorCm=-1;
+    int StoneTarget=-1;
+    float GripErrorCm=-1;
     void Control(int I,USkeletalMeshComponent* Figure,bool Enable){
         if(Controlled[I]==Enable)return;
         Controlled[I]=Enable;
@@ -25,6 +27,7 @@ struct FFrontRow {
     }
     void Throw(USkeletalMeshComponent* Figure,const Sand::RailAct::Pose& Motion,int Id){
         using Act=Sand::RailAct;
+        GripErrorCm=-1;
         Figure->SetMorphTarget(TEXT("ClaspR"),Motion.grip);
         Figure->TickAnimation(0.f,false);
         Figure->RefreshBoneTransforms();
@@ -72,8 +75,11 @@ struct FFrontRow {
             Hand.SetLocation(End);
             if(!Side){
                 const auto Actual=Frame.TransformPosition(Hand.TransformPosition(Palm));
-                PalmErrorCm=float((Actual-WorldPoint(Motion.centre)).Size());
-                ThrowSeat=Id;
+                GripErrorCm=float((Actual-WorldPoint(Motion.centre)).Size());
+                if(StoneTarget==Id){
+                    PalmErrorCm=GripErrorCm;
+                    ThrowSeat=Id;
+                }
             }
         }
         for(int Index=Spine+1;Index<Bones.Num();++Index){
@@ -136,6 +142,7 @@ struct FFrontRow {
         ThrowSeat=-1;PalmErrorCm=-1;
         const auto& Act=S.stones.act;
         const int Selected=Act.slot>=0?Act.shot.seat:-1;
+        StoneTarget=Selected;
         const bool Active=!Title&&G.field&&G.a.p.len()>90;
         using Seats=AudienceSeats;
         static_assert(Seats::Front%Count==0);
@@ -212,7 +219,8 @@ struct FFrontRow {
             auto* Figure=Cast.Skin;
             Dress(Clothes,Figure,Id);
             Figure->GetOwner()->SetActorHiddenInGame(false);
-            const bool Throwing=Id==Selected;
+            const auto Bouquet=Selected<0?S.bouquetPose(Id):RailAct::Pose{};
+            const bool Throwing=Id==Selected||Bouquet.influence>.001f;
             Control(I,Figure,Throwing);
             Figure->SetComponentTickEnabled(!Throwing);
             const float Theta=Seats::angle(Id);
@@ -226,7 +234,7 @@ struct FFrontRow {
             const auto Level=S.wave.at(Seats::sector(Theta),0).level;
             const auto Action=Responses[I].step(Id,Clock,S.frameDt,cap(Level[CrowdWave::Cheer]*1.5f),
                 cap(Level[CrowdWave::Boo]*1.24f),Selected,Act.age);
-            const auto Movement=Throwing?Act.pose():RailAct::Pose{};
+            const auto Movement=Id==Selected?Act.pose():Bouquet;
             const float T=Action.beat;
             const float Joy=Action.joy,Anger=Action.jeer;
             const float Toss=fmaxf(S.salute.lift(Id),Level[CrowdWave::Flowers]*(.44f+.12f*Action.clip));
@@ -249,6 +257,16 @@ struct FFrontRow {
             P->Beat=T;
             P->Cue=PerformanceCue::spectator(Action.clip,T,fmaxf(Joy,.48f*Action.lean),Anger);
             if(Throwing)Throw(Figure,Movement,Id);
+#if !UE_BUILD_SHIPPING
+            if(Throwing&&Selected<0&&S.frameDt>0){
+                static const bool CheckPetals=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandEncore"));
+                if(CheckPetals)for(const auto& H:S.hands)if(H.seat==Id&&H.slot>=0){
+                    const auto& Flower=S.flowers.at(H.slot);
+                    if(Flower.active&&!Flower.age)
+                        UE_LOG(LogTemp,Display,TEXT("STAND_PETAL_RELEASE seat=%d slot=%d error_cm=%.3f"),Id,H.slot,GripErrorCm);
+                }
+            }
+#endif
         }
     }
 };
