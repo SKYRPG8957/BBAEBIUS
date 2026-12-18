@@ -83,6 +83,7 @@ int ReadButtons(APlayerController* PC)
 #include "CuirassContact.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
+#include "PoleHookView.inl"
 #include "DirectionLive.h"
 #include "ContractSet.inl"
 #include "ArmoryScene.inl"
@@ -455,6 +456,7 @@ struct FArenaRuntime
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
     FFootTrips Trips;
+    FPoleHookView PoleHook;
 #if !UE_BUILD_SHIPPING
     const bool TestTrips=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootTripCheck"));
 #else
@@ -1914,7 +1916,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(Runtime->Paused)MotionRate=.0001f;
     }
     UGameplayStatics::SetGlobalTimeDilation(GetWorld(),MotionRate);
-    if(Runtime->Paused){Runtime->Trips.Clear();Runtime->Audio(CrowdSound);return;}
+    if(Runtime->Paused){
+        Runtime->Trips.Clear();
+        for(auto& Lane:Runtime->PoleHook.Lanes)Lane.Cut();
+        Runtime->Audio(CrowdSound);return;
+    }
     float Dt=Runtime->Verify?1.f/60:DeltaSeconds;
     if(Runtime->Curtain.active()){
         int32 Width,Height;PlayerOwner->GetViewportSize(Width,Height);
@@ -2083,7 +2089,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     const bool LiveTrips=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Reel&&
         !Runtime->Meter.Run&&!Runtime->NoonCheck&&Runtime->Probe.Frame<0&&
         !Runtime->InputTest&&!Runtime->TeamTest&&(!Runtime->Verify||Runtime->TestTrips);
-    Runtime->Trips.Step(Game,Hero,Rival,Runtime->Team,Dt,LiveTrips,Game.a.sliding());
+    // An object already carried from the previous physics step cannot plant a foot.
+    // A fresh catch requires a moving, non-grounded body, so never postpone foot
+    // interruptions until after a potentially lethal melee sweep.
+    Runtime->Trips.Step(Game,Hero,Rival,Runtime->Team,Dt,LiveTrips,Game.a.sliding(),
+        [&](auto* Shape){return Runtime->PoleHook.Held(Shape);});
     if(Game.missile.flying()||Game.a.root>0){
         Runtime->SlingDisplay.Draw(Runtime->Flight,Game,Rival);
         if(Game.a.root>0){
@@ -2119,6 +2129,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
     // Do not feed the visible guard rebound back through either melee sweep.
     Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
+    Runtime->PoleHook.Step(Game,Hero,Rival,Dt,LiveImpact);
     // The skeletal head is deliberately scaled to zero under a visible
     // cast face. Keep both contact and playback in that face's frame.
     auto HasFace=[](const FPerformer& Actor,int Zone,const Sand::Fighter& F){
