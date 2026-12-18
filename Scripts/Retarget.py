@@ -1,7 +1,7 @@
 """Retarget selected CMU/Cgspeed recordings to the user's 65-bone performer.
 
 The archive cache lives outside the project. The cooked package only needs
-converted game poses in Content/Field/Movement.bin. See Docs/MOTION.md.
+converted game poses in Content/Field/Movement.bin. See Docs/FieldHandoff.md.
 """
 import argparse
 from io import BytesIO
