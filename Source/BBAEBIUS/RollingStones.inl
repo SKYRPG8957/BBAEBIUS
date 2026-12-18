@@ -133,7 +133,7 @@ struct FRollingStones {
             Feet(Team.Member[Lane.ally.slot],Lane.ally,1+Lane.ally.slot,Dt);
             Feet(Team.Member[Lane.rival.slot],Lane.rival,1+Lane.rival.slot,Dt);
         }
-        if(G.a.mounted&&Steed.Horse){
+        if(G.horseMoving()&&Steed.Horse&&Steed.Horse->IsVisible()){
             static const FName Hooves[]={"Front_Hoof_L","Front_Hoof_R","Hind_Hoof_L","Hind_Hoof_R"};
             for(int I=0;I<4;++I)if(Steed.Horse->DoesSocketExist(Hooves[I])){
                 FVector P=Steed.Horse->GetSocketLocation(Hooves[I]);
