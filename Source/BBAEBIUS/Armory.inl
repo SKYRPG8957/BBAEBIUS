@@ -405,6 +405,72 @@ struct SlingCast {
         }
     };
 };
+// A loose branch keeps the last evaluated pose. Use a single root box
+// with capsule children in the same body's local frame (metres).
+struct LooseFit {
+    using Frame=GearStress::Frame;
+    static constexpr int Limit=4;
+    Frame box{};
+    V half{};
+    Segment caps[Limit]{};
+    int count=0;
+    static V place(const Frame& f,V p){return f.origin+f.x*p.x+f.y*p.y+f.z*p.z;}
+    static bool finite(V p){return std::isfinite(dot(p,p));}
+    static bool dimensions(float x,float low,float high){return x>=low&&x<=high;}
+    static LooseFit fit(Frame top,V bend,const Frame& end,bool arm,bool foot,bool right){
+        LooseFit r;
+        if(!top.valid()||!end.valid()||!finite(top.origin)||!finite(end.origin))return {};
+        const float side=right?1.f:-1.f;
+        if(foot){
+            // Sole centre and toe direction relative to the actual ankle.
+            r.box={place(top,{.059f,side*.010f,-.046f}),top.y,top.z,top.x};
+            r.half={.066f,.071f,.121f};
+            return r;
+        }
+        const V first=bend-top.origin,second=end.origin-bend;
+        const float length=first.len();
+        if(!dimensions(length,.16f,.65f)||!dimensions(second.len(),.14f,.65f))return {};
+        const V z=first.unit();
+        V x=arm?second:top.x;
+        x=x-z*dot(x,z);
+        if(x.len()<.015f){
+            x=fabsf(dot(z,top.x))<.85f?top.x:top.y;
+            x=x-z*dot(x,z);
+        }
+        x=x.unit();
+        r.box={top.origin+first*.5f,x,cross(z,x),z};
+        if(!r.box.valid())return {};
+        r.half=arm?V{.086f,.086f,.5f*length+.043f}:V{.135f,.128f,.5f*length+.031f};
+        auto add=[&](V a,V b,float radius){
+            r.caps[r.count++]={r.box.point(a),r.box.point(b),radius};
+        };
+        auto distal=[&](V a,V b,float radius){add(place(end,a),place(end,b),radius);};
+        const V axis=second.unit();
+        if(arm){
+            // The cuff reaches 7.7 cm. This rig has no finger bones.
+            // Use the open hand's fitted palm, fingertips and thumb spans.
+            add(bend+axis*.026f,end.origin-axis*.052f,.078f);
+            distal({-.006f,.007f,-.053f},{.041f,.012f,-.061f},.038f);
+            distal({-.010f,.035f,-.123f},{.034f,.036f,-.123f},.034f);
+            distal({.037f,.018f,-.047f},{.075f,.052f,-.056f},.021f);
+        }else{
+            add(bend+axis*.036f,end.origin-axis*.069f,.096f);
+            // Two offset rails sit under the sole edges. A third covers the instep.
+            distal({-.017f,side*.019f,-.076f},{.135f,side*.038f,-.076f},.041f);
+            distal({-.017f,-side*.012f,-.076f},{.135f,-side*.004f,-.076f},.041f);
+            distal({-.005f,side*.004f,-.044f},{.098f,side*.013f,-.052f},.047f);
+        }
+        return r;
+    }
+    float bottom()const{
+        float h=box.origin.z-fabsf(box.x.z)*half.x-fabsf(box.y.z)*half.y-fabsf(box.z.z)*half.z;
+        for(int i=0;i<count;++i){
+            const Segment& s=caps[i];
+            h=fminf(h,fminf(place(box,s.a).z,place(box,s.b).z)-s.radius);
+        }
+        return h;
+    }
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_GRIP_TEST
@@ -1117,6 +1183,8 @@ struct ArenaHelm {
 #include "Serialization/MemoryReader.h"
 #include "Portrait.inl"
 #include "Components/BoxComponent.h"
+#include "PhysicsEngine/BodySetup.h"
+#include "PhysicsEngine/SphylElem.h"
 #include "CollisionQueryParams.h"
 // A detached helmet follows the existing physics piece. Only partition
 // the flexible tips when they actually reach a static surface. Worn
@@ -1544,6 +1612,51 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Lateral).Rotator());
 }
 
+// Assemble simple analytic shapes before registration. Never modify
+// an archetype, a shared setup, or any live Chaos geometry.
+struct FLooseFit {
+    using Fit=Sand::LooseFit;
+    static Sand::V Metres(FVector P){return {float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};}
+    static Fit::Frame Pose(const FTransform& T){
+        return {Metres(T.GetLocation()),Metres(T.GetUnitAxis(EAxis::X)*100.),
+            Metres(T.GetUnitAxis(EAxis::Y)*100.),Metres(T.GetUnitAxis(EAxis::Z)*100.)};
+    }
+    static bool Install(UBoxComponent* Shape,const Fit& Plan,FTransform& Frame){
+        if(!Shape||Shape->IsRegistered()||!(Plan.half.z>0))return false;
+        Shape->InitBoxExtent(WorldPoint(Plan.half));
+        auto* Setup=Shape->GetBodySetup();
+        if(!Setup||Setup->GetOuter()!=Shape||Setup->AggGeom.BoxElems.Num()!=1||
+           !Setup->AggGeom.SphylElems.IsEmpty())return false;
+        Frame=FTransform(FRotationMatrix::MakeFromZX(WorldPoint(Plan.box.z),WorldPoint(Plan.box.x)).ToQuat(),
+                         WorldPoint(Plan.box.origin));
+        auto& Caps=Setup->AggGeom.SphylElems;
+        Caps.Reserve(Plan.count);
+        for(int I=0;I<Plan.count;++I){
+            const auto& S=Plan.caps[I];
+            FKSphylElem& E=Caps.AddDefaulted_GetRef();
+            E.Center=WorldPoint((S.a+S.b)*.5f);
+            E.Rotation=FRotationMatrix::MakeFromZ(WorldPoint(S.b-S.a)).Rotator();
+            E.Radius=S.radius*100;E.Length=(S.b-S.a).len()*100;
+        }
+        return true;
+    }
+    // Read the same registered shapes for floor, foot and point tests.
+    static Fit Read(UBoxComponent* Shape){
+        Fit Result;
+        Result.box=Pose(Shape->GetComponentTransform());
+        Result.half=Metres(Shape->GetScaledBoxExtent());
+        const auto* BI=Shape->GetBodyInstance();
+        const auto* Setup=BI?BI->GetBodySetup():nullptr;
+        if(!Setup||Setup->GetOuter()!=Shape)return Result;
+        for(const auto& E:Setup->AggGeom.SphylElems){
+            if(Result.count>=Fit::Limit)break;
+            const FVector Span=E.GetTransform().GetUnitAxis(EAxis::Z)*(.5*E.Length);
+            Result.caps[Result.count++]={Metres(E.Center-Span),Metres(E.Center+Span),E.Radius*.01f};
+        }
+        return Result;
+    }
+};
+
 void FPerformer::Separate(FName Bone,Sand::V Push){
     const int32 Index=Skin->GetBoneIndex(Bone);
     if(Index!=4 && Index!=9 && Index!=13 && Index!=11 && Index!=18 && Index!=16)return;
@@ -1563,7 +1676,6 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     FTransform Frame(FRotationMatrix::MakeFromZ(Link).ToQuat(),Center);
     AActor* Owner=Skin->GetOwner();
     auto* Shape=NewObject<UBoxComponent>(Owner);
-    Shape->SetWorldTransform(Frame);
     // The hand/foot is the end of the whole limb. Use the first real
     // segment for the cut plane so that bent elbows do not tilt the socket.
     const bool IsAnkle=Index==11||Index==18;
@@ -1577,10 +1689,22 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
             Axis=LeftArm?Segment.GetSafeNormal()*.61+Axis.GetSafeNormal()*.52:Segment;
         }
     }
+    const bool Right=Index==9||Index==11;
+    const FName Bend(LeftArm?TEXT("lowerarm_l"):Right?TEXT("calf_r"):TEXT("calf_l"));
+    bool Fitted=false;
+    if(!Crown&&(IsAnkle||(Skin->GetBoneIndex(Bend)!=INDEX_NONE&&Skin->GetBoneIndex(End)!=INDEX_NONE))){
+        const auto Base=FLooseFit::Pose(Pivot);
+        const auto Tip=IsAnkle?Base:FLooseFit::Pose(Skin->GetSocketTransform(End));
+        const auto Joint=IsAnkle?Base.origin:FLooseFit::Metres(Skin->GetSocketLocation(Bend));
+        Fitted=FLooseFit::Install(Shape,Sand::LooseFit::fit(Base,Joint,Tip,LeftArm,IsAnkle,Right),Frame);
+    }
+    if(!Fitted){
+        const float Radius=Crown?13:LeftArm?7:9;
+        Shape->InitBoxExtent({Radius,Radius,Crown?14.:Link.Size()*.5+4});
+    }
+    Shape->SetWorldTransform(Frame);
     Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle);
     if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*2.35);
-    float Radius=Crown?13:LeftArm?7:9;
-    Shape->InitBoxExtent({Radius,Radius,Crown?14.:Link.Size()*.5+4});
     Shape->SetCollisionProfileName("PhysicsActor");
     Shape->SetCollisionResponseToAllChannels(ECR_Ignore);
     Shape->SetCollisionObjectType(ECC_PhysicsBody);
@@ -1627,6 +1751,14 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     FVector Fwd=WorldPoint(Push).GetSafeNormal(),Side=FVector::UpVector^Fwd;
     Shape->SetSimulatePhysics(true);
     Shape->SetAngularDamping(2.6f);
+#if !UE_BUILD_SHIPPING
+    if(!Crown){
+        const auto Bound=FLooseFit::Read(Shape);
+        UE_LOG(LogTemp,Display,TEXT("LOOSE_FIT part=%u fit=%d capsules=%d mass=%.2f size_cm=(%.2f %.2f %.2f) low_cm=%.2f"),
+            Shape->GetUniqueID(),int(Fitted),Bound.count,Shape->GetMass(),Bound.half.x*200,
+            Bound.half.y*200,Bound.half.z*200,Bound.bottom()*100);
+    }
+#endif
     Shape->SetPhysicsLinearVelocity(Fwd*(Crown?178:113)+Side*(Index==9?92:LeftArm?-33:-89)+FVector(0,0,69));
     Shape->SetPhysicsAngularVelocityInDegrees(Side*194+Fwd*76);
     ++Pieces;
