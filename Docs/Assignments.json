@@ -102,6 +102,13 @@
       ]
     }
   },
-  "checkpoint": {},
-  "claims": {}
+  "claims": {},
+  "checkpoint": {
+    "CP4": {
+      "ticket": "d37c42ad4df237bc5da6dfaa",
+      "state": "active",
+      "branch": "work/cp4/arena-01-d37c42ad4d",
+      "base": "6ab6733c991623b0ec513de57daf0935a1da449d6a82a0fb977f981be16c8397"
+    }
+  }
 }
