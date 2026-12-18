@@ -126,6 +126,59 @@ struct StrideWarp {
         return offset;
     }
 };
+// Right arm only. The proxy receives the current cue directly, including a
+// cancel, even if the captured overlay is still fading out or unavailable.
+struct CrawlArm {
+    V goal{}; // model-space centimetres
+    bool active=false;
+    static CrawlArm sample(const PerformanceCue& cue,bool grounded,bool shieldArm){
+        if(!grounded||!cue.crawlStrike||!(cue.phase>=0&&cue.phase<=1)||
+           (cue.attack!=AttackMotion::Line::Low&&cue.attack!=AttackMotion::Line::Point))return {};
+        const float u=cue.phase;
+        const V home{46.f,shieldArm?25.f:15.25f,12.f};
+        const bool point=cue.attack==AttackMotion::Line::Point;
+        const V wind=point?V{55,36,25}:V{62,8,27};
+        const V release=point?V{91,21,24}:V{69,48,26};
+        const float prepare=point?.185f:.24f,finish=point?.535f:.72f;
+        const float t=smooth((u-prepare)/(finish-prepare));
+        V path=mix(wind,release,t);
+        if(!point)path=path+V{18,0,2}*(4*t*(1-t));
+        path.x-=cap(cue.weak)*6+cap(cue.kick)*4;
+        const float weight=smooth(u/prepare)*smooth((1-u)/(1-finish));
+        return {mix(home,path,weight),true};
+    }
+
+    // Exact link lengths. Use the conventional outward elbow pole, then
+    // rotate it on its feasible circle if that bend would be below the floor.
+    bool solve(V shoulder,float a,float b,V& elbow,V& wrist)const{
+        if(!active||!(a>=1&&a<100&&b>=1&&b<100))return false;
+        const V offset=goal-shoulder;
+        const float distance=offset.len();
+        if(!(distance>.001f&&distance<500))return false;
+        const float d=cap(distance,fabsf(a-b)+.1f,a+b-.15f);
+        const V n=offset*(1/distance);
+        const float x=(d*d+a*a-b*b)/(2*d);
+        const V centre=shoulder+n*x;
+        const float radius=sqrtf(fmaxf(0,a*a-x*x));
+        const V preferred{-.46f,1,-.27f};
+        V pole=preferred-n*dot(preferred,n);
+        const V rise=Up-n*n.z;
+        if(pole.len()<.001f)pole=rise;
+        pole=pole.unit();
+        if(centre.z+pole.z*radius<7.1f&&rise.len()>.001f&&radius>.001f){
+            const V vertical=rise.unit();
+            V side=pole-vertical*dot(pole,vertical);
+            if(side.len()<.001f)side=cross(Up,n);
+            const float up=cap((7.1f-centre.z)/(radius*rise.len()),-1,1);
+            pole=vertical*up+side.unit()*sqrtf(fmaxf(0,1-up*up));
+        }
+        wrist=d==distance?goal:shoulder+n*d;
+        elbow=centre+pole*radius;
+        return true;
+    }
+private:
+    static float smooth(float t){t=cap(t);return t*t*(3-2*t);}
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_STRIDE_TEST
@@ -211,6 +264,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::LandingPose SupportPose;
     FMeasuredPose Measured;
     Sand::StrideWarp Gait;
+    Sand::CrawlArm LowArm;
     FReinPose Rein;
     FTreadPose Treads;
     Sand::RiderBalance Balance;
@@ -226,6 +280,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
         FAnimInstanceProxy::PreUpdate(In,Dt);
+        LowArm={};
         auto* State=CastChecked<UCastMotion>(In);
         if(State->Branch!=INDEX_NONE){
             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
@@ -262,6 +317,8 @@ struct FCastProxy final : FAnimInstanceProxy {
         SupportPose=Landing.sample(Body,Measured.Recovery());
         const float Free=1-Measured.Recovery();
         Crawl*=Free;Ready*=Free;Down*=Free;
+        LowArm=Sand::CrawlArm::sample(Cue,Body.active&&Body.low&&Body.support.grounded&&
+            Crawl>.5f&&Seat<=0&&SealHand<=0,Body.shieldArm);
     }
     virtual void PostEvaluate(UAnimInstance* In) override{
         FAnimInstanceProxy::PostEvaluate(In);
@@ -287,7 +344,8 @@ struct FCastProxy final : FAnimInstanceProxy {
     }
     // Two-link correction on the Portrait24 rig. Work in model space and retain
     // the authored wrist, finger and shoulder motion outside the guard window.
-    static void Reach(FPoseContext& Out,int Root,FVector Goal,float Weight,float Side){
+    static void Reach(FPoseContext& Out,int Root,FVector Goal,float Weight,float Side,
+                      const Sand::CrawlArm* Stroke=nullptr){
         if(Weight<=.001f || Out.Pose.GetNumBones()!=65)return;
         auto Local=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
         FTransform Parent=Local(Root-1)*Local(2)*Local(1)*Local(0);
@@ -297,11 +355,21 @@ struct FCastProxy final : FAnimInstanceProxy {
         FVector Target=FMath::Lerp(Wrist,Goal,double(Weight));
         double A=(Elbow-Shoulder).Size(),B=(Wrist-Elbow).Size();
         if(A<1||B<1)return;
-        double D=FMath::Clamp((Target-Shoulder).Size(),FMath::Abs(A-B)+.1,A+B-.15);
-        FVector Along=(Target-Shoulder).GetSafeNormal();
-        double X=(D*D+A*A-B*B)/(2*D);
-        FVector Pole=FVector::VectorPlaneProject(FVector(-.25,Side*.74,-1),Along).GetSafeNormal();
-        FVector Bend=Shoulder+Along*X+Pole*FMath::Sqrt(FMath::Max(0.,A*A-X*X));
+        FVector Bend,End;
+        if(Stroke){
+            Sand::V Joint,Grip;
+            if(!Stroke->solve({float(Shoulder.X),float(Shoulder.Y),float(Shoulder.Z)},
+                              float(A),float(B),Joint,Grip))return;
+            Bend=FVector(Joint.x,Joint.y,Joint.z);
+            End=FVector(Grip.x,Grip.y,Grip.z);
+        }else{
+            double D=FMath::Clamp((Target-Shoulder).Size(),FMath::Abs(A-B)+.1,A+B-.15);
+            FVector Along=(Target-Shoulder).GetSafeNormal();
+            double X=(D*D+A*A-B*B)/(2*D);
+            FVector Pole=FVector::VectorPlaneProject(FVector(-.25,Side*.74,-1),Along).GetSafeNormal();
+            Bend=Shoulder+Along*X+Pole*FMath::Sqrt(FMath::Max(0.,A*A-X*X));
+            End=Shoulder+Along*D;
+        }
         auto Align=[](FTransform& Bone,FVector From,FVector To){
             Bone.SetRotation((FQuat::FindBetweenNormals(From.GetSafeNormal(),To.GetSafeNormal())*Bone.GetRotation()).GetNormalized());
         };
@@ -309,7 +377,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         Local(Root).SetRotation(Upper.GetRelativeTransform(Parent).GetRotation());
         Lower=Local(Root+1)*Upper;
         FVector Previous=(Local(Root+2)*Lower).GetLocation();
-        Align(Lower,Previous-Lower.GetLocation(),Shoulder+Along*D-Lower.GetLocation());
+        Align(Lower,Previous-Lower.GetLocation(),End-Lower.GetLocation());
         Local(Root+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
     }
     // Keep the bend plane of the authored mounted pose. This solve is for
@@ -590,6 +658,11 @@ struct FCastProxy final : FAnimInstanceProxy {
             }
             // One target per available arm, after torso and pelvis adjustments.
             for(int I=0;I<2;++I){
+                if(I==1&&LowArm.active){
+                    const auto& P=LowArm.goal;
+                    Reach(Out,6,FVector(P.x,P.y,P.z),1,1,&LowArm);
+                    continue;
+                }
                 const auto& Arm=SupportPose.side[I];
                 if(Arm.reach<=.001f)continue;
                 Reach(Out,I?6:13,FVector(Arm.wrist.x,Arm.wrist.y,Arm.wrist.z),Arm.reach,I?1:-1);
