@@ -114,6 +114,53 @@ struct Fighter {
     float hp=100,maxHp=100,guard=100,breath=100,armor=0,power=1;
     float bleed=0,lung=0,stun=0,broken=0,slow=0,winded=0,locked=0,root=0,knock=0;
     float flash=0,dodge=0,charging=0,swing=0,wind=0,force=0,cool=0,step=0,speed=0,fall=0;
+    // The legacy melee, projectile and fall checks all use dodge > .08.
+    // Keep that exposure boundary separate from the full planted recovery.
+    struct Evasion {
+        float duration=0,elapsed=0,window=0,carry=0;
+        V drift{},velocity{};
+        bool roll=false;
+        float speedAt(float u)const{
+            const float tail=1-u;
+            // A unit-area cubic push and a zero-area entry velocity term.
+            return window*5.3f/duration*(u*tail*(6+3.4f*(1-2*u))+carry*tail*tail*(1-4*u));
+        }
+        static float coast(float t,float dt){
+            // Shed lateral momentum over the first support.
+            constexpr float settle=.135f;
+            if(t>=settle)return 0;
+            const float span=fminf(dt,settle-t);
+            const float a=1-t/settle,b=1-(t+span)/settle;
+            return span/dt*(a*a+a*b+b*b)/3;
+        }
+    } evade;
+    bool evading()const{return dodge>0;}
+    float evadePhase()const{return evade.duration?cap(evade.elapsed/evade.duration):0;}
+    void stopEvade(){evade={};dodge=0;}
+    void advanceEvade(float dt){
+        if(dt<=0)return;
+        const float before=evade.elapsed,span=fminf(dt,evade.duration-before);
+        const float from=evadePhase();
+        evade.elapsed=before+span;
+        const float to=evadePhase();
+        // Simpson's rule is exact for this cubic, even on a short final
+        // substep where subtracting two metre positions loses precision.
+        const float mean=(evade.speedAt(from)+4*evade.speedAt(.5f*(from+to))+evade.speedAt(to))/6;
+        evade.velocity=dashDir*(mean*span/dt)+evade.drift*Evasion::coast(before,dt);
+        dodge=fminf(evade.duration-evade.elapsed,fmaxf(.08f,evade.window-evade.elapsed));
+    }
+    void beginEvade(V direction,float window,float dt){
+        dashDir=direction.unit();
+        evade={};
+        evade.roll=dot(face,dashDir)>.4f;
+        evade.duration=evade.roll?.66f:.52f;
+        evade.window=window;
+        const V arrival=stride*fminf(speed,6.44f);
+        const float along=fmaxf(0,dot(arrival,dashDir));
+        evade.carry=cap(along*evade.duration/fmaxf(.01f,window*5.3f),0,2.6f);
+        evade.drift=arrival-dashDir*along;
+        advanceEvade(dt);
+    }
     float injury[4]={};
     float warmth=100,hop=0,drip=0;
     bool headLost=false,legLost=false,bothLegsLost=false,mounted=false;
@@ -129,7 +176,7 @@ struct Fighter {
     bool edgeDriven=false,edgeClosed=false;
     void interrupt(){
         cut=BladeLine::Free;chamber=0;edgeClosed=true;
-        held=0;charging=swing=dodge=0;block=false;
+        held=0;charging=swing=0;stopEvade();block=false;
         throwing=Throw::None;finisher=false;parry=0;
     }
     int target=Chest,move=Slash,weapon=0,held=0;
@@ -140,7 +187,11 @@ struct Fighter {
         hitAge=fminf(10,hitAge+dt);
         shieldDelay=fmaxf(0,shieldDelay-dt);
         armPain=fmaxf(0,armPain-dt*.39f);
-        float* timers[]={&stun,&broken,&slow,&winded,&locked,&root,&knock,&flash,&dodge,&cool,&recoil,&parry};
+        if(evade.duration){
+            if(!dodge||!hp||root||stun||broken||knock||legLost||prone()||mounted)stopEvade();
+            else advanceEvade(dt);
+        }else dodge=fmaxf(0,dodge-dt);
+        float* timers[]={&stun,&broken,&slow,&winded,&locked,&root,&knock,&flash,&cool,&recoil,&parry};
         for(float* t:timers)*t=cap(*t-dt,0,99);
         if(bleed>0){
             const auto loss=advanceHemorrhage(wounds,bleed,dt,severed||ankle||legLost||bothLegsLost);
@@ -196,6 +247,7 @@ struct Fighter {
     // Fictional, normalized gameplay depth. Not a medical model.
     float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false){
         if(dodge>.08f || hp<=0)return -1;
+        if(evade.duration)stopEvade();
         if(zone==Arm && severed && side!=1)zone=Chest;
         if(zone==Leg && bothLegsLost)zone=Chest;
         bool guarded=frontal && block && canBlock() && !broken;
@@ -276,7 +328,7 @@ struct Fighter {
             bothLegsLost=true;hop=0;bleed=fmaxf(8,bleed);
             trauma.record(InjuryKind::Amputation,Leg);topple(1);
         }else if(!foot && side!=1 && !ankle && action==Slash && depth>.70f && zone==Leg && injury[Leg]>=1.55f && !legLost){
-            legLost=true;hop=2.25f;dodge=0;trauma.record(InjuryKind::Amputation,Leg);
+            legLost=true;hop=2.25f;stopEvade();trauma.record(InjuryKind::Amputation,Leg);
             bleed=fmaxf(bleed,5.f);
         }
         if(side!=1 && zone==Arm && action==Slash && depth>.70f && injury[Arm]>=1.55f && !severed){
@@ -733,7 +785,13 @@ struct Game {
             else v=f.face*(f.swing>.38f && f.swing<.53f?2.7f:0);
         }
         if(f.knock)v=f.trauma.contact?f.trauma.impulse*sq(1-f.trauma.low)*(f.trauma.descending()?1.f:0.f):f.face*(-3.3f);
-        if(f.dodge)v=f.dashDir*5.3f;
+        // The AI issues a .29 s dodge directly. It uses the same motion
+        // and retains its own shorter immunity and displacement.
+        if(f.dodge&&!f.evade.duration)f.beginEvade(f.dashDir,f.dodge,dt);
+        if(f.evade.duration){
+            if(f.root||f.stun||f.broken||f.knock||f.legLost||f.prone()||f.mounted)f.stopEvade();
+            else v=f.evade.velocity;
+        }
         if(f.legLost&&f.hop&&!f.knock){
             float bounce=cap(sinf(f.hop*8.38f));
             v=(v.len()>0?v.unit():f.face*(-1))*(bounce*1.56f);
@@ -888,7 +946,7 @@ struct Game {
             a.block=(keys&Guard)&&a.freeToAct()&&a.canBlock()&&!a.held;
             if(a.freeToAct()){
                 if((tap&Dodge)&& !a.mounted && !a.ankle && !a.locked && !a.legLost && a.breath>=14 && !a.root){
-                    a.dodge=.32f;a.dashDir=wish.len()?wish:view*(-1);a.breath-=14;
+                    a.beginEvade(wish.len()?wish:view*(-1),.32f,dt);a.breath-=14;
                     a.block=false;a.held=0;a.charging=0;
                 }else if(!a.block && !a.cool){
                     if((tap&Shove)&&a.canBlock())a.start(Bash,0,false);
