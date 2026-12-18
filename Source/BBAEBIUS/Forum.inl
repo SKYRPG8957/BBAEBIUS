@@ -10,6 +10,7 @@ struct FMasonry {
     TArray<FProcMeshTangent> Tangents;
     TArray<int32> Index;
     TArray<FVector2D> UV;
+    TArray<FColor> Colors;
     void Face(FVector A,FVector B,FVector C,FVector D,float Tile=245){
         int Base=V.Num();
         FVector X=(B-A).GetSafeNormal(),Normal=(X^(D-A)).GetSafeNormal(),Y=Normal^X;
@@ -29,14 +30,22 @@ struct FMasonry {
         }
     }
     void Build(AActor* Stage,const TCHAR* Path){
+        if(!V.Num())return;
         auto* Mesh=NewObject<UProceduralMeshComponent>(Stage);
         Mesh->SetMobility(EComponentMobility::Static);
         Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Mesh->SetMaterial(0,Island<UMaterialInterface>(Path));
-        Mesh->CreateMeshSection(0,V,Index,N,UV,TArray<FColor>(),Tangents,false);
+        FString Key(Path);
+        auto* Material=Key.StartsWith(TEXT("M_"))?
+            LoadObject<UMaterialInterface>(nullptr,*(FString(TEXT("/Game/BBAEBIUS/Generated/"))+Key+TEXT(".")+Key)):
+            Island<UMaterialInterface>(Path);
+        checkf(Material,TEXT("Missing forum surface %s"),Path);
+        Mesh->SetMaterial(0,Material);
+        Mesh->CreateMeshSection(0,V,Index,N,UV,Colors,Tangents,false);
         Mesh->RegisterComponent();
     }
 };
+
+#include "Portico.inl"
 
 static void BuildForum(AActor* Stage){
     auto* Ground=NewObject<UBoxComponent>(Stage);
@@ -67,85 +76,25 @@ static void BuildForum(AActor* Stage){
         FQuat Q(Z,Angle);
         Batch->AddInstance(FTransform(Q,Foot-Q.RotateVector(Anchor*S),S));
     };
-    FMasonry Steps,Stone,Track;
+    FMasonry Stone,Track;
     Track.Face({-16200,-16200,0},{16200,-16200,0},{16200,16200,0},{-16200,16200,0},385);
     Track.Build(Stage,TEXT("Surfaces/M_Silt"));
     constexpr double Turn=2*UE_DOUBLE_PI;
     constexpr int Spans=132;
     for(int I=0;I<Spans;I++){
         double A=Turn*I/Spans;
-        FVector X=Radial(A),Y=Z^X;
-        auto Box=[&](FMasonry& M,double Radius,double Offset,double Bottom,double Depth,double Width,double Height){
-            M.Block(X*(Radius+11400)+Y*Offset+Z*(Bottom+Height*.5),X*(Depth*.5),Y*(Width*.5),Z*(Height*.5));
-        };
         // Weathered concentric seats, an interrupted procession route and a ring of boundary stones.
         for(int J=-2;J<=2;J++){
             FVector Axis=Radial(A+J*Turn/(Spans*5)),Side=Z^Axis;
             Stone.Block(Axis*12015-Z*3,Axis*14,Side*57,Z*(4+R()*2));
-            for(int K=0;K<12;K++){
-                if(I%5==0 && abs(J)<=1)continue;
-                float Radius=12300+K*74;
-                Steps.Block(Axis*Radius+Z*(K*23-2),Axis*37,Side*(.0048*Radius),Z*(15+K*23));
-                Stone.Block(Axis*(Radius-4)+Z*(K*46+15),Axis*40,Side*(.0048*Radius),Z*5);
-            }
-        }
-        bool Broken=I%23==3||I%23==4||I%23==12||I%23==17;
-        for(int Level=0;Level<2;Level++){
-            if(Level==1 && (Broken||I==2||I==5||I==11||I==16||I==18))continue;
-            float Base=Level*586+445;
-            float Tower=Broken?180+R()*180:396;
-            Box(Steps,1940,0,Base-12,212,171,Tower);
-            for(int Sign:{-1,1}){
-                float Lateral=Sign*57;
-                Box(Stone,1814,Lateral,Base,90,77,48);
-                for(int J=0;J<8 && J*41+48<Tower;J++){
-                    FVector P=X*13214+Y*Lateral+Z*(Base+48+J*41);
-                    for(int K=0;K<24;K++){
-                        auto P0=Radial(K*Turn/24)*(31.-J*.54);
-                        auto P1=Radial((K+1)*Turn/24)*(31.-J*.54);
-                        Stone.Face(P+P0,P+P1,P+P1+Z*40.6,P+P0+Z*40.6);
-                    }
-                }
-            }
-            Box(Stone,1900,0,Base+Tower-12,296,194,25);
-            if(Broken)break;
-            Box(Stone,1910,0,Base+Tower+13,313,212,12);
-            int Next=(I+1)%Spans;
-            if(Next%23==3||Next%23==4||Next%23==12||Next%23==17 ||
-               (Level==1 && (Next==2||Next==5||Next==11||Next==16||Next==18))){
-                Box(Stone,1910,0,Base+421,303,201,32);
-                break;
-            }
-            // Radial voussoirs in the span between this pier and the next.
-            FVector D=Radial(A+Turn/(2*Spans)),Across=Z^D;
-            FVector Center=D*13316+Z*(Base+360);
-            for(int K=0;K<19;K++){
-                float T=(K+.5f)*UE_PI/19;
-                FVector Out=Across*cosf(T)+Z*sinf(T),Tangent=D^Out;
-                float Thickness=K==9?44:30;
-                Stone.Block(Center+Out*241,D*(K==9?136:117),Out*Thickness,Tangent*20.8);
-            }
-            if(Level==0 || I%3){
-                Box(Steps,1930,0,Base+417,209,242,171);
-                Box(Steps,1930,0,Base+514,209,609,74);
-                Box(Stone,1910,0,Base+573,251,617,18);
-            }
         }
     }
-    Steps.Build(Stage,TEXT("Surfaces/M_Brick")); Stone.Build(Stage,TEXT("Surfaces/M_Stone"));
-    for(int I=0;I<88;I++){
-        float A=R()*Turn;
-        float H=3800+R()*8600;
-        Plant(I%3?TEXT("BluffB"):TEXT("BasaltA"),Radial(A)*(16500+R()*24000)-Z*(H*.31),7100+R()*10000,H,A+R()*2);
-    }
-    for(int I=0;I<400;I++){
-        float A=R()*Turn;
-        Plant(I%2?TEXT("Pine1"):TEXT("Pine2"),Radial(A)*(13800+R()*5100)-Z*75,380+R()*560,1400+R()*2050,A);
-    }
+    Stone.Build(Stage,TEXT("M_ForumMarble"));
+    BuildPortico(Stage);
     for(int I=0;I<460;I++){
         float A=R()*Turn,Size=25+R()*180;
-        FVector P=Radial(A)*(12100+R()*420);
-        if(I%4==0)Plant(TEXT("Granite"),P-Z*30,Size*1.7,Size,A);
+        FVector P=Radial(A)*(12073+R()*75);
+        if(I%7==0)Plant(TEXT("Granite"),P-Z*17,Size*.6,Size*.39,A);
         for(int J=0;J<8;J++){
             FVector Q=P+Radial(Turn*R())*(R()*145)-Z*5;
             float L=20+R()*64;
