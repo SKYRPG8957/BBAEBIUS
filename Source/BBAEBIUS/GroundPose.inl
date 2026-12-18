@@ -157,14 +157,17 @@ struct FBoardLegSupport {
 struct FGripClearance {
     using V=Sand::V;
     struct Arm { V shoulder,elbow,wrist,palm; };
-    struct Leg { V knee,ankle; };
+    struct Leg {
+        V knee,ankle,thigh{};
+        V hip()const{return thigh.z>0?thigh:knee;}
+    };
     struct Fit { V elbow,wrist;float travel=0; };
     static float gap(V elbow,V wrist,V palm,Leg leg){
         auto dist=[](V a,V b,V c,V d){return std::sqrt(Sand::closest({a,b,0},{c,d,0}).dist2);};
         const auto hand=std::fmin(dist(wrist,palm,leg.knee,leg.ankle)-6.5f,
-                                  dist(wrist,palm,leg.knee,leg.knee)-8.4f)-4.8f;
+                                  dist(wrist,palm,leg.knee,leg.hip())-8.4f)-4.8f;
         const auto cuff=std::fmin(dist(elbow,wrist,leg.knee,leg.ankle)-6.5f,
-                                  dist(elbow,wrist,leg.knee,leg.knee)-8.4f)-5.f;
+                                  dist(elbow,wrist,leg.knee,leg.hip())-8.4f)-5.f;
         return std::fmin(hand,cuff);
     }
     static Fit room(Arm arm,Leg leg){
@@ -172,6 +175,8 @@ struct FGripClearance {
         const float a=upper.len(),b=(arm.wrist-arm.elbow).len();
         const float grip=(arm.palm-arm.wrist).len(),shin=(leg.knee-leg.ankle).len();
         if(!(a>12&&a<52&&b>12&&b<52&&grip>6&&grip<12&&shin>20&&shin<65&&old.len()>2))return {};
+        const float femur=(leg.knee-leg.hip()).len();
+        if(!(femur==0||(femur>20&&femur<65)))return {};
         const float before=gap(arm.elbow,arm.wrist,arm.palm,leg);
         if(!(before<.75f&&before>=-14.f))return {};
         const V axis=old.unit(),pole=upper-axis*dot(upper,axis);
@@ -198,7 +203,17 @@ struct FGripClearance {
         // Carry the sword outside until half the palm radius has crossed
         // the knee. A widely folded rear knee still clears on the inside.
         const float sign=Sand::cap((arm.palm.y-leg.knee.y+2.4f)/5.f,-1.f,1.f);
-        for(V move:{V{0,sign*.94f,.34f},V{0,sign*.49f,.87f},V{-.32f,sign*.94f,.11f}}){
+        V paths[3]={{0,sign*.94f,.34f},{0,sign*.49f,.87f},{-.32f,sign*.94f,.11f}};
+        const Sand::Segment thigh{leg.knee,leg.hip(),0};
+        if(Sand::closest({arm.wrist,arm.palm,0},thigh).v>.02f||
+           Sand::closest({arm.elbow,arm.wrist,0},thigh).v>.02f){
+            // A tucked thigh lies between the knee and the returning guard.
+            // Lift the wrist over it instead of drawing the grip under it.
+            paths[0]={0,.56f,.83f};
+            paths[1]={0,.90f,.44f};
+            paths[2]=arm.palm.x>leg.hip().x+3.f?V{.68f,0,.74f}:V{-.30f,.80f,1.f};
+        }
+        for(V move:paths){
             move=move.unit();
             float low=0;
             for(float high:{2.f,4.f,8.f,12.f,17.f}){
@@ -396,11 +411,11 @@ struct FGroundPose {
             return Sand::V{float(A.X),float(A.Y),float(A.Z)};
         };
         auto Vector=[&](Sand::V P){return Facing.RotateVector(FVector(P.x,P.y,P.z));};
-        const auto Shoulder=ParentOf(Arm),Shin=Bones[LowerLeg]*ParentOf(LowerLeg);
+        const auto Shoulder=ParentOf(Arm),Thigh=ParentOf(LowerLeg),Shin=Bones[LowerLeg]*Thigh;
         FTransform Upper=Bones[Arm]*Shoulder,Elbow=Bones[Fore]*Upper,Palm=Bones[Hand]*Elbow;
         const auto Fit=FGripClearance::room({Point(Upper.GetLocation()),Point(Elbow.GetLocation()),
             Point(Palm.GetLocation()),Point(Palm.TransformPosition(WeaponOffset))},
-            {Point(Shin.GetLocation()),Point((Bones[Ankle]*Shin).GetLocation())});
+            {Point(Shin.GetLocation()),Point((Bones[Ankle]*Shin).GetLocation()),Point(Thigh.GetLocation())});
         if(!Fit.travel)return;
         const FVector A=Upper.GetLocation(),B=Elbow.GetLocation(),C=Palm.GetLocation();
         const auto Aim=[&](FTransform& Bone,FVector Before,FVector After){
