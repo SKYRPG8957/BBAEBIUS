@@ -1,0 +1,209 @@
+// Included in FArenaRuntime before Verify in Development only. Drive the
+// existing 60 Hz verification clock. Never author crowd counters or damage.
+#if defined(BBAEBIUS_STAND_CHECK_NATIVE)
+bool StandCheck=true,StandFilm=false;
+#else
+bool StandCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandCheck"));
+bool StandFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaStandFilm"));
+#endif
+static constexpr int StandNear=91,StandCentre=1261,StandBout=2131,StandLast=2438;
+int StandFaults=0,StandPictures=0,StandSamples=0;
+unsigned StandCursor=0;
+struct FStandMetrics {
+    int Jeers=0,Kings=0,Throws=0,Landings=0,Counters=0,Streaks=0,Wins=0;
+    int PeakFlowers=0,Stopped=0;
+    bool OverWall=false,Turned=false,Settled=false,NearText=false,FarText=false;
+    Sand::V Land{},Rest{};
+    float LandAngle=0;
+} StandStats;
+static Sand::V StandOut(){return Sand::dir(.72f);}
+static bool StandWindow(int N){
+    // Even, half-open intervals. Each pair of simulation frames produces one
+    // image and 1,600 stereo samples at 48 kHz. Skip long, uneventful holds.
+    return (N>=24&&N<72)||(N>=120&&N<180)||(N>=484&&N<568)||
+        (N>=686&&N<910)||(N>=920&&N<1088)||(N>=1184&&N<1244)||
+        (N>=1540&&N<1600)||(N>=2084&&N<2126)||(N>=2132&&N<2436);
+}
+static bool StandStill(int N){
+    for(int Shot:{48,138,500,538,700,721,737,752,774,791,794,803,837,889,
+                  922,954,1010,1158,1210,1290,1708,1960,2118,2136,2184,
+                  2204,2220,2280,2347,2370,2416,2430})
+        if(N==Shot)return true;
+    return false;
+}
+void StandRequire(bool Passed,const char* Name){
+    if(Passed)return;
+    ++StandFaults;
+#if defined(BBAEBIUS_STAND_CHECK_NATIVE)
+    std::fprintf(stderr,"Stand failure frame %d %s\n",CheckFrame,Name);
+#else
+    UE_LOG(LogTemp,Error,TEXT("STAND_FAIL frame=%d reason=%s"),CheckFrame,UTF8_TO_TCHAR(Name));
+#endif
+}
+int StandKeys(){
+    using namespace Sand;
+    Title=false;Entrance=Intro=0;FrameStep=1.f/60;
+    const int N=++CheckFrame;
+    auto& G=Duel;
+    if(N==1||N==StandNear||N==StandCentre||N==StandBout){
+        G.series=Series::Classic;G.field=G.playerView=true;G.extendedStory=false;
+        G.climate.forced=Climate::Clear;G.requestEntry=N==1;
+        G.restart();G.think=180;G.orbit=0;G.climate.next=180;G.climate.thunder=180;
+        G.prev=0;G.b.block=false;G.a.mounted=G.b.mounted=false;
+        Director.Fresh=true;
+        if(N!=1){
+            const V Out=StandOut();
+            G.a.p=N==StandCentre?V{-.76f,0,0}:Out*114;
+            G.a.face=N==StandCentre?V{1,0,0}:Out.right();
+            G.b.p=G.a.p+G.a.face*1.52f;G.b.face=G.a.face*(-1);
+            G.yaw=atan2f(G.a.face.y,G.a.face.x);
+        }
+        // Four actual attack inputs against a lightly equipped opponent.
+        // No direct receive, applause, parry or award injection.
+        if(N==StandBout){G.b.hp=G.b.maxHp=42;G.b.armor=0;}
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+        if(N==1){
+            const FString Directory=FPaths::ProjectSavedDir()/(StandFilm?TEXT("StandFilm"):TEXT("StandCheck"));
+            StandRequire(IFileManager::Get().DirectoryExists(*Directory)||
+                IFileManager::Get().MakeDirectory(*Directory,true),"capture directory");
+            if(StandFilm)ProofAudio.Reset();
+        }
+#endif
+    }
+    const int Attack=N-StandBout;
+    if(Attack==18)G.b.start(Slash,.35f,true);
+    if(Attack>=48&&Attack<57)return Guard;
+    if(Attack>=72&&Attack<79)return Light;
+    if(Attack>=125&&Attack<136)return Heavy;
+    if(Attack>=186&&Attack<201)return Light;
+    if(Attack>=254&&Attack<273)return Heavy;
+    return 0;
+}
+void StandObserve(bool KingVisible,int Rendered){
+    using R=Sand::Spectacle::Reaction;
+    auto& Stats=StandStats;
+    const int N=CheckFrame;
+    const bool Near=N>=StandNear&&N<StandCentre;
+    const bool Centre=N>=StandCentre&&N<StandBout;
+    const auto& G=Duel;
+    const auto& Crowd=Spectators;
+    Sand::Spectacle::Event E;
+    while(Crowd.next(StandCursor,E)){
+        StandRequire(E.bout==G.boutId,"stale bout");
+        if(E.kind==R::Jeer){
+            ++Stats.Jeers;
+            StandRequire((Near||Centre)&&std::abs(E.at-7)<.05f,"jeer time");
+        }else if(E.kind==R::King){
+            ++Stats.Kings;
+            StandRequire((Near||Centre)&&E.line&&*E.line&&std::abs(E.at-14)<.05f,"king time or subtitle");
+        }else if(E.kind==R::Stone){
+            ++Stats.Throws;
+            StandRequire(Near&&E.point.z>4.4f&&std::abs(E.at-10.5f)<.05f,"seat launch");
+        }else if(E.kind==R::Landing){
+            ++Stats.Landings;Stats.Land=E.point;
+            Stats.LandAngle=Crowd.stones.shots[0].rock.angle;
+            StandRequire(Near&&std::abs(E.point.z)<.12f&&E.strength>0,"first landing");
+        }else if(E.kind==R::Counter)++Stats.Counters;
+        else if(E.kind==R::Streak)++Stats.Streaks;
+        else if(E.kind==R::Victory)++Stats.Wins;
+        else StandRequire(false,"unexpected event");
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+        UE_LOG(LogTemp,Display,TEXT("STAND_EVENT frame=%d serial=%u bout=%u kind=%d at=%.3f point=%.3f,%.3f,%.3f zone=%d side=%d"),
+            N,E.serial,E.bout,int(E.kind),E.at,E.point.x,E.point.y,E.point.z,E.zone,E.side);
+#endif
+    }
+    if(N<StandNear)StandRequire(G.entry.holding()&&!KingVisible&&!Crowd.activeStones&&!Crowd.boo,"gate");
+    if(Near||Centre)StandRequire(G.a.hp==G.a.maxHp&&!G.a.stun&&!G.hurtHero,"crowd caused damage");
+    if(!Near)StandRequire(!Rendered&&!Crowd.activeStones,"offstage or central throw");
+    if(Near&&Crowd.activeStones){
+        StandRequire(Rendered==1&&Crowd.activeStones==1,"stone component missing");
+        const auto& S=Crowd.stones.shots[0];
+        const auto& Rock=S.rock;
+        const float Radius=std::hypot(Rock.p.x,Rock.p.y);
+        if(std::abs(Radius-Sand::Game::FieldRadius)<.17f){
+            StandRequire(Rock.p.z-Rock.radius>Sand::StandStones::WallHeight,"wall clipping");
+            Stats.OverWall=true;
+        }
+        if(S.landed&&Rock.angle-Stats.LandAngle>8&&(Rock.p-Stats.Land).len()>.4f)Stats.Turned=true;
+        if(S.landed&&!Rock.awake){
+            if(!Stats.Stopped)Stats.Rest=Rock.p;
+            ++Stats.Stopped;
+            StandRequire((Stats.Rest-Rock.p).len()<.001f&&Rock.grounded&&
+                Rock.spin.len()<.001f&&Rock.v.len()<.001f,"sleep drift");
+            Stats.Settled=Stats.Stopped>=15;
+        }
+    }
+    if((Near&&N<929)||(Centre&&N<2099)||N>=StandBout+2)StandRequire(!KingVisible,"unexpected subtitle");
+    if(Near&&N>=930&&KingVisible)Stats.NearText=true;
+    if(Centre&&N>=2100&&KingVisible)Stats.FarText=true;
+    if(N==1220||N==StandCentre+1||N==StandBout+2)StandRequire(!KingVisible,"subtitle did not expire or reset");
+    if(N==StandCentre-1)StandRequire(Stats.OverWall&&Stats.Turned&&Stats.Settled&&Stats.NearText,"near presentation");
+    if(N==StandBout-1)StandRequire(Stats.FarText&&Stats.Throws==1&&Stats.Landings==1,"centre presentation");
+    if(N==StandBout+1)StandRequire(!Crowd.activeFlowers&&!Crowd.thrown&&!Crowd.boo,"restart residue");
+    if(N>=StandBout&&Crowd.activeFlowers>Stats.PeakFlowers)Stats.PeakFlowers=Crowd.activeFlowers;
+    if(N==StandBout+60)StandRequire(G.roundParries==1&&Crowd.thrown==23,"parry wave");
+    if(N==StandBout+232)StandRequire(G.hits==3&&Stats.Counters==1&&Stats.Streaks==1&&Crowd.thrown==35,"combat flowers");
+
+    const bool Save=StandFilm?(StandWindow(N)&&N%2==0):StandStill(N);
+    if(Save){
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+        const FString File=StandFilm?FString::Printf(TEXT("StandFilm/%04d.png"),StandPictures):
+            FString::Printf(TEXT("StandCheck/%04d.png"),N);
+        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/File,false,false);
+#endif
+        ++StandPictures;
+    }
+    if(N<StandLast&&!(G.phase==Sand::Reward&&G.wait>.65f))return;
+    StandRequire(N==StandLast,"early award");
+    StandRequire(Stats.Kings==2&&Stats.Jeers==2&&Stats.Landings==1&&Stats.Throws==1,"pressure counts");
+    StandRequire(G.hits==4&&G.phase==Sand::Reward&&Stats.Wins==1&&Stats.PeakFlowers>0&&Crowd.thrown==111,"victory wave");
+    StandRequire(StandPictures==(StandFilm?525:32),"capture count");
+    if(StandFilm)StandRequire(StandSamples==StandPictures*1600,"film samples");
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+    UE_LOG(LogTemp,Display,TEXT("ARENA_STAND_END failures=%d png=%d samples=%d jeer=%d king=%d throw=%d landing=%d wall=%d roll=%d rest=%d hits=%d parry=%u counter=%d streak=%d win=%d peak=%d"),
+        StandFaults,StandPictures,StandSamples,Stats.Jeers,Stats.Kings,Stats.Throws,Stats.Landings,
+        int(Stats.OverWall),int(Stats.Turned),int(Stats.Settled),G.hits,G.roundParries,Stats.Counters,Stats.Streaks,Stats.Wins,Stats.PeakFlowers);
+    FPlatformMisc::RequestExitWithStatus(false,StandFaults?5:0);
+#endif
+}
+#if !defined(BBAEBIUS_STAND_CHECK_NATIVE)
+void StandView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
+    const int N=CheckFrame;
+    const auto Out=StandOut(),Side=Out.right();
+    if(N>=484&&N<686){
+        Eye=WorldPoint(Out*115.3f-Side*3.4f+Sand::Up*2.18f);
+        Aim=WorldPoint(Out*122.5f+Sand::Up*4.42f);Lens=47;
+    }else if(N>=686&&N<780){
+        // Stay inside the arena. The launch seat, wall and descending
+        // arc must fit in the same uninterrupted frame.
+        Eye=WorldPoint(Out*114-Side*8+Sand::Up*3.6f);
+        Aim=WorldPoint(Out*118+Sand::Up*3.14f);Lens=61;
+    }else if(((N>=780&&N<910)||(N>=1184&&N<1244))&&Spectators.activeStones){
+        const auto& Rock=Spectators.stones.shots[0].rock;
+        const Sand::V Base{Rock.p.x,Rock.p.y,0};
+        Eye=WorldPoint(Base-Out*.73f-Side*1.9f+Sand::Up*.53f);
+        Aim=WorldPoint(Base+Sand::Up*Sand::cap(.09f+Rock.p.z*.74f,.11f,1.65f));Lens=43;
+    }else if(N>=StandBout+32){
+        const auto Centre=Sand::mix(Duel.a.p,Duel.b.p,.5f);
+        Eye=WorldPoint(Centre-Out*4.1f-Side*.52f+Sand::Up*1.22f);
+        Aim=WorldPoint(Centre+Sand::Up*1.35f);Lens=48;
+    }else return; // gate, first approach, royal captions and centre use the normal view
+    Post.DepthOfFieldFstop=11;
+    Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
+}
+bool StandMix(){
+    if(!StandCheck||!StandFilm||CheckFrame<=0)return false;
+    int16 ProbePCM[1024];
+    for(int Remain=800;Remain>0;Remain-=512){
+        const int N=FMath::Min(Remain,512);
+        Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
+        MixVoices(ProbePCM,N);
+        if(StandWindow(CheckFrame)){
+            ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
+            StandSamples+=N;
+        }
+    }
+    if(CheckFrame==StandLast-1)SaveProofAudio(TEXT("StandFilm"));
+    return true;
+}
+#endif
