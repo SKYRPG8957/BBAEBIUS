@@ -17,6 +17,8 @@ struct ImpactRoute {
         unsigned bout=0,serial=0;
         float rim=0,ring=0,crack=0,scrape=0,recoil=0;
         bool shieldBroke=false,weaponBroke=false;
+        V point{},normal{};
+        bool fitted=false;
     };
     struct Panels {
         Panel items[Bodies][Fighter::TouchCount]{};
@@ -32,6 +34,20 @@ struct ImpactRoute {
                 r.shieldBroke,r.weaponBroke};
             return true;
         }
+        // Refine only presentation. The nine gameplay bands still own reach,
+        // damage, shield wear and the continuous collision time.
+        bool fit(const Game& g,const Fighter& victim,unsigned serial,V point,V normal,bool metal){
+            const int id=owner(g,victim);
+            if(id<0||!serial||!valid(point)||!valid(normal)||normal.len()<.9f)return false;
+            auto& p=items[id][serial%Fighter::TouchCount];
+            const auto& t=victim.touch(serial);
+            if(p.fitted||p.bout!=g.boutId||p.serial!=serial||t.serial!=serial||
+               !t.guarded||!t.measured.valid()||!t.measured.shield||
+               !valid(t.measured.point)||(point-t.measured.point).len()>.26f)return false;
+            p.fitted=true;p.point=point;p.normal=normal.unit();
+            p.surface=metal?Surface::Metal:Surface::Wood;
+            return true;
+        }
         Panel get(int id,unsigned round,unsigned serial)const{
             if(id<0||id>=Bodies||!serial)return {};
             const auto& p=items[id][serial%Fighter::TouchCount];
@@ -43,7 +59,7 @@ struct ImpactRoute {
         Panel gear{};
         int body=0,action=Slash,zone=Chest;
         unsigned serial=0;
-        V point{},direction{};
+        V point{},direction{},normal{},relative{};
         float force=0,slide=0;
         bool guarded=false,parry=false,heavy=false,detached=false;
         bool breaks()const{return gear.shieldBroke||gear.weaponBroke;}
@@ -62,6 +78,7 @@ struct ImpactRoute {
     };
     static Surface surface(const Fighter& victim,const Fighter::Touch& t,const Panel& p){
         if(t.guarded){
+            if(p.fitted)return p.surface;
             if(p.surface==Surface::Metal||p.rim>.67f)return Surface::Metal;
             return Surface::Wood;
         }
@@ -85,6 +102,11 @@ struct ImpactRoute {
         const float offset=(t.zone==Arm?.30f:t.zone==Leg?.14f:0)*(t.right?1.f:-1.f);
         p.point=measured?c.point:victim.p+Up*altitude+victim.face.right()*offset;
         if(!measured&&t.guarded)p.point=victim.p+Up*1.20f+victim.face*.39f-victim.face.right()*.24f;
+        if(measured&&t.guarded&&c.shield&&valid(c.normal)){
+            if(panel.fitted)p.point=panel.point;
+            p.normal=panel.fitted?panel.normal:c.normal;
+            p.relative=c.relative;
+        }
         const V approach=measured?c.relative:t.incoming;
         p.direction=valid(approach)&&approach.len()>.01f?approach.unit():victim.face*(-1);
         const float total=measured?fmaxf(c.velocity,c.relative.len()):fmaxf(0,speed);
