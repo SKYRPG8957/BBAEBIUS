@@ -4,7 +4,7 @@ struct FSurfaceScenario {
     struct Plan {float range,yaw;int advance=0;};
     static constexpr int Cases=2,Attempts=16,Ready=18,Hold=37,Timeout=85,Settle=19;
     int trial=0,age=0,accepted=0;
-    bool pole=false;
+    bool pole=false,hide=false;
     unsigned round=0;
     Plan setup{};
     Sand::Segment lastBlade{};
@@ -46,6 +46,31 @@ struct FSurfaceScenario {
             else if(sites==2&&Sand::cross(delta,edge).len()>1.e-6f)sites=3;
         }
     };
+    struct HideReport {
+        Layers shell;
+        int samples=0,wear=0,metal=0,invalid=0;
+        float shift=0,edge=0;
+        void read(const Sand::Vertex& rest,Sand::V coarse,Sand::V rendered,Sand::V outward,
+                  Sand::V contact,int face,bool corner,float baseAlpha,float alpha,float tintDelta){
+            const float change=(rendered-coarse).len();
+            if(!std::isfinite(change)||!((rendered-rest.p).len()<=.001801f)){
+                ++invalid;
+                return;
+            }
+            ++samples;
+            shift=fmaxf(shift,change);
+            if(corner||(rest.p-contact).len()>=.03201f)edge=fmaxf(edge,change);
+            if(baseAlpha<127&&fabsf(baseAlpha-alpha)>1.01f)++metal;
+            if(tintDelta>3)++wear;
+            shell.see(rest,rendered,outward,face);
+        }
+        bool pass(int expected,float ideal)const{
+            return !invalid&&!metal&&wear>0&&samples==expected&&samples>0&&samples<=12288&&
+                   shift>1.e-6f&&edge<=1.e-6f&&shell.sites==3&&shell.peak>=0&&ideal>0&&
+                   shell.depth>ideal*.50f&&shell.depth<=ideal+1.e-6f;
+        }
+    };
+    Sand::WoundLayer layer()const{return hide?Sand::WoundLayer::Leather:Sand::WoundLayer::Plate;}
     static Plan placement(bool spear,int index){
         // An idle rival always turns to face the hero. Reverse the roles
         // for a rear hit, leaving both forearms intact and fully collidable.
@@ -67,8 +92,8 @@ struct FSurfaceScenario {
         };
         return spear?point[index]:club[index];
     }
-    void begin(Sand::Game& g,bool spear,int index){
-        age=accepted=0;pole=spear;trial=index;
+    void begin(Sand::Game& g,bool spear,int index,bool leather=false){
+        age=accepted=0;pole=spear;trial=index;hide=pole&&leather;
         setup=placement(pole,trial);lastAge=0;lastBlade={};
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
@@ -79,6 +104,10 @@ struct FSurfaceScenario {
         if(pole){
             g.a.school=Sand::School::Hoplomachus;
             g.equipGear(g.a,1);
+            if(hide){
+                g.b.school=Sand::School::Retiarius;
+                g.equipGear(g.b,2+unsigned(g.b.slot));
+            }
         }
         g.firstView=g.freeLook=false;g.prev=0;
         g.a.p={-.7f,0};g.b.p={-.7f+setup.range,0};
@@ -117,7 +146,7 @@ struct FSurfaceScenario {
                !touch.measured.shield&&!touch.guarded&&!touch.parried&&touch.depth>0&&
                touch.action==action&&mark.action==action&&mark.zone==Sand::Chest&&
                mark.kind==(pole?Sand::WoundKind::Puncture:Sand::WoundKind::Bruise)&&
-               mark.layer==Sand::WoundLayer::Plate&&mark.depth==touch.depth&&
+               mark.layer==layer()&&mark.depth==touch.depth&&(!hide||b.school==Sand::School::Retiarius)&&
                mark.point.z>-.07f&&mark.point.z<.32f&&fabsf(mark.normal.z)<.88f&&
                visible==1&&moved>0&&displacement>1.e-6f&&displacement<=.001801f;
     }
@@ -140,6 +169,8 @@ struct FSurfaceScenario {
 
 #ifndef BBAEBIUS_SURFACE_SCENARIO_ONLY
 bool SurfaceCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaSurfaceCheck"));
+bool SurfaceHideCheck=SurfaceCheck&&FParse::Param(FCommandLine::Get(),TEXT("ArenaHideCheck"));
+int SurfaceCases=FSurfaceScenario::Cases+int(SurfaceHideCheck);
 FSurfaceScenario SurfaceRun;
 int SurfaceCase=0,SurfaceTrial=0,SurfacePasses=0,SurfaceFaults=0;
 int SurfaceShots=0,SurfaceWrites=0,SurfaceWait=0,SurfaceRestarts=0;
@@ -152,8 +183,8 @@ Sand::V SurfaceRest{};
 void SurfaceFinish(){
     if(SurfaceDone)return;
     SurfaceDone=true;
-    if(SurfacePasses!=FSurfaceScenario::Cases||SurfaceRestarts!=FSurfaceScenario::Cases||
-       SurfaceShots<8||SurfaceShots!=SurfaceWrites)++SurfaceFaults;
+    if(SurfacePasses!=SurfaceCases||SurfaceRestarts!=SurfaceCases||
+       SurfaceShots<4*SurfaceCases||SurfaceShots!=SurfaceWrites)++SurfaceFaults;
     UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_END passed=%d resets=%d screenshots=%d written=%d failures=%d"),
         SurfacePasses,SurfaceRestarts,SurfaceShots,SurfaceWrites,SurfaceFaults);
     FPlatformMisc::RequestExitWithStatus(false,SurfaceFaults?6:0);
@@ -176,22 +207,70 @@ int SurfaceKeys(){
     }
     if(!CheckFrame||SurfaceNext){
         SurfaceNext=false;
-        SurfaceRun.begin(Duel,SurfaceCase==1,SurfaceTrial);
+        SurfaceRun.begin(Duel,SurfaceCase>0,SurfaceTrial,SurfaceHideCheck&&SurfaceCase==2);
         Director.First=false;Director.Fresh=true;
     }
     ++CheckFrame;
-    if(SurfaceClearing||SurfaceCase==FSurfaceScenario::Cases){++SurfaceRun.age;return 0;}
+    if(SurfaceClearing||SurfaceCase==SurfaceCases){++SurfaceRun.age;return 0;}
     return SurfaceRun.keys(Duel);
 }
 void SurfaceShot(int Stage){
     if(!SurfaceFile.IsEmpty()){++SurfaceFaults;return;}
-    const auto* Label=SurfaceRun.pole?TEXT("Spear"):TEXT("Mace");
+    const auto* Label=SurfaceRun.hide?TEXT("Hide"):SurfaceRun.pole?TEXT("Spear"):TEXT("Mace");
     if(Stage==3)SurfaceFile=SurfaceDir/FString::Printf(TEXT("%s_%02d_%d_hit.png"),
         Label,SurfaceRun.trial,0);
     else SurfaceFile=SurfaceDir/FString::Printf(TEXT("%s_%02d_%d.png"),
         Label,SurfaceRun.trial,Stage);
     ++SurfaceShots;SurfaceWait=0;
     FScreenshotRequest::RequestScreenshot(SurfaceFile,false,false);
+}
+// Read the section sent to UE. The undivided vertices in section zero
+// alone cannot certify a narrow entry between three sparse leather corners.
+FSurfaceScenario::HideReport SurfaceReadHide(const FCuirassContact::FTrack& State,
+    const FProcMeshSection& Base,const FProcMeshSection& Detail)const{
+    FSurfaceScenario::HideReport Read;
+    const auto& Dent=State.Surface.damage.dents[0];
+    int32 Cursor=0,Index=0;
+    if(!Detail.bSectionVisible||Detail.bEnableCollision||State.Finish.Marks.Num()!=1||
+       Detail.ProcVertexBuffer.Num()!=State.Finish.Total||Base.ProcIndexBuffer.Num()!=State.Rest.size){
+        ++Read.invalid;
+        return Read;
+    }
+    for(const auto& Face:State.Finish.Faces){
+        const int32 I=Face.First,Start=Cursor;
+        if(I<0||I+2>=State.Rest.size||I%3||Face.Steps!=6||
+           Base.ProcIndexBuffer[I]!=uint32(I)||Base.ProcIndexBuffer[I+1]!=uint32(I)||
+           Base.ProcIndexBuffer[I+2]!=uint32(I)){
+            ++Read.invalid;
+            return Read;
+        }
+        const auto* Original=State.Rest.data+I;
+        const auto* Shape=Base.ProcVertexBuffer.GetData()+I;
+        Sand::CuirassFinish::grid(Face.Steps,[&](Sand::V W){
+            if(!Detail.ProcVertexBuffer.IsValidIndex(Cursor)){++Read.invalid;return;}
+            const auto& Sample=Detail.ProcVertexBuffer[Cursor++];
+            auto Blend=[&](const auto& X,const auto& Y,const auto& Z){return X*W.x+Y*W.y+Z*W.z;};
+            const auto P=Blend(Original[0].p,Original[1].p,Original[2].p);
+            const auto N=Blend(Original[0].n,Original[1].n,Original[2].n).unit();
+            const auto Q=FCuirassContact::Metres(Blend(Shape[0].Position,Shape[1].Position,Shape[2].Position));
+            const auto& A=Shape[0].Color;
+            const auto& B=Shape[1].Color;
+            const auto& C=Shape[2].Color;
+            const auto& D=Sample.Color;
+            const float Delta=fabsf(Blend(A.R,B.R,C.R)-D.R)+fabsf(Blend(A.G,B.G,C.G)-D.G)+
+                              fabsf(Blend(A.B,B.B,C.B)-D.B);
+            Read.read({P,N,0},Q,FCuirassContact::Metres(Sample.Position),Dent.outward,Dent.center,
+                      I,W.x==1||W.y==1||W.z==1,Blend(A.A,B.A,C.A),D.A,Delta);
+        },[&](int A,int B,int C){
+            if(!Detail.ProcIndexBuffer.IsValidIndex(Index+2)||
+               Detail.ProcIndexBuffer[Index]!=uint32(Start+A)||
+               Detail.ProcIndexBuffer[Index+1]!=uint32(Start+C)||
+               Detail.ProcIndexBuffer[Index+2]!=uint32(Start+B))++Read.invalid;
+            Index+=3;
+        });
+    }
+    if(Index!=Detail.ProcIndexBuffer.Num()||Cursor!=State.Finish.Total)++Read.invalid;
+    return Read;
 }
 void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,float& Lens,
                  FPostProcessSettings& Post){
@@ -208,17 +287,31 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             auto* Part=SurfacePiece.Get();
             if(!Part||Part->GetAttachParent()!=Subject.Skin)Part=FCuirassContact::Find(Subject);
             const auto* Section=Part?Part->GetProcMeshSection(0):nullptr;
-            if(Section&&Section->ProcVertexBuffer.IsValidIndex(SurfaceIndex)&&
+            bool Restored=true;
+            if(SurfaceRun.hide){
+                const auto* Detail=Part?Part->GetProcMeshSection(1):nullptr;
+                Restored=Part&&Part==SurfacePiece.Get()&&Section&&
+                    (!Detail||(!Detail->ProcVertexBuffer.Num()&&!Detail->ProcIndexBuffer.Num()))&&
+                    !PlateState.Finish.Total&&!PlateState.Finish.Faces.Num()&&!PlateState.Finish.Marks.Num();
+                if(Restored){
+                    const auto& Ids=Section->ProcIndexBuffer;
+                    Restored=Ids.Num()==Section->ProcVertexBuffer.Num()&&Ids.Num()%3==0;
+                    for(int32 I=0;Restored&&I<Ids.Num();I+=3)
+                        Restored=Ids[I]==uint32(I)&&Ids[I+1]==uint32(I+2)&&Ids[I+2]==uint32(I+1);
+                }
+                UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_HIDE_RESET restored=%d"),int(Restored));
+            }
+            if(Restored&&Section&&Section->ProcVertexBuffer.IsValidIndex(SurfaceIndex)&&
                (FCuirassContact::Metres(Section->ProcVertexBuffer[SurfaceIndex].Position)-SurfaceRest).len()<=1.e-6f)
                 ++SurfaceRestarts;
             else ++SurfaceFaults;
             SurfaceIndex=INDEX_NONE;SurfacePiece.Reset();
         }
     }
-    if(SurfaceClearing||SurfaceCase==FSurfaceScenario::Cases){
+    if(SurfaceClearing||SurfaceCase==SurfaceCases){
         if(SurfaceRun.age>=3&&SurfaceFile.IsEmpty()){
             if(SurfaceClearing){++SurfaceCase;SurfaceTrial=0;SurfaceClearing=false;}
-            if(SurfaceCase==FSurfaceScenario::Cases)SurfaceFinish();
+            if(SurfaceCase==SurfaceCases)SurfaceFinish();
             else SurfaceNext=true;
         }
         return;
@@ -261,13 +354,28 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
                 Shell.see(PlateState.Rest.data[I],P,Outside,I);
             }
         }
+        bool DetailPass=!SurfaceRun.hide;
+        if(SurfaceRun.hide){
+            const auto* Detail=Part?Part->GetProcMeshSection(1):nullptr;
+            FSurfaceScenario::HideReport Read;
+            if(Section&&Detail&&PlateState.Rest.size==Section->ProcVertexBuffer.Num()&&
+               PlateState.Surface.damage.count==1){
+                Read=SurfaceReadHide(PlateState,*Section,*Detail);
+                const float Ideal=PlateState.Surface.damage.dents[0].load*Sand::CuirassSurface::Travel;
+                DetailPass=Read.pass(PlateState.Finish.Total,Ideal);
+            }
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_HIDE faces=%d samples=%d wear=%d metal=%d invalid=%d correction_mm=%.4f edge_mm=%.5f coarse_mm=%.4f outer_mm=%.4f pass=%d"),
+                PlateState.Finish.Faces.Num(),Read.samples,Read.wear,Read.metal,Read.invalid,
+                Read.shift*1000,Read.edge*1000,Shell.depth*1000,Read.shell.depth*1000,int(DetailPass));
+            Shell=Read.shell;
+        }
         const int32 Changed=Shell.outer,Peak=Shell.peak;
         const float Maximum=Shell.depth;
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_LAYERS case=%d attempt=%d outer=%d outer_mm=%.4f inner=%d inner_mm=%.4f distinct_triangle=%d"),
             SurfaceCase,SurfaceRun.trial,Shell.outer,Shell.depth*1000,Shell.inner,Shell.back*1000,
             int(Shell.sites==3));
         FSurfaceScenario::Drive MotionAtPlate{};
-        if(SurfaceRun.lastAge+1==SurfaceRun.age&&Seen.bone>0&&Seen.layer==Sand::WoundLayer::Plate){
+        if(SurfaceRun.lastAge+1==SurfaceRun.age&&Seen.bone>0&&Seen.layer==SurfaceRun.layer()){
             const auto AnchorPose=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
             const auto Outer=FCuirassContact::Metres(AnchorPose.TransformVectorNoScale(WorldPoint(Seen.normal)));
             MotionAtPlate=FSurfaceScenario::approach(SurfaceRun.lastBlade,CurrentBlade,Hit.measured,Outer);
@@ -280,13 +388,13 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
                 SurfaceCase,SurfaceRun.trial,Hit.measured.blade,MotionAtPlate.along,MotionAtPlate.axial,
                 MotionAtPlate.normal,MotionAtPlate.incidence,Ideal*1000,Ideal>0?Maximum/Ideal:0.f,Facing);
         }
-        const bool Pass=Shell.sites==3&&SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum)&&
+        const bool Pass=DetailPass&&Shell.sites==3&&SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum)&&
             (!SurfaceRun.pole||MotionAtPlate.thrust(Hit.measured));
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_HIT case=%d attempt=%d age=%d range=%.3f yaw=%.3f action=%d bone=%d zone=%d layer=%d kind=%d visible=%d depth=%.3f closing=%.3f changed=%d max_mm=%.4f pass=%d"),
             SurfaceCase,SurfaceRun.trial,SurfaceRun.age,SurfaceRun.setup.range,SurfaceRun.setup.yaw,
             Hit.action,Hit.measured.bone,Hit.measured.zone,int(Seen.layer),int(Seen.kind),
             Visible,Hit.depth,Hit.measured.closing,Changed,Maximum*1000,int(Pass));
-        if(Seen.layer==Sand::WoundLayer::Plate){
+        if(Seen.layer==SurfaceRun.layer()){
             UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_POINT case=%d cut=%d xyz=%.3f,%.3f,%.3f normal=%.3f,%.3f,%.3f"),
                 SurfaceCase,int(Attacker.cut),Seen.point.x,Seen.point.y,Seen.point.z,
                 Seen.normal.x,Seen.normal.y,Seen.normal.z);
@@ -323,7 +431,7 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     const int32 CaptureStage=SurfaceRun.capture();
     if(CaptureStage>=0)SurfaceShot(CaptureStage);
     if(SurfaceRun.complete()){
-        if(Visible!=1||Seen.layer!=Sand::WoundLayer::Plate||
+        if(Visible!=1||Seen.layer!=SurfaceRun.layer()||
            Victim.touchSerial!=1||PlateState.Surface.damage.count!=1)++SurfaceFaults;
         // Reset in the same equipment before swapping roles. Check that the
         // old component, not a freshly constructed replacement, was restored.
