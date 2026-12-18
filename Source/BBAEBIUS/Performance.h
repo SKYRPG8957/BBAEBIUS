@@ -109,12 +109,33 @@ struct GuardStride {
     int take=-1;
     float at=0,weight=0;
     bool moving=false;
+    // Only the first release of this broken board eases the free hand.
+    // Performer fades its brace at 6/s once recoil drops to .02 seconds.
+    static constexpr float ArmSpan=.18f;
+    unsigned brokenBoard=0;
+    float remaining=0;
+    float freeArm()const{
+        const float t=cap(1-remaining/ArmSpan);
+        return t*t*(3-2*t);
+    }
     void update(const Fighter& f,float dt,float span,int sequence,bool rig,float pain){
+        const float elapsed=fmaxf(0,dt);
+        if(f.gear.shieldBroken&&f.gear.shieldId&&!f.severed&&f.hp>0&&usesShield(f.school)){
+            const bool braced=f.recoil>.02f;
+            if(brokenBoard!=f.gear.shieldId){
+                const bool held=braced||weight>0;
+                *this={}; // Drop the guard take and its weight immediately.
+                brokenBoard=f.gear.shieldId;
+                if(held)remaining=1.f/6+ArmSpan;
+            }
+            if(!braced)remaining=fmaxf(0,remaining-elapsed);
+            return;
+        }
+        if(brokenBoard)*this={}; // Refit, different actor or missing arm.
         const bool available=rig&&span>0&&f.canBlock()&&!f.headLost&&!f.prone()&&!f.hop&&
             !f.mounted&&!f.dodge&&!f.swing&&!f.charging&&!f.held&&!f.recoil&&
             !f.stun&&!f.knock&&!f.broken&&!f.trauma.falling()&&pain<=0;
         if(!available||(!f.block&&weight<=0)){*this={};return;}
-        const float elapsed=fmaxf(0,dt);
         weight=cap(weight+elapsed*(f.block?16.f:-10.f));
         if(weight<=0){*this={};return;}
         moving=f.block&&f.speed>.12f;
@@ -346,7 +367,7 @@ struct PerformanceCue {
         const float t=cap(alpha*2.8f),x=cap(forward,-12,12),y=cap(side,-6,6);
         const float z=cap(height-(clip==6||clip==8?75.f:84.5f),-6,6);
         if(left){
-            if(!shield)return V{-.22f*x-8,.6f*y-5,.54f*z-13}*t;
+            if(!shield)return V{-.22f*x-8,.6f*y-5,.54f*z-13}*(t*guard.freeArm());
             return V{.22f*x-4*running,.45f*y-2*running,.65f*z-6*running}*t;
         }
         return V{.30f*x-6*running+3*mass,.54f*y+3*running,
