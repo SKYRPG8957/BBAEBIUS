@@ -73,6 +73,12 @@
       "branch": "work/e2/arena-01-281860f8ea",
       "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
       "revision": "d09d17275cf1c51f152fed16fd24e93b29c9e78a7cc83a0796a6644eb042f10f"
+    },
+    "F1": {
+      "ticket": "6b7f6c6c40f4aa665722f2fe",
+      "state": "active",
+      "branch": "work/f1/arena-01-6b7f6c6c40",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
     }
   }
 }
