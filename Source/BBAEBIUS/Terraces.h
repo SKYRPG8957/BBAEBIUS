@@ -13,7 +13,17 @@ struct Spectacle {
     // The podium crown is at 3.14 m. Throws originate at the rail. A distant
     // duel redirects flowers to the arena apron instead of spawning overhead.
     FlowerFlight flowers{FlowerFlight::Wall{Game::FieldRadius,3.14f}};
-    struct Stem {unsigned dye=0;bool wreath=false;V hand{};};
+    struct Stem {unsigned dye=0;bool wreath=false;V hand{};bool spray=false;};
+    FlowerFlight::DuelSpace guard{};
+    // Only two neighbours need the full wrist chain and a visible grip.
+    // These are pre-release poses, not additional petals or world events.
+    struct SaluteHand {
+        int seat=-1,slot=-1;
+        float when=0,angle=0;
+        unsigned seed=0;
+        V departure{};
+    };
+    SaluteHand hands[2]{};
     Stem stems[FlowerFlight::Capacity]{};
     // Immediate event meters remain available to the combat diagnostics.
     // Audio reads the delayed, weather-attenuated means of all 110 cells.
@@ -67,6 +77,7 @@ private:
     }
     void clearStage(){
         available=0;event={};stones.reset();salute={};activeStones=0;
+        for(auto& hand:hands)hand={};
         engaged=false;chain=0;calls=0;
         jeerDelay=stoneDelay=kingDelay=counterTime=chainTime=0;
     }
@@ -144,15 +155,58 @@ public:
         if(!bouquets(target,reach,reach==Reach::Whole?76:23))return;
         cheer=1;boo=0;since=0;
     }
+    void raiseFlowers(){
+        if(salute.count<8||activeFlowers+salute.count>MaxFlowers)return;
+        int index=0;
+        for(int i:{salute.count-4,salute.count-1}){
+            const auto& order=salute.first[i];
+            const V origin=RailAct::release(order.seat);
+            const V to=order.towards-origin;
+            if(to.len()>21)continue;
+            auto& hand=hands[index++];
+            hand.seat=order.seat;hand.when=order.when;
+            hand.seed=bout*3411u+unsigned(order.seat)+unsigned(thrown)*1031u+unsigned(i);
+            Dice rng{hand.seed*2654435761u+11u};
+            hand.angle=Tau*rng.roll();
+            hand.departure=V{to.x,to.y,0}.unit()*5.8f+Up*2.7f;
+        }
+    }
+    RailAct::Pose bouquetPose(int id)const{
+        if(!salute.active||id<0)return {};
+        for(const auto& hand:hands)if(hand.seat==id){
+            const float age=hand.slot<0?salute.elapsed-hand.when:flowers.at(hand.slot).age;
+            const float lead=fminf(.30f,hand.when-.02f);
+            if(age<=-lead||age>=RailAct::Follow||salute.elapsed>hand.when+RailAct::Follow+.10f)return {};
+            auto p=RailAct::pose(id,age,hand.departure);
+            const float raise=RailAct::smooth((age+lead)/(lead-.16f));
+            p.influence*=raise;p.turn*=raise;p.lean*=raise;p.grip*=raise;p.cock*=raise;
+            return p;
+        }
+        return {};
+    }
     bool rose(int index,V target,V wind){
         if(launched>=thrown)return false;
         const V out=dir(Seats::angle(index));
-        const V hand=out*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(index%4));
-        const unsigned seed=bout*3411u+unsigned(index)+unsigned(thrown)*1031u+unsigned(launched);
+        const bool leading=salute.active&&salute.seats[index]==RailSalute::Due;
+        const V hand=leading?RailAct::release(index):
+            out*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(index%4));
+        SaluteHand* held=nullptr;
+        for(auto& h:hands)if(leading&&h.seat==index)held=&h;
+        const unsigned seed=held?held->seed:bout*3411u+unsigned(index)+unsigned(thrown)*1031u+unsigned(launched);
         const V aim=target.len()>105&&(target-hand).len()>21?out*115.f:target;
-        const int slot=flowers.cast(hand,aim,wind,seed);
-        if(slot<0)return false;
-        stems[slot]={seed%5u,decided&&launched%16==0,hand};
+        const bool local=salute.count>0&&(hand-target).len()<=21;
+        const int slot=flowers.cast(hand,aim,wind,seed,local?&guard:nullptr);
+        if(slot<0){if(held)*held={};return false;}
+        if(held){held->slot=slot;held->departure=flowers.at(slot).v;}
+        bool ring=decided&&launched%16==0;
+        if(salute.active&&salute.count>=3){
+            // Two of the existing five wreaths start beside the winner.
+            // Keep the other three spaced through the stadium wave.
+            const int arrival=launched-(salute.limit-76);
+            ring=index==salute.first[1].seat||index==salute.first[salute.count-2].seat||
+                (arrival>=32&&arrival%16==0);
+        }
+        stems[slot]={seed%5u,ring,hand,local};
         salute.used(index);++launched;
         return true;
     }
@@ -259,7 +313,9 @@ public:
             }else{
                 const int before=thrown;
                 applaud(middle,Reach::Whole);
+                guard={g.a.p,g.b.p};
                 salute.begin(g,middle,launched,thrown-before);
+                raiseFlowers();
                 send(Reaction::Victory,middle,1,g.b.lastZone,g.b.lastSide);
             }
         }
@@ -302,33 +358,48 @@ public:
         // Build W1 geometry once on the game thread. Reuse each dye at a
         // distance appropriate to the player's location. Near detail is capped
         // so an entire celebration cannot switch to full geometry at once.
-        static Model models[3][2][5];
+        static Model models[3][2][2][5];
         int nearCount=0,midCount=0;
-        for(std::size_t slot=0;slot<FlowerFlight::Capacity;++slot){
-            const auto& f=flowers.at(slot);
-            if(!f.active)continue;
+        const auto draw=[&](const FlowerFlight::Flower& f,const Stem& stem){
             const float distance=(f.p-observer).len();
             int lod=2;
             if(distance<4&&nearCount<1){lod=0;++nearCount;}
             else if(distance<14&&midCount<5){lod=1;++midCount;}
-            const auto stem=stems[slot];
-            auto& model=models[lod][stem.wreath][stem.dye];
+            auto& model=models[lod][stem.spray][stem.wreath][stem.dye];
             // A cut rose lies on its side while the ring lies flat.
             const float rest=stem.wreath?0:Tau*.25f-.17f;
             if(!model.mesh.size){
-                model.pivot=roseGarland(model.mesh,stem.wreath,lod,stem.dye).pivot;
+                model.pivot=stem.spray?VictoryFlowers::bind(model.mesh,stem.wreath,lod,stem.dye).pivot:
+                    roseGarland(model.mesh,stem.wreath,lod,stem.dye).pivot;
                 model.support=-roseLowest(model.mesh,model.pivot,{-sinf(rest),0,cosf(rest)});
             }
-            const float clearance=f.p.z-FlowerFlight::Radius;
-            const float tilt=rest+(f.landed?0:cap(clearance*2)*sinf(f.angle)*.85f);
-            const V forward=dir(f.angle),x=forward*cosf(tilt)-Up*sinf(tilt);
-            const V y=forward.right(),z=forward*sinf(tilt)+Up*cosf(tilt);
-            const V centre=f.p+Up*(model.support-FlowerFlight::Radius);
-            const auto turn=[&](V v){return x*v.x+y*v.y+z*v.z;};
+            const float clearance=f.landed?0.f:f.p.z-FlowerFlight::Radius;
+            const auto pose=VictoryFlowers::pose(stem.wreath,f.aim-stem.hand,f.angle,clearance,f.rest);
+            V centre=f.p;
+            // A rotating wreath has a different low point on every frame.
+            // Cache only the fully settled support. Leave the grip position
+            // exact at release and keep contact through the short rocking arc.
+            if(clearance<.36f){
+                const float support=f.landed&&f.rest>=.36f?model.support:
+                    -roseLowest(model.mesh,model.pivot,pose.vertical());
+                if(f.landed)centre.z+=support-FlowerFlight::Radius;
+                else centre.z=fmaxf(support,f.p.z+(support-FlowerFlight::Radius)*(1-clearance/.36f));
+            }
             for(int i=0;i<model.mesh.size;++i){
                 const auto& v=model.mesh.data[i];
-                m.put(centre+turn(v.p-model.pivot),turn(v.n),v.color);
+                m.put(centre+pose.turn(v.p-model.pivot),pose.turn(v.n),v.color);
             }
+        };
+        for(std::size_t slot=0;slot<FlowerFlight::Capacity;++slot){
+            const auto& f=flowers.at(slot);
+            if(f.active)draw(f,stems[slot]);
+        }
+        for(const auto& hand:hands)if(hand.seat>=0&&hand.slot<0){
+            const auto motion=bouquetPose(hand.seat);
+            if(motion.influence<.999f)continue;
+            FlowerFlight::Flower held;
+            held.p=motion.centre;held.angle=hand.angle;
+            draw(held,{hand.seed%5u,false,held.p,true});
         }
     }
 };
