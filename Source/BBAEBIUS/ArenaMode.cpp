@@ -37,7 +37,7 @@ int ReadButtons(APlayerController* PC)
     };
     Read(EKeys::H,Ride);Read(EKeys::LeftControl,Creep);Read(EKeys::W,Sand::Forward);Read(EKeys::A,Left);Read(EKeys::S,Back);Read(EKeys::D,Right);
     Read(EKeys::LeftMouseButton,Light);Read(EKeys::RightMouseButton,Heavy);
-    Read(EKeys::F,Focus);Read(EKeys::Left,TurnLeft);Read(EKeys::Right,TurnRight);
+    Read(EKeys::F,Guard);Read(EKeys::MiddleMouseButton,Focus);Read(EKeys::Left,TurnLeft);Read(EKeys::Right,TurnRight);
     Read(EKeys::J,Light);Read(EKeys::K,Heavy);Read(EKeys::Q,Aim);
     Read(EKeys::LeftShift,Dodge);Read(EKeys::SpaceBar,Guard);Read(EKeys::E,Shove);
     Read(EKeys::One,One);Read(EKeys::Two,Two);Read(EKeys::Three,Three);Read(EKeys::R,Restart);
@@ -202,7 +202,8 @@ struct FArenaRuntime
         }
         return CheckFrame>=65 && CheckFrame<95?Guard:0;
     }
-    bool InputTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
+    bool ViewTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaViewTest"));
+    bool InputTest=ViewTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
     int CheckFrame=0, LastShot=-1;
     void TestController(APlayerController* PC){
         ++CheckFrame;
@@ -213,8 +214,15 @@ struct FArenaRuntime
                     Key,Pressed?IE_Pressed:IE_Released,Pressed?1.f:0.f,false,FPlatformTime::Cycles64()));
             }
         };
+        if(ViewTest){
+            Pulse(EKeys::Enter,20);Pulse(EKeys::W,25,48);Pulse(EKeys::F,50,22);
+            Pulse(EKeys::V,77);Pulse(EKeys::D,98,20);Pulse(EKeys::V,174);
+            Pulse(EKeys::V,183);Pulse(EKeys::MouseScrollDown,188);Pulse(EKeys::V,201);
+            if(CheckFrame==225){UE_LOG(LogTemp,Display,TEXT("ARENA_VIEW_END"));FPlatformMisc::RequestExit(false);}
+            return;
+        }
         Pulse(EKeys::Tab,15);Pulse(EKeys::F1,24);Pulse(EKeys::Enter,45);Pulse(EKeys::Enter,58);
-        Pulse(EKeys::W,65,12);Pulse(EKeys::F,66);Pulse(EKeys::Q,70);
+        Pulse(EKeys::W,65,12);Pulse(EKeys::MiddleMouseButton,66);Pulse(EKeys::Q,70);
         Pulse(EKeys::LeftMouseButton,80,9);Pulse(EKeys::P,115);
         Pulse(EKeys::M,125);Pulse(EKeys::Right,131);Pulse(EKeys::P,147);
         if(CheckFrame==37||CheckFrame==137){
@@ -279,7 +287,7 @@ struct FArenaRuntime
         return Keys;
     }
 #else
-    static constexpr bool Verify=false,InputTest=false,Reel=false;
+    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false;
 #endif
     void Play(APlayerController* PC,float Dt){
 #if !UE_BUILD_SHIPPING
@@ -326,7 +334,7 @@ struct FArenaRuntime
                         Duel.restart();Title=true;Paused=Confirm=false;
                     }else if(Help)Help=false;
                     else{
-                        if(Title){Intro=1.5f;Transition=true;Entrance=InputTest?0.f:2.35f;}
+                        if(Title){Intro=1.5f;Transition=true;Entrance=0;}
                         Title=Paused=false;
                         Duel.prev=Keys;
                     }
@@ -353,6 +361,16 @@ struct FArenaRuntime
         }
         float MouseX=0,MouseY=0;
         PC->GetInputMouseDelta(MouseX,MouseY);
+        if(Duel.playerView){
+            Director.Controls(Press(EKeys::V),int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown)));
+            Duel.firstView=Director.First;
+            Duel.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!Director.First;
+            if(ViewTest){
+                if(CheckFrame==94)MouseX=1.21f/(.001f*Sens);
+                if(CheckFrame==128)MouseY=-.44f/(.001f*Sens);
+                if(CheckFrame==155)MouseX=-1.21f/(.001f*Sens);
+            }
+        }
         if(!Verify && !Reel)Duel.rotateView(MouseX*.001f*Sens,-MouseY*.001f*Sens);
         int Before=Duel.phase;
         Duel.tick(Dt,Keys);
@@ -364,7 +382,7 @@ struct FArenaRuntime
         Intro=FMath::Max(0.f,Intro-Dt);
         if(Duel.phase!=Before){
             Transition=true;
-            if(Duel.phase==Sand::Fight){Intro=1.5f;Entrance=Verify||InputTest?0:2.35f;}
+            if(Duel.phase==Sand::Fight){Intro=1.5f;Entrance=Reel?2.35f:0;Director.Fresh=true;}
             if(!Verify && !InputTest && !Reel && Duel.wins()>Best[Duel.veteran]){
                 Best[Duel.veteran]=Duel.wins();
                 FFileHelper::SaveStringToFile(FString::FromInt(Best[Duel.veteran]),*Record[Duel.veteran]);
@@ -428,11 +446,19 @@ void AArenaHUD::BeginPlay()
     Super::BeginPlay();
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
+    // Leave fine contact shadows on. Avoid drawing non-Nanite props into the coarse pages.
+    if(auto* Coarse=IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.NonNanite.IncludeInCoarsePages")))
+        Coarse->Set(0,ECVF_SetByCode);
+    if(auto* DirectionalBias=IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional")))
+        DirectionalBias->Set(-.5f,ECVF_SetByCode);
+    if(auto* MovingBias=IConsoleManager::Get().FindConsoleVariable(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving")))
+        MovingBias->Set(-.5f,ECVF_SetByCode);
     Runtime->Duel.field=true;
 #if !UE_BUILD_SHIPPING
-    if(Runtime->InputTest||Runtime->Injury)Runtime->Duel.field=false;
+    if((Runtime->InputTest&&!Runtime->ViewTest)||Runtime->Injury)Runtime->Duel.field=false;
 #endif
     Runtime->Duel.climate.random.seed=Runtime->Verify||Runtime->Reel?1926:FPlatformTime::Cycles();
+    Runtime->Duel.playerView=!Runtime->Verify&&!Runtime->Reel&&Runtime->Duel.field;
     Runtime->Duel.restart();
     FString Record;
     for(int Index=0;Index<2;++Index){
@@ -497,8 +523,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Play(PlayerOwner,DeltaSeconds);
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
-        if(Runtime->Slow>0)MotionRate=.26f;
-        if(Game.phase!=Sand::Fight)MotionRate=.34f+.66f*Sand::cap((Game.wait-.32f)*2);
+        if(Runtime->Slow>0&&!Game.playerView)MotionRate=.26f;
+        if(!Game.playerView&&Game.phase!=Sand::Fight)MotionRate=.34f+.66f*Sand::cap((Game.wait-.32f)*2);
         if(Runtime->Paused)MotionRate=.0001f;
     }
     UGameplayStatics::SetGlobalTimeDilation(GetWorld(),MotionRate);
@@ -549,6 +575,14 @@ void AArenaHUD::Tick(float DeltaSeconds)
     float Lens=Game.focused?62.f:69.f;
     Post.DepthOfFieldFstop=7;
     Post.DepthOfFieldFocalDistance=395;
+    const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head;
+    if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head,false);
+    if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
+    const float Harm=Runtime->Title?0.f:Sand::cap(Game.a.flash*3.f+Game.a.trauma.dizzy*.24f+
+        (1.f-Game.a.hp/Game.a.maxHp)*.16f+FMath::Min(Game.a.bleed*.02f,.18f));
+    Post.VignetteIntensity=Runtime->Title?.49f:.24f+Harm*.54f;
+    Post.bOverride_ColorSaturation=true;
+    Post.ColorSaturation=FVector4(1,1,1,1.f-Harm*.46f);
     if(Runtime->Title){
         float Clock=Runtime->Clock;
         FVector Center=WorldPoint(Game.a.p);
@@ -576,7 +610,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Director.Fresh=true;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
         Post.DepthOfFieldFstop=4;
-    }else if(Game.phase!=Sand::Fight){
+    }else if(!Game.playerView&&Game.phase!=Sand::Fight){
         auto& Down=Hero.Fallen?Hero:Rival;
         FVector Center=WorldPoint(Hero.Fallen?Game.a.p:Game.b.p);
         FVector Direction=WorldPoint(Hero.Fallen?Game.a.push:Game.b.push).GetSafeNormal();
@@ -587,9 +621,18 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Lens=52;Post.DepthOfFieldFstop=3.5;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }else if(Game.field){
-        Runtime->Director.Frame(Game,Dt,Eye,Aim,Lens);
-        Post.DepthOfFieldFocalDistance=FMath::Clamp(float((Eye-Aim).Length()),310.f,580.f);
-        Post.DepthOfFieldFstop=11;
+        Runtime->Director.Frame(Game,Dt,Hero.Skin->GetSocketLocation("head"),Hero.Saddle,Eye,Aim,Lens);
+        Post.DepthOfFieldFocalDistance=800.f;Post.DepthOfFieldFstop=16.f;
+#if !UE_BUILD_SHIPPING
+        if(Runtime->ViewTest){
+            int N=Runtime->CheckFrame;
+            if(N==45||N==53||N==69||N==88||N==115||N==146||N==168||N==178||N==198||N==220){
+                UE_LOG(LogTemp,Display,TEXT("VIEW frame=%d first=%d side=%.0f distance=%.0f yaw=%.4f pitch=%.4f lens=%.1f locked=%d guard=%d parry=%.3f"),
+                    N,int(Eyes),Runtime->Director.Shoulder,Runtime->Director.Distance,Game.yaw,Game.elevation,Lens,int(Game.focused),int(Game.a.block),Game.a.parry);
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("View%d.png"),N),false,false);
+            }
+        }
+#endif
     }else{
         Lens-=Game.a.charging*6+Game.shake*15;
         Eye.Z-=Game.focused?40:14;
@@ -684,7 +727,7 @@ void AArenaHUD::DrawHUD()
             G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음"),G.a.speed),720,792,12,Paper);
     }
     const TCHAR* Zones[]={TEXT("가슴"),TEXT("방패 팔"),TEXT("다리"),TEXT("머리")};
-    if(!R.Title && (R.Entrance>0 || (G.phase!=Sand::Fight && G.wait<.85f)) && !R.Paused){
+    if(!G.playerView&&!R.Title && (R.Entrance>0 || (G.phase!=Sand::Fight && G.wait<.85f)) && !R.Paused){
         float Amount=Sand::cap((R.Entrance>0?R.Entrance:.85f-G.wait)*4);
         DrawRect(C::Black,0,0,W,H*.087f*Amount);
         DrawRect(C::Black,0,H*(1-.087f*Amount),W,H*.087f*Amount);
@@ -714,6 +757,41 @@ void AArenaHUD::DrawHUD()
         Text(TEXT("ESC    종료"),1330,762,13,Paper);
         Text(FString::Printf(TEXT("F5   %s     /     F6   날씨"),*R.Video.Label),365,773,11,Ash);
     }else{
+        if(G.playerView&&G.phase==Sand::Fight&&!R.Paused&&!PlayerOwner->IsInputKeyDown(EKeys::Tab)){
+            const auto& A=G.a;
+            if(A.flash>0)DrawRect(C(.50f,.025f,.015f,A.flash*.40f),0,0,W,H);
+            if(G.distance()>7){
+                FVector2D Mark;
+                if(PlayerOwner->ProjectWorldLocationToScreen(WorldPoint(G.b.p)+FVector(0,0,211),Mark)){
+                    float X=(Mark.X-X0)/S,Y=(Mark.Y-Y0)/S;
+                    for(int D:{-1,1})Line(X+6*D,Y-6,X,Y,Gold,1.8f);
+                }
+            }
+            if(R.Intro>.15f){
+                Text(TEXT("F  막기      V  시점      Tab  전투 정보"),720,746,14,Paper);
+            }
+            if(A.hp<A.maxHp||A.breath<90||A.guard<97||A.block||A.held){
+                const float Values[]={A.hp/A.maxHp,A.guard*.01f,A.breath*.01f};
+                const C Swatch[]={Red,Gold,Blue};
+                for(int I=0;I<3;++I){
+                    Box(49,731+10*I,190,5,Ink);
+                    Box(50,732+10*I,188*Sand::cap(Values[I]),3,Swatch[I]);
+                }
+                FString Signs;
+                if(A.bleed)Signs+=TEXT("출혈   ");
+                if(A.prone())Signs+=TEXT("포복   ");
+                else if(A.legLost||A.slow)Signs+=TEXT("다리 부상   ");
+                if(A.severed)Signs+=TEXT("방패 상실   ");
+                else if(A.trauma.grip>.4f)Signs+=TEXT("악력 저하   ");
+                if(A.lung)Signs+=TEXT("호흡 곤란   ");
+                if(A.broken)Signs+=TEXT("방어 무너짐");
+                if(!Signs.IsEmpty())Text(Signs,50,710,13,Paper,false);
+            }
+            if(A.charging>0)Box(650,702,140*A.charging,3,Gold);
+            if(A.held||A.swing||(G.prev&Sand::Aim))Text(Zones[A.target],720,682,13,Paper);
+            if(G.perfect>.25f)Text(TEXT("받아치기"),720,612,14,Gold);
+            return;
+        }
         for(int I=0;I<42;I++){
             float Top=roundf(Y0+I*4*S);
             DrawRect(C(.008f,.005f,.01f,.86f*(1-I/42.f)),0,Top,W,roundf(Y0+(I+1)*4*S)-Top);
@@ -784,19 +862,19 @@ void AArenaHUD::DrawHUD()
                 Line(X,395,X-Side*16,379,Gold,5);
                 Line(X,395,X-Side*16,411,Gold,5);
                 Box(X-49,427,98,31,Ink);
-                Text(TEXT("F   주시"),X,442,13,Paper);
+                Text(TEXT("휠 클릭"),X,442,13,Paper);
             }
             if(G.a.flash>0)DrawRect(C(.7f,.012f,0,G.a.flash*.59f),0,0,W,H);
             Box(42,708,294,65,Ink);
             Box(42,708,4,65,Gold);
             Text(FString::Printf(TEXT("Q    %s"),Zones[G.a.target]),64,729,16,Paper,false);
-            Text(FString::Printf(TEXT("F    %s"),G.focused?TEXT("적 주시 중"):TEXT("자유 시점")),64,754,13,Ash,false);
+            Text(R.Director.First?TEXT("V   1인칭     휠   거리"):TEXT("V   시점     휠   거리"),64,754,13,Ash,false);
             Text(FString::Printf(TEXT("%.1f m"),(G.a.p-G.b.p).len()),272,741,15,Gold);
             Box(521,735,398,40,Ink);
             if(G.a.charging>0){
                 Box(521,735,398*G.a.charging,40,Wine);
                 Text(FString::Printf(TEXT("힘 모으기    %.0f%%"),G.a.charging*100),720,754,15,Paper);
-            }else Text(TEXT("좌클릭  베기     우클릭  찌르기     Space  방어"),720,754,13,Paper);
+            }else Text(TEXT("좌클릭  베기     우클릭  찌르기     F  방어"),720,754,13,Paper);
             Box(1120,735,280,40,Ink);Text(TEXT("F1  조작법      P  일시정지"),1260,754,13,Ash);
         }else if(G.wait>.85f){
             DrawRect(C(0,0,0,.35f),0,0,W,H);
@@ -819,7 +897,7 @@ void AArenaHUD::DrawHUD()
                 }
                 Text(TEXT("숫자 키로 한 가지를 고르면 부상이 회복되고 다음 결투가 시작됩니다"),720,582,13,Ash);
             }else{
-                Text(Crown?TEXT("다섯 번째 문이 열렸다. 관중이 배민우의 이름을 외친다."):TEXT("상대의 공격 표시가 차오르는 순간 방패를 들어 빈틈을 만드세요."),720,465,16,Paper);
+                Text(Crown?TEXT("다섯 번째 문이 열렸다. 관중이 배민우의 이름을 외친다."):TEXT("칼날이 닿기 직전에 F를 눌러 받아치세요."),720,465,16,Paper);
                 Text(Crown?TEXT("ENTER   무한 도전          R   새 도전"):TEXT("R    처음부터 다시 도전"),720,546,21,Gold);
             }
         }
@@ -833,12 +911,13 @@ void AArenaHUD::DrawHUD()
         }else{
             Panel(294,112,852,586);
             Text(R.Help?TEXT("결투 조작법"):TEXT("일시정지"),720,170,26,Paper);
-            const TCHAR* Keys[]={TEXT("W A S D   /   마우스"),TEXT("F   /   Q"),TEXT("좌클릭 J   /   우클릭 K"),TEXT("Space"),TEXT("Shift   /   E"),TEXT("붉은색   /   금색   /   하늘색")};
-            const TCHAR* Tips[]={TEXT("이동   /   시점 회전"),TEXT("적 주시 전환   /   공격 부위 변경"),TEXT("베기   /   찌르기    ·    길게 눌러 충전"),TEXT("방어    ·    맞기 직전에 눌러 받아치기"),TEXT("방향 회피   /   방패 밀기"),TEXT("체력   /   가드   /   호흡")};
+            const TCHAR* Keys[]={TEXT("W A S D   /   마우스"),TEXT("휠 클릭   /   Q"),TEXT("좌클릭 J   /   우클릭 K"),TEXT("F 또는 Space"),TEXT("Shift   /   E"),TEXT("붉은색   /   금색   /   하늘색")};
+            const TCHAR* Tips[]={TEXT("이동   /   시점 회전"),TEXT("상대 쪽으로 한 번 보기   /   공격 부위 변경"),TEXT("베기   /   찌르기    ·    길게 눌러 충전"),TEXT("방어    ·    맞기 직전에 눌러 받아치기"),TEXT("방향 회피   /   방패 밀기"),TEXT("체력   /   가드   /   호흡")};
             for(int I=0;I<6;I++){
                 Text(Keys[I],355,243+49*I,15,Gold,false);
                 Text(Tips[I],680,243+49*I,15,Paper,false);
             }
+            Text(TEXT("V   시점 순환     휠   거리     왼쪽 Alt   둘러보기     Tab   전투 정보"),720,538,13,Gold);
             Settings(720,568);
             Text(TEXT("H   4전부터 승하마     Ctrl   걷기     F3   정보     F5   그래픽     F6   날씨"),720,601,12,Ash);
             if(R.Help)Text(TEXT("War Horse   /   vinish.dev   ·   CC BY 4.0   ·   Adapted coat, mane and riding"),720,703,12,Ash);

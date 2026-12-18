@@ -13,7 +13,7 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     $Options=@("-$Mode",'-RenderOffscreen','-windowed','-unattended','-nosplash','-noVSync','-nosound','-NoSteam',("-abslog="+'"'+$Log+'"'))
     if ($Mode -eq 'ArenaReel') {
         $Options+=@('-ResX=1920','-ResY=1080','-UseFixedTimeStep','-FPS=30')
-    } elseif ($Mode -eq 'ArenaVerify' -or $Mode -eq 'ArenaInjury') {
+    } elseif ($Mode -in 'ArenaVerify','ArenaInjury','ArenaViewTest') {
         $Options+=@('-ResX=1920','-ResY=1080','-UseFixedTimeStep','-FPS=60')
     } else {
         $Options+=@('-ResX=1280','-ResY=720')
@@ -36,6 +36,18 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     if ($Mode -eq 'ArenaInputTest' -and $Data -notmatch 'ARENA_INPUT paused=1 mute=1 sens=4 focused=1 zone=1 hits=1 .*veteran=1'){
         throw 'Controller test failed'
     }
+    if ($Mode -eq 'ArenaViewTest') {
+        $Rows=[regex]::Matches($Data,'VIEW frame=(\d+) .+')
+        if ($Rows.Count -ne 10 -or $Data -match 'VIEW frame=.+locked=1'){throw 'Unexpected lock or missed view'}
+        foreach($Pattern in '53 .+guard=1 parry=0\.[1-9]','69 .+guard=1 parry=0\.000','88 first=1',
+            '115 .+yaw=1\.2100','146 .+pitch=0\.4400','178 first=0 side=-1','198 .+distance=420','220 first=0 side=1 distance=248'){
+            if($Data -notmatch ("VIEW frame="+$Pattern)){throw "Unexpected view or guard $Pattern"}
+        }
+        foreach($Row in $Rows){
+            $Shot=Get-Item -LiteralPath (Join-Path $Save ("View"+$Row.Groups[1].Value+".png"))
+            if($Shot.LastWriteTime -lt $Started -or $Shot.Length -lt 10000){throw "Missing frame $Shot"}
+        }
+    }
     if ($Mode -eq 'ArenaTour') {
         foreach ($Flag in 'COURSE linked=1','GALLERY spectators=[1-9][0-9]{3} sectors=22','COAT roots=15430 wet=1 tail=1','SEPARATE bone=foot_r'){
             if ($Data -notmatch $Flag){throw "Field test missing $Flag"}
@@ -54,6 +66,7 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     Write-Output "$Mode passed"
 }
 Invoke-ArenaCheck 'ArenaVerify' 'ARENA_VERIFY_END'
+Invoke-ArenaCheck 'ArenaViewTest' 'ARENA_VIEW_END'
 Invoke-ArenaCheck 'ArenaInputTest' 'ARENA_INPUT_END title=0 paused=0'
 Invoke-ArenaCheck 'ArenaInjury' 'ARENA_INJURY_END hero=0 other=0'
 Invoke-ArenaCheck 'ArenaTour' 'ARENA_TOUR_END prone=1 crawl=1'

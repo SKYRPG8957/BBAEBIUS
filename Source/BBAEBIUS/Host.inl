@@ -9,7 +9,7 @@ struct FHost{
     void Update(UWorld* W,const Sand::Game& G,float Clock,float Dt,bool Title){
         using namespace Sand;
         for(int I=0;I<Pairs;I++){
-            V Place=dir(I*2.4f+.67f)*(I<3?12.f+I*4:I<6?39.f:74.f);
+            V Place=dir(I*2.4f+.67f)*(I<3?36.f+I*6:I<6?65.f:87.f);
             float D=(Place-G.a.p).len();
             bool Visible=!Title&&D<75;
             if(!Visible){

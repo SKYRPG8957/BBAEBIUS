@@ -2,6 +2,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p Saved
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 Tests/player_view.cpp -o Saved/test-player-view
+Saved/test-player-view
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 Tests/duel.cpp -o Saved/test-duel
 Saved/test-duel
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror -O2 Tests/stress.cpp -o Saved/test-stress

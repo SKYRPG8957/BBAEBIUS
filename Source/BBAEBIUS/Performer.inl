@@ -171,6 +171,8 @@ struct FPerformer {
         const float Ready=(!Title && Act<=Run && !Leg && !Arm)?(Act==Idle?.96f:.68f):0;
         Pose->Stride=FMath::FInterpConstantTo(Pose->Stride,F.mounted&&Act==Idle?1.f:Ready,Dt,Act>=Cut?15:5);
         const bool Brace=!Arm && (F.block || F.recoil>.02f || (F.move==Bash && F.swing>.27f));
+        const float LiftTarget=F.block?(F.guardZone==Sand::Head?19.f:F.guardZone==Sand::Leg?-44.f:0.f):0.f;
+        Pose->GuardLift=FMath::FInterpConstantTo(Pose->GuardLift,LiftTarget,Dt,210.f);
         Pose->Weight=FMath::FInterpConstantTo(Pose->Weight,Brace?1.f-.24f*F.trauma.grip:0.f,Dt,Brace?18:6);
         Pose->Down=F.prone()?0:F.legLost?.43f:.23f*F.trauma.limp*(.5f+.5f*sinf(F.step));
         if(Extra)return;

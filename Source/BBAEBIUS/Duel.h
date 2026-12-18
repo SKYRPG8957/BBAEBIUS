@@ -76,6 +76,7 @@ struct Fighter {
     }
     int target=Chest,move=Slash,weapon=0,held=0;
     bool block=false,severed=false;
+    int guardZone=Chest;
     void decay(float dt){
         float* timers[]={&stun,&broken,&slow,&winded,&locked,&root,&knock,&flash,&dodge,&cool,&recoil,&parry};
         for(float* t:timers)*t=cap(*t-dt,0,99);
@@ -282,6 +283,7 @@ struct Game {
         for(auto& n:upgrades)n=0;
         round();
     }
+    bool playerView=false,firstView=false,freeLook=false;
     bool focused=false,field=false;
     V travel;
     float dashBuild=0,engage=0,roundTime=0;
@@ -300,9 +302,9 @@ struct Game {
     V forward()const{return dir(yaw);}
     // Mouse deltas are radians per input sample, not rates per simulation step.
     void rotateView(float horizontal,float vertical){
-        if(phase!=Fight||focused)return;
+        if(!playerView&&(phase!=Fight||focused))return;
         yaw=fmodf(yaw+horizontal,Tau);
-        elevation=cap(elevation+vertical,-.19f,.61f);
+        elevation=playerView?cap(elevation+vertical,-1.32f,1.42f):cap(elevation+vertical,-.19f,.61f);
     }
     void trackEnemy(){
         V line=b.p-a.p;
@@ -418,7 +420,10 @@ struct Game {
         if(f.held||f.block)v=v*.44f;
         if(f.slow)v=v*.43f;
         if(f.lung)v=v*(.55f+.004f*f.breath);
-        if(f.swing&&!f.mounted&&!f.prone())v=f.face*(f.swing>.38f && f.swing<.53f?2.7f:0);
+        if(f.swing&&!f.mounted&&!f.prone()){
+            if(playerView && &f==&a)v=v*(f.swing>.38f?.44f:.57f);
+            else v=f.face*(f.swing>.38f && f.swing<.53f?2.7f:0);
+        }
         if(f.knock)v=f.trauma.contact?f.trauma.impulse*sq(1-f.trauma.low)*(f.trauma.descending()?1.f:0.f):f.face*(-3.3f);
         if(f.dodge)v=f.dashDir*5.3f;
         if(f.legLost&&f.hop&&!f.knock){
@@ -488,16 +493,23 @@ struct Game {
             V line=b.p-a.p;
             b.face=line.unit()*(-1);
             float dist=line.len();
-            if(tap&Focus)focused=!focused;
+            if(tap&Focus){
+                if(playerView){trackEnemy();focused=false;}
+                else focused=!focused;
+            }
             if(focused)trackEnemy();
             else rotateView(dt*2.5f*(!!(keys&TurnRight)-!!(keys&TurnLeft)),0);
-            V view=forward();
+            V view=playerView&&freeLook?a.face:forward();
             V wish=(view*float(!!(keys&Forward)-!!(keys&Back))+
                 view.right()*float(!!(keys&Right)-!!(keys&Left))).unit();
             if(focused)a.face=view;
             else if(a.freeToAct()){
-                if(a.held || (keys&(Light|Heavy|Guard|Shove)))a.face=view;
+                if(playerView&&firstView&&!a.mounted)a.face=view;
+                else if(a.held || (keys&(Light|Heavy|Guard|Shove)))a.face=view;
                 else if(wish.len()>0)a.face=wish;
+            }
+            if(playerView && !a.prone()&&!a.severed){
+                a.guardZone=elevation>.34f?Leg:elevation<-.09f?Head:Chest;
             }
             if(a.prone())a.target=Leg;
             if((tap&Aim) && !a.prone() && !a.swing)a.target=(a.target+1)%4;
@@ -566,7 +578,7 @@ struct Game {
             if(field){
                 bool Push=wish.len()>.1f && !a.block && !a.swing && !a.held && !(keys&Creep) && a.freeToAct();
                 dashBuild=cap(dashBuild+dt*(Push?1.27f:-4.f));
-                float Clear=cap((dist-2.4f)/4.5f);
+                float Clear=playerView?1.f:cap((dist-2.4f)/4.5f);
                 float Run=Clear*dashBuild*dashBuild*(3-2*dashBuild);
                 float Pace=keys&Creep?1.28f:3.28f+Run*3.16f;
                 if(a.mounted){
@@ -583,7 +595,7 @@ struct Game {
                 if(a.mounted)Accel=32;
                 Accel*=1-.45f*climate.water-.72f*climate.ice;
                 travel=travel+Change.unit()*fminf(Accel*dt,Change.len());
-                if(!a.freeToAct()&&!a.mounted)travel={};
+                if(!a.freeToAct()&&!a.mounted&&!(playerView&&a.swing))travel={};
                 walk(a,travel*(1-.162f*climate.water-.04f*climate.ice),dt);
                 float Rush=cap((dist-3.8f)/7);
                 float Enemy=dist>1.72f?2.12f:dist<1.36f?-1.f:0;

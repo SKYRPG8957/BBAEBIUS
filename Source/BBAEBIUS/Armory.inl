@@ -186,6 +186,8 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
     }
     if(!Drop.active){
         FVector Dir=FMath::Lerp(Front*.49-Side,Front-Side*.15,double(Pose->Weight));
+        if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
+        if(F.block&&F.guardZone==Sand::Leg)Dir-=Up*.38;
         Shield->SetWorldRotation(FRotationMatrix::MakeFromZX(Dir,Up).Rotator());
     }
     FVector Axis=Front*.8+Side*.33+Up*(-.47+Pose->Stride*.82);
