@@ -4,6 +4,17 @@
 struct FFractureScenario {
     using Gear=Sand::GearStress;
     using Line=Sand::BladeLine;
+    // Development-only lab setup. The two equipment cases can be selected
+    // independently. Once placed, movement and attacks use live inputs only.
+    struct Setup {
+        float range=0,yaw=0;
+        int hold=0,cut=0;
+        bool valid()const{
+            return range>=1.08f&&range<=2.65f&&yaw>=-.35f&&yaw<=.35f&&
+                   hold>=4&&hold<=36&&cut>=int(Line::High)&&cut<=int(Line::FromLeft);
+        }
+    };
+    Setup setup{};
     struct Parts {
         int count=0,physical=0,visible=0;
         bool original=false,grip=false;
@@ -28,15 +39,26 @@ struct FFractureScenario {
     Gear::Result result{};
     Line line=Line::Free;
     Sand::DirectionInput::Axis mouse{};
-    void Begin(Sand::Game& g,bool blade,int seed=2,bool first=false){
+    void Begin(Sand::Game& g,bool blade,int seed=2,bool first=false,const Setup* preset=nullptr){
         *this=FFractureScenario{};
         sword=blade;eyes=first;plan=seed>=0&&seed<12?seed:2;
+        if(preset){
+            if(!preset->valid())++errors;
+            else{
+                setup=*preset;
+                if(plan<6)plan=6;
+            }
+        }
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=1;g.purse.mace=!sword;
         g.climate.forced=Sand::Climate::Clear;g.round();
         g.firstView=eyes;g.freeLook=false;g.prev=0;g.yaw=g.horseYaw=0;
         g.a.p={-.7f,0};g.a.face={1,0};
+        if(setup.valid()){
+            g.yaw=g.horseYaw=setup.yaw;
+            g.a.face=g.forward();
+        }
         g.b.p={-.7f+Range(),0};g.b.face={-1,0};
         g.parked=g.a.p;g.think=g.b.root=95;g.orbit=0;
         if(g.a.weapon!=int(!sword)||g.a.school!=Sand::School::Open||
@@ -45,6 +67,7 @@ struct FFractureScenario {
     }
     float Range()const{
         if(breakAt)return sword?(missAt?1.054f:probeRange):1.15f;
+        if(setup.valid())return setup.range;
         // When a line finds resistance, repeat it on the same part of the
         // shield. Otherwise vary only stance distance and steering input.
         // Gear1 showed a fast guard 45.7 cm from the hand. Back up to
@@ -75,6 +98,8 @@ struct FFractureScenario {
         if(a.held)return capture;
         if(!a.freeToAct()||a.cool||age<52||b.broken||b.stun||b.knock||b.prone())return 0;
         if(breakAt){
+            if(setup.valid()&&!followAt&&age-breakAt<114&&fabsf(g.yaw)>.022f)
+                return g.yaw>0?TurnLeft:TurnRight;
             if(age-breakAt<114||followAt||age-breakAt>After-36)return 0;
         }else if(attempts==MaxAttempts||age>MaxTicks-88)return 0;
         if(startAt&&age-startAt<81)return 0;
@@ -90,6 +115,8 @@ struct FFractureScenario {
         if(breakAt){
             line=sword?Line::Point:Line::FromRight;
             charge=12;
+        }else if(setup.valid()){
+            line=Line(setup.cut);charge=setup.hold;
         }else if(plan<6){
             line=cuts[plan];charge=sword?14:22;
         }else{
@@ -150,7 +177,7 @@ struct FFractureScenario {
                 probeRange=fmaxf(1.72f,g.distance());
             }
         }else if(fresh&&t.guarded&&!breakAt)++errors;
-        if(!breakAt&&startAt&&age-startAt==73&&attempts!=firstPass){
+        if(!breakAt&&!setup.valid()&&startAt&&age-startAt==73&&attempts!=firstPass){
             constexpr int next[12]={1,5,4,2,0,3,7,8,9,10,11,6};
             plan=next[plan];
         }
@@ -278,7 +305,19 @@ int FractureKeys(){
         if(++FractureCase==2){FractureEnd();return 0;}
     }
     if(!CheckFrame||FractureCase!=int(Fracture.sword)){
-        Fracture.Begin(Duel,FractureCase==1,FracturePlan,FractureFirst);
+        FFractureScenario::Setup Preset;
+        const bool Blade=FractureCase==1;
+        const TCHAR* Cmd=FCommandLine::Get();
+        const bool HasRange=FParse::Value(Cmd,Blade?TEXT("ArenaSwordRange="):TEXT("ArenaMaceRange="),Preset.range);
+        const bool HasYaw=FParse::Value(Cmd,Blade?TEXT("ArenaSwordYaw="):TEXT("ArenaMaceYaw="),Preset.yaw);
+        const bool HasHold=FParse::Value(Cmd,Blade?TEXT("ArenaSwordHold="):TEXT("ArenaMaceHold="),Preset.hold);
+        const bool HasLine=FParse::Value(Cmd,Blade?TEXT("ArenaSwordLine="):TEXT("ArenaMaceLine="),Preset.cut);
+        const bool Custom=HasRange||HasYaw||HasHold||HasLine;
+        Fracture.Begin(Duel,Blade,FracturePlan,FractureFirst,Custom?&Preset:nullptr);
+        if(Custom){
+            UE_LOG(LogTemp,Display,TEXT("ARENA_FRACTURE_INPUT case=%d valid=%d range_m=%.4f yaw_rad=%.4f hold=%d line=%d"),
+                FractureCase,int(Preset.valid()),Preset.range,Preset.yaw,Preset.hold,Preset.cut);
+        }
         Director.First=FractureFirst;Director.Fresh=true;
         FractureStart=FractureShots;
     }
