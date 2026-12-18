@@ -1,6 +1,7 @@
 #pragma once
 #include "Duel.h"
 #include "RecoverySupport.h"
+#include "HitMotion.h"
 
 namespace Sand {
 inline bool bodyActive(const Fighter& f){
@@ -104,6 +105,27 @@ struct BodyReaction {
     float groundAge=0,pull=0,settled=0,leftHeight=9;
     float buckle[2]={}; // additive knee flexion, handed off at ground contact
     bool low=false;
+    HitMotion reaction{};
+
+    // Optional on the game thread, after Update and before the breath mixer.
+    // Only replace the recoil term. A second read of the same sample is inert.
+    void refine(const Fighter& f,HitMark mark){
+        if(!active||mark.zone<0)return;
+        HitMotion sample;
+        if(f.recoil>0){
+            // receive starts the guard clock at .18 s, and resets hitAge
+            // only on damage. An older block cannot mask a new body hit.
+            // For same-tick ties the caller supplies only the latest receipt.
+            if(f.hitAge+f.recoil>.18001f)return;
+            auto body=f;
+            body.recoil=0;
+            sample=HitMotion::from(body,mark);
+        }else{
+            if(!reaction.active||mark.side!=reaction.side)return;
+            sample=HitMotion::from(f,mark);
+        }
+        if(sample.active)applyHit(f,sample);
+    }
     static BodyReaction derive(const Fighter& f,float seconds,float flinch){
         BodyReaction out;
         if(!bodyActive(f)){
@@ -117,7 +139,10 @@ struct BodyReaction {
         const float lung=cap(f.lung/9);
         const float cold=cap(1-f.warmth*.01f);
         const float pain=cap(flinch/.36f);
-        const float impulse=cap(f.trauma.kick/1.4f)*pain*pain;
+        // A measured flinch replaces the old, uniform push. The latter
+        // remains available to knockdowns and non-wounding reactions.
+        const auto hit=HitMotion::from(f);
+        const float impulse=(hit.active||f.recoil)?0.f:cap(f.trauma.kick/1.4f)*pain*pain;
         const float side=cap(dot(f.face.right(),f.push),-1,1);
         const float forward=cap(dot(f.face,f.push),-1,1);
         const float stagger=(f.lastZone==Head?1.f:f.lastZone==Leg?.44f:.74f)*impulse;
@@ -135,7 +160,7 @@ struct BodyReaction {
             auto ease=[](float t){t=cap(t);return t*t*(3-2*t);};
             const float gaze=ease((f.hitAge-.09f)/.19f)*(1-ease((f.hitAge-.47f)/.37f))*
                 (1-cap(f.swing*4))*(f.block?.23f:1.f);
-            if(f.lastZone!=Head){
+            if(!hit.active&&!f.recoil&&f.lastZone!=Head){
                 const float sign=f.lastSide==1?1.f:-1.f;
                 out.lookYaw=sign*gaze*(f.lastZone==Arm?.61f:f.lastZone==Leg?.25f:.09f);
                 out.lookPitch=gaze*(f.lastZone==Leg?.60f:f.lastZone==Arm?.41f:.45f);
@@ -194,7 +219,31 @@ struct BodyReaction {
                     out.pull=cap(f.speed/.79f)*sinf(f.step*2.4f);
             }
         }
+        if(hit.active)out.applyHit(f,hit);
         return out;
+    }
+private:
+    void applyHit(const Fighter& f,HitMotion sample){
+        // A throw owns its hands until the game releases the prop.
+        if(f.throwing!=Throw::None){
+            sample.hand[1]={};
+            if(f.throwing==Throw::CastNet)sample.hand[0]={};
+        }
+        if(f.parry||(f.swing&&f.move==Bash))sample.hand[0]={};
+        chestPitch+=sample.pitch-reaction.pitch;
+        chestRoll+=sample.roll-reaction.roll;
+        turn=sample.turn;
+        // Follow the rising forearm first, then look down as the weapon
+        // yields. CastMotion shares this angle across neck and head.
+        const float follow=cap((f.hitAge-.17f)/.16f);
+        const float lower=sample.arm?.92f:f.lastZone==Leg?.54f:0.f;
+        lookYaw=sample.lookYaw;
+        lookPitch=cap(sample.lookPitch*(1+lower*follow*follow*(3-2*follow)),0,.86f);
+        // Flexion cues for the standing solver, in radians. The hip
+        // supplies the displacement. Keep both ankle targets in place.
+        for(int i=0;i<2;++i)
+            buckle[i]=support.usable[i].sole?sample.sink*(i==sample.side?.09f:.034f):0.f;
+        reaction=sample;
     }
 };
 } // namespace Sand
