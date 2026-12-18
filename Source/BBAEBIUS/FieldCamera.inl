@@ -21,7 +21,7 @@ struct FFieldCamera{
         const FVector Ray=(Aim-Eye).GetSafeNormal();
         const FVector Right=(FVector::UpVector^Ray).GetSafeNormal();
         const FVector Up=Ray^Right;
-        const float Boom=Distance+(A.mounted?75.f:0.f);
+        const float Boom=Distance+G.saddleWeight()*75.f;
         // Converge on the player's own forward axis. A projection shift can
         // disappear in the player camera cache, so compose the actual view ray.
         // Never pull yaw toward a target or feed camera motion back into combat.
@@ -92,8 +92,8 @@ struct FFieldCamera{
         Sand::MotionComfort::Input Cue;
         Cue.yaw=G.yaw;Cue.pitch=G.elevation;Cue.phase=A.step;
         Cue.sprint=Sand::cap((A.speed-3.2f)/4);
-        Cue.mounted=A.mounted?1.f:0.f;Cue.sideways=Sand::dot(A.stride,G.forward().right());
-        Cue.hit=Sand::cap(A.flash*5);Cue.thunder=Sand::cap(G.climate.thunder);
+        Cue.mounted=G.saddleWeight();Cue.sideways=Sand::dot(A.stride,G.forward().right());
+        Cue.hit=Sand::cap(FMath::Max(A.flash*5,G.mount.startled*1.32f));Cue.thunder=Sand::cap(G.climate.thunder);
         Cue.reduction=.67f;
         const auto FX=Motion.step(Dt,Cue);
         FVector Offset=WorldPoint(Result.offset)+100.*(Ray*FX.localShift.x+Right*FX.localShift.y+Up*FX.localShift.z);
@@ -139,7 +139,7 @@ struct FFieldCamera{
             Eye=FVector(Head.X,Head.Y,Base.Z+Height+5.f)+Body*16.+Ray*6.;
             Lens=91.f;
         }else{
-            const float Length=Distance+(A.mounted?75.f:0.f);
+            const float Length=Distance+G.saddleWeight()*75.f;
             FVector Anchor=Base+Z*(Height+13.f);
             FVector Arm=-Ray*Length+Side*(Shoulder*FMath::Min(84.f,Length*.34f));
             float Ratio=1.f;
