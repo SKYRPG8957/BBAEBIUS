@@ -116,17 +116,45 @@ struct CuirassSurface {
         return covered;
     }
 
+    // A cuirass dent influences a 55 mm radius. A hit less than 12 mm
+    // from a previous centre merges into that dent. Include the complete
+    // triangle for each affected vertex so its lighting normal and the
+    // inversion guard match the full ArmorResponse rebuild.
+    static bool updateNear(const Mesh& rest,Mesh& previous,const ArmorResponse& next,V contact){
+        if(&rest==&previous||rest.size%3||rest.size!=previous.size)return false;
+        auto nearby=[&](int i){
+            for(int k=0;k<3;++k){
+                const V v=rest.data[i+k].p-contact;
+                if(dot(v,v)<sq(.068f))return true;
+            }
+            return false;
+        };
+        Mesh region,edited;
+        for(int i=0;i<rest.size;i+=3)if(nearby(i)){
+            for(int k=0;k<3;++k){
+                const auto& v=rest.data[i+k];
+                region.put(v.p,v.n,v.color);
+            }
+        }
+        if(!next.rebuild(region,edited,Travel))return false;
+        int cursor=0;
+        for(int i=0;i<rest.size;i+=3)if(nearby(i))
+            for(int k=0;k<3;++k)previous.data[i+k]=edited.data[cursor++];
+        return true;
+    }
+
     // Always rebuild from the retained, unworn plate. An inverted triangle
     // rejects this strike without replacing the last valid rendered surface.
-    bool dent(const Mesh& rest,Mesh& out,const WoundMark& hit){
+    bool dent(const Mesh& rest,Mesh& out,const WoundMark& hit,bool retain=false){
         if((hit.kind!=WoundKind::Bruise&&hit.kind!=WoundKind::Puncture)||hit.zone!=Chest)
             return false;
         Contact c;
         c.point=hit.point;c.relative=hit.relative;c.normal=hit.normal;
         c.time=0;c.zone=hit.zone;c.bone=hit.bone;
         ArmorResponse next=damage;
-        if(!next.strike(damage.bout,damage.item,hit.serial,c,hit.pressure())||
-           !next.rebuild(rest,out,Travel))return false;
+        if(!next.strike(damage.bout,damage.item,hit.serial,c,hit.pressure()))return false;
+        const bool partial=retain&&out.size==rest.size&&out.size>0;
+        if(!(partial?updateNear(rest,out,next,hit.point):next.rebuild(rest,out,Travel)))return false;
         damage=next;
         return true;
     }
@@ -182,7 +210,7 @@ struct FCuirassContact {
     struct FTrack {
         TWeakObjectPtr<USkeletalMeshComponent> Skin;
         TWeakObjectPtr<UProceduralMeshComponent> Part;
-        Sand::Mesh Rest;
+        Sand::Mesh Rest,Bent;
         TArray<Sand::Tint> Pigment;
         bool Printed=false;
         Sand::CuirassSurface Surface;
@@ -191,7 +219,7 @@ struct FCuirassContact {
         int32 Count=0;
         void Reset(){
             if(Printed||Surface.damage.count)FCuirassContact::Upload(Part.Get(),Rest);
-            Rest.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
+            Rest.size=Bent.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
             Surface.damage=Sand::ArmorResponse{};
         }
         void Remember(const Sand::WoundMark& Original,const Sand::WoundMark& Corrected){
@@ -236,8 +264,8 @@ struct FCuirassContact {
         const bool Plated=Actor.Style>=0?
             (Actor.Kit!=Sand::School::Retiarius&&Actor.Kit!=Sand::School::Slinger):(Actor.Equipment&2)!=0;
         Local.layer=Plated?Sand::WoundLayer::Plate:Sand::WoundLayer::Leather;
-        Sand::Mesh Bent;
-        if(!Track.Surface.dent(Track.Rest,Bent,Local)&&
+        auto& Bent=Track.Bent;
+        if(!Track.Surface.dent(Track.Rest,Bent,Local,true)&&Bent.size!=Track.Rest.size&&
            !Track.Surface.damage.rebuild(Track.Rest,Bent,Sand::CuirassSurface::Travel))return false;
         const int32 Painted=Sand::CuirassSurface::imprint(Track.Rest,Bent,Local,
             Track.Pigment.GetData(),Track.Pigment.Num());
@@ -269,7 +297,7 @@ struct FCuirassContact {
         if(Mark.zone==Sand::Chest){
             if(!Track.Part.IsValid()){
                 if(auto* Part=Find(Actor)){
-                    Track.Part=Part;Track.Rest.size=0;Track.Pigment.Reset();
+                    Track.Part=Part;Track.Rest.size=Track.Bent.size=0;Track.Pigment.Reset();
                     const auto* Section=Part->GetProcMeshSection(0);
                     Track.Pigment.Reserve(Section->ProcVertexBuffer.Num());
                     for(const auto& V:Section->ProcVertexBuffer){
