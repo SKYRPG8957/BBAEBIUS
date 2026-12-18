@@ -386,6 +386,8 @@ template<class T> static T* Island(const FString& Name){
 }
 
 #include "ShieldBody.inl"
+#include "ShieldBreakView.inl"
+#include "WeaponBreakView.inl"
 // The head bone is hidden by Equip, but CastHead retains absolute scale.
 // ProjectedJaw runs after the skeletal refresh on some frames. Sample once
 // both updates have finished, before the world's render updates are sent.
@@ -485,6 +487,18 @@ struct FCombatThroat {
 struct FPerformer {
     TSharedPtr<FCombatThroat> CombatNeck;
     FShieldBody GroundShield;
+    FShieldBreakView ShieldView;
+    FWeaponBreakView WeaponView;
+    // Run on the game thread before replacing the rig or closing the bout.
+    // The same mesh may still own the hand while the worker finishes.
+    void ResetGearView(){
+        ShieldView.Reset(GroundShield);
+        WeaponView.Reset();
+    }
+    void CollectGear(FLooseGuards& Free)const{
+        Free.Add(GroundShield,Shield);
+        ShieldView.Collect(Free);
+    }
     FGearFeet Contacts;
     USkeletalMeshComponent* Skin=nullptr;
     UGroomComponent* Hair=nullptr;
@@ -691,7 +705,10 @@ struct FPerformer {
     void Update(UWorld* W,const Sand::Fighter& F,int Costume,float Time,float Dt,bool Title,int Gear,
                 const Sand::RideDrive& Balance={}){
         if(!Skin || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
-            if(Skin)Skin->GetOwner()->Destroy();
+            if(Skin){
+                ResetGearView();
+                Skin->GetOwner()->Destroy();
+            }
             bool InCrowd=Extra;float Height=Saddle;
             *this=FPerformer();Extra=InCrowd;Saddle=Height;
             Equipment=Gear;Kit=F.school;Ally=F.slot>=5;
