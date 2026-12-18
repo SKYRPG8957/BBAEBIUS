@@ -305,6 +305,12 @@
       "branch": "work/v1/arena-01-248aad340f",
       "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
       "revision": "b8e5cc1f470b25210889a196a5f9633ef4f69566b7ffc469ac2c4a64082cea12"
+    },
+    "V2": {
+      "ticket": "2ae3f65a61eea8daa3f1458c",
+      "state": "active",
+      "branch": "work/v2/arena-01-2ae3f65a61",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
     }
   }
 }
