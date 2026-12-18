@@ -672,6 +672,10 @@ struct GripFit {
             else hi=mid;
         }
     }
+    static bool shortTower(float halfHeight){
+        // towerShield(false) has a 49 cm half-height, 50.38 including the lip.
+        return halfHeight>=49&&halfHeight<51;
+    }
     // The palm and the wrist (including the anti-snag limit) are final.
     // Only swivel the elbow on the shoulder-to-wrist circle. Positive depth
     // runs from the grip towards the opponent, in component centimetres.
@@ -699,13 +703,21 @@ struct GripFit {
         // During guard release a moving side lip can reach the forearm one
         // update before the next pose. Only allow motion towards the arm to
         // tighten the existing plane, never relax the current clearance.
-        // The moving lip meets a narrower section (up to 5.84 cm in
-        // the contact samples). Use 5.9 cm there, spending the spare
-        // clearance of the static envelope before moving the elbow.
+        // The 33 cm board meets a narrower section of skin (5.84 cm).
+        const float travel=dot(from-grip,rimTravel);
         const float spare=7.f+margin-5.9f;
-        // Bound the extra depth at low frame rates. The original reach
-        // and swivel limits still govern the joint on its circle.
-        const float approach=cap(dot(from-grip,rimTravel)-spare,0,2.6f);
+        float approach=cap(travel-spare,0,2.6f);
+        if(shortTower(halfHeight)&&travel>0){
+            // The 29.5 cm edge crosses 13-21% of the link from the elbow.
+            // Use that section's travel for small turns to avoid lifting
+            // the shoulder plates. On fast sweeps the cuff can hit the
+            // panel too. Blend back to the full lever, keeping 2 mm in
+            // reserve and bounding extra depth at 5 cm for slow frames.
+            const float edge=dot((from-grip)*.83f+(tip-grip)*.17f,rimTravel);
+            constexpr float bound=5.f;
+            const float full=cap((travel-spare)/(bound-spare));
+            approach=cap(edge+(travel-edge)*full-.2f,0,bound);
+        }
         const float limit=fminf(rim-7.f-margin,(back-margin-outer-band*hand)/(1-band))-approach;
         const float depth=dot(from-grip,normal);
         if(!(depth>limit))return;
@@ -730,23 +742,28 @@ struct GripFit {
 struct GripAim {
     V offset{},axis{};
     float weight=0;
-    bool cutting=false,braced=false;
+    bool cutting=false,braced=false,guardReturn=false;
     V normal{};
     float halfHeight=0;
     V rimTravel{};
     void trackRim(const GripAim& last,int current,int previous,float blend,float brace,float dt){
-        // Only the full-height tower returning from guard. A missing,
-        // changed or abruptly reoriented board breaks the two-sample arc.
+        // A missing, changed or abruptly reoriented board breaks the arc.
         rimTravel={};
+        const bool compact=GripFit::shortTower(halfHeight)&&guardReturn&&last.braced;
         // BossEntrance::bind lowers the board with exactly 1 - Mix.
         // In live play, the guard and take blend have independent clocks.
         if(!(current==BossEntrance::Idle&&previous==BossEntrance::Guard&&dt>0&&dt<=.05f&&
              blend>0&&blend<1&&fabsf(brace-(1-blend))<.0001f&&
-             halfHeight>52&&fabsf(halfHeight-last.halfHeight)<.01f&&weight>0&&last.weight>0))return;
+             (halfHeight>52||compact)&&fabsf(halfHeight-last.halfHeight)<.01f&&weight>0&&last.weight>0))return;
         const float cosine=dot(normal,last.normal);
         // Reflect the previous normal across the current one to advance
         // by its last observed angle in component space.
-        if(cosine>.96f&&cosine<1)rimTravel=normal*(2*cosine-1)-last.normal;
+        if(!(cosine>.96f&&cosine<1))return;
+        rimTravel=normal*(2*cosine-1)-last.normal;
+        // Damp alternating frame intervals. Never carry a correction
+        // across a reversal, a pause or a different board.
+        if(compact&&dot(rimTravel,last.rimTravel)>0)
+            rimTravel=rimTravel*.6f+last.rimTravel*.4f;
     }
     static GripAim read(V local,V direction,bool left,const PerformanceCue& cue,
                         int current,int previous,float blend,float stride){
@@ -757,6 +774,8 @@ struct GripAim {
         GripAim result{local,direction.unit(),1};
         result.cutting=!left&&cue.attack!=AttackMotion::Line::None&&cue.attack!=AttackMotion::Line::Shield;
         result.braced=left&&cue.attack==AttackMotion::Line::None;
+        result.guardReturn=result.braced&&current==B::Idle&&previous==B::Guard&&
+            cue.clip<0&&cue.guard.take<0&&fabsf(stride-.85f*blend)<.00001f;
         if(left||cue.attack!=AttackMotion::Line::None)return result;
         // Never feed the last wrist direction back into the same E07 take.
         // On a lunge the arm supplies the reach that the haft alone cannot.
