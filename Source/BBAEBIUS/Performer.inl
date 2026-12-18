@@ -490,8 +490,47 @@ struct FPerformer {
     UGroomComponent* Hair=nullptr;
     UMaterialInstanceDynamic* Locks=nullptr;
     UCastMotion* Pose=nullptr;
-    struct FSource { FName Parent;FVector Offset=FVector::ZeroVector; };
+    // Keep the cut in both moving frames. Skin can be ragdolled and the
+    // detached body may have a different rotation after one physics step.
+    struct FSource {
+        FName Parent;
+        FVector Offset=FVector::ZeroVector,Normal=FVector::ZeroVector,Along=FVector::ZeroVector;
+        TWeakObjectPtr<USceneComponent> Loose;
+        FVector Part=FVector::ZeroVector,PartNormal=FVector::ZeroVector,PartAlong=FVector::ZeroVector;
+        float Seconds=0;
+        bool Ankle=false;
+        void Bind(const FTransform& Body,const FTransform& PieceFrame,USceneComponent* PieceBody,
+                  const FVector& Joint,FVector Away,bool IsAnkle){
+            if(!Away.Normalize())Away=PieceFrame.GetUnitAxis(EAxis::Z);
+            const FVector Across=FRotationMatrix::MakeFromZ(Away).GetUnitAxis(EAxis::X);
+            Offset=Body.InverseTransformPosition(Joint);
+            Normal=Body.InverseTransformVectorNoScale(Away);
+            Along=Body.InverseTransformVectorNoScale(Across);
+            Part=PieceFrame.InverseTransformPosition(Joint);
+            PartNormal=PieceFrame.InverseTransformVectorNoScale(-Away);
+            PartAlong=PieceFrame.InverseTransformVectorNoScale(Across);
+            Loose=PieceBody;Ankle=IsAnkle;Seconds=0;
+        }
+    };
     FSource Wounds[Sand::ImpactSite::Count]{};
+    template<class Emit>
+    void VisitCuts(float Dt,Emit&& Write){
+        if(!Skin||!Skin->IsVisible())return;
+        for(int I=0;I<Sand::ImpactSite::Count;++I){
+            auto& Edge=Wounds[I];
+            if(Edge.Parent.IsNone()||Edge.Normal.IsNearlyZero())continue;
+            const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):I;
+            const auto Base=Skin->GetSocketTransform(Edge.Parent);
+            Write(Base.TransformPosition(Edge.Offset),Base.TransformVectorNoScale(Edge.Normal),
+                Base.TransformVectorNoScale(Edge.Along),Zone,Edge.Seconds,Edge.Ankle,false);
+            if(const auto* PartBody=Edge.Loose.Get()){
+                const auto& PieceFrame=PartBody->GetComponentTransform();
+                Write(PieceFrame.TransformPosition(Edge.Part),PieceFrame.TransformVectorNoScale(Edge.PartNormal),
+                    PieceFrame.TransformVectorNoScale(Edge.PartAlong),Zone,Edge.Seconds,Edge.Ankle,true);
+            }
+            if(Dt>0)Edge.Seconds=FMath::Min(30.f,Edge.Seconds+Dt);
+        }
+    }
     FVector ImpactLocation(int Zone,const Sand::Fighter& F,bool Right=false) const {
         const auto Site=Sand::ImpactSite::select(Zone,Right);
         if(const auto* Cut=Site.cut(Wounds))
