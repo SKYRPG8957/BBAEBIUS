@@ -139,6 +139,25 @@ int TripKeys(){
 void TripView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
     const int Case=(CheckFrame-1)/FTripReview::Span,N=(CheckFrame-1)%FTripReview::Span;
     auto& Crossing=TripReview;
+    // Export inputs for standalone comparisons of approach lines. This never
+    // changes the live step, object pose or pass condition.
+    if(Crossing.ready&&Crossing.first<0&&N>=FTripReview::Start+18&&N<=FTripReview::Start+80&&
+       FParse::Param(FCommandLine::Get(),TEXT("ArenaTripSurvey"))){
+        const auto& Step=Trips.Solver.legs[Crossing.walker].before;
+        const auto& Arm=Trips.Solver.objects[Crossing.slot].before;
+        if(Step.id&&Arm.id==Crossing.id){
+            const auto& A=Step.sole[0];const auto& B=Step.sole[1];
+            UE_LOG(LogTemp,Display,TEXT("TRIP_SAMPLE %d %d %.6f %.6f %.6f %.6f %.6f %.6f %.5f %.5f %.6f %.6f %.6f %.6f %.6f %.6f %.5f %.6f %.6f %.6f %.6f %.6f %.6f %.5f %.6f %.6f %.4f %.5f %d"),
+                Case,N,Step.root.x,Step.root.y,Step.root.z,Step.balance.x,Step.balance.y,Step.balance.z,
+                Step.load[0],Step.load[1],A.a.x,A.a.y,A.a.z,A.b.x,A.b.y,A.b.z,A.radius,
+                B.a.x,B.a.y,B.a.z,B.b.x,B.b.y,B.b.z,B.radius,Duel.climate.water,Duel.climate.ice,Arm.mass,Arm.bottom,Arm.count);
+            for(int K=0;K<=Arm.count;++K){
+                const auto& S=Arm.section(K);
+                UE_LOG(LogTemp,Display,TEXT("TRIP_SHAPE %d %d %d %.6f %.6f %.6f %.6f %.6f %.6f %.5f"),
+                    Case,N,K,S.a.x,S.a.y,S.a.z,S.b.x,S.b.y,S.b.z,S.radius);
+            }
+        }
+    }
     Crossing.observe(Duel,Trips.Solver,N);
     const auto& Walker=RivalTripCheck?Duel.b:Duel.a;
     const auto& Watch=N<FTripReview::Stage&&(Case&1)?Duel.b:Walker;
