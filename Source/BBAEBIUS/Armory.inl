@@ -160,7 +160,55 @@ struct BladeMount {
         if(!(out.x.len()>.99f&&out.z.len()>.99f)||!out.clear(blade,other))return {};
         return out;
     }
-    static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other){
+    // The leading shin moves through the path of an ordinary standing wind-up.
+    // Carry the point outside that knee until the actual hand has passed it.
+    // No target or enemy data enters this calculation. World space in metres.
+    static V passKnee(V front,V grip,V axis,const Segment& blade,const Segment* legs){
+        if(!legs||!(blade.a.z>.03f&&blade.b.z>blade.a.z&&blade.radius>0))return axis;
+        for(int i=0;i<2;++i){
+            const auto& leg=legs[i];
+            const float length=(leg.a-leg.b).len();
+            if(!(length>.16f&&length<.80f&&leg.radius>0&&leg.radius<.15f))return axis;
+        }
+        const V side=front.right(),fromKnee=grip-legs[1].a;
+        const float along=dot(fromKnee,front),across=dot(fromKnee,side);
+        const auto ease=[](float v){v=cap(v);return v*v*(3-2*v);};
+        // Approach one shin length before the close pass. Fade back
+        // through the swing as the hand reaches a palm past the kneecap.
+        const float radius=legs[1].radius+blade.radius;
+        const float approach=ease((radius+.122f-along)/.27f)*ease((.25f-fromKnee.z)/.145f)*
+            ease((.38f-fabsf(across))/.21f)*ease((across+.16f)/.18f);
+        const float start=atan2f(dot(axis,side),dot(axis,front));
+        const float pitch=sqrtf(fmaxf(0.f,1.f-sq(axis.z)));
+        auto yaw=[&](float a){return (front*cosf(a)+side*sinf(a))*pitch+Up*axis.z;};
+        auto clearBoth=[&](V d){
+            const Segment steel{grip+d*blade.a.z,grip+d*blade.b.z,blade.radius};
+            for(int i=0;i<2;++i)
+                if(closest(steel,legs[i]).dist2<sq(steel.radius+legs[i].radius+.008f))return false;
+            return true;
+        };
+        const float turn=start+approach*fmaxf(0.f,.22f-start);
+        const V intended=turn==start?axis:yaw(turn);
+        if(clearBoth(intended))return intended;
+        // If the guard itself still crosses the knee, find the first clear
+        // direction on the weapon side, without lowering the tip or altering reach.
+        float lower=turn;
+        for(int i=1;i<=16;++i){
+            float upper=turn+.10f*i;
+            if(upper>1.56f)break;
+            if(clearBoth(yaw(upper))){
+                for(int j=0;j<7;++j){
+                    const float mid=(lower+upper)*.5f;
+                    if(clearBoth(yaw(mid)))upper=mid;else lower=mid;
+                }
+                return yaw(upper);
+            }
+            lower=upper;
+        }
+        return axis;
+    }
+    static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other,
+                            const Segment* legs=nullptr){
         if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
            !finite(pivot)||(!f.severed&&!finite(other))||!finite(motion.axis)||
            !(motion.axis.len()>.99f&&motion.axis.len()<1.01f))return {};
@@ -176,6 +224,8 @@ struct BladeMount {
         const auto& stance=f.posture.pose;
         const bool footwork=!f.mounted&&!f.prone()&&(stance.duck+stance.slide+stance.jump+stance.land>0);
         if(footwork)out.z=footCut(f,front,pivot,out.z,local,motion.line);
+        if(footwork&&legs&&motion.line==AttackMotion::Line::Low&&(stance.duck+stance.slide>0))
+            out.z=passKnee(front,pivot,out.z,local.blade,legs);
         const bool club=f.school==School::Open&&blunt&&!f.gear.weaponBroken;
         if(!f.severed&&!out.avoid(local,other,front,club))return {};
         if(footwork)out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
@@ -1484,6 +1534,23 @@ void FPerformer::Equip(){
         }
     }
 }
+// The chamber, attached weapon and swept contact all use the evaluated legs.
+static Sand::BladeMount FitHeldBlade(const Sand::Fighter& F,const Sand::AttackMotion& Motion,
+                                    bool Blunt,Sand::V Grip,Sand::V Other,const USkeletalMeshComponent* Mesh){
+    if(!Mesh||Motion.line!=Sand::AttackMotion::Line::Low||F.mounted||F.prone()||F.legLost||
+       !(F.posture.pose.duck+F.posture.pose.slide>0))
+        return Sand::BladeMount::solve(F,Motion,Blunt,Grip,Other);
+    auto Read=[&](FName Name){
+        const FVector P=Mesh->GetSocketLocation(Name);
+        return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};
+    };
+    const Sand::Segment Legs[2]={
+        {Read(TEXT("calf_l")),Read(TEXT("foot_l")),.065f},
+        {Read(TEXT("calf_r")),Read(TEXT("foot_r")),.065f}
+    };
+    return Sand::BladeMount::solve(F,Motion,Blunt,Grip,Other,Legs);
+}
+
 void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand::Relic& Drop){
     const FVector Front=WorldPoint(F.face)*.01;
     const FVector Side=WorldPoint(F.face.right())*.01;
@@ -1592,8 +1659,8 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
             if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l"))){FollowParent(Sword);return;}
             const auto Other=F.severed?Sand::V{}:Metres(Skin->GetSocketLocation(TEXT("hand_l")));
-            const auto Grip=Sand::BladeMount::solve(F,Motion,Sand::BladeMount::mace(Equipment,Style),
-                                                    Metres(Sword->GetComponentLocation()),Other);
+            const auto Grip=FitHeldBlade(F,Motion,Sand::BladeMount::mace(Equipment,Style),
+                                         Metres(Sword->GetComponentLocation()),Other,Skin);
             if(!Grip.ready){FollowParent(Sword);return;} // C09a skips this sample.
             Axis=WorldPoint(Grip.z)*.01;
             Lateral=WorldPoint(Grip.x)*.01;
