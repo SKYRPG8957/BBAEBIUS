@@ -209,9 +209,10 @@
     },
     "O2": {
       "ticket": "f2f94c6c16f43dd9ef84e0ce",
-      "state": "active",
+      "state": "review",
       "branch": "work/o2/arena-01-f2f94c6c16",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "a94a74009015f9128283a9d95f747421c0c5c38afaed755d78aa24172ea39397"
     }
   }
 }
