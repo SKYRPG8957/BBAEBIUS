@@ -24,6 +24,35 @@ struct BossEntrance {
         {16,L"반격의 우르비쿠스",Cut,2,.56f,.51f,-.49f,-1.54f,1.16f,1.13f,1.56f,.83f},
         {18,L"최후의 방패 플람마",HeavyCut,4,.64f,.59f,.52f,1.71f,.56f,1.88f,1.81f,.69f}
     };
+    // Values in the arena frame. The two shoulders stay distinguishable
+    // as the weapon comes up. Feet stop at the real spawn point.
+    struct Blocking {
+        float pace,arc;           // positive pace gathers speed, arc in metres
+        float ready,show;         // yaw at foot plant and at weapon display
+        float gather,arrive;      // fractions of the action for set and extension
+        float range,orbit,high;   // camera radius, yaw and height at display
+        float lens,blend;
+    };
+    inline static constexpr Blocking shots[]={
+        // Heavy shield, from the blind side to the raised rim.
+        {-.26f, .18f,-.26f, .38f,.26f,.78f,4.17f,-.51f,1.09f,54,.97f},
+        // Cut across the open side, following the curved blade.
+        { .19f, .32f, .44f,-.46f,.18f,.86f,4.15f, .33f,1.48f,54,.62f},
+        // A quick point past the camera, held at full extension.
+        {-.10f,-.13f,-.40f, .09f,.22f,.68f,5.08f,-.46f,1.08f,55,.56f},
+        // High, short trident probe down the bridge, inside both rails.
+        {-.32f, .05f, .32f,-.20f,.37f,.88f,4.92f, .22f,1.97f,55,.48f},
+        // Chase into a low guard. Keep the shield below the eyes.
+        { .33f,-.21f, .49f,-.31f,.16f,.70f,4.21f, .51f, .91f,56,.77f},
+        // Show the net side, then turn the trident across the chest.
+        { .09f,-.37f,-.59f, .54f,.28f,.83f,4.95f,-.31f,1.66f,54,.47f},
+        // Wait on the back foot before the reverse cut.
+        {-.15f, .11f,-.34f, .55f,.44f,.94f,4.08f, .66f,1.24f,53,.59f},
+        // A low approach and a slow overhead lift on the last beat.
+        { .13f, .23f, .41f,-.13f,.32f,.95f,4.58f,-.28f, .77f,56,.66f}
+    };
+    static_assert(sizeof(roster)/sizeof(*roster)==sizeof(shots)/sizeof(*shots));
+    const Blocking& shot()const{return shots[index];}
     struct View {Fighter rival;V eye,aim;float lens;};
     int index=0,footfalls=0;
     unsigned bout=0;
@@ -36,9 +65,10 @@ struct BossEntrance {
     float duration()const{return walkTime()+plan().hold+.66f;}
     static float ease(float t){t=cap(t);return t*t*(3-2*t);}
     bool begin(const Game& g,bool originalPlaying){
-        if(originalPlaying||live||g.series!=Series::Story||g.phase!=Fight||g.roundTime!=0||
+        if(originalPlaying||live||g.endless||g.a.hp<=0||g.b.hp<=0||g.series!=Series::Story||g.phase!=Fight||g.roundTime!=0||
            !storyBoss(g.level)||g.boutId==bout||g.card.stage!=storyFixture(g.level).stage||
-           g.card.bout!=2||g.b.school!=storyFixture(g.level).school||g.card.teams())return false;
+           g.card.bout!=2||g.b.school!=storyFixture(g.level).school||
+           g.card.school!=g.b.school||g.card.venue!=storyFixture(g.level).venue||g.card.teams())return false;
         for(int i=0;i<int(sizeof(roster)/sizeof(roster[0]));i++){
             if(roster[i].level!=g.level)continue;
             index=i;bout=g.boutId;time=0;live=true;call=false;footfalls=0;
@@ -55,38 +85,64 @@ struct BossEntrance {
         const double before=time;
         time=fmin(time+dt,duration());
         call=before<p.announce&&time>=p.announce;
-        for(int i=0;i<p.steps;i++){
-            const float strike=(i+.79f)*p.beat;
-            footfalls+=before<strike&&time>=strike;
-        }
+        const float from=p.steps*travelAt(float(before)),to=p.steps*travel();
+        for(int i=0;i<p.steps;++i)footfalls+=from<i+.79f&&to>=i+.79f;
         live=time<duration();
     }
-    float travel()const{
-        // Linear planted strides with a short ease at each end.
-        const float t=cap(float(time)/walkTime()),r=.12f;
-        if(t<r)return t*t/(2*r*(1-r));
-        if(t>1-r)return 1-sq(1-t)/(2*r*(1-r));
-        return (t-r*.5f)/(1-r);
+    static float blend(float a,float b,float u){return a+(b-a)*u;}
+    // The plant event and the sampled Walk take share the same clock,
+    // including the easing at both ends of the approach.
+    float travelAt(float age)const{
+        const float t=cap(age/walkTime()),r=.12f;
+        const float u=t<r?t*t/(2*r*(1-r)):t>1-r?1-sq(1-t)/(2*r*(1-r)):(t-r*.5f)/(1-r);
+        return u-shot().pace*u*(1-u);
     }
+    float travel()const{return travelAt(float(time));}
+    V offset(V forward,float u)const{
+        return forward*((u-1)*plan().tread*plan().steps)+
+            forward.right()*(shot().arc*sinf(Tau*.5f*u));
+    }
+    float extension(float u)const{
+        // Settle the shoulder before extending, then hold the silhouette
+        // while the camera moves. Never sample past this take's peak.
+        const auto& b=shot();
+        if(u<b.gather)return .18f*ease(u/b.gather);
+        return .18f+.82f*ease((u-b.gather)/(b.arrive-b.gather));
+    }
+    float displayAt()const{return walkTime()+plan().hold*shot().arrive;}
     View frame(const Game& g)const{
         View v{g.b,{},g.b.p+Up*1.35f,52};
         if(!active())return v;
         auto& f=v.rival;
         const auto& p=plan();
-        const float age=float(time),walk=travel(),pose=ease((age-walkTime())/p.hold);
+        const auto& b=shot();
+        const float age=float(time),walk=travel(),u=(age-walkTime())/p.hold;
+        const float pose=extension(u),exit=ease((age-walkTime()-p.hold)/.52f);
         const V forward=g.b.face,side=forward.right();
-        const float turn=p.turn*(1-ease((age-p.announce+.40f)/.84f));
-        f.p=g.b.p-forward*((1-walk)*p.tread*p.steps)+side*(.27f*p.turn*sinf(Tau*.5f*walk));
+        const float turn=blend(blend(p.turn,b.ready,ease(walk)),b.show,pose)*(1-exit);
+        f.p=g.b.p+offset(forward,walk);
         f.face=forward*cosf(turn)+side*sinf(turn);
-        f.stride=forward;
-        f.speed=age<walkTime()?p.tread/p.beat:0;
+        const float dt=1.f/240;
+        const V delta=offset(forward,travelAt(age+dt))-offset(forward,travelAt(age-dt));
+        f.stride=delta.len()>.00001f?delta.unit():forward;
+        f.speed=age<walkTime()?delta.len()/(2*dt):0;
         f.step=walk*p.steps*Tau*.5f;
-        f.block=p.action==Guard&&age>=walkTime()&&age<walkTime()+p.hold;
-        const float reveal=ease(age/duration());
-        v.eye=f.p+forward*(3.64f-1.47f*reveal)+side*(p.side*(1-.62f*reveal))+
-            Up*(p.height+(1.52f-p.height)*reveal);
-        v.aim=f.p+Up*(1.01f+.40f*reveal+.15f*pose)+side*(p.turn*.44f*(1-pose));
-        v.lens=61-17*reveal;
+        f.block=p.action==Guard&&age>=walkTime()&&age-walkTime()<p.hold;
+        // Pan around the hand the audience needs to see, not the rival's
+        // turning body. The bridge stays high and the two polearms stay wide.
+        const float approach=ease(age/displayAt());
+        const float yaw=blend(atanf(p.side/3.65f),b.orbit,approach);
+        const float span=blend(5.48f,b.range,approach)-.19f*exit;
+        const float eye=blend(p.height,b.high,approach)+.11f*exit;
+        v.eye=f.p+(forward*cosf(yaw)+side*sinf(yaw))*span+Up*eye;
+        const float guard=p.action==Guard?(p.turn<0?.061f:.104f):0;
+        const float shaft=f.school==School::Hoplomachus?.122f:0;
+        const float look=blend(1.04f+shaft,1.31f+shaft-guard,approach)+.066f*exit;
+        const bool pole=f.school==School::Retiarius||f.school==School::Hoplomachus;
+        const float tip=(pole?.48f:.19f)*approach;
+        v.aim=f.p+Up*look+side*(.26f*p.turn*(1-approach))+
+            f.face*(tip*(1-.35f*exit))+f.face.right()*(.43f*tip);
+        v.lens=blend(63.f,b.lens,approach)-2.f*exit;
         return v;
     }
     // Bind to the existing UCastMotion after Rival.Update. No attacks,
@@ -99,26 +155,31 @@ struct BossEntrance {
         const int take=walking?Walk:returning?Idle:p.action;
         const int previous=walking?Idle:returning?p.action:Walk;
         auto valid=[&](int i){
-            return pose.Takes.IsValidIndex(i)&&pose.Takes[i]&&pose.Takes[i]->GetPlayLength()>0;
+            if(!pose.Takes.IsValidIndex(i)||!pose.Takes[i])return false;
+            const float seconds=pose.Takes[i]->GetPlayLength();
+            return std::isfinite(seconds)&&seconds>0;
         };
         if(!valid(take)||!valid(previous))return false;
         const float t=walking?float(time):returning?beat-p.hold:beat;
         const float fraction=walking?fmodf(.5f*p.steps*travel(),1.f):
-            returning?cap(t/pose.Takes[Idle]->GetPlayLength()):p.peak*ease(t/p.hold);
+            returning?cap(t/pose.Takes[Idle]->GetPlayLength()):p.peak*extension(t/p.hold);
         pose.Previous=previous;pose.Current=take;
         pose.From=(walking?0:returning?p.peak:(p.steps%2)*.5f)*pose.Takes[previous]->GetPlayLength();
         pose.At=fraction*pose.Takes[take]->GetPlayLength();
-        pose.Mix=ease(t/(returning?.31f:.18f));
-        const float weight=ease(beat/.23f)*(1-ease((beat-p.hold)/.31f));
+        pose.Mix=ease(t/(returning?.31f:walking?.18f:.21f));
+        const float weight=returning?1-pose.Mix:ease(beat/.23f);
         pose.Cue=PerformanceCue{};
         if(walking)pose.Cue={7,fraction,.76f,true};
         else if(!returning&&take!=Guard){
             const int id=take==Lunge?13:take==HeavyCut?12:p.turn>0?10:11;
-            pose.Cue={id,fraction,.52f*weight};
+            const float release=1-ease((beat-p.hold+.14f)/.14f);
+            pose.Cue={id,fraction,shot().blend*weight*release};
         }
-        pose.Weight=p.action==Guard?weight:0;
+        pose.Weight=p.action==Guard?weight*(returning?1:shot().blend+
+            (1-shot().blend)*ease((beat-p.hold+.20f)/.20f)):0;
         pose.GuardLift=pose.Weight*(p.turn<0?15.f:-8.f);
-        pose.Stride=walking?.61f:.85f*(1-weight);
+        pose.Stride=returning?.85f*pose.Mix:walking?.61f+.24f*ease((beat+.24f)/.24f):
+            .85f*(1-(take==Guard?pose.Weight:weight));
         return true;
     }
 };
