@@ -214,6 +214,32 @@ struct FGripClearance {
     }
 };
 
+// A low cut can replace the run clip while the boots are separating.
+// Keep the last solved stride as the source until the skid takes the load.
+struct FSlideEntry {
+    static float hold(float age){
+        return age>0?1.f-Sand::Footing::smooth((age-.145f)/.12f):0.f;
+    }
+    template<class V>
+    static V travel(V start,V live,V goal,V last,float age,float slide,float dt,double leg){
+        const double w=hold(age);
+        const V source=live+(start-live)*w;
+        // Start the swing before the descending pelvis folds over the foot.
+        const double reach=slide+.75*w*slide*(1.-slide);
+        V aim=source+(goal-source)*reach;
+        if(w<=0||!(leg>20&&leg<160&&dt>=0&&dt<=.12f))return aim;
+        // Bound horizontal velocity in leg lengths per second. Leave the
+        // vertical target free to clear stones and the rotating toe cap.
+        const double dx=aim.X-last.X,dy=aim.Y-last.Y;
+        const double span=std::hypot(dx,dy),limit=14.*leg*dt;
+        if(span>limit){
+            aim.X=last.X+dx*limit/span;
+            aim.Y=last.Y+dy*limit/span;
+        }
+        return aim;
+    }
+};
+
 #ifndef BBAEBIUS_SLIDE_TEST
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
@@ -221,11 +247,15 @@ struct FGripClearance {
 
 struct FGroundPose {
     FSlideMotion Slide;
+    FVector StrideHip=FVector::ZeroVector;
     struct FLeg {
         FName Socket;
         int32 Ankle=INDEX_NONE;
         int32 Arm=INDEX_NONE,Hand=INDEX_NONE;
         FTransform Offset=FTransform::Identity;
+        FTransform Last=FTransform::Identity,Launch=FTransform::Identity;
+        FVector LastPole=FVector::ZeroVector,LaunchPole=FVector::ZeroVector;
+        bool Tracked=false,Skidding=false;
         Sand::Footing::Foot Plant;
         FLeatherSole Sole;
     } Legs[2];
@@ -421,6 +451,7 @@ struct FGroundPose {
         }
         if(!Frame.Active||FVector::DistSquared(Skin->GetComponentLocation(),World.GetLocation())>130*130){
             for(FLeg& Leg:Legs){
+                Leg.Tracked=false;
                 Leg.Plant={};
                 Leg.Sole.Sample({},FTransform::Identity,0,0);
             }
@@ -429,6 +460,10 @@ struct FGroundPose {
         const FVector Move=Facing.UnrotateVector(Next.InverseTransformVectorNoScale(
             Next.GetLocation()-World.GetLocation()));
         Slide.step(Frame.Stance,Frame.Active&&!Frame.InAir,Frame.Speed,Move.X,Move.Y,Dt);
+        for(FLeg& Leg:Legs){
+            if(Frame.InAir||!(Dt>=0&&Dt<=.12f))Leg.Tracked=false;
+            if(!Leg.Tracked||Slide.blend<=0||Slide.age<=Dt)Leg.Skidding=false;
+        }
         World=Next;
         ReadBoards(Skin);
         ReadLowCut(Skin);
@@ -476,6 +511,13 @@ struct FGroundPose {
         const double Lower=.42*(L.lift+R.lift)-.22*FMath::Abs(Stagger)-.54*FMath::Abs(Shift);
         const auto& Action=Frame.Stance;
         const double Fold=FMath::Clamp(double(Action.bend()+Action.slide+Action.jump),0.,1.);
+        // Keep the pre-drop origin continuous. A taller incoming clip
+        // otherwise straightens the planted knee for one frame.
+        if(Slide.blend<=0||!Legs[0].Tracked)StrideHip=Hips.GetLocation();
+        else if(Slide.blend<1){
+            const double Keep=FSlideEntry::hold(Slide.age)*(1.-Slide.blend);
+            Hips.SetLocation(FMath::Lerp(Hips.GetLocation(),StrideHip,Keep));
+        }
         Hips.AddToTranslation(Facing.RotateVector(FVector(-B.back*6+Action.back(),Sway,Lower-Action.drop())));
         Hips.SetRotation(FQuat(Facing.GetForwardVector(),-.026*Shift-.2*B.side)*Hips.GetRotation());
         Bones[Pelvis]=Hips.GetRelativeTransform(Bones[Root]);
@@ -545,7 +587,17 @@ struct FGroundPose {
             FQuat FootAxis=C.Foot.GetRotation();
             FVector Open=Facing.RotateVector(FVector(1.,Sign*(.17+.26*Action.slide),0.));
             float Load=Frame.InAir?0.f:P.load;
+            const float Hold=FSlideEntry::hold(Slide.age);
             if(Skid>0){
+                if(!Leg.Skidding){
+                    if(!Leg.Tracked){
+                        Leg.Last=C.Foot;
+                        Leg.LastPole=Facing.RotateVector(FVector(1.,Sign*.17,0.))*78.;
+                    }
+                    Leg.Launch=Leg.Last;
+                    Leg.LaunchPole=Leg.LastPole;
+                    Leg.Skidding=true;
+                }
                 const double Length=(Thigh.GetLocation()-Knee.GetLocation()).Size()+
                                     (Knee.GetLocation()-Foot.GetLocation()).Size();
                 const auto Shape=Slide.leg(I,Length,0.);
@@ -570,9 +622,17 @@ struct FGroundPose {
                     }
                     Goal.Z+=Rise;
                 }
-                Target=FMath::Lerp(Target,Goal,Skid);
+                Target=FSlideEntry::travel(Leg.Launch.GetLocation(),Target,Goal,Leg.Last.GetLocation(),
+                    Slide.age,Slide.blend,Dt,Length);
                 Open=FMath::Lerp(Open,Facing.RotateVector(FVector(Step.poleX,Step.poleY,0.)),Skid);
-                FootAxis=FQuat::Slerp(Terrain*FootAxis,Aim,Skid);
+                const FQuat Origin=FQuat::Slerp(Terrain*FootAxis,Leg.Launch.GetRotation(),Hold);
+                FootAxis=FQuat::Slerp(Origin,Aim,Skid);
+                if(Hold>0&&Skid<1){
+                    const FQuat Bottom=FootAxis*Leg.Offset.GetRotation();
+                    const double MinZ=FSlideMotion::sole(Bottom.GetForwardVector().Z,Bottom.GetRightVector().Z,
+                        Bottom.GetUpVector().Z,Sign)-FootAxis.RotateVector(Leg.Offset.GetTranslation()).Z+.1;
+                    Target.Z=FMath::Max(MinZ,Target.Z);
+                }
                 Load=FMath::Lerp(Load,Step.load,Slide.blend);
             }else if(Fold>.00001){
                 // Keep the authored horizontal step for a crouching walk. A slide
@@ -591,7 +651,9 @@ struct FGroundPose {
             FVector Axis=(Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal();
             FVector Bend=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),Axis);
             if(Bend.SizeSquared()<1.)Bend=Facing.RotateVector(FVector(1,Sign*.09,0));
-            FVector Pole=FMath::Lerp(Knee.GetLocation()+Bend.GetSafeNormal()*45.,
+            const FVector Draw=Knee.GetLocation()+Bend.GetSafeNormal()*45.;
+            const FVector Start=FMath::Lerp(Draw,Thigh.GetLocation()+Leg.LaunchPole,Hold);
+            FVector Pole=FMath::Lerp(Start,
                 Thigh.GetLocation()+Open*78.,Fold);
             if(Skid>.42&&I!=int(Action.right)){
                 const FVector Hip=Thigh.GetLocation(),Span=Target-Hip;
@@ -614,6 +676,11 @@ struct FGroundPose {
             Bones[C.Thigh]=Thigh.GetRelativeTransform(Hips);
             Bones[C.Knee]=Knee.GetRelativeTransform(Thigh);
             Bones[C.Ankle]=Foot.GetRelativeTransform(Knee);
+            if(!Frame.InAir&&Dt>0&&Dt<=.12f){
+                Leg.Last=Foot;
+                Leg.LastPole=Pole-Thigh.GetLocation();
+                Leg.Tracked=true;
+            }
             const FTransform Base=Leg.Offset*Foot*World;
             Leg.Sole.Sample(Frame.Stones,Base,World.GetLocation().Z,Load);
             Result.Forefoot[I]=Base.TransformPosition(FVector(11,Sign*2,0));
