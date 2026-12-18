@@ -83,15 +83,64 @@ struct ContactDrops {
     void frame(Game& g,V hero,V rival,float dt,float floor){
         align(g,dt,floor,[&](const Fighter& f,int,bool){return &f==&g.a?hero:rival;});
     }
+    // Spend the two capped cones' 90 vertices on one closed, rounded drop.
+    // A dust slot stays with its particle until replacement. Size and tint
+    // stay stable as the camera or socket moves and consume no game RNG.
+    static void droplet(Mesh& mesh,const Particle& p,unsigned slot){
+        const unsigned key=(slot+1u)*2654435769u;
+        const float variation=float(key>>24)/255.f;
+        // The rounded sides fill more of the outline than the old cones.
+        // Trim the larger drops, retaining the reach of fine spray.
+        const float nominal=.63f*p.size*cap(p.life*7);
+        const float trim=cap((nominal-.002f)/.003f)*(.03f+.14f*variation);
+        const float radius=nominal*(1.f-trim);
+        const float speed=p.v.len();
+        if(!(radius>0)||!std::isfinite(speed)||!std::isfinite(radius))return;
+        const float stretch=1.f+.44f*cap((speed-.55f)/4.9f);
+        const V axis=speed>.0001f?p.v.unit():Up;
+        const V side=axis.right();
+        const V x=side.len()>.0001f?side.unit():cross(axis,V{1,0,0}).unit();
+        const V y=cross(axis,x);
+        const V center=p.p-axis*(radius*(stretch-1.f));
+        const Tint tint=shade(0xa42025,.86f+.14f*float((key>>16)&255u)/255.f);
+
+        // Offset the equator half a sector. Adjacent triangles reuse the
+        // exact same normals, from the gradient of the ellipsoid.
+        constexpr int N=5;
+        constexpr float co[N]={1,.309017f,-.809017f,-.809017f,.309017f};
+        constexpr float sn[N]={0,.951057f,.587785f,-.587785f,-.951057f};
+        Vertex lower[N],belt[N],upper[N];
+        auto point=[&](V radial,float height){
+            const V n=(radial+axis*(height/stretch)).unit();
+            return Vertex{center+(radial+axis*(height*stretch))*radius,n,tint};
+        };
+        const Vertex tail=point({},-1),nose=point({},1);
+        for(int i=0;i<N;++i){
+            const int j=(i+1)%N;
+            const V spoke=x*co[i]+y*sn[i];
+            lower[i]=point(spoke*.841665f,-.54f);
+            belt[i]=point((spoke+x*co[j]+y*sn[j])*.618034f,0);
+            upper[i]=point(spoke*.841665f,.54f);
+        }
+        auto tri=[&](const Vertex& a,const Vertex& b,const Vertex& c){
+            mesh.put(a.p,a.n,a.color);mesh.put(b.p,b.n,b.color);mesh.put(c.p,c.n,c.color);
+        };
+        for(int i=0;i<N;++i){
+            const int j=(i+1)%N;
+            tri(tail,lower[j],lower[i]);
+            tri(lower[i],lower[j],belt[i]);
+            tri(lower[j],belt[j],belt[i]);
+            tri(belt[i],belt[j],upper[j]);
+            tri(belt[i],upper[j],upper[i]);
+            tri(upper[i],upper[j],nose);
+        }
+    }
     void draw(Mesh& mesh,const Game& game)const{
         mesh.size=0;
+        unsigned slot=0;
         for(const auto& p:game.dust){
-            if(p.type!=1||p.life<=0)continue;
-            const V axis=p.v.len()>.01f?p.v.unit():Up;
-            const float radius=p.size*cap(p.life*7)*.63f;
-            const float length=radius*(1+cap(p.v.len()*.16f)*2);
-            mesh.rod(p.p-axis*length,p.p,0,radius,0x73151b,5,{1,0,0});
-            mesh.rod(p.p,p.p+axis*radius,radius,0,0x9a2421,5,{1,0,0});
+            if(p.type==1&&p.life>0)droplet(mesh,p,slot);
+            ++slot;
         }
         for(const auto& m:marks){
             if(m.life<=0||m.age<0)continue;
