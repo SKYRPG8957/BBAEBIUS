@@ -104,9 +104,10 @@
     },
     "H1": {
       "ticket": "e2e0c54f5d4408e1ee8ebf19",
-      "state": "active",
+      "state": "review",
       "branch": "work/h1/arena-01-e2e0c54f5d",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "381432a6c5352b67496be90d16dd65e84579dd475851e6e64196a19e222c51f7"
     }
   }
 }
