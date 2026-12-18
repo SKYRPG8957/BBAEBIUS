@@ -126,6 +126,139 @@ struct FShieldLanding {
     }
 };
 
+// One contact episode per walker and free board. Move the previous
+// foot sample into the current mass frame before querying the real hull.
+// Geometry is in metres, impulses are in kg m/s. No animation writes.
+struct FShieldStride {
+    using V=Sand::V;
+    using Frame=Sand::GearStress::Frame;
+    static constexpr int Sites=7; // heel, toe, ankle, three shin stations, knee
+    struct Pose {
+        V p[2*Sites]{};
+        unsigned mask=0;
+        static bool allowed(const Sand::Fighter& f,int side){
+            return f.hp>0&&!f.headLost&&!f.mounted&&!f.bothLegsLost&&(side||!f.legLost)&&
+                !(f.ankle&&int(f.rightFoot)==side);
+        }
+        void add(const Sand::Fighter& f,int side,V heel,V toe,V ankle,V knee){
+            if(!allowed(f,side)||!finite(heel)||!finite(toe))return;
+            const int k=side*Sites;
+            p[k]=heel;p[k+1]=toe;mask|=3u<<k;
+            const float shin=(knee-ankle).len();
+            if(!(shin>.2f&&shin<.6f))return;
+            for(int i=0;i<5;++i){
+                p[k+2+i]=mix(ankle,knee,i*.25f);
+                mask|=1u<<(k+2+i);
+            }
+        }
+    };
+    struct Board {
+        Frame massFrame{};
+        V inertia{};
+        float mass=0;
+        bool valid()const{
+            return mass>.10f&&mass<24&&massFrame.valid()&&finite(massFrame.origin)&&
+                inertia.x>.00001f&&inertia.y>.00001f&&inertia.z>.00001f&&finite(inertia);
+        }
+        float inverse(V point,V dir)const{
+            const auto r=massFrame.vector(cross(point-massFrame.origin,dir));
+            return 1/mass+r.x*r.x/inertia.x+r.y*r.y/inertia.y+r.z*r.z/inertia.z;
+        }
+    };
+    struct Surface { float gap=-1;V point{}; };
+    struct Hit { int site=-1;float time=2;V point{},impulse{}; };
+    Frame before{};
+    bool ready=false,latched=false;
+    float clear=0,age=0;
+    int side=-1;
+    static bool finite(V p){return FShieldLanding::finite(p);}
+    static float radius(int i){
+        constexpr float size[Sites]={.050f,.054f,.065f,.067f,.069f,.073f,.084f};
+        return size[i%Sites];
+    }
+    static V place(const Frame& b,V p){return b.origin+b.x*p.x+b.y*p.y+b.z*p.z;}
+    bool repeated(int landingSite)const{
+        return latched&&age<.12f&&landingSite>=2&&landingSite%2==side;
+    }
+    // Resolve at the measured surface normal. Friction carries only the
+    // supported tangential share. A still or receding boot supplies no work.
+    static V transfer(const Board& board,V sample,V v,V point,V surface,int station){
+        if(!finite(surface)||!finite(point))return {};
+        const V n=(point-sample).unit(),relative=v-surface;
+        const float toward=dot(relative,n),closing=fminf(toward,dot(v,n));
+        if(!(closing>.08f))return {};
+        const V slip=relative-n*toward;
+        V drive=n*closing+slip*fminf(1,.64f*closing/fmaxf(.0001f,slip.len()));
+        drive.z=0;
+        if(!(drive.len()>.10f))return {};
+        const V dir=drive.unit();
+        const float speed=fminf(fminf(dot(v,dir),dot(relative,dir)),fminf(4.8f,drive.len()));
+        if(!(speed>.10f))return {};
+        const float kg=station<2?2.6f:station==6?5.f:3.2f;
+        const float inv=1/kg+board.inverse(point,dir);
+        return dir*fminf(board.mass*1.75f,1.16f*speed/inv);
+    }
+    template<class Query,class Speed>
+    Hit step(const Pose& old,const Pose& now,const Board& board,float dt,Query&& query,Speed&& velocity){
+        Hit hit;
+        if(!(dt>=.0001f&&dt<=.10f)||!board.valid()||!now.mask){*this={};return hit;}
+        const Frame past=before;
+        before=board.massFrame;
+        if(!ready||(before.origin-past.origin).len()>.7f||dot(before.x,past.x)<0||
+           dot(before.y,past.y)<0||dot(before.z,past.z)<0){
+            ready=true;latched=false;clear=0;age=0;side=-1;return hit;
+        }
+        age+=dt;
+        bool close=false;
+        for(int i=0;i<2*Sites;++i){
+            if(!(now.mask&(1u<<i)))continue;
+            const V to=now.p[i];
+            if((to-before.origin).len()>1.45f)continue;
+            const float size=radius(i);
+            if(latched){
+                const auto nearest=query(to);
+                if(nearest.gap>=0&&nearest.gap<size+.015f){close=true;break;}
+                continue;
+            }
+            if(!(old.mask&(1u<<i)))continue;
+            const V delta=to-old.p[i];
+            const float length=delta.len();
+            if(!(length>.10f*dt&&length<.65f&&length<=dt*16.f))continue;
+            const V from=place(before,past.point(old.p[i]));
+            const float span=(to-from).len();
+            if(!(span>.00001f&&span<.84f))continue;
+            const int count=int(ceilf(span/(size*.60f)));
+            for(int j=0;j<=count;++j){
+                float t=float(j)/count;
+                if(t-1.f/count>=hit.time)break;
+                Surface s=query(mix(from,to,t));
+                if(!(s.gap>=0&&s.gap<=size))continue;
+                // Refine entry on the outside of the convex body. A zero
+                // distance for a point born inside gives no valid normal.
+                if(j){
+                    float lo=float(j-1)/count;
+                    for(int m=0;m<5;++m){
+                        const float h=(lo+t)*.5f;
+                        const auto at=query(mix(from,to,h));
+                        if(at.gap>=0&&at.gap<=size){t=h;s=at;}else lo=h;
+                    }
+                }
+                if(t>=hit.time||!(s.gap>.00001f)||!finite(s.point))break;
+                const V impulse=transfer(board,mix(from,to,t),delta*(1/dt),s.point,velocity(s.point),i%Sites);
+                if(impulse.len()>.0001f)hit={i,t,s.point,impulse};
+                break;
+            }
+        }
+        if(hit.site>=0){
+            latched=true;side=hit.site/Sites;age=clear=0;
+        }else if(latched){
+            clear=close?0.f:clear+dt;
+            if(clear>=.055f)latched=false;
+        }
+        return hit;
+    }
+};
+
 #ifndef BBAEBIUS_SHIELD_SUPPORT_ONLY
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsSettingsCore.h"
@@ -216,10 +349,26 @@ struct FShieldBody {
 // Only free shields participate. The list belongs to this game frame and
 // cannot keep a destroyed actor, a previous match or another world alive.
 struct FLooseGuards {
-    UProceduralMeshComponent* Pieces[10]{};
+    // Up to ten fighters with at most three released sections each.
+    static constexpr int Capacity=30;
+    UProceduralMeshComponent* Pieces[Capacity]{};
+    FShieldStride::Board Boards[Capacity]{};
     int Count=0;
+    static Sand::V Metric(FVector p){return {float(p.X*.01),float(p.Y*.01),float(p.Z*.01)};}
     void Add(const FShieldBody& Body,UProceduralMeshComponent* Item){
-        if(Body.Released&&Item&&Item->IsSimulatingPhysics()&&Count<10)Pieces[Count++]=Item;
+        if(!Body.Released||!Item||!Item->IsRegistered()||Item->GetAttachParent()||!Item->IsVisible()||
+           !Item->IsSimulatingPhysics()||Item->GetCollisionEnabled()==ECollisionEnabled::NoCollision||Count>=Capacity)return;
+        for(int I=0;I<Count;++I)if(Pieces[I]==Item)return;
+        Pieces[Count]=Item;
+        if(const auto* Instance=Item->GetBodyInstance()){
+            const auto Frame=Instance->GetMassSpaceToWorldSpace();
+            auto Axis=[&](EAxis::Type Id){return Metric(Frame.GetUnitAxis(Id)*100.);};
+            auto& Board=Boards[Count];
+            Board.massFrame={Metric(Frame.GetLocation()),Axis(EAxis::X),Axis(EAxis::Y),Axis(EAxis::Z)};
+            Board.inertia=Metric(Instance->GetBodyInertiaTensor()*.01);
+            Board.mass=Item->GetMass();
+        }
+        ++Count;
     }
 };
 struct FGearFeet {
@@ -228,7 +377,13 @@ struct FGearFeet {
         float Radius=0;
         bool Valid=false;
     } Feet[2][2]{};
-    float Recovery[2]{};
+    struct FTrack {
+        TWeakObjectPtr<UProceduralMeshComponent> Item;
+        FShieldStride Contact;
+        bool Seen=false;
+    };
+    TArray<FTrack> Tracks;
+    FShieldStride::Pose Previous;
     int Pushes=0;
     FShieldLanding Landing;
     void Land(const Sand::Fighter& F,const FLooseGuards& Free,float Dt,USkeletalMeshComponent* Skin){
@@ -259,6 +414,11 @@ struct FGearFeet {
                     return L::Surface{Gap*.01f,Point(Surface),Point(ShieldBody->GetPhysicsLinearVelocityAtPoint(Surface))};
                 });
             if(Touch.site<0)continue;
+            // A trip can switch from walking to falling during a single
+            // shin contact. Do not apply the same kick a second time.
+            if(Tracks.ContainsByPredicate([&](const FTrack& Record){
+                return Record.Item.Get()==ShieldBody&&Record.Contact.repeated(Touch.site);
+            }))continue;
             ShieldBody->WakeAllRigidBodies();
             ShieldBody->AddImpulseAtLocation(WorldPoint(Touch.impulse),WorldPoint(Touch.point));
 #if !UE_BUILD_SHIPPING
@@ -268,52 +428,101 @@ struct FGearFeet {
         }
         Landing.last=Now;
     }
-    // Use finite foot mass and the actual free hull. An infinite mass proxy
-    // crossing the rim can launch a shield several metres from a walking step.
-    static bool Nudge(UPrimitiveComponent* Body,const FProbe& Foot,FVector Goal,float Dt){
-        FVector From=Foot.Previous,Delta=Goal-From;
-        if(Dt<.0001f||Dt>.12f||Delta.SizeSquared()<.0025||Delta.SizeSquared()>65*65||
-           FVector::DistSquared(Body->GetComponentLocation(),Goal)>145*145)return false;
-        const int Count=FMath::Clamp(FMath::CeilToInt(Delta.Size()/(.72*Foot.Radius)),1,20);
-        const FVector Heading=(Body->GetComponentLocation()-From).GetSafeNormal2D();
-        for(int K=0;K<=Count;K++){
-            FVector Test=From+Delta*(double(K)/Count),Point=Test;
-            const float D=Body->GetClosestPointOnCollision(Test,Point);
-            if(D<0||D>Foot.Radius+.4f)continue;
-            if(D<=.001f)Point=Test;
-            FVector Travel=Delta/Dt;
-            FVector Relative=Travel-Body->GetPhysicsLinearVelocityAtPoint(Point);
-            const double Closing=FMath::Min(480.,FVector::DotProduct(Heading,Relative));
-            if(Closing<9)continue;
-            const double Mass=FMath::Max(1.f,Body->GetMass());
-            const double Eff=2.6*Mass/(2.6+Mass);
-            FVector Kick=(Heading+FVector::UpVector*FMath::Clamp(Travel.Z*.0007,-.02,.16))*(Closing*Eff);
-            Body->WakeAllRigidBodies();
-            Body->AddImpulseAtLocation(Kick,Point);
-            return true;
-        }
-        return false;
-    }
-    void Step(const Sand::Fighter& F,const FArenaGroundResult& Pose,const FLooseGuards& Free,float Dt,
-              USkeletalMeshComponent* Skin=nullptr){
-        Land(F,Free,Dt,Skin);
+#if !UE_BUILD_SHIPPING
+    // Diagnostic only. Read the evaluated joints even when a fall has
+    // already disabled planting, without changing the landing solver.
+    static void Inspect(const Sand::Fighter& F,const FLooseGuards& Free,USkeletalMeshComponent* Skin){
+        static const bool Enabled=FParse::Param(FCommandLine::Get(),TEXT("ArenaShieldStrideProbe"));
+        if(!Enabled||!Skin||!Free.Count)return;
         for(int I=0;I<2;++I){
-            Recovery[I]=FMath::Max(0.f,Recovery[I]-Dt);
-            const bool Absent=F.hp<=0||F.mounted||F.bothLegsLost||(!I&&F.legLost)||
-                (F.ankle&&int(F.rightFoot)==I)||!Pose.Evaluated;
-            for(int J=0;J<2;++J){
-                auto& Probe=Feet[I][J];
-                if(Absent){Probe.Valid=false;continue;}
-                const FVector Goal=J?Pose.ToeBox[I]:Pose.Heel[I]+FVector(0,0,4.75);
-                if(Probe.Valid&&Recovery[I]<=0)for(int K=0;K<Free.Count;K++){
-                    if(Nudge(Free.Pieces[K],Probe,Goal,Dt)){
-                        Recovery[I]=.22f;++Pushes;
-                        break;
-                    }
+            if(!FShieldStride::Pose::allowed(F,I))continue;
+            const FName Calf=I?TEXT("calf_r"):TEXT("calf_l");
+            const FName Ankle=I?TEXT("foot_r"):TEXT("foot_l");
+            if(Skin->GetBoneIndex(Calf)==INDEX_NONE||Skin->GetBoneIndex(Ankle)==INDEX_NONE||
+               Skin->IsBoneHiddenByName(Calf)||Skin->IsBoneHiddenByName(Ankle))continue;
+            const auto A=Skin->GetSocketLocation(Ankle),B=Skin->GetSocketLocation(Calf);
+            for(int K=0;K<Free.Count;++K){
+                auto* Item=Free.Pieces[K];
+                if(FVector::DistSquared(Item->GetComponentLocation(),A)>145*145)continue;
+                float Gap=1.e6f;int Sample=-1;bool Inside=false;
+                for(int J=0;J<5;++J){
+                    FVector Contact;
+                    const float D=Item->GetClosestPointOnCollision(FMath::Lerp(A,B,J*.25),Contact);
+                    if(D<0)continue;
+                    const float Margin=D-100*FShieldStride::radius(J+2);
+                    if(Margin<Gap){Gap=Margin;Sample=J;}
+                    Inside|=D<=.001f;
                 }
-                Probe={Goal,J?5.4f:5.f,true};
+                if(Sample>=0&&Gap<4.f)UE_LOG(LogTemp,Display,
+                    TEXT("SHIELD_STRIDE_NEAR skin=%u item=%u side=%d station=%d gap_mm=%.2f inside=%d fall=%d"),
+                    Skin->GetUniqueID(),Item->GetUniqueID(),I,Sample,Gap*10,int(Inside),int(F.trauma.falling()));
             }
         }
+    }
+#endif
+    void Step(const Sand::Fighter& F,const FArenaGroundResult& Pose,const FLooseGuards& Free,float Dt,
+              USkeletalMeshComponent* Skin=nullptr){
+#if !UE_BUILD_SHIPPING
+        Inspect(F,Free,Skin);
+#endif
+        Land(F,Free,Dt,Skin);
+        using Stride=FShieldStride;
+        Stride::Pose Now;
+        const bool Walking=Pose.Evaluated&&Dt>=.0001f&&Dt<=.10f&&!F.trauma.falling();
+        for(int I=0;I<2;++I){
+            auto& Foot=Feet[I];
+            if(!Walking||!Stride::Pose::allowed(F,I)){
+                Foot[0].Valid=Foot[1].Valid=false;
+                continue;
+            }
+            Foot[0]={Pose.Heel[I]+FVector(0,0,4.75),5.f,true};
+            Foot[1]={Pose.ToeBox[I],5.4f,true};
+            if(!Free.Count)continue;
+            Sand::V Knee{},Ankle{};
+            if(Skin){
+                const FName Calf=I?TEXT("calf_r"):TEXT("calf_l");
+                const FName Sole=I?TEXT("foot_r"):TEXT("foot_l");
+                if(Skin->GetBoneIndex(Calf)!=INDEX_NONE&&Skin->GetBoneIndex(Sole)!=INDEX_NONE&&
+                   !Skin->IsBoneHiddenByName(Calf)&&!Skin->IsBoneHiddenByName(Sole)){
+                    Knee=FLooseGuards::Metric(Skin->GetSocketLocation(Calf));
+                    Ankle=FLooseGuards::Metric(Skin->GetSocketLocation(Sole));
+                }
+            }
+            Now.add(F,I,FLooseGuards::Metric(Foot[0].Previous),FLooseGuards::Metric(Foot[1].Previous),Ankle,Knee);
+        }
+        if(!Now.mask){
+            Previous={};
+            if(!Free.Count||!FShieldLanding::active(F,Dt))Tracks.Reset();
+            else for(auto& Record:Tracks){Record.Contact.age+=Dt;Record.Contact.ready=false;}
+            return;
+        }
+        for(auto& Record:Tracks)Record.Seen=false;
+        for(int I=0;I<Free.Count;++I){
+            auto* Item=Free.Pieces[I];
+            const auto& Board=Free.Boards[I];
+            if(!Board.valid()||(Board.massFrame.origin-F.p).len()>2.8f)continue;
+            auto* Record=Tracks.FindByPredicate([&](const FTrack& Entry){return Entry.Item.Get()==Item;});
+            if(!Record){
+                Record=&Tracks.AddDefaulted_GetRef();
+                Record->Item=Item;
+            }
+            Record->Seen=true;
+            const auto Hit=Record->Contact.step(Previous,Now,Board,Dt,[&](Sand::V P){
+                FVector Point=WorldPoint(P);
+                const float Gap=Item->GetClosestPointOnCollision(WorldPoint(P),Point);
+                return Stride::Surface{Gap*.01f,FLooseGuards::Metric(Point)};
+            },[&](Sand::V P){return FLooseGuards::Metric(Item->GetPhysicsLinearVelocityAtPoint(WorldPoint(P)));});
+            if(Hit.site<0)continue;
+            Item->WakeAllRigidBodies();
+            Item->AddImpulseAtLocation(WorldPoint(Hit.impulse),WorldPoint(Hit.point));
+            ++Pushes;
+#if !UE_BUILD_SHIPPING
+            UE_LOG(LogTemp,Display,TEXT("SHIELD_STRIDE item=%u foot=%d site=%d mass=%.3f impulse=%.3f"),
+                Item->GetUniqueID(),Hit.site/Stride::Sites,Hit.site%Stride::Sites,Board.mass,Hit.impulse.len());
+#endif
+        }
+        for(int I=Tracks.Num()-1;I>=0;--I)if(!Tracks[I].Seen)Tracks.RemoveAtSwap(I);
+        Previous=Now;
     }
 };
 #endif // BBAEBIUS_SHIELD_SUPPORT_ONLY
