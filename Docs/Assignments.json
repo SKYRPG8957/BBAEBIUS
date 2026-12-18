@@ -1,5 +1,329 @@
 {
   "version": 1,
   "round": "arena-01",
-  "claims": {}
+  "directive": {
+    "mode": "handoff",
+    "accept_new": false,
+    "message": "사용자 지시로 각 작업 세션은 현재 작업에서 중단하고 기존 브랜치와 미커밋 변경을 보존합니다. 신규 배정과 후속 개발은 보류합니다. 인계 대상과 방법, 통합 브랜치 및 중간 점검본은 사용자가 지정한 대장 GPT의 지시를 따릅니다. 앞서 임시로 기재된 브랜치와 제출 절차 지정은 철회합니다."
+  },
+  "claims": {
+    "B1": {
+      "ticket": "5f0227feede023c44d9234a7",
+      "state": "review",
+      "branch": "work/b1/arena-01-5f0227feed",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "cc6606dfa7597b569669a8bee0cc522bbf84cfd3d64d2f7fea0f69725526436c"
+    },
+    "D2": {
+      "ticket": "dc3f779388e9d7de50009179",
+      "state": "review",
+      "branch": "work/d2/arena-01-dc3f779388",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "132d52c8e9dadc3b382cbb75ea002fe34d50dc0fac291f6faf4e1bc3d5ad6e05"
+    },
+    "C2": {
+      "ticket": "b5aaf5cd89e02918ebbc8d73",
+      "state": "review",
+      "branch": "work/c2/arena-01-b5aaf5cd89",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "188321306527a231ab0f70dc5dd1e0690b379937c9455dbb22de412dd6f79db6"
+    },
+    "D1": {
+      "ticket": "3189ac11ed2f093688eacc31",
+      "state": "review",
+      "branch": "work/d1/arena-01-3189ac11ed",
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "85de067e88b5ede6b9327796ddd9efeebb2459499110913cbb0ce8fe45ffb6aa"
+    },
+    "C1": {
+      "ticket": "0b883ae3aa2ecc18373ac6e4",
+      "state": "review",
+      "branch": "work/c1/arena-01-0b883ae3aa",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "cf50198203a730abc7f1db51181dd5c9bbaba35b7ea00483e428f8e3190cb82b"
+    },
+    "B2": {
+      "ticket": "14fb093dd802d9e0c808c8f4",
+      "state": "review",
+      "branch": "work/b2/arena-01-14fb093dd8",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "7e4ca8c4675156dc1d51c9d2df19b6e886c373954afa27024a099b64c737814e"
+    },
+    "A2": {
+      "ticket": "cc3ae4e61201cdb497f30d78",
+      "state": "review",
+      "branch": "work/a2/arena-01-cc3ae4e612",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "dd837089a1688ff095d6046a20ab0b9fa86074e19a2f55b345ee151c955f0bb2"
+    },
+    "A1": {
+      "ticket": "e3baf7a52247b4f68c309f51",
+      "state": "review",
+      "branch": "work/a1/arena-01-e3baf7a522",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "00dc9c82d4a1ef66e14ddaff8554ccdc6e9deb96bfbbcef8365eaf4b0062df68"
+    }
+  },
+  "backlog": {
+    "E1": {
+      "ticket": "20298283301f87d7ce1893b8",
+      "state": "review",
+      "branch": "work/e1/arena-01-2029828330",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "0cbf2ee3a5d34f28b95b2c7984a0f22d648dc5ae9ee1ecf6e4aabd3338ae1d72"
+    },
+    "E2": {
+      "ticket": "281860f8ea5b99b1ab6bc2b4",
+      "state": "review",
+      "branch": "work/e2/arena-01-281860f8ea",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "d09d17275cf1c51f152fed16fd24e93b29c9e78a7cc83a0796a6644eb042f10f"
+    },
+    "F1": {
+      "ticket": "6b7f6c6c40f4aa665722f2fe",
+      "state": "review",
+      "branch": "work/f1/arena-01-6b7f6c6c40",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "907c519cfe3a396571a9518099154eb8275cf4d4091938a786f3c53f97213a76"
+    },
+    "F2": {
+      "ticket": "8d1a0e93e09c0d1894ebffe6",
+      "state": "review",
+      "branch": "work/f2/arena-01-8d1a0e93e0",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "4a753f0ac24d5986b361aca3a8374654267cd032379cc6da54a6607f7e985d7e"
+    },
+    "G1": {
+      "ticket": "010632c67981af97fdad5946",
+      "state": "review",
+      "branch": "work/g1/arena-01-010632c679",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "8f968d133cca0acaaa5204ae152115fb774ab9e79634c4086bb8bb3a0feb9446"
+    },
+    "G2": {
+      "ticket": "98803c847bd70d290a778a9e",
+      "state": "review",
+      "branch": "work/g2/arena-01-98803c847b",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "cbe42d10bb765981a4123617f2c54e38fb4be4dfe75a1f38562e33fa2a4da2bf"
+    },
+    "H1": {
+      "ticket": "e2e0c54f5d4408e1ee8ebf19",
+      "state": "review",
+      "branch": "work/h1/arena-01-e2e0c54f5d",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "381432a6c5352b67496be90d16dd65e84579dd475851e6e64196a19e222c51f7"
+    },
+    "H2": {
+      "ticket": "54fa702fccfc9366b95dd17a",
+      "state": "review",
+      "branch": "work/h2/arena-01-54fa702fcc",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "0f44175100648d689fea501dc9baef525d2846787dc2deb8f933431385d65f94"
+    },
+    "I1": {
+      "ticket": "672e0215684900922e2e7607",
+      "state": "review",
+      "branch": "work/i1/arena-01-672e021568",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "af9082bfc72ff5b1fc026ead88686054a7680a6f3098def0d51d7d2da309a469"
+    },
+    "I2": {
+      "ticket": "82681d0c17c8065148a9290e",
+      "state": "review",
+      "branch": "work/i2/arena-01-82681d0c17",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "aad1c6410d32ac1768fcab9f3588f3e07214a36fad4bb2d50324188b4279fd72"
+    },
+    "J1": {
+      "ticket": "61b0356a10f4ec2f96ba980d",
+      "state": "review",
+      "branch": "work/j1/arena-01-61b0356a10",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "a72cd5da1f830b2698cbac07688ef6d91e83c53f78f9f2a581d022c046116646"
+    },
+    "J2": {
+      "ticket": "f4cc2654d7b2ea1261ac1686",
+      "state": "review",
+      "branch": "work/j2/arena-01-f4cc2654d7",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "377f431ee25d3586d4a28de500a5d3668911b9146e5589e7c109633159fe6640"
+    },
+    "K1": {
+      "ticket": "87c49e164d60a3336f0f4bc0",
+      "state": "review",
+      "branch": "work/k1/arena-01-87c49e164d",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "d225c0006a3f5becceb6eaa0c2ced24cb6606ccb9c0f48a5f97f158518f785e4"
+    },
+    "K2": {
+      "ticket": "bef6097b2a8619a7eef54607",
+      "state": "review",
+      "branch": "work/k2/arena-01-bef6097b2a",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "234316124c332ccaca9276965978901feb85207a0ce1453839c429473a2d7d9c"
+    },
+    "L1": {
+      "ticket": "727291a109282d9b1f621a37",
+      "state": "review",
+      "branch": "work/l1/arena-01-727291a109",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "06f6d1df4b6c453ce87f9b5836daacfc57ffcabaf8ea7db0c9aa925b56a9d717"
+    },
+    "L2": {
+      "ticket": "fa8bf89a49d0c181de80aa50",
+      "state": "review",
+      "branch": "work/l2/arena-01-fa8bf89a49",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "b3093ae515c8f442b38538f1ba59a39aaeb43211c4f0c259c603d63a95039aca"
+    },
+    "M1": {
+      "ticket": "a05cb039e9e2cf9e3ac7a0dd",
+      "state": "review",
+      "branch": "work/m1/arena-01-a05cb039e9",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "8efcb99961ab18a5057a5f349fa2cc82fd7fd6f8ab2fe47dcb219ea4424bcca5"
+    },
+    "M2": {
+      "ticket": "82c65402e0ba8220eebca2ec",
+      "state": "review",
+      "branch": "work/m2/arena-01-82c65402e0",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "286b118ed423d6cc8db0c1cf118138e83aac20a146892f696440cbafb4311576"
+    },
+    "N1": {
+      "ticket": "b36521419ff264549dfc5994",
+      "state": "review",
+      "branch": "work/n1/arena-01-b36521419f",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "a2a31a7753690bc83b1b0d1f114b02023a3c6d91ea0a03355cb1d129521ecfc2"
+    },
+    "N2": {
+      "ticket": "3c6098e160885684c7603d02",
+      "state": "review",
+      "branch": "work/n2/arena-01-3c6098e160",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "8d2d00a07bf6de9fd0b863b4a510d8c0c22a585235ed30b0a6bef8b77b7bbf9a"
+    },
+    "O1": {
+      "ticket": "bd9af8ef8d80ef36977034d3",
+      "state": "review",
+      "branch": "work/o1/arena-01-bd9af8ef8d",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "a15dfbb03ae0ee960cb32f738d07fcd68a64746de1c1923b0e502f626017815b"
+    },
+    "O2": {
+      "ticket": "f2f94c6c16f43dd9ef84e0ce",
+      "state": "review",
+      "branch": "work/o2/arena-01-f2f94c6c16",
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "a94a74009015f9128283a9d95f747421c0c5c38afaed755d78aa24172ea39397"
+    },
+    "P1": {
+      "ticket": "1e32616a0e6d7ad61003e074",
+      "state": "review",
+      "branch": "work/p1/arena-01-1e32616a0e",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "572abf4c478fced29695b210017bd36d1e52a82f97fd34fc196c68aaf3a16e48"
+    },
+    "P2": {
+      "ticket": "b0cf7fd84b456dc09b5465d1",
+      "state": "review",
+      "branch": "work/p2/arena-01-b0cf7fd84b",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "6aa35fa4798893aea48fae5cdaff85acc549647cfb990805eb07b8e707f4ec57"
+    }
+  },
+  "workshop": {
+    "Q1": {
+      "ticket": "a5064ac2c0080e2837d637bd",
+      "state": "review",
+      "branch": "work/q1/arena-01-a5064ac2c0",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "f63c7b27144eeb134180c7e7cbb427ab74b19875f9a7a99eed912af0c743f810"
+    },
+    "Q2": {
+      "ticket": "651b813af17e4b65b463dad9",
+      "state": "review",
+      "branch": "work/q2/arena-01-651b813af1",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "5781554920320c24375988a0fd61e464dcbff24a92e34a1fe4111a9af8f359d5"
+    },
+    "R1": {
+      "ticket": "73afa9482afdcc8d8697050f",
+      "state": "review",
+      "branch": "work/r1/arena-01-73afa9482a",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "1dfce2074361be7be99ed81dedd1b514e746d38f492db06f5edfc399fb3558a9"
+    },
+    "R2": {
+      "ticket": "d7d7afceb6c22447a3e7770e",
+      "state": "review",
+      "branch": "work/r2/arena-01-d7d7afceb6",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "716d92540a90acfd09bae237e5c6b9e7cb496e5ca5c584866ff863599db6733c"
+    },
+    "S1": {
+      "ticket": "136ecdd32b75ecd0bbf2bc74",
+      "state": "review",
+      "branch": "work/s1/arena-01-136ecdd32b",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "484c5cf3cc9d9546411721befcfeef5b0e390fa97ca5b4f3bdc9542309e55003"
+    },
+    "S2": {
+      "ticket": "50fdfbc3b198d91956d7bbfb",
+      "state": "review",
+      "branch": "work/s2/arena-01-50fdfbc3b1",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "d6fde6d237e29cb4b9669702a2baf67563a885932cf4a50e3fcb87af15ba834d"
+    },
+    "T1": {
+      "ticket": "0c13ce5bfa11b3886df8acbd",
+      "state": "review",
+      "branch": "work/t1/arena-01-0c13ce5bfa",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "e197a1b8b67ba0b2ca02b377e69e6cf82e64b6bd72328724ecadbd5860022df2"
+    },
+    "T2": {
+      "ticket": "3a3d27dc0b61e3c118522fe8",
+      "state": "review",
+      "branch": "work/t2/arena-01-3a3d27dc0b",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "de6face9ffe38024fa1f87a20d89c20c25dadfce643f599e10aaf46d910c6808"
+    },
+    "U1": {
+      "ticket": "ecdf2e0ad25b45dedca2868f",
+      "state": "review",
+      "branch": "work/u1/arena-01-ecdf2e0ad2",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "4e30c5ebc0e434aeed642c3b3d302e294ca3857827e24634a899bd8b6483ba9b"
+    },
+    "U2": {
+      "ticket": "19eb0db2a8970ab69bf7d716",
+      "state": "active",
+      "branch": "work/u2/arena-01-19eb0db2a8",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+    },
+    "V1": {
+      "ticket": "248aad340f4ff1aa9143b731",
+      "state": "review",
+      "branch": "work/v1/arena-01-248aad340f",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "b8e5cc1f470b25210889a196a5f9633ef4f69566b7ffc469ac2c4a64082cea12"
+    },
+    "V2": {
+      "ticket": "2ae3f65a61eea8daa3f1458c",
+      "state": "review",
+      "branch": "work/v2/arena-01-2ae3f65a61",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f",
+      "revision": "474c9bd467caf77c22b3e14396671363171469765e8b4a30a40bf3923553f387"
+    },
+    "W1": {
+      "ticket": "95eb438dcb09a45577b03125",
+      "state": "review",
+      "branch": "work/w1/arena-01-95eb438dcb",
+      "base": "b5ba19e49ff41e5c13431b95bf004cdda89c25a3fe65c18e9921d1fd39c75139",
+      "revision": "10b90739197fdd22613debc83dca2c8bd10d2a1fee508d6e85d49a4f05057567"
+    }
+  }
 }
