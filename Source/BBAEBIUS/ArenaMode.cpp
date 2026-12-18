@@ -2414,13 +2414,45 @@ void AArenaHUD::Tick(float DeltaSeconds)
         return WoundPoint(Victim,Mark.zone,Mark.right);
     };
     Runtime->Trace.align(Runtime->Drops,Game,Dt,ArenaFloor,MarkPoint);
+#if !UE_BUILD_SHIPPING
+    // Track both sides. A counter can arrive after all of the first
+    // victim's droplets have landed, while the camera is still rolling.
+    const bool InspectSplash=Runtime->FootActionCheck&&Runtime->CheckFrame>=23&&Runtime->StepCase()<5;
+    if(InspectSplash){
+        const auto FreshCut=[&](int Id,const Sand::Fighter& F){
+            if(Id<0||Id>=Sand::ImpactFlow::Actors)return;
+            unsigned Seen=Runtime->Flow.roster[Id].seen;
+            if(F.touchSerial-Seen>Sand::Fighter::TouchCount)Seen=F.touchSerial-Sand::Fighter::TouchCount;
+            while(Seen!=F.touchSerial){
+                const auto& H=F.touch(++Seen);
+                if(H.serial!=Seen||H.guarded||H.measured.shield||!(H.depth>0)||
+                   (H.action!=Sand::Slash&&H.action!=Sand::Thrust&&!H.detached))continue;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_WOUND c=%d f=%d owner=%d serial=%u zone=%d measured=%d depth=%.4f"),
+                    Runtime->StepCase(),Runtime->StepFrame(),Id,H.serial,H.zone,int(H.measured.valid()),H.depth);
+            }
+        };
+        FreshCut(0,Game.a);
+        FreshCut(Game.b.slot+1,Game.b);
+    }
+#endif
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
     Runtime->Drops.draw(Runtime->Characters,Game);
     Runtime->Flow.draw(Runtime->Characters);
     const int Streaks=Sand::SplashStrand::draw(Runtime->Characters,Runtime->Flow);
 #if !UE_BUILD_SHIPPING
-    if(Runtime->FootActionCheck&&Runtime->CheckFrame>=23&&Runtime->StepCase()<5&&Streaks>0)
-        UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_SPRAY c=%d f=%d count=%d"),Runtime->StepCase(),Runtime->StepFrame(),Streaks);
+    if(InspectSplash&&Streaks>0){
+        const auto& Stream=Runtime->Flow;
+        int PlayerTrails=0,FoeTrails=0;
+        Sand::SplashStrand::Sample Samples[Sand::SplashStrand::Rings];
+        for(unsigned I=0;I<Sand::ImpactFlow::Capacity&&I<Stream.emitted&&PlayerTrails+FoeTrails<Streaks;++I){
+            const auto& Drop=Stream.arcs[(Stream.emitted-1u-I)%Sand::ImpactFlow::Capacity];
+            if(!Sand::SplashStrand::path(Drop,Samples))continue;
+            PlayerTrails+=int(Drop.owner==0);
+            FoeTrails+=int(Drop.owner==Game.b.slot+1);
+        }
+        UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_SPRAY c=%d f=%d count=%d hero=%d foe=%d"),
+            Runtime->StepCase(),Runtime->StepFrame(),Streaks,PlayerTrails,FoeTrails);
+    }
 #else
     (void)Streaks;
 #endif
