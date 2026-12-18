@@ -235,6 +235,12 @@
       "state": "active",
       "branch": "work/q1/arena-01-a5064ac2c0",
       "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
+    },
+    "Q2": {
+      "ticket": "651b813af17e4b65b463dad9",
+      "state": "active",
+      "branch": "work/q2/arena-01-651b813af1",
+      "base": "be5589afe1e22577453a8629b24956285e73ee65a161ec54268104e365cc556f"
     }
   }
 }
