@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "pack": "fbx",
+  "files": {
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_airStep.fbx": {
+      "size": 523472,
+      "sha256": "2ce7d7fc1cb7e89938e96af63dc8c07d4da484035753a3886bf4dac9e9ef321e"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_attack.fbx": {
+      "size": 516240,
+      "sha256": "58a880ed5d248a313d7978166fedf4a1dd87ace4be8c0eb5d904db392a9cb356"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_attack2.fbx": {
+      "size": 516240,
+      "sha256": "9f6506a8167ec54c90bd983eceece80bbc21f0222e77f4f266a0a8c0276d149b"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_attack3.fbx": {
+      "size": 566816,
+      "sha256": "6ae76de489d23a7803d1f585498587e851d7dd65513d63f283bfe47a9b6d9fee"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_chest.fbx": {
+      "size": 1130272,
+      "sha256": "ed2e598c5c8fb63cd85da75ed1f68b638c91815e5288819087fa9c96b73768dd"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_chop.fbx": {
+      "size": 566800,
+      "sha256": "6501f8e67a67bf30fbc74b0e6c0248abb383d870f9df73cb3fc03bc4e9aede88"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_dash.fbx": {
+      "size": 653904,
+      "sha256": "d8cd62affa0bfebd9ae930240bb5fc41d2a4c3190ea23d92909dedf6696484df"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_fall.fbx": {
+      "size": 595696,
+      "sha256": "e3f5d74fe9ad52eed34938d6168f458bc7448b6fe0d9fddf65d89f68864bab28"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_gather.fbx": {
+      "size": 2439488,
+      "sha256": "6e1d06fe7d542a4b2c05037182b4d69761508318356f612f04db1badec65eac2"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_guard.fbx": {
+      "size": 545136,
+      "sha256": "91f8212106e35a24a0496d8ec5d3b16305f57d7d95fb2f36715be519c3f39c28"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_hurt.fbx": {
+      "size": 653904,
+      "sha256": "5d71715c9324e361d14d6c43188453db3e2650d6a98a49bf4a101c18630a5372"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_jump.fbx": {
+      "size": 581248,
+      "sha256": "be0c6be996d8ef4a061a245b5f65cc25bfe27811dd1293c3016a57367aa07f20"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_land.fbx": {
+      "size": 610560,
+      "sha256": "e9f07604b9af4f1460c78993d31992c4638ace860b656860ec38355e0c7b0f52"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_roll.fbx": {
+      "size": 595696,
+      "sha256": "e495b3fd899e1433a09875c63478d8c71bfe7aa1a3c708841538ef0837733e56"
+    },
+    "ArtSource/Minwoo/Littoral41/A_Minwoo_wake.fbx": {
+      "size": 1805392,
+      "sha256": "33a061918b25e804ad06d2b8435a5285fd4b598ca252d710b0a9b8b5f01e82ba"
+    },
+    "ArtSource/Minwoo/Littoral41/SK_Minwoo.fbx": {
+      "size": 46388816,
+      "sha256": "99b7dd8200e5200a0efd85c3a3e2b732fed52a3031143e98c7fa699154c8ee92"
+    },
+    "ArtSource/Minwoo/Portrait24/A_Minwoo_idle.fbx": {
+      "size": 855760,
+      "sha256": "26bc0cdce0ef3cc1b686f666626dde0987e132e1d8d949ebd72a446ed8294faa"
+    },
+    "ArtSource/Minwoo/Portrait24/A_Minwoo_jog.fbx": {
+      "size": 1086928,
+      "sha256": "e398be02e33fcb2a37a5fcb4119a4376a182ab3cd7e2983106716c6bdda2f4dc"
+    },
+    "ArtSource/Minwoo/Portrait24/A_Minwoo_run.fbx": {
+      "size": 1086928,
+      "sha256": "c39bca8ce8ad4aca94eed7c85b49361837ac7299dc2310e8f85a3c230c2fd7da"
+    },
+    "ArtSource/Minwoo/Portrait24/A_Minwoo_walk.fbx": {
+      "size": 1086928,
+      "sha256": "ca07127aadb06a57df0856ace533eea97db42b535aa17b13657f7b6e73e15b48"
+    },
+    "ArtSource/Minwoo/Portrait24/SK_Minwoo.fbx": {
+      "size": 43718064,
+      "sha256": "0a1cf312f399f2b3229b2aab0aec0044a53371b521301f769fc888f18b23ab2d"
+    },
+    "ArtSource/Warhorse.glb": {
+      "size": 4639808,
+      "sha256": "9a7081718a683712e8533c70040536f383c774ff8431de13d94dba6a7fddb732"
+    }
+  },
+  "parts": {}
+}
