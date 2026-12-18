@@ -684,7 +684,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         Rider=State->Drive.evaluate(Balance,Treads.Valid?&Treads.Support:nullptr);
         Oath=State->Oath;SealHand=State->SealHand;SealLift=State->SealLift;
         auto Cue=State->Cue;
-        const auto* Skin=State->GetSkelMeshComponent();
+        auto* Skin=State->GetSkelMeshComponent();
         const auto Root=Skin->GetComponentLocation(),Forward=Skin->GetForwardVector();
         Gait.step(State->Ground.Active&&State->Ground.Shuffle&&State->Current<=3&&
             Skin->GetSkeletalMeshAsset()&&Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()==65,
