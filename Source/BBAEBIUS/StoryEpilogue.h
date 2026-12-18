@@ -64,25 +64,110 @@ struct StoryEpilogue {
     static constexpr V X{1,0,0},Y{0,1,0},Top{-6.9f,0,5.f},Bowl{0,0,.54f};
     static V flight(float u){
         u=cap(u);
-        const V start=Top+V{.68f,0,1.34f};
+        const V start=Top+V{.64f,-.12f,1.344f};
         return mix(start,Bowl,u)+V{.9f*sinf(Tau*.5f*u),.40f*sinf(Tau*u),1.24f*sinf(Tau*.5f*u)};
+    }
+    // Use the same side of the line as the live KO camera. A delayed
+    // collapse may have no useful last push: prefer the last fall, then
+    // residual travel, then the backward direction of the performer.
+    static V impact(const Fighter& f){
+        for(V p:{f.push,f.trauma.impulse,f.trauma.arrival,f.face*(-1)}){
+            p.z=0;
+            const float d=p.len();
+            if(d>.10f&&d<1.e3f)return p*(1/d);
+        }
+        return {1,0,0};
+    }
+    // Call once per presentation frame *after* the existing ragdoll
+    // activation and weapon release. Velocities in m/s are additive and
+    // local to the named Chaos body. Never move a dropped item or root.
+    struct LastMotion {
+        unsigned applied=0;
+        template<class Apply>
+        bool release(const Game& g,bool simulating,bool paused,Apply apply){
+            const Fighter& f=g.a;
+            const auto cause=f.trauma.ending;
+            if(paused||!simulating||!g.boutId||applied==g.boutId||
+               g.series!=Series::Story||g.endless||g.phase!=Defeat||f.hp>0||
+               !(g.wait>=0&&g.wait<.25f)||
+               !(cause==Condition::Immediate||cause==Condition::Delayed))return false;
+            applied=g.boutId;
+            const V line=impact(f),side=line.right();
+            const float sign=f.lastSide==1?1.f:f.lastSide==0?-1.f:
+                dot(line,f.face.right())>0?1.f:-1.f;
+            const float gain=cap(f.trauma.kick,.36f,1.62f)*
+                (cause==Condition::Delayed?.43f:1.f)*(f.grounded?.32f:1.f);
+            const V right=f.face.right().len()>.5f?f.face.right().unit():side;
+            // A trailing knee and folding elbow break the mirrored pose.
+            // No second chest impulse, no animation after the bodies settle.
+            for(int i:{-1,1}){
+                const bool left=i<0,near=i*sign>0;
+                if(!left||!f.severed){
+                    V drop=right*(i*(near?.085f:.15f))-Up*(near?.48f:.24f);
+                    apply(left?"lowerarm_l":"lowerarm_r",
+                          (drop-line*(near?.11f:.26f))*gain);
+                }
+                if(f.bothLegsLost||(left&&f.legLost)||(f.ankle&&left!=f.rightFoot))continue;
+                const V fold=line*(near?-.31f:.09f)+right*(i*(near?.21f:.09f));
+                apply(left?"calf_l":"calf_r",(fold-Up*(near?.06f:.16f))*gain);
+            }
+            return true;
+        }
+    };
+    // Optional real-socket refinement for the host's smoothed Chaos
+    // focus. Points are absolute metres, including the released props
+    // still close to the actor. Keep a lower band for the subtitle.
+    Camera follow(const Game& g,V focus,const V* points,int count)const{
+        const Camera base=camera(g);
+        if(won||!live||g.boutId!=bout||g.phase!=Defeat||!points||count<=0||
+           !((focus-g.a.p).len()<15))return base;
+        const V forward=(base.aim-base.eye).unit(),side=forward.right().unit();
+        const V vertical=cross(forward,side);
+        const float h=tanf(base.lens*Tau/720);
+        const float upper=.89f*h*9/16,lower=.67f*h*9/16;
+        float distance=(base.eye-base.aim).len(),top=.085f,bottom=-.085f;
+        for(int i=0;i<count;i++){
+            const V r=points[i]-focus;
+            if(!(r.len()<2.4f))continue;
+            const float d=dot(r,forward),y=dot(r,vertical);
+            const float xFit=(fabsf(dot(r,side))+.085f)/(.89f*h);
+            distance=fmaxf(distance,xFit-d);
+            top=fmaxf(top,y+.085f-upper*d);
+            bottom=fminf(bottom,y-.085f+lower*d);
+        }
+        // Translate along camera-up before pulling back. This costs
+        // less depth near a wall than widening around the sternum alone.
+        distance=fmaxf(distance,(top-bottom)/(upper+lower));
+        const float offset=cap(0,top-distance*upper,bottom+distance*lower);
+        const V aim=focus+vertical*offset;
+        return {aim-forward*distance,aim,base.lens};
     }
     Camera camera(const Game& g)const{
         switch(shot()){
         case Fall:{
-            const float u=phase(0,7.8f);
-            return {g.a.p+V{-.72f,-2.3f+u,.88f+2.6f*u},g.a.p+Up*.32f,53-8*u};
+            const float u=phase(0,7.70f),settle=phase(0,1.26f);
+            const V line=impact(g.a);
+            const V focus=g.a.p+Up*.32f+line*(.13f*(1-settle));
+            const V offset=line.right()*(2.94f+.35f*settle-.76f*u)+
+                line*(-.52f+.19f*settle+.58f*u)+Up*(.79f+.36f*settle+1.92f*u);
+            return {focus+offset,focus,60.f-3.f*u};
         }
         case Summit:{
             float u=phase(0,3.35f);
-            return {Top+V{1.98f-u,-4.21f+1.69f*u,2.75f-.93f*u},Top+V{.2f,0,.87f+.46f*u},55-7*u};
+            return {Top+V{1.73f-.80f*u,-3.71f+1.23f*u,1.89f-.34f*u},Top+V{.20f+.16f*u,0,1.04f+.32f*u},56-6*u};
         }
         case Drift:{
             float u=phase(3.35f,4.1f);
             V focus=flight((float(time)-2.65f)/5.63f);
             return {focus+V{.36f-1.24f*u,-2.15f+u,.68f+.61f*u},focus,58-11*u};
         }
-        case Pot:return {{-.55f,-.86f,1.25f},Bowl,49};
+        case Pot:{
+            const float u=phase(7.45f,2.20f);
+            // Land over the near edge, then trade height for a clear
+            // sightline along the spoon and back toward the diner.
+            return {{-.72f+.15f*u,-.95f-.19f*u,1.43f-.33f*u},
+                    Bowl+V{.12f*u,-.031f*u,.062f+.043f*u},51+3*u};
+        }
         case Supper:return {{-.86f,-1.70f,1.04f},{.45f,0,.75f},56};
         case Plea:return {{-.45f,-1.48f,.97f},{.60f,0,.64f},45};
         case Release:{
@@ -96,7 +181,8 @@ struct StoryEpilogue {
     // 48 kHz stereo, indexed by absolute audio frame. No replay on render
     // boundaries. The host supplies an approved, resident mono take, if any.
     void render(int16_t* out,int frames,int first,Voice voice,bool mute,bool paused)const{
-        const int start=int(lineAt()*Rate),stop=int(lineEnd()*Rate);
+        // 17.06 * 48000 can round down to 818879.999... on binary64.
+        const int start=int(lineAt()*Rate+.5),stop=int(lineEnd()*Rate+.5);
         for(int i=0;i<frames;i++){
             int sample=first+i;
             float t=float(sample)/Rate,value=0,pan=0;
@@ -117,8 +203,9 @@ struct StoryEpilogue {
                     float wind=.5f+.5f*sinf(2.79f*t+1.5f*sinf(1.9f*t));
                     value=(.018f*air+.038f*sinf(Tau*114*t+3*wind))*wind;
                     pan=.49f*sinf(.74f*t);
-                    if(t>7.48f){
-                        float d=t-7.48f;
+                    value*=1-ease((t-9.50f)/.15f);
+                    if(t>7.55f){
+                        float d=t-7.55f;
                         value+=.16f*expf(-5*d)*sinf(Tau*(305*d+142*d*d));
                     }
                 }else if(won&&t>=9.65f&&t<12.3f){
@@ -168,19 +255,19 @@ struct StoryEpilogue {
             Gatework::post(m,p,p+Up,2.33f-.22f*i,2.14f-.22f*i,shade(0x884e3c,.76f+.07f*i),12);
         }
         for(int j=0;j<3;j++)for(int i=-7;i<=6;i++){
-            float x=i*2.65f,y=5.55f+.013f*x*x;
+            float x=i*2.65f,y=3.80f+.009f*x*x;
             V p={x,y,3.28f*j};
             Tint block=shade(0xd7b185,.83f+.16f*noise.roll());
             m.box(p+Up*1.65f+Y*.35f,X*1.36f,Y*.14f,Up*1.65f,0x372634);
             m.box(p+Up*2.42f,X*1.34f,Y*.12f,Up*.85f,block);
-            for(int k=0;k<14;k++){
+            for(int k=0;k<24;k++){
                 auto arc=[&](int l,float r){
-                    float a=Tau*.5f*l/14;
+                    float a=Tau*.5f*l/24;
                     return p+V{cosf(a)*r,-.28f,1.57f+sinf(a)*r};
                 };
                 Gatework::tri(m,p+V{0,-.26f,1.57f},arc(k,.85f),arc(k+1,.85f),0x372634);
                 Gatework::quad(m,arc(k,.85f),arc(k,1.07f),arc(k+1,1.07f),arc(k+1,.85f),
-                    shade(block,k%2?.94f:1.12f));
+                    shade(block,k%2?.96f:1.055f));
             }
             for(float side:{-1.f,1.f}){
                 m.box(p+X*(1.1f*side)+Up*.79f,X*.25f,Y*.29f,Up*.79f,block);
