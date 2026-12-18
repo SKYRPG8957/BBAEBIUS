@@ -100,6 +100,7 @@ int ReadButtons(APlayerController* PC)
 #include "Squall.inl"
 #include "FieldCamera.inl"
 #include "ArenaStage.inl"
+#include "FootTripView.inl"
 #include "RollingStones.inl"
 #include "CrowdStoneView.inl"
 #include "ArenaTracks.inl"
@@ -452,6 +453,12 @@ struct FArenaRuntime
     FPerformer Hero, Rival;
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
+    FFootTrips Trips;
+#if !UE_BUILD_SHIPPING
+    const bool TestTrips=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootTripCheck"));
+#else
+    static constexpr bool TestTrips=false;
+#endif
     unsigned GearScene=0;
     void RetireGear(){
         Hero.ResetGearView();
@@ -670,9 +677,10 @@ struct FArenaRuntime
 #include "ArmoryCheck.inl"
 #include "ImpactCheck.inl"
 #include "ShieldCheck.inl"
+#include "FootTripCheck.inl"
 #include "FractureCheck.inl"
 #include "StandCheck.inl"
-    bool Verify=FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+    bool Verify=TestTrips||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -1355,7 +1363,7 @@ struct FArenaRuntime
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1902,7 +1910,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(Runtime->Paused)MotionRate=.0001f;
     }
     UGameplayStatics::SetGlobalTimeDilation(GetWorld(),MotionRate);
-    if(Runtime->Paused){Runtime->Audio(CrowdSound);return;}
+    if(Runtime->Paused){Runtime->Trips.Clear();Runtime->Audio(CrowdSound);return;}
     float Dt=Runtime->Verify?1.f/60:DeltaSeconds;
     if(Runtime->Curtain.active()){
         int32 Width,Height;PlayerOwner->GetViewportSize(Width,Height);
@@ -2067,6 +2075,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }else CollectShield(Rival);
         StepOver(Hero,Game.a);StepOver(Rival,Game.b);
     }
+    // A caught foot can interrupt a cut before the live edge is sampled.
+    const bool LiveTrips=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Reel&&
+        !Runtime->Meter.Run&&!Runtime->NoonCheck&&Runtime->Probe.Frame<0&&
+        !Runtime->InputTest&&!Runtime->TeamTest&&(!Runtime->Verify||Runtime->TestTrips);
+    Runtime->Trips.Step(Game,Hero,Rival,Runtime->Team,Dt,LiveTrips,Game.a.sliding());
     if(Game.missile.flying()||Game.a.root>0){
         Runtime->SlingDisplay.Draw(Runtime->Flight,Game,Rival);
         if(Game.a.root>0){
@@ -2351,6 +2364,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         ViewCamera->GateOffset=FVector2D::ZeroVector;
     if(Runtime->Cards)Runtime->CardView(Rival,Eye,Aim,Lens,Post);
     if(Runtime->ShieldCheck)Runtime->ShieldView(Eye,Aim,Lens,Post);
+    if(Runtime->TestTrips){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->TripView(Eye,Aim,Lens,Post);
+    }
     if(Runtime->FractureCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->FractureView(Rival,Eye,Aim,Lens,Post);
@@ -2434,7 +2451,7 @@ void AArenaHUD::DrawHUD()
 #endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
-    if((R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
+    if(R.TestTrips||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
 #endif
     const auto& G=R.Duel;
     float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
