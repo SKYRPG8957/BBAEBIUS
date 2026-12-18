@@ -2397,6 +2397,18 @@ void AArenaHUD::Tick(float DeltaSeconds)
             Runtime->CheckFrame,Runtime->Flow.events,Runtime->Flow.emitted,Runtime->Flow.landed,Runtime->Characters.size);
 #endif
     Runtime->Gravel.Grains(Runtime->Characters);
+    if(!Runtime->Title&&!Runtime->Arrival.active()&&Runtime->Weather.HasTracks){
+        const auto& Skid=Runtime->Tracks.Skid;
+        Skid.append(Runtime->Characters);
+#if !UE_BUILD_SHIPPING
+        if(Runtime->FootActionCheck&&Runtime->CheckFrame>=23&&Runtime->StepCase()<5&&
+           (Skid.active||Runtime->StepFrame()==145)){
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SKID c=%d f=%d live=%d sand=%u mud=%u"),
+                   Runtime->StepCase(),Runtime->StepFrame(),Skid.active,
+                   Skid.emitted[Sand::SandWake::Dust],Skid.emitted[Sand::SandWake::Mud]);
+        }
+#endif
+    }
     Runtime->Upload(Geometry,0,Runtime->Characters);
     Sand::Camera Cam(Game);
     ViewCamera->GateOffset=FVector2D::ZeroVector;
