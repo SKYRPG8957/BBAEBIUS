@@ -13,6 +13,10 @@ struct FootTrip {
         unsigned id=0;
         Segment axis{};
         float bottom=0,mass=0;
+        static constexpr int Limit=4;
+        Segment extra[Limit]{};
+        int count=0;
+        const Segment& section(int i)const{return i?extra[i-1]:axis;}
     };
     struct Pose {
         unsigned id=0;
@@ -60,14 +64,22 @@ struct FootTrip {
         }
         return true;
     }
-    static bool onFloor(const Piece& p,float floor){
-        const auto& r=p.axis;
-        if(!p.id||!valid(r.a)||!valid(r.b)||!(p.mass>.25f&&p.mass<25.f&&
-            r.radius>.02f&&r.radius<.17f&&(r.a-r.b).len()<1.15f&&
-            fabsf(p.bottom-floor)<.033f))return false;
+    static bool low(const Segment& r,float floor){
         const V center=r.at(.5f);
         return center.z>=floor&&center.z<=floor+.34f&&
             fminf(r.a.z,r.b.z)-r.radius<=floor+.085f;
+    }
+    static bool onFloor(const Piece& p,float floor){
+        if(!p.id||p.count<0||p.count>Piece::Limit||
+           !(p.mass>.25f&&p.mass<25.f&&fabsf(p.bottom-floor)<.033f))return false;
+        bool supported=false;
+        for(int j=0;j<=p.count;++j){
+            const auto& r=p.section(j);
+            if(!valid(r.a)||!valid(r.b)||!(r.radius>.02f&&r.radius<.17f&&
+               (r.a-r.b).len()<1.15f&&(r.at(.5f)-p.axis.at(.5f)).len()<1.4f))return false;
+            supported|=low(r,floor);
+        }
+        return supported;
     }
 
     struct Walk {
@@ -86,6 +98,18 @@ struct FootTrip {
     static V flat(V p){p.z=0;return p;}
     static bool continuous(Segment a,Segment b,float dt,float limit){
         return (a.a-b.a).len()<dt*limit+.012f&&(a.b-b.b).len()<dt*limit+.012f;
+    }
+    // A new shape or a discontinuity in any of its endpoints breaks
+    // the trajectory for the entire body, including its 64 ms rest timer.
+    static bool continuous(const Piece& a,const Piece& b,float dt){
+        if(a.id!=b.id||a.count!=b.count)return false;
+        for(int j=0;j<=b.count;++j){
+            const auto& old=a.section(j);
+            const auto& now=b.section(j);
+            if(fabsf(old.radius-now.radius)>.0005f||!continuous(old,now,dt,7.f)||
+               fabsf(old.at(.5f).z-now.at(.5f).z)>dt*.90f)return false;
+        }
+        return true;
     }
     // The opposed foot's load and the centre projected ahead of its heel
     // separate a glancing toe tap from arresting a committed step.
@@ -179,8 +203,7 @@ struct FootTrip {
             if(!people[i/Parts]||!present(*people[i/Parts],i%Parts)||!onFloor(p,floor)){
                 o={};continue;
             }
-            if(o.before.id!=p.id||!continuous(o.before.axis,p.axis,dt,7.f)||
-               fabsf(p.axis.at(.5f).z-o.before.axis.at(.5f).z)>dt*.90f){
+            if(!continuous(o.before,p,dt)){
                 o={};o.before=p;continue;
             }
             o.age=fminf(1,o.age+dt);
@@ -208,24 +231,26 @@ struct FootTrip {
                 const unsigned bit=1u<<i;
                 bool touching=false;
                 const bool held=!!(object.occupied&bit);
-                if((piece.axis.at(.5f)-current.root).len()>2.55f){
-                    object.occupied&=~bit;
-                    continue;
-                }
-                for(int f=0;f<2;++f){
-                    const auto& shoe=current.sole[f];
-                    const auto& prev=w.before.sole[f];
-                    const float radius=shoe.radius+piece.axis.radius;
-                    const bool overlap=closest(shoe,piece.axis).dist2<sq(radius+(held?.035f:0.f));
-                    touching|=overlap;
-                    if(held||object.age<.064f||w.delay>0||
-                       closest(prev,object.before.axis).dist2<=sq(radius))continue;
-                    Contact hit;
-                    if(!sweepPair(prev,shoe,object.before.axis,piece.axis,dt,hit))continue;
-                    Event candidate=assess(w.before,current,f,piece,hit,dt,g.climate.water,g.climate.ice);
-                    if(candidate.reaction==Reaction::None)continue;
-                    if(candidate.time<first.time){
-                        first=candidate;first.walker=i;first.part=j;
+                // Test the actual low sections, never the chord over a
+                // bent joint. Both feet share one occupancy bit per body.
+                for(int k=0;k<=piece.count;++k){
+                    const auto& axis=piece.section(k);
+                    const auto& before=object.before.section(k);
+                    if(!low(axis,floor)||(axis.at(.5f)-current.root).len()>2.55f)continue;
+                    for(int f=0;f<2;++f){
+                        const auto& shoe=current.sole[f];
+                        const auto& prev=w.before.sole[f];
+                        const float radius=shoe.radius+axis.radius;
+                        touching|=closest(shoe,axis).dist2<sq(radius+(held?.035f:0.f));
+                        if(held||object.age<.064f||w.delay>0||!low(before,floor)||
+                           closest(prev,before).dist2<=sq(radius))continue;
+                        Contact hit;
+                        if(!sweepPair(prev,shoe,before,axis,dt,hit))continue;
+                        Event candidate=assess(w.before,current,f,piece,hit,dt,g.climate.water,g.climate.ice);
+                        if(candidate.reaction==Reaction::None)continue;
+                        if(candidate.time<first.time){
+                            first=candidate;first.walker=i;first.part=j;
+                        }
                     }
                 }
                 if(touching)object.occupied|=bit;
