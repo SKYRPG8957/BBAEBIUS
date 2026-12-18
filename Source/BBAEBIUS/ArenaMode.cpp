@@ -815,6 +815,14 @@ struct FArenaRuntime
             Sand::MeasuredStrike::handShape(Model,Hero.Kit,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),
                 Player.gear.weaponBroken);
             const auto Tip=Held.origin+Held.z*Model.blade.b.z;
+            if(Test<3&&N>=55&&N<120){
+                auto Read=[&](FName Name){return FRollingStones::Metric(Hero.Skin->GetSocketLocation(Name))-Player.p;};
+                const auto T=Read(TEXT("thigh_r")),K=Read(TEXT("calf_r")),A=Read(TEXT("foot_r"));
+                const auto U=Read(TEXT("upperarm_r")),E=Read(TEXT("lowerarm_r")),W=Read(TEXT("hand_r"));
+                const auto P=Held.origin-Player.p;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_THIGH c=%d f=%d thigh=%.5f,%.5f,%.5f k=%.5f,%.5f,%.5f foot=%.5f,%.5f,%.5f upper=%.5f,%.5f,%.5f elbow=%.5f,%.5f,%.5f wrist=%.5f,%.5f,%.5f grip=%.5f,%.5f,%.5f axis=%.5f,%.5f,%.5f"),
+                    Test,N,T.x,T.y,T.z,K.x,K.y,K.z,A.x,A.y,A.z,U.x,U.y,U.z,E.x,E.y,E.z,W.x,W.y,W.z,P.x,P.y,P.z,Held.z.x,Held.z.y,Held.z.z);
+            }
             if(Test<3&&N>=55&&N<110){
                 const Sand::Segment Edge{Held.origin+Held.z*Model.blade.a.z,Tip,Model.blade.radius};
                 auto Joint=[&](const FName& Name){return FRollingStones::Metric(Hero.Skin->GetSocketLocation(Name))-Player.p;};
