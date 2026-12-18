@@ -96,6 +96,15 @@ struct Fighter {
         knock=fmaxf(knock,trauma.contact+trauma.settle+trauma.rise-trauma.fallTime);
         interrupt();
     }
+    // Carry a live victim over the sand on the same timed fall used by the
+    // ground contact solver. A subsequent fall never replays an old launch.
+    int launch=0;
+    float launchHeight()const{
+        if(!launch||launch!=trauma.sequence||!trauma.descending()||!hp)return 0;
+        const float t=trauma.fallTime;
+        const float landing=fminf(trauma.contact,.6f);
+        return 4.905f*t*fmaxf(0,landing-t);
+    }
     float skill=.2f,collapse=0;
     bool ankle=false,rightFoot=false,grounded=false;
     void loseFoot(bool right){
@@ -244,13 +253,14 @@ struct Fighter {
         wind+=.17f*tired;
         swing=wind+.38f;cool=swing+(npc?.55f:.06f)+.22f*tired;
     }
+    bool guarding(bool frontal)const{return frontal&&block&&canBlock()&&!broken;}
     // Fictional, normalized gameplay depth. Not a medical model.
     float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false){
         if(dodge>.08f || hp<=0)return -1;
         if(evade.duration)stopEvade();
         if(zone==Arm && severed && side!=1)zone=Chest;
         if(zone==Leg && bothLegsLost)zone=Chest;
-        bool guarded=frontal && block && canBlock() && !broken;
+        bool guarded=guarding(frontal);
         auto rule=Rules[action][guarded?0:broken>0?2:1];
         const bool right=side==1||(zone==Leg&&legLost&&side<0);
         const float incomingLoad=(.34f+charge*.66f)*strength;
@@ -542,7 +552,201 @@ struct Game {
     float distance()const{return (b.p-a.p).len();}
     static constexpr float FieldRadius=120, Gallop=16.27f;
     float radius()const{return field?FieldRadius:10.f;}
-    bool horseUnlocked()const{return field&&(card.ranked()?card.mounted():level>=4);}
+    // The paired C06 solver and the playable rider use the same ground,
+    // turning and braking laws. No velocities are inferred from camera yaw.
+    struct MountGround {float grip=1,mud=0,limit=Gallop;};
+    static MountGround mountGround(float water,float ice,float depth,float traction,bool deck){
+        water=cap(water);ice=cap(ice);
+        const float mud=deck?0:water*(.76f+.24f*cap(depth/30))*(1-ice);
+        const float grip=fminf(traction,1-.45f*water-.72f*ice)-.17f*mud;
+        return {cap(grip,.20f,1.f),mud,Gallop*(1-.162f*water-.04f*ice-.06f*mud)};
+    }
+    struct RideMotion {V front;float speed,distance;};
+    static RideMotion rideMotion(const Fighter& f,V front,float speed,V want,float pace,MountGround ground,float dt,float rein=1.f){
+        want.z=0;
+        want=want.len()>.001f?want.unit():front;
+        const float rate=2.95f*ground.grip*rein/(1+.081f*fabsf(speed));
+        const float error=atan2f(dot(want,front.right()),dot(want,front));
+        const float turn=cap(error,-rate*dt,rate*dt);
+        front=(front*cosf(turn)+front.right()*sinf(turn)).unit();
+        const float limit=f.block||f.swing||f.held?5.6f:ground.limit;
+        float goal=cap(pace,-2.25f,limit)*cap(1.18f*dot(front,want));
+        if(f.root||f.stun||f.broken)goal=0;
+        if(f.slow)goal*=.43f;
+        const bool brake=speed*goal<0||fabsf(goal)<fabsf(speed);
+        const float acceleration=(brake?40.f:32.f)*ground.grip;
+        const float span=fminf(dt,fabsf(goal-speed)/acceleration);
+        const float end=span<dt?goal:speed+cap(goal-speed,-acceleration*dt,acceleration*dt);
+        return {front,end,(speed+end)*.5f*span+end*(dt-span)};
+    }
+    struct MountState {
+        int hits=0;
+        bool fled=false,touching[5]={};
+        float startled=0,snare=0,brake=0,escapeAge=0,escapeSpeed=0;
+        V intent{},refuge{};
+    } mount;
+    bool horseUnlocked()const{return field&&!mount.fled&&(card.ranked()?card.mounted():level>=4);}
+    bool horseVisible()const{return field&&!card.bridge()&&(a.mounted||parkedHorse||mount.fled);}
+    float horseSpeed()const{return a.mounted?a.speed:mount.fled?mount.escapeSpeed:0;}
+    bool horseMoving()const{return a.mounted||(mount.fled&&!parkedHorse);}
+    bool horseObstacle()const{return a.mounted||parkedHorse||(mount.fled&&mount.escapeAge>.55f);}
+    float audibleHorse()const{
+        return horseSpeed()*(mount.fled?cap((27.f-(parked-a.p).len())/18.f):1.f);
+    }
+    float saddleWeight()const{
+        if(a.mounted)return 1;
+        if(!mount.fled)return 0;
+        const float u=cap(mount.escapeAge/.42f);
+        return 1-u*u*(3-2*u);
+    }
+    void ride(V wish,float pace,float dt){
+        const V front=dir(horseYaw);
+        if(!a.swing||mount.intent.len()<.5f)mount.intent=a.face;
+        const bool aiming=focused||a.swing||a.held||a.block;
+        const V want=aiming?mount.intent:wish;
+        if(wish.len()<.1f||mount.snare>0)pace=0;
+        else if(aiming&&dot(wish,want)<-.5f)pace=-2.25f;
+        if(mount.brake>0)pace=fminf(pace,3.f);
+        const auto soil=mountGround(climate.water,climate.ice,0,1,false);
+        // A full rein input tightens the player's high-speed turn without
+        // removing the slower response of wet sand or ice under the hooves.
+        const auto step=rideMotion(a,front,dot(travel,front),want,pace,soil,dt,1.18f);
+        horseYaw=atan2f(step.front.y,step.front.x);
+        a.face=step.front;
+        if(focused){
+            // Keep the lock-on strafe independent of the reins. Preserve
+            // lateral momentum through the turn and cap the change by grip.
+            const V change=wish*fminf(pace,soil.limit)-travel;
+            travel=travel+change.unit()*fminf(32.f*soil.grip*dt,change.len());
+            walk(a,travel,dt);
+            return;
+        }
+        travel=a.face*step.speed;
+        const V velocity=(front+a.face).unit()*(dt>0?step.distance/dt:0);
+        walk(a,velocity,dt);
+    }
+    // Keep the opponent's slot unchanged. Choose one live body inside the
+    // actual weapon cone at release, with the closest distance winning.
+    Fighter& rideTarget(){
+        Fighter* best=nullptr;
+        float depth=a.reach();
+        auto test=[&](Fighter& foe){
+            const V to=foe.p-a.p;
+            const float d=to.len();
+            if(foe.hp<=0||foe.dodge>.08f||d>depth||d<.001f||
+               dot(a.face,to)<d*(a.move==Thrust?.74f:.39f))return;
+            if(!best||d<depth||foe.slot<best->slot){depth=d;best=&foe;}
+        };
+        test(b);
+        for(auto& lane:lanes)test(lane.rival);
+        return best?*best:b;
+    }
+    float mountedPower(const Fighter& f,V axis)const{
+        if(!f.mounted)return f.power;
+        const float advance=cap(dot(f.stride,axis)*f.speed/Gallop);
+        return f.power*(1.17f+.68f*advance);
+    }
+    // A net is one contact, a shield catch is none. Do not create a human
+    // wound, residual bleed, delayed injury or severance before the rider lands.
+    bool mountHit(Fighter& victim,V incoming,bool frontal,int action){
+        if(&victim!=&a||a.hp<=0)return false;
+        if(mount.fled)return mount.escapeAge==0;
+        if(!a.mounted||a.guarding(frontal)||a.dodge>.08f)return false;
+        ++mount.hits;
+        mount.startled=.46f;
+        if(action==Net)mount.snare=1.f;
+        travel=travel*.69f;
+        sounds|=Hit;shake=.15f;impact=.38f;
+        burst(a.p-incoming*.39f+Up*.95f,0,9);
+        if(mount.hits<3)return true;
+        mount.fled=true;
+        parked=a.p;parkedHorse=false;
+        mount.escapeSpeed=fminf(10,fmaxf(0,dot(travel,a.face)));
+        const V side=a.face.right()*(dot(incoming,a.face.right())<0?-1.f:1.f);
+        // Pick open ground on the perimeter, away from the ejected rider.
+        const V away=(a.face-side*.65f).unit();
+        const V exit=(away-a.p*(1.14f/radius())).unit();
+        mount.refuge=(exit.len()>.5f?exit:away*(-1.f))*(radius()-5.f);
+        a.mounted=false;travel={};pendingAttack=0;bufferTime=dashBuild=0;
+        a.push=(side+a.face*cap(a.speed/Gallop)*.5f).unit();
+        a.topple(.52f);a.trauma.impulse=a.push*5.1f;
+        a.speed=0;mountDelay=.9f;
+        return true;
+    }
+    void advanceHorse(float dt){
+        mount.startled=fmaxf(0,mount.startled-dt);
+        mount.brake=fmaxf(0,mount.brake-dt);
+        mount.snare=fmaxf(0,mount.snare-dt);
+        if(!mount.fled)return;
+        mount.escapeAge+=dt;
+        if(parkedHorse)return;
+        const V path=mount.refuge-parked;
+        const float gap=path.len();
+        V want=path.unit();
+        // Steer before making contact. The fleeing horse cannot score hits.
+        auto avoid=[&](const Fighter& f){
+            V to=f.p-parked;
+            const float forward=dot(to,want),side=dot(to,want.right());
+            if(f.hp>0&&forward>0&&forward<6&&fabsf(side)<1.65f)
+                want=(want+want.right()*((side<0?1.f:-1.f)*(1-fabsf(side)/1.65f)*(1-forward/6))).unit();
+        };
+        if(mount.escapeAge>.5f)avoid(a);
+        avoid(b);
+        if(card.teams())for(const auto& lane:lanes){avoid(lane.ally);avoid(lane.rival);}
+        const V front=dir(horseYaw);
+        const float turn=atan2f(dot(want,front.right()),dot(want,front));
+        horseYaw+=cap(turn,-dt*3.6f,dt*3.6f);
+        const float goal=fminf(12.f,sqrtf(16*gap))*cap(dot(front,want));
+        mount.escapeSpeed+=cap(goal-mount.escapeSpeed,-20*dt,13*dt);
+        const V next=parked+dir(horseYaw)*fminf(gap,mount.escapeSpeed*dt);
+        if(next.len()<radius()-2.f||next.len()<parked.len())parked=next;
+        else mount.escapeSpeed=0;
+        if(gap<.06f){mount.escapeSpeed=0;parkedHorse=true;}
+    }
+    // Measure the advancing jaw and shoulders of the Studio War Horse.
+    // The tick is bounded to 1/90 s, below a jaw radius at top speed.
+    void rideContact(Fighter& foe){
+        if(foe.slot<0||foe.slot>=5||!a.mounted||foe.hp<=0||foe.mounted)return;
+        const V line=foe.p-a.p;
+        bool& seen=mount.touching[foe.slot];
+        if(line.len()>2.45f){seen=false;return;}
+        if(seen||foe.prone()||foe.trauma.falling()||foe.dodge>.08f)return;
+        const float ahead=dot(line,a.face);
+        if(ahead<.6f)return;
+        const V contactAxis=line-a.face*cap(ahead,.67f,1.44f);
+        const float width=ahead>1.1f?.484f:.604f;
+        if(contactAxis.len()>width)return;
+        seen=true;
+        const float forward=dot(a.stride,a.face)*a.speed;
+        if(forward<4)return;
+        const float closing=forward-dot(foe.stride,a.face)*foe.speed;
+        const float direct=cap(1-sq(dot(line,a.face.right())/width));
+        if(closing<3)return;
+        if(forward<8||closing*direct<6.5f){
+            foe.recoil=fmaxf(foe.recoil,.18f);
+            travel=travel*.84f;
+            burst(foe.p,0,7);return;
+        }
+        const float energy=cap((closing*direct-5)/11);
+        const V side=a.face.right()*(dot(line,a.face.right())<0?-1.f:1.f);
+        const V push=(a.face+side*.54f).unit();
+        foe.push=push;
+        foe.trauma.transfer(push,a.face,a.stride*a.speed,foe.stride*foe.speed,energy,true);
+        const float depth=foe.receive(Bash,Chest,.83f+energy,energy,false);
+        if(depth<=0)return;
+        if(foe.hp>0){
+            foe.topple(.45f+.55f*energy);
+            const float airborne=fmaxf(0,.40f+.20f*energy-foe.trauma.contact);
+            foe.trauma.contact+=airborne;foe.knock+=airborne;
+            foe.trauma.impulse=push*(6.3f+7.2f*energy);
+            foe.launch=foe.trauma.sequence;
+        }
+        travel=travel*.27f;mount.brake=.43f;
+        impact=depth;contact(foe);++hits;
+        sounds|=Gasp|Hit;shake=.15f+.12f*energy;cheer=.7f+depth;
+        lastContact=impactLook(Bash,Chest,depth,false,foe.injury[Chest]);
+        burst(foe.p,0,21);
+    }
     float mountDelay=0;
     V parked;
     float horseYaw=0;
@@ -590,7 +794,7 @@ struct Game {
         yaw=elevation=0;focused=false;
         a.p={-1.65f,0,0}; b.p={1.65f,0,0}; a.face={1,0,0};b.face={-1,0,0};
         footTurn={};travel={};dashBuild=engage=roundTime=mountDelay=0;
-        parkedHorse=false;a.mounted=horseUnlocked();
+        mount={};parkedHorse=false;a.mounted=horseUnlocked();
         if(field){
             climate.season(level);drift={};
             constexpr float bearings[]={0,-.97f,.68f,2.08f,-.31f};
@@ -637,7 +841,9 @@ struct Game {
     }
     void footHit(Fighter& source,Fighter& victim,bool right){
         if(victim.hp<=0||victim.ankle||victim.legLost||victim.dodge>.08f)return;
-        victim.push=(victim.p-source.p).unit();
+        const V incoming=(victim.p-source.p).unit();
+        if(mountHit(victim,incoming,false,Slash))return;
+        victim.push=incoming;
         victim.receive(Slash,Leg,source.power,.27f,false);
         victim.loseFoot(right);contact(victim);
         sounds|=Gasp|Hit;shake=.16f;
@@ -683,7 +889,8 @@ struct Game {
         resolveMelee(f,t,line.unit(),edge.zone,edge.shield,&edge);
         return true;
     }
-    void strike(Fighter& f,Fighter& t,float dt){
+    void strike(Fighter& f,Fighter& requested,float dt){
+        Fighter& t=(&f==&a&&a.mounted&&card.teams())?rideTarget():requested;
         if(f.swing<=0||!f.hp||!t.hp)return;
         float old=f.swing;
         f.swing=fmaxf(0,f.swing-dt);
@@ -713,9 +920,10 @@ struct Game {
             const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
             const bool rightLeg=zone==Leg&&(edge?edge->right:t.legLost);
             const int side=edge&&(zone==Arm||zone==Leg)?int(edge->right):-1;
+            if(mountHit(t,toward,frontal,f.move))return;
             t.push=toward;
             t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,f.move==Smash||f.move==Swing);
-            float d=t.receive(f.move,zone,f.power,f.force,frontal,side,edge&&edge->foot);
+            float d=t.receive(f.move,zone,mountedPower(f,toward),f.force,frontal,side,edge&&edge->foot);
             if(edge&&d>=0&&t.touchSerial)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
             observeMelee(f,t,d,timed);
             if(d>0&&f.finisher&&t.hp>0&&!t.trauma.falling())t.topple(.96f);
@@ -777,8 +985,8 @@ struct Game {
     void walk(Fighter& f,V v,float dt){
         if(f.prone())v=f.crawling()?v.unit()*.79f:V{};
         if(f.root>0||f.stun||f.broken)v={};
-        if(f.held||f.block)v=v*.44f;
-        if(f.slow)v=v*.43f;
+        if(!f.mounted&&(f.held||f.block))v=v*.44f;
+        if(!f.mounted&&f.slow)v=v*.43f;
         if(f.lung)v=v*(.55f+.004f*f.breath);
         if(f.swing&&!f.mounted&&!f.prone()){
             if(playerView && &f==&a)v=v*(f.swing>.38f?.44f:.57f);
@@ -867,6 +1075,7 @@ struct Game {
         countered=fmaxf(0,countered-dt);
         opening=fmaxf(0,opening-dt);
         a.decay(dt);b.decay(dt);
+        advanceHorse(dt);
         if(card.ranked()){
             handOver=fmaxf(0,handOver-dt);
             exposedFor=a.block||a.dodge||a.swing||a.knock||a.trauma.falling()?0:exposedFor+dt;
@@ -893,7 +1102,7 @@ struct Game {
                     if((parked-a.p).len()<=3)a.p=parked;
                     parkedHorse=false;
                 }
-                a.mounted=!a.mounted;mountDelay=.48f;travel={};
+                a.mounted=!a.mounted;mountDelay=.48f;travel={};mount.intent={};
             }
             V line=b.p-a.p;
             b.face=line.unit()*(-1);
@@ -1018,19 +1227,15 @@ struct Game {
                 if(a.mounted){
                     Pace=(keys&Creep)?3.6f:(a.block||a.held||a.swing)?5.6f:Gallop;
                     if(focused)Pace=fminf(Pace,3.9f+Clear*12.37f);
-                    if(wish.len()>.1f && !a.swing && !a.held && !focused){
-                        float Turn=atan2f(wish.y,wish.x)-horseYaw;
-                        horseYaw+=cap(atan2f(sinf(Turn),cosf(Turn)),-dt*3.3f,dt*3.3f);
-                        a.face=dir(horseYaw);wish=a.face;
-                    }else horseYaw=atan2f(a.face.y,a.face.x);
+                    ride(wish,Pace,dt);
+                }else{
+                    V Change=wish*Pace-travel;
+                    float Accel=(wish.len()<.1f||a.swing||dist<3.8f)?32:16;
+                    Accel*=climate.traction();
+                    travel=travel+Change.unit()*fminf(Accel*dt,Change.len());
+                    if(!a.freeToAct()&&!(playerView&&a.swing))travel={};
+                    walk(a,travel*(1-.162f*climate.water-.04f*climate.ice),dt);
                 }
-                V Change=wish*Pace-travel;
-                float Accel=(wish.len()<.1f||a.swing||dist<3.8f)?32:16;
-                if(a.mounted)Accel=32;
-                Accel*=climate.traction();
-                travel=travel+Change.unit()*fminf(Accel*dt,Change.len());
-                if(!a.freeToAct()&&!a.mounted&&!(playerView&&a.swing))travel={};
-                walk(a,travel*(1-.162f*climate.water-.04f*climate.ice),dt);
                 float Rush=cap((dist-3.8f)/7);
                 float Enemy=dist>1.72f?2.12f:dist<1.36f?-1.f:0;
                 if(b.prone())Enemy=dist>1.42f?1.f:0.f;
@@ -1046,6 +1251,10 @@ struct Game {
             }else{
                 walk(a,wish*3.55f,dt);
                 walk(b,b.face*(card.ranked()?pace(b,dist):(dist>1.72f?2.12f:dist<1.36f?-1.f:0))+b.face.right()*(orbit*(style()==3?1.05f:.52f)),dt);
+            }
+            if(a.mounted){
+                rideContact(b);
+                if(card.teams())for(auto& lane:lanes)rideContact(lane.rival);
             }
             V separation=b.p-a.p;
             float overlap=(a.mounted?1.68f:1.04f)-separation.len();
