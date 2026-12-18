@@ -1,12 +1,39 @@
 // Included by FArenaRuntime only in development builds. -ArenaRingTest
 // stages two fighters and turns the ordinary player camera with real input.
 // File and framing checks cannot determine whether masonry is missing in a PNG.
+// Independent geometry for this particular idle, right-shoulder fixture.
+// Positions are in centimetres. Solve the wall intersection analytically
+// instead of repeating Frame's ten-step binary search.
+struct FRingOptics {
+    float EyeError=0,AxisError=0;
+    bool measured()const{return EyeError<.5f&&AxisError<.5f;}
+    static FRingOptics Measure(const Sand::Game& G,float Support,Sand::V EyeCm,Sand::V Optical){
+        using namespace Sand;
+        const V Pivot=G.a.p*100+Up*(Support+13);
+        const V Side=G.forward().right();
+        const V Ray=G.forward()*cosf(G.elevation)-Up*sinf(G.elevation);
+        const V Arm=Side*84-Ray*248;
+        const double Wall=G.radius()*100.+55.;
+        const double A=double(Arm.x)*Arm.x+double(Arm.y)*Arm.y;
+        const double B=double(Arm.x)*Pivot.x+double(Arm.y)*Pivot.y;
+        const double C=double(Pivot.x)*Pivot.x+double(Pivot.y)*Pivot.y-Wall*Wall;
+        const float Fraction=cap(float((sqrt(B*B-A*C)-B)/A));
+        // Compose retains 13% of the shoulder shift at the convergence
+        // plane, 70% of the boom ahead of the pivot. The view ray therefore
+        // cannot be compared directly with the fighter's horizontal heading.
+        const float Lower=74*cap(1-sq(Ray.z/.42f));
+        const V AimPoint=Pivot+Ray*(.70f*248)+Side*(.13f*dot(EyeCm-Pivot,Side))-cross(Ray,Side)*Lower;
+        return {(Pivot+Arm*Fraction-EyeCm).len(),((AimPoint-EyeCm).unit()-Optical).len()*800};
+    }
+};
+#if !defined(BBAEBIUS_RING_NATIVE)
 bool RingTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaRingTest"));
 struct FRingSweep {
     enum class ESite { Center, Gate, Along, Back, Deck };
     struct FView { const TCHAR* Name; ESite Site; int Bearing; };
     static constexpr int Count=16,Pan=8,Settle=15,WriteLimit=120;
     int Index=0,Age=0,Wait=0,Failures=0,Shots=0,Files=0;
+    Sand::V Requested{};
     bool Done=false;
     FString Pending;
     FDateTime Prior;
@@ -94,7 +121,7 @@ int RingKeys(){
         case Site::Deck:Origin=Facing*(-4.f)+Up*DeckZ;break;
         }
         G.a.p=Origin;G.b.p=Origin+Facing*8;
-        G.a.face=Facing;G.b.face=Facing*(-1.f);
+        S.Requested=Facing;G.a.face=Facing;G.b.face=Facing*(-1.f);
         G.yaw=atan2f(Facing.y,Facing.x)-Turn*(2.5f*S.Pan/60.f);
         G.elevation=View.Site==Site::Gate?-.12f:-.07f;
     }
@@ -131,14 +158,23 @@ void RingObserve(const FPerformer& Opponent,const FVector& Eye,const FVector& Ai
     S.Require(G.card.bridge()==Deck&&bool(Bridge.Owner)==Deck&&G.a.p.z==(Deck?Sand::DeckZ:0.f)&&
         G.a.p.z==G.b.p.z,TEXT("floor"));
     const FVector Forward=(Aim-Eye).GetSafeNormal();
-    const FVector Right=(FVector::UpVector^Forward).GetSafeNormal();
-    const FVector Up=Forward^Right;
+    FRotator View=Forward.Rotation();
+    View.Roll=Director.Bank;
+    const FVector Right=View.RotateVector(FVector::RightVector);
+    const FVector Up=View.RotateVector(FVector::UpVector);
+    S.Require(ViewWidth>0&&ViewHeight>0,TEXT("active_viewport"));
     const double Aspect=ViewWidth>0&&ViewHeight>0?double(ViewWidth)/ViewHeight:16./9.;
     const double HalfWidth=FMath::Tan(FMath::DegreesToRadians(Lens*.5f))*FMath::Clamp(Aspect,1.25,2.5)/1.77778;
     const double Height=Eye.Z-G.a.p.z*100.;
-    S.Require(Lens>60&&Lens<100&&Height>45&&Height<300&&
-        Eye.Size2D()<=G.radius()*100.+56.&&(Forward|WorldPoint(G.a.face))>99.,TEXT("player_camera"));
-    auto InFrame=[&](const FPerformer& Actor){
+    const float Pitch=S.Current().Site==FRingSweep::ESite::Gate?-.12f:-.07f;
+    S.Require((G.forward()-S.Requested).len()<.001f&&Sand::dot(G.a.face,S.Requested)>.99f&&
+        FMath::Abs(G.elevation-Pitch)<.001f,TEXT("pan_input"));
+    const auto Optics=FRingOptics::Measure(G,Director.Height,
+        {float(Eye.X),float(Eye.Y),float(Eye.Z)},{float(Forward.X),float(Forward.Y),float(Forward.Z)});
+    S.Require(Director.Mode==0&&Director.Shoulder==1&&Director.Distance==248&&
+        Director.GateOffset.IsNearlyZero()&&FMath::Abs(Lens-80)<.1f&&Height>45&&Height<300&&
+        Eye.Size2D()<=G.radius()*100.+56.&&Optics.measured(),TEXT("player_camera"));
+    auto InFrame=[&](const FPerformer& Actor,bool LeftOfCentre){
         const auto* Skin=Actor.Skin;
         if(!Skin||!Skin->IsRegistered()||!Skin->IsVisible()||!Skin->GetOwner()||Skin->GetOwner()->IsHidden())return false;
         const FVector Point=Skin->GetSocketLocation(TEXT("head"))-Eye;
@@ -146,11 +182,12 @@ void RingObserve(const FPerformer& Opponent,const FVector& Eye,const FVector& Ai
         if(Depth<=1.)return false;
         const double X=(Point|Right)/(Depth*HalfWidth)-Director.GateOffset.X;
         const double Y=(Point|Up)*Aspect/(Depth*HalfWidth)-Director.GateOffset.Y;
-        return FMath::Abs(X)<.98&&FMath::Abs(Y)<.98;
+        return FMath::Abs(X)<.98&&FMath::Abs(Y)<.98&&(LeftOfCentre?X<0:X>0);
     };
-    S.Require(InFrame(Hero),TEXT("hero_in_frame"));
-    S.Require(InFrame(Opponent),TEXT("rival_in_frame"));
-    UE_LOG(LogTemp,Display,TEXT("RING_SHOT case=%s frame=%d yaw=%.3f eye_cm=%.1f,%.1f,%.1f lens=%.1f gap_m=%.2f"),
-        S.Current().Name,CheckFrame,G.yaw,Eye.X,Eye.Y,Eye.Z,Lens,G.distance());
+    S.Require(InFrame(Hero,true),TEXT("hero_in_frame"));
+    S.Require(InFrame(Opponent,false),TEXT("rival_in_frame"));
+    UE_LOG(LogTemp,Display,TEXT("RING_SHOT case=%s frame=%d yaw=%.3f eye_cm=%.1f,%.1f,%.1f lens=%.1f gap_m=%.2f eye_err_cm=%.3f axis_err_cm=%.3f"),
+        S.Current().Name,CheckFrame,G.yaw,Eye.X,Eye.Y,Eye.Z,Lens,G.distance(),Optics.EyeError,Optics.AxisError);
     S.Capture();
 }
+#endif
