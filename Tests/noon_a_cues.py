@@ -16,6 +16,17 @@ def inspect(log, shots, pcm=None, expected_voices=None):
     require(len(banks) == 1 and banks[0][0] == '23' and banks[0][2] == '48000', 'instrument bank')
     if expected_voices is not None:
         require(int(banks[0][1]) == expected_voices, 'voice count')
+    if 'ARENA_STANDS ' in data:
+        require('ARENA_STANDS loaded=1 size=' in data, 'stand recording bank failed to bind')
+        points = re.findall(r'ARENA_STANDS frame=(\d+) (.+)', data)
+        require([n for n,_ in points] == ['736','1680','2448'], 'missing or duplicate stand samples')
+        before, centre, win = [dict((k,int(v)) for k,v in re.findall(r'(\w+)=(\d+)', row))
+                               for _,row in points]
+        require(before['boo']>0 and before['protest']>0 and before['win']==0, 'rim jeers')
+        require(centre['boo']>before['boo'] and centre['win']==0, 'centre jeers')
+        require(all(win[k]>0 for k in ('rise','win','whoop','clap','murmur')), 'victory layering')
+        require(0 < win['active'] <= 10,'excess or silent stand voices')
+        print('Recorded stand playback, rim and centre jeers, applause and victory validated')
     end = re.findall(r'ARENA_STAND_END ([^\r\n]+)', data)
     require(len(end) == 1 and 'STAND_FAIL' not in data, 'stand run failed or incomplete')
     fields = {k:int(v) for k,v in re.findall(r'([a-z]+)=(\d+)', end[0])}

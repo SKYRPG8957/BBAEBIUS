@@ -2,6 +2,8 @@
 // them, including the last queued render. Files are read once on startup.
 TArray<int16> InstrumentBank;
 TArray<uint8> SpeechBank;
+TArray<uint8> StandBank;
+Sand::StandSound Stands;
 Sand::SceneVoices Track;
 FCrowdStoneView CrowdStones;
 bool SilentDevice=FParse::Param(FCommandLine::Get(),TEXT("nosound"));
@@ -13,12 +15,25 @@ static FString CueText(std::string_view Span){
 void LoadTracks(){
     static_assert(sizeof(int16)==2,"BBS1");
 #if WITH_EDITOR
+    const FString CrowdFile=FPaths::ProjectSavedDir()/TEXT("Stand.bsc");
     const FString Instruments=FPaths::ProjectSavedDir()/TEXT("Battle.bbs");
     const FString Speech=FPaths::ProjectSavedDir()/TEXT("Voice/Arena.vox");
 #else
+    const FString CrowdFile=FPaths::Combine(FPlatformProcess::BaseDir(),TEXT("Stand.bsc"));
     const FString Instruments=FPaths::Combine(FPlatformProcess::BaseDir(),TEXT("Battle.bbs"));
     const FString Speech=FPaths::Combine(FPlatformProcess::BaseDir(),TEXT("Arena.vox"));
 #endif
+    const int64 CrowdSize=IFileManager::Get().FileSize(*CrowdFile);
+    if(CrowdSize>=16&&CrowdSize<=int64(Sand::StandSound::MaxBytes)){
+        TUniquePtr<FArchive> Reader(IFileManager::Get().CreateFileReader(*CrowdFile));
+        if(Reader&&Reader->TotalSize()==CrowdSize){
+            StandBank.SetNumUninitialized(int32(CrowdSize));
+            Reader->Serialize(StandBank.GetData(),CrowdSize);
+            if(Reader->IsError()||!Stands.bind(StandBank.GetData(),StandBank.Num()))StandBank.Empty();
+        }
+    }
+    if(CrowdSize>=0&&!StandBank.Num())UE_LOG(LogTemp,Warning,TEXT("Invalid Stand.bsc. Keeping stadium ambience."));
+    UE_LOG(LogTemp,Display,TEXT("ARENA_STANDS loaded=%d size=%d"),int32(Stands.ready()),StandBank.Num());
     constexpr int32 Words=Sand::BattleScore::BankWords;
     const int64 Length=IFileManager::Get().FileSize(*Instruments);
     bool Bound=false;
@@ -66,10 +81,22 @@ void SpectatorSound(){
 }
 void SceneSound(){
     SyncTrack();
+    Stands.update(Duel,Spectators,Track.space,Paused,Tune.foley);
+#if !UE_BUILD_SHIPPING
+    if(StandCheck&&(CheckFrame==2448||CheckFrame==736||CheckFrame==1680)){
+        const auto& Activity=Stands.activity();
+        const auto& Started=Activity.starts;
+        UE_LOG(LogTemp,Display,TEXT("ARENA_STANDS frame=%d active=%u rise=%u win=%u protest=%u boo=%u whoop=%u clap=%u murmur=%u"),
+            CheckFrame,Activity.playing,Started[0],Started[1],Started[2],Started[3],Started[4],Started[5],Started[6]);
+    }
+#endif
     if(Paused)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
     else if(Boss.active()&&Boss.call)Track.introduce(Duel.level);
     else if(InArmory())Track.merchant(Visit);
     else Track.contact(Duel);
 }
-void MixVoices(int16* Stereo,int Frames){Track.mix(Stereo,Frames,Muted);}
+void MixVoices(int16* Stereo,int Frames){
+    Stands.mix(Stereo,Frames,Muted);
+    Track.mix(Stereo,Frames,Muted);
+}
