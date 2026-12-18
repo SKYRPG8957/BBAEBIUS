@@ -491,6 +491,7 @@ struct FArenaRuntime
     FPerformer EndingMinwoo;
     FVector FallenFocus=FVector::ZeroVector;
     unsigned FallenBout=0;
+    Sand::StoryEpilogue::LastMotion LastFall;
     bool ShowEpilogue=false;
 #if !UE_BUILD_SHIPPING
     const bool NoonCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaNoonCheck"));
@@ -570,9 +571,9 @@ struct FArenaRuntime
                 Replay.Fail("reel_outcome",Duel,CheckFrame,true);
                 return;
             }
-            const FString Track=Dir/TEXT("Soundtrack.pcm");
-            if(Soundtrack.Num()!=Replay.Shots*1600||!FFileHelper::SaveArrayToFile(Soundtrack,*Track)||
-                IFileManager::Get().FileSize(*Track)!=Soundtrack.Num())Replay.Fail("soundtrack",Duel,CheckFrame,true);
+            const FString ReelPath=Dir/TEXT("Soundtrack.pcm");
+            if(Soundtrack.Num()!=Replay.Shots*1600||!FFileHelper::SaveArrayToFile(Soundtrack,*ReelPath)||
+                IFileManager::Get().FileSize(*ReelPath)!=Soundtrack.Num())Replay.Fail("soundtrack",Duel,CheckFrame,true);
         }
     }
     bool Injury=FParse::Param(FCommandLine::Get(),TEXT("ArenaInjury"));
@@ -1642,6 +1643,11 @@ void AArenaHUD::BeginPlay()
         UE_LOG(LogTemp,Display,TEXT("ARENA_FOLEY takes=%d hz=%d"),Sand::CloseFoley::Count,Sand::CloseFoley::Rate);
     }else{UE_LOG(LogTemp,Warning,TEXT("No valid Close.fol - using the procedural bed."));}
     Runtime->LoadTracks();
+#if WITH_EDITOR
+    Runtime->EndingAudio.Load(FPaths::ProjectSavedDir()/TEXT("Voice"));
+#else
+    Runtime->EndingAudio.Load(FPlatformProcess::BaseDir());
+#endif
     CrowdSound->SetSampleRate(Sand::CloseFoley::Rate);
     CrowdSound->NumChannels=2;
     CrowdSound->Duration=INDEFINITELY_LOOPING_DURATION;
@@ -1831,9 +1837,23 @@ void AArenaHUD::Tick(float DeltaSeconds)
                     Runtime->FallenFocus=Runtime->FallenBout==Game.boutId
                         ?FMath::VInterpTo(Runtime->FallenFocus,Target,Dt,7.f):Target;
                     Runtime->FallenBout=Game.boutId;
-                    const auto Shot=Runtime->Curtain.camera(Game);
-                    const FVector Offset=WorldPoint(Shot.eye-Shot.aim)+FVector(0,-28,50);
-                    ViewCamera->SetActorLocationAndRotation(Runtime->FallenFocus+Offset,(-Offset).Rotation());
+                    auto Point=[](const FVector& V){return Sand::V{float(V.X*.01),float(V.Y*.01),float(V.Z*.01)};};
+                    Sand::V Extents[10]{};
+                    int Count=0;
+                    auto AddPoint=[&](const FVector& Where){
+                        if(!Where.ContainsNaN()&&Count<10)Extents[Count++]=Point(Where);
+                    };
+                    auto* Body=Runtime->Hero.Skin;
+                    for(FName Bone : {FName("pelvis"),FName("spine_01"),FName("neck_01"),FName("head"),
+                            FName("hand_l"),FName("hand_r"),FName("foot_l"),FName("foot_r")}){
+                        if(Body->DoesSocketExist(Bone)&&!Body->IsBoneHiddenByName(Bone))
+                            AddPoint(Body->GetSocketLocation(Bone));
+                    }
+                    for(auto* Item:{Runtime->Hero.Sword,Runtime->Hero.Shield})
+                        if(Item&&Item->IsVisible())AddPoint(Item->GetComponentLocation());
+                    const auto Shot=Runtime->Curtain.follow(Game,Point(Runtime->FallenFocus),Extents,Count);
+                    const FVector ShotEye=WorldPoint(Shot.eye);
+                    ViewCamera->SetActorLocationAndRotation(ShotEye,(WorldPoint(Shot.aim)-ShotEye).Rotation());
                 }
             }
             Runtime->Audio(CrowdSound);return;
@@ -1882,6 +1902,17 @@ void AArenaHUD::Tick(float DeltaSeconds)
             Runtime->Clock,Dt,Runtime->Title,0);
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
+    if(!Runtime->Title&&!Runtime->Arrival.active()&&!ShowingBoss&&Game.phase==Sand::Fight){
+        auto RefineContact=[](FPerformer& Actor,const Sand::Fighter& F){
+            if(!Actor.Pose||Actor.Fallen||!F.touchSerial||F.hp<=0)return;
+            const auto& Event=F.touch(F.touchSerial);
+            if(Event.serial==F.touchSerial&&!Event.guarded&&!Event.parried&&
+               Event.depth>0&&Event.measured.valid())
+                Actor.Pose->Body.refine(F,Sand::HitMark::measured(Event.measured,Event.depth));
+        };
+        RefineContact(Hero,Game.a);
+        RefineContact(Rival,Game.b);
+    }
     // The mixer owns the breath clock. Read its last completed sample
     // for both actors, including when playback is muted.
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Game.phase==Sand::Fight){
@@ -1915,6 +1946,14 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(Rival.Pose)Rival.Pose->Cue.kick=Runtime->Blade.kick(Game,Game.b);
     }
     Hero.Weapons(Game.a,Game.b,Game.debris[3]);
+    if(Game.extendedStory&&Hero.Skin&&Hero.Fallen){
+        Runtime->LastFall.release(Game,Hero.Skin->IsSimulatingPhysics(TEXT("pelvis")),Runtime->Paused,
+            [&](const char* BoneName,Sand::V Velocity){
+                const FName Site(BoneName);
+                if(Hero.Skin->IsSimulatingPhysics(Site))
+                    Hero.Skin->AddImpulse(WorldPoint(Velocity),Site,true);
+            });
+    }
     // During the held pose C08a still owns the attachment. Turn the held
     // weapon with the same C04 cue as the wrist. No sweep before release.
     if(Game.traceMelee&&!Runtime->Title&&!AtCourt&&!ShowingBoss&&Game.a.held&&
