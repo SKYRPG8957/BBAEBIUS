@@ -675,7 +675,7 @@ struct GripFit {
     // The palm and the wrist (including the anti-snag limit) are final.
     // Only swivel the elbow on the shoulder-to-wrist circle. Positive depth
     // runs from the grip towards the opponent, in component centimetres.
-    void shelter(V shoulder,V elbow,V wrist,V offset,V normal,float halfHeight){
+    void shelter(V shoulder,V elbow,V wrist,V offset,V normal,float halfHeight,V rimTravel={}){
         const V from=ready?joint:elbow,tip=ready?end:wrist;
         if(!(halfHeight>20&&halfHeight<65&&normal.len()>.99f&&normal.len()<1.01f&&
              offset.len()>7&&offset.len()<10))return;
@@ -696,7 +696,17 @@ struct GripFit {
         // Allow for a rolled rim and the brass strap fasteners. The round
         // board has a 5 mm rear rivet in addition to the curved wood.
         const float margin=halfHeight>=30&&halfHeight<42?.9f:.4f;
-        const float limit=fminf(rim-7.f-margin,(back-margin-outer-band*hand)/(1-band));
+        // During guard release a moving side lip can reach the forearm one
+        // update before the next pose. Only allow motion towards the arm to
+        // tighten the existing plane, never relax the current clearance.
+        // The moving lip meets a narrower section (up to 5.84 cm in
+        // the contact samples). Use 5.9 cm there, spending the spare
+        // clearance of the static envelope before moving the elbow.
+        const float spare=7.f+margin-5.9f;
+        // Bound the extra depth at low frame rates. The original reach
+        // and swivel limits still govern the joint on its circle.
+        const float approach=cap(dot(from-grip,rimTravel)-spare,0,2.6f);
+        const float limit=fminf(rim-7.f-margin,(back-margin-outer-band*hand)/(1-band))-approach;
         const float depth=dot(from-grip,normal);
         if(!(depth>limit))return;
         const V line=span.unit(),base=shoulder+line*dot(line,from-shoulder);
@@ -723,6 +733,21 @@ struct GripAim {
     bool cutting=false,braced=false;
     V normal{};
     float halfHeight=0;
+    V rimTravel{};
+    void trackRim(const GripAim& last,int current,int previous,float blend,float brace,float dt){
+        // Only the full-height tower returning from guard. A missing,
+        // changed or abruptly reoriented board breaks the two-sample arc.
+        rimTravel={};
+        // BossEntrance::bind lowers the board with exactly 1 - Mix.
+        // In live play, the guard and take blend have independent clocks.
+        if(!(current==BossEntrance::Idle&&previous==BossEntrance::Guard&&dt>0&&dt<=.05f&&
+             blend>0&&blend<1&&fabsf(brace-(1-blend))<.0001f&&
+             halfHeight>52&&fabsf(halfHeight-last.halfHeight)<.01f&&weight>0&&last.weight>0))return;
+        const float cosine=dot(normal,last.normal);
+        // Reflect the previous normal across the current one to advance
+        // by its last observed angle in component space.
+        if(cosine>.96f&&cosine<1)rimTravel=normal*(2*cosine-1)-last.normal;
+    }
     static GripAim read(V local,V direction,bool left,const PerformanceCue& cue,
                         int current,int previous,float blend,float stride){
         using B=BossEntrance;
@@ -873,6 +898,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
+        const auto PriorShield=ShieldHand;
         WeaponHand={};ShieldHand={};
         WeaponHistory.Begin(Dt);ShieldHistory.Begin(Dt);
         HurtBase=nullptr;
@@ -982,6 +1008,7 @@ struct FCastProxy final : FAnimInstanceProxy {
                 const auto Face=Skin->GetComponentTransform().InverseTransformVectorNoScale(Item->GetUpVector());
                 ShieldHand.normal=Point(Face);
                 ShieldHand.halfHeight=float(Item->CalcBounds(FTransform::Identity).BoxExtent.X);
+                ShieldHand.trackRim(PriorShield,State->Current,State->Previous,State->Mix,State->Weight,Dt);
             }
         }
     }
@@ -1091,7 +1118,8 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         if(!ElbowOnly)Fit.tuck(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Root==13?-1.f:1.f);
         if(Root==13)
-            Fit.shelter(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Aim.normal,Aim.halfHeight);
+            Fit.shelter(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),
+                        Aim.normal,Aim.halfHeight,Aim.rimTravel);
         if(!Fit.ready)return;
         const auto NewUpper=(Vector(Fit.joint)-Shoulder).GetSafeNormal();
         const auto NewLower=(Vector(Fit.end)-Vector(Fit.joint)).GetSafeNormal();
