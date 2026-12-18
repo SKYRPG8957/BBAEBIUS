@@ -1,5 +1,9 @@
 # BBAEBIUS 공동 작업 지침
 
+## 중간저장본에서 재개한 CP 작업
+
+이 브랜치에서 CP 작업을 배정받는 세션은 [팀 안내 맨 위](Docs/TEAM.md)의 CP 절차를 따른다. 신규 배정 기준은 `codex/checkpoint-team-c923`의 고정 커밋이고 실시간 표는 `team/queue`의 `checkpoint`다. 아래 main 기반 배정 절차는 이전 라운드 참고용이다. 공통부 통합은 총괄이 맡는다.
+
 ## 팀 작업을 배정받아 시작하라는 요청
 
 - [팀 안내](Docs/TEAM.md)와 [실시간 배정표](https://github.com/SKYRPG8957/BBAEBIUS/blob/team/queue/Docs/Assignments.json)를 먼저 확인한다. 일반 코드 검토, 개별 기능 요청과 팀 연속 작업을 구분한다. 세션마다 독립 복제본을 유지한다.

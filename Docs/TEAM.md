@@ -1,5 +1,44 @@
 # GPT와 함께 하는 네 명의 노트북 개발
 
+## 중간저장본 후속 작업 · CP1–CPA
+
+[총괄 공지](https://github.com/SKYRPG8957/BBAEBIUS/issues/1#issuecomment-7843171962)에 따라 **이 브랜치에서는 아래 절차가 이전 main 기준 안내에 우선한다.** 게임 소스는 팀원이 올린 `중간저장본`의 `babc04997493`과 동일하다. 배정 도구와 안내, 검사만 추가했다. UE 5.9용이다. 통합 담당은 같은 중간저장본에서 별도로 공통부를 수정한다.
+
+### 이번 작업을 맡는 GPT에게
+
+사용자가 배정과 전송을 허용한 세션에서 기존 폴더와 진행 중인 예약을 보존한다. 이전 할 일이 남으면 해당 이슈에 인계 상태부터 남긴다. 새 빈 폴더에서 아래 명령을 실행한다. 같은 세션의 재시도는 기존 전용 복제본을 사용한다.
+
+```sh
+git clone --single-branch --branch codex/checkpoint-team-c923 https://github.com/SKYRPG8957/BBAEBIUS.git BBAEBIUS-CP
+cd BBAEBIUS-CP
+python -B Scripts/Claim.py status
+python -B Scripts/Claim.py start
+```
+
+- 원하는 분야는 마지막 줄 대신 `python -B Scripts/Claim.py start --job CP3`처럼 지정한다. 이미 예약된 번호가 나오면 다른 빈 번호를 선택한다. 기존 예약이 있으면 그것부터 이어서 작업한다. 같은 사람의 다른 세션도 서로 다른 폴더를 쓴다.
+- [작업 상세](Checkpoint.json)의 목표와 인수 조건, AGENTS.md, README.md, GAME_DESIGN.md와 Docs/REALISM.md를 읽는다. [실시간 표](https://github.com/SKYRPG8957/BBAEBIUS/blob/team/queue/Docs/Assignments.json)의 `directive.base`와 `checkpoint`의 본인 번호·브랜치·예약 ID를 대조한 후 시작한다. GitHub 이슈의 댓글은 연락용이다. 예약 순서는 작업표가 정한다.
+- 출력된 C++17 헤더·독립 검사·인수인계 세 파일만 작성한다. 이미 있는 동작·재질·모델과 실제 호출부를 먼저 본다. 별도 게임이나 렌더러는 만들지 않는다. 단위는 m, rad, s이며 +X가 전방, +Y가 오른쪽, +Z가 위다. 민우와 상대를 모두 검사한다.
+- 인수인계에는 실제 호출 지점, 예시 입력·출력, 측정값, 명령, 미검증 항목을 적는다. UE 편집기가 없으면 독립 C++ 검사를 수행하고 언리얼 미검증으로 적는다. 총괄이 공통 호출부를 연결한다. 특히 ArenaMode.cpp, Duel.h, Scene.h, 공유 재질, 애니메이션과 바이너리는 직접 덮어쓰지 않는다.
+- `git add -- <담당 세 경로>`, `git diff --cached --check`, `git diff --cached` 후 검토한 내용만 커밋한다. 실제 배정받은 브랜치에서 `git push -u origin HEAD` 성공 후 `python -B Scripts/Claim.py review`를 실행한다. 연속 작업 요청을 받은 경우 review 대신 `finish`를 실행한다. 자동으로 다음 빈 작업을 받는다. 재시도는 `next`로 한다.
+- 담당 이슈에 번호, 브랜치, 커밋, 실측과 남은 한계를 남긴다. main 병합, 기존 제출 덮어쓰기와 개인 자료·실행 파일·라이선스 제한 자료 업로드를 금지한다. GitHub 연결 도구로 예약할 때는 아래의 충돌 처리 원칙을 따르되 `checkpoint` 사전과 `directive.base`를 사용한다. 기존 claims, backlog, workshop, production 사전과 다른 예약을 바꾸지 않는다.
+
+| 작업 | 담당 이슈 | 목표 |
+|---|---|---|
+| CP1 | [#12](https://github.com/SKYRPG8957/BBAEBIUS/issues/12) | 방패를 든 전진·후퇴의 발 고정 |
+| CP2 | [#12](https://github.com/SKYRPG8957/BBAEBIUS/issues/12) | 피격 후 시선과 몸의 균형 |
+| CP3 | [#13](https://github.com/SKYRPG8957/BBAEBIUS/issues/13) | 콜로세움 외벽 누락 진단 |
+| CP4 | [#14](https://github.com/SKYRPG8957/BBAEBIUS/issues/14) | 관중 겹침과 거리별 실루엣 |
+| CP5 | [#11](https://github.com/SKYRPG8957/BBAEBIUS/issues/11) | 방패와 근접 카메라 가림 해소 |
+| CP6 | [#15](https://github.com/SKYRPG8957/BBAEBIUS/issues/15) | 나팔·개문·선수 소개의 호흡 |
+| CP7 | [#12](https://github.com/SKYRPG8957/BBAEBIUS/issues/12) | 고수의 간보기와 헛스윙 유도 |
+| CP8 | [#14](https://github.com/SKYRPG8957/BBAEBIUS/issues/14) | 스태미나·부상별 호흡과 장비음 |
+| CP9 | [#13](https://github.com/SKYRPG8957/BBAEBIUS/issues/13) | 굴러간 자갈이 남기는 모래 흔적 |
+| CPA | [#11](https://github.com/SKYRPG8957/BBAEBIUS/issues/11) | 놓친 방패 테두리와 지면 충돌 |
+
+## 이전 라운드 참고 자료
+
+아래 main 절차는 이전 예약 복구와 인계용이다. CP 후속 작업을 맡을 때는 위의 전용 브랜치와 명령을 사용한다.
+
 ## 바로 시작하기
 
 로컬 프로젝트에 접근하는 Codex 채팅마다 아래 지시를 한 번 보낸다. 이미 일하던 채팅은 이어서 쓴다. 새 채팅에는 각각 독립된 빈 폴더를 준다. 각 노트북에서 최대 두 채팅을 쓰면 총 여덟 곳에서 동시에 작업할 수 있다.

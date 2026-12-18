@@ -29,6 +29,20 @@ if (len(JOBS) != len(SPEC["jobs"]) + len(EXTRA) + len(WORKSHOP) or
 DELIVERY = "Docs/Production.json"
 MANIFEST = json.loads((ROOT / DELIVERY).read_text(encoding="utf-8-sig"))
 PRODUCTION = {}
+BATCH_FILE = ROOT / "Docs/Checkpoint.json"
+BATCH = json.loads(BATCH_FILE.read_text(encoding="utf-8-sig")) if BATCH_FILE.is_file() else {}
+START_BRANCH = BATCH.get("branch", "main")
+FOCUS = BATCH.get("jobs", {})
+if BATCH:
+    if (not re.fullmatch("codex/[a-z0-9-]+", START_BRANCH) or not FOCUS or
+            set(FOCUS).intersection(JOBS) or
+            any(not re.fullmatch("CP[A-Z0-9]{1,3}", k) or
+                not re.fullmatch("[A-Z][A-Za-z0-9]{1,63}", v["module"]) or
+                not re.fullmatch("[a-z][a-z0-9_]{1,63}", v["test"]) or
+                not all(v.get(field) for field in ("title", "goal", "accept", "issue"))
+                for k, v in FOCUS.items())):
+        raise ValueError("Invalid checkpoint work list.")
+    JOBS.update(FOCUS)
 ROUND = SPEC["round"]
 FILE = "Docs/Assignments.json"
 REF = "refs/heads/team/queue"
@@ -133,7 +147,10 @@ def unpack(board):
             not isinstance(workshop, dict) or not set(workshop).issubset(WORKSHOP) or
             not set(core).issubset(SPEC["jobs"]) or not set(extra).issubset(EXTRA)):
         fail("작업 목록이 다릅니다. 최신 main의 Docs/TEAM.md를 확인하세요.")
-    board["claims"] = {**core, **extra, **workshop, **production}
+    checkpoint = board.pop("checkpoint", {}) if BATCH else {}
+    if not isinstance(checkpoint, dict) or not set(checkpoint).issubset(FOCUS):
+        fail("Checkpoint assignments changed. Preserve your existing checkout.")
+    board["claims"] = {**core, **extra, **workshop, **production, **checkpoint}
     return validate(board)
 
 
@@ -149,6 +166,8 @@ def pack(board):
     production = {k: v for k, v in board["claims"].items() if k in PRODUCTION}
     if production:
         data["production"] = production
+    if BATCH:
+        data["checkpoint"] = {k: v for k, v in board["claims"].items() if k in FOCUS}
     return data
 
 
@@ -200,6 +219,8 @@ def describe(seat, value):
         print("제출 완료", value.get("revision", ""))
         print("이 브랜치를 보존하고 연속 작업이면 지금 python Scripts/Claim.py next 를 실행하세요.")
         return
+    if seat in FOCUS:
+        print("중간저장본 후속 · 담당 이슈 #" + str(job["issue"]))
     if seat in WORKSHOP or seat in PRODUCTION:
         spec = CATALOG if seat in WORKSHOP else MANIFEST
         print("공통 제작 방식", spec["goal"])
@@ -210,9 +231,9 @@ def describe(seat, value):
     print("지금 구현하고 테스트하세요. 전송 후 연속 작업은 python Scripts/Claim.py finish, 한 건만 제출할 때는 review 를 실행하세요.")
 
 
-def main_head():
-    track = "refs/remotes/origin/main"
-    git("fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/main:" + track)
+def baseline_head():
+    track = "refs/remotes/origin/" + START_BRANCH
+    git("fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/" + START_BRANCH + ":" + track)
     return git("rev-parse", track)
 
 
@@ -237,15 +258,15 @@ def can_leave(previous, base):
         if branch == previous["branch"]:
             if head != revision:
                 fail("현재 커밋이 제출본과 다릅니다. 추가 작업을 확인하세요.")
-        elif branch not in ("main", "") or head != base:
+        elif branch not in (START_BRANCH, "") or head != base:
             fail("현재 브랜치가 제출본 또는 최신 main과 다릅니다.")
         local = git("rev-parse", "--verify", "refs/heads/" + previous["branch"], allow=True)
         if local and local != revision:
             fail("이전 작업의 로컬 브랜치에 다른 커밋이 있습니다. 먼저 확인하세요.")
         if previous["state"] == "review" and not matches_remote(previous, revision):
             fail("제출한 브랜치가 원격 검토본과 다릅니다. 먼저 확인하세요.")
-    elif branch not in ("main", "team/ue59", "") or head != base:
-        fail("최신 main의 깨끗한 전용 복제본에서 시작하세요.")
+    elif branch not in (START_BRANCH, "team/ue59", "") or head != base:
+        fail("안내된 기준 브랜치의 깨끗한 전용 복제본에서 시작하세요.")
 
 
 def bind(seat, item, previous):
@@ -263,7 +284,7 @@ def bind(seat, item, previous):
     describe(seat, item)
 
 
-def reserve(jobs, supplied):
+def reserve(jobs, supplied, choice, directive):
     current = config("ticket")
     prior = holds(jobs, current)
     pending = config("pending")
@@ -290,16 +311,25 @@ def reserve(jobs, supplied):
         item = jobs[seat]
         if item["state"] != "active":
             fail("이미 제출한 작업입니다. 연속 작업은 next 를 실행하세요.")
-        if git("branch", "--show-current") != item["branch"] and main_head() != item["base"]:
+        if git("branch", "--show-current") != item["branch"] and baseline_head() != item["base"]:
             # The reservation is durable. Fetch main for its history, keep the recorded base.
             git("rev-parse", "--verify", item["base"] + "^{commit}")
         config("pending", target)
         return bind(seat, item, previous)
     if supplied:
         fail("No confirmed reservation with that ticket.")
-    base = main_head()
+    base = baseline_head()
     refresh_manifest(base)
-    seat = next((s for s in JOBS if s not in jobs), "")
+    if BATCH:
+        if (directive.get("mode") != "checkpoint" or directive.get("accept_new") is not True or
+                directive.get("base") != base or directive.get("branch") != START_BRANCH or
+                json.loads(git("show", base + ":Docs/Checkpoint.json")) != BATCH):
+            fail("기준 커밋 또는 신규 배정 상태가 바뀌었습니다. team/queue와 #1을 확인하세요.")
+        if choice and choice not in FOCUS:
+            fail("Unknown checkpoint job. Use status.")
+        if choice and choice in jobs:
+            fail("이미 배정된 작업입니다. status에서 빈 번호를 확인하세요.")
+    seat = choice or next((s for s in (FOCUS or JOBS) if s not in jobs), "")
     if not seat:
         raise NoVacancy("All jobs already assigned. 빈 작업이 없습니다. 기존 브랜치를 보존했습니다.")
     can_leave(previous, base)
@@ -312,9 +342,9 @@ def reserve(jobs, supplied):
     return seat, token, previous
 
 
-def run(action, supplied):
+def run(action, supplied, choice=None):
     verify_origin()
-    refresh_manifest(main_head())
+    refresh_manifest(baseline_head())
     if action == "finish":
         # Review and reserve use two independent, acknowledged pushes. If
         # the connection drops between them, next recovers the same ticket.
@@ -337,7 +367,9 @@ def run(action, supplied):
         return
     if action == "status":
         _, board = read()
-        for key, job in JOBS.items():
+        if BATCH:
+            print(START_BRANCH, board.get("directive", {}).get("base", "대기"))
+        for key, job in (FOCUS or JOBS).items():
             entry = board["claims"].get(key, {})
             print(key, entry.get("state", "available"), job["title"], entry.get("branch", ""))
         return
@@ -345,7 +377,7 @@ def run(action, supplied):
         parent, board = read()
         jobs = board["claims"]
         if action in ("start", "next", "bind"):
-            result = reserve(jobs, supplied)
+            result = reserve(jobs, supplied, choice, board.get("directive", {}))
             if not result:
                 return
             seat, token, previous = result
@@ -399,7 +431,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["status", "start", "next", "bind", "review", "finish", "release"])
     parser.add_argument("--ticket", help="Public reservation ID, only for the GitHub connector bind flow.")
+    parser.add_argument("--job", type=str.upper, help="Choose one open checkpoint ID, such as CP1.")
     args = parser.parse_args()
+    if args.job and (not BATCH or args.action not in ("start", "next")):
+        fail("Only checkpoint start/next accepts --job.")
     if bool(args.ticket) != (args.action == "bind"):
         fail("Only bind accepts and requires a connector ticket.")
     # Fresh clones are the unit of isolation. Avoid simultaneous assignment from
@@ -413,7 +448,7 @@ def main():
         else:
             import fcntl
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run(args.action, args.ticket)
+        run(args.action, args.ticket, args.job)
 
 
 if __name__ == "__main__":
