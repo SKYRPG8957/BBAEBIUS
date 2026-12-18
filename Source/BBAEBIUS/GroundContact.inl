@@ -18,11 +18,11 @@ struct FGroundContact {
             Previous.Reset();Sway={};
             return;
         }
-        Frame.Shuffle=!F.swing&&!F.held&&!F.stun&&!F.broken;
-        Frame.Speed=F.speed;
+        Frame.Observe(F);
         auto* Skin=Cast.Skin;
         const FVector Root=Skin->GetComponentLocation();
-        if(FMath::Abs(Root.Z)<3.)Frame.Stones=Terrain.nearby(float(Root.X),float(Root.Y));
+        if(!Frame.InAir&&FMath::Abs(Root.Z)<3.)
+            Frame.Stones=Terrain.nearby(float(Root.X),float(Root.Y));
         const FVector Forward=WorldPoint(F.face)*.01,Right=WorldPoint(F.face.right())*.01;
         const bool First=Previous.Get()!=Skin||LastRound>Game.roundTime||Dt>.15f||
             FVector::DistSquared(LastRoot,Root)>FMath::Square(130.);
