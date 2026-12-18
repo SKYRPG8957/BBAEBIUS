@@ -1,9 +1,170 @@
 #include "FallingBlade.h"
+#include "StrikePath.h"
+#include "Performance.h"
 
-// One sampler for each live pair of weapon and target. This path only
-// evaluates a falling fighter's equipment. Game::strike owns normal attacks.
+namespace Sand {
+// One game-thread history per stable attacker/victim pair. A change of
+// viewpoint invalidates the kinematics, never the consumed contact.
+class MeasuredStrike {
+public:
+    struct Pose {
+        StrikePath::Frame frame{};
+        AttackMotion motion{};
+        unsigned weaponId=0,bodyId=0,shieldId=0;
+        float remaining=0,ground=0; // swing countdown in seconds, floor Z in world metres
+    };
+    void reset(){*this=MeasuredStrike{};}
+    void cut(){have=false;}
+    bool grounded()const{return stopped;}
+
+    // Supply the entire attack, including preparation, after both rigs were
+    // evaluated. Tick advances once per simulation step, not per render pass.
+    bool sample(StrikePath::Action action,std::uint64_t tick,const Pose& now,float dt,StrikePath::Hit& hit){
+        hit={};
+        if(seen&&(action.bout<last.bout||(action.bout==last.bout&&
+            (tick<=step||action.swing<last.swing))))return false;
+        const bool next=!seen||action.bout!=last.bout||action.swing!=last.swing;
+        if(next)stopped=false;
+        const bool adjacent=have&&!next&&tick==step+1&&action.owner==last.owner&&action.victim==last.victim;
+        last=action;step=tick;seen=true;
+        have=action.active&&action.owner!=action.victim&&!stopped&&dt>=.000001f&&dt<=.125f&&
+             std::isfinite(action.power)&&valid(now);
+        if(!have)return false;
+        bool found=false;
+        if(adjacent&&prior.weaponId==now.weaponId&&prior.bodyId==now.bodyId&&
+           prior.shieldId==now.shieldId&&prior.frame.rig.level==now.frame.rig.level&&
+           now.motion.line==prior.motion.line&&prior.remaining>now.remaining&&
+           prior.remaining-now.remaining<=dt+.0001f){
+            const auto span=now.motion.window(prior.remaining,now.remaining);
+            if(span.valid()&&dt*(span.to-span.from)>=.000001f)
+                found=trace(action,now,span,dt,hit);
+        }
+        prior=now;
+        return found;
+    }
+private:
+    using Region=FallingBlade::Region;
+    StrikePath path;
+    Pose prior{};
+    StrikePath::Action last{};
+    std::uint64_t step=0;
+    bool seen=false,have=false,stopped=false;
+
+    static bool finite(V p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
+    static bool usable(Segment s){
+        return finite(s.a)&&finite(s.b)&&s.radius>0&&s.radius<=1&&(s.b-s.a).len()<=3;
+    }
+    static bool valid(const Pose& p){
+        const auto& r=p.frame.rig;
+        if(!(p.remaining>0&&std::isfinite(p.remaining)&&std::isfinite(p.ground)&&finite(p.frame.hand))||
+           p.motion.line==AttackMotion::Line::None||p.motion.line==AttackMotion::Line::Shield||
+           !(p.motion.lead>0&&p.motion.follow>0&&p.motion.lead<1&&p.motion.follow<1)||
+           r.extras<0||r.extras>2||r.count<1||r.count>24)return false;
+        for(int i=0;i<=r.extras;++i)if(!usable(r.edge(i)))return false;
+        for(int i=0;i<r.count;++i)if(!usable(r.body[i].axis))return false;
+        return true;
+    }
+    static bool consecutive(Segment a,Segment b,float limit){
+        return fabsf(a.radius-b.radius)<.0001f&&(b.a-a.a).len()<=limit&&(b.b-a.b).len()<=limit;
+    }
+
+    // Match C03's hand-centred spherical interpolation at a window cut.
+    // Chords would shorten a polearm and miss a floor scrape between poses.
+    struct Arc {
+        V hand,delta,from,to;
+        float angle=0,r=0,s=0,ground=0,rise=0,bend=0;
+        bool init(const Pose& a,const Pose& b,V p,V q,float radius){
+            hand=a.frame.hand;delta=b.frame.hand-hand;
+            from=p-hand;to=q-b.frame.hand;r=from.len();s=to.len();
+            if(!(r>.0001f&&s>.0001f&&r<=3&&s<=3))return false;
+            angle=atan2f(cross(from,to).len(),dot(from,to));
+            if(angle>2.94f)return false;
+            ground=a.ground+radius;rise=b.ground-a.ground;
+            bend=angle<.001f?0:angle*(angle*fmaxf(r,s)+2*fabsf(s-r));
+            return true;
+        }
+        V at(float t)const{
+            V v=angle<.001f?mix(from,to,t):
+                (from.unit()*sinf((1-t)*angle)+to.unit()*sinf(t*angle))*
+                (((1-t)*r+t*s)/sinf(angle));
+            return hand+delta*t+v;
+        }
+        float gap(float t)const{return at(t).z-ground-rise*t;}
+        bool floor(float lo,float hi,float a,float b)const{
+            // Linear floor and hand motion. For the remaining rotating
+            // offset the maximum deviation from a chord is |p''| dt²/8.
+            const float least=fminf(a,b),error=bend*sq(hi-lo)*.125f;
+            if(least>.00002f+error)return false;
+            if(least<=.00002f||error<.000005f)return true;
+            const float mid=.5f*(lo+hi),z=gap(mid);
+            return floor(lo,mid,a,z)||floor(mid,hi,z,b);
+        }
+        bool floor(float lo,float hi)const{return floor(lo,hi,gap(lo),gap(hi));}
+    };
+
+    bool trace(const StrikePath::Action& action,const Pose& now,AttackMotion::Window span,
+               float dt,StrikePath::Hit& hit){
+        const auto& first=prior.frame.rig;
+        const auto& lastRig=now.frame.rig;
+        if(first.extras!=lastRig.extras||(prior.frame.hand-now.frame.hand).len()>1.85f)return false;
+        StrikePath::Frame a{},b{};
+        a.hand=mix(prior.frame.hand,now.frame.hand,span.from);
+        b.hand=mix(prior.frame.hand,now.frame.hand,span.to);
+        a.rig.extras=b.rig.extras=first.extras;
+        Arc arcs[6];
+        for(int i=0;i<=first.extras;++i){
+            const auto old=first.edge(i),cur=lastRig.edge(i);
+            auto& base=arcs[2*i];auto& tip=arcs[2*i+1];
+            if(!consecutive(old,cur,3.05f)||fabsf((old.b-old.a).len()-(cur.b-cur.a).len())>.04f||
+               !base.init(prior,now,old.a,cur.a,cur.radius)||!tip.init(prior,now,old.b,cur.b,cur.radius))
+                return false;
+            auto slice=[&](float t){return Segment{base.at(t),tip.at(t),cur.radius};};
+            (i?a.rig.extra[i-1]:a.rig.blade)=slice(span.from);
+            (i?b.rig.extra[i-1]:b.rig.blade)=slice(span.to);
+        }
+        // Bone IDs survive hidden limbs, removal of a region and reordering.
+        // A new guard needs both samples before a body hit can be trusted.
+        bool guard=false;
+        for(int i=0;i<lastRig.count;++i){
+            const auto& cur=lastRig.body[i];
+            if(cur.shield&&!action.guarding)continue;
+            const Region* old=nullptr;
+            for(int k=0;k<first.count;++k){
+                const auto& p=first.body[k];
+                if(p.bone==cur.bone&&p.zone==cur.zone&&p.right==cur.right&&p.foot==cur.foot&&
+                   p.shield==cur.shield){old=&p;break;}
+            }
+            if(!old||!consecutive(old->axis,cur.axis,1.65f)){
+                if(cur.shield)return false;
+                continue;
+            }
+            guard|=cur.shield;
+            auto at=[&](float t){auto v=cur;v.axis=cur.axis.blend(old->axis,t);return v;};
+            a.rig.body[a.rig.count++]=at(span.from);
+            b.rig.body[b.rig.count++]=at(span.to);
+        }
+        if(action.guarding&&!guard)return false;
+        const float duration=dt*(span.to-span.from);
+        const bool found=path.sample(action,a,b,duration,hit);
+        const float end=found?cap(span.from+hit.seconds/dt,span.from,span.to):span.to;
+        for(int i=0;i<2*(1+first.extras);++i){
+            if(arcs[i].floor(span.from,end)){
+                stopped=true;hit={};return false;
+            }
+        }
+        if(!found)return false;
+        // Return first contact in the original simulation tick's time base.
+        hit.touch.time=end;hit.seconds=end*dt;
+        return true;
+    }
+};
+} // namespace Sand
+
+#ifndef BBAEBIUS_EDGE_TEST
+// The old falling-weapon sampler and ordinary C03 attacks never share a latch.
 struct FFallingWeapon {
     Sand::FallingBlade Sweep;
+    Sand::MeasuredStrike Live;
     static Sand::V Point(FVector P){return {float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};}
     static Sand::Segment Transform(const FTransform& Pose,Sand::Segment Part){
         return {Point(Pose.TransformPosition(WorldPoint(Part.a))),
@@ -11,8 +172,9 @@ struct FFallingWeapon {
     }
     static void Collect(Sand::FallingBlade::Frame& Frame,FPerformer& Attacker,
                         FPerformer& Target,const Sand::Fighter& Source,const Sand::Fighter& Victim,
-                        bool ShieldHeld){
-        Sand::FallingBlade::weapon(Frame,Attacker.Kit,Source.weapon!=0);
+                        bool ShieldHeld,bool Equipped=false){
+        const bool Mace=Equipped?Sand::WeaponGrip::mace(Attacker.Equipment,Attacker.Style):Source.weapon!=0;
+        Sand::FallingBlade::weapon(Frame,Attacker.Kit,Mace);
         const auto& Weapon=Attacker.Sword->GetComponentTransform();
         Frame.blade=Transform(Weapon,Frame.blade);
         for(int I=0;I<Frame.extras;++I)Frame.extra[I]=Transform(Weapon,Frame.extra[I]);
@@ -54,6 +216,53 @@ struct FFallingWeapon {
         }
     }
 
+    // Call after Weapons and socket refresh. No damage, target selection,
+    // or extra FX here. The caller supplies stable IDs and the floor under
+    // the blade, in world metres (not the rider's or jumper's root Z).
+    bool Strike(Sand::Game& G,FPerformer& Cast,FPerformer& Other,
+                const Sand::Fighter& Owner,const Sand::Fighter& Victim,
+                Sand::StrikePath::Action Action,std::uint64_t Tick,float Dt,float GroundZ,
+                Sand::StrikePath::Hit& Hit){
+        Hit={};
+        if(Action.bout!=G.boutId)return false;
+        Sand::MeasuredStrike::Pose Sample;
+        auto Skip=[&](){
+            Action.active=false;
+            return Live.sample(Action,Tick,Sample,Dt,Hit);
+        };
+        if(!Action.active||G.phase!=Sand::Fight||&Owner==&Victim||Owner.hp<=0||Victim.hp<=0||
+           Cast.Fallen||Cast.Kit!=Owner.school||Other.Kit!=Victim.school||
+           (Cast.Equipment&8)||(Other.Equipment&8)||!Cast.Skin||!Cast.Pose||!Other.Skin||
+           !Cast.Sword||!Cast.Sword->IsVisible()||Cast.Sword->GetAttachParent()!=Cast.Skin||
+           Cast.Skin->GetOwner()->IsHidden()||Other.Skin->GetOwner()->IsHidden()||
+           !Cast.Skin->DoesSocketExist(TEXT("hand_r"))||
+           (!Owner.severed&&!Cast.Skin->DoesSocketExist(TEXT("hand_l"))))return Skip();
+        Sample.remaining=Owner.swing;
+        Sample.motion=Sand::WeaponGrip::motion(Owner,Cast.Style,Cast.Pose->Cue);
+        Sample.ground=GroundZ;
+        const auto Hand=Cast.Skin->GetSocketTransform(TEXT("hand_r"));
+        const auto Pivot=Point(Cast.Sword->GetComponentLocation());
+        const auto Off=Owner.severed?Sand::V{}:Point(Cast.Skin->GetSocketLocation(TEXT("hand_l")));
+        const auto Grip=Sand::WeaponGrip::solve(Owner,Sample.motion,
+            Sand::WeaponGrip::mace(Cast.Equipment,Cast.Style),Pivot,Off);
+        // Reject an old attachment or a skipped pose instead of fabricating
+        // a blade from the requested direction. Use the evaluated mesh below.
+        if(!Grip.ready||(Point(Hand.TransformPosition(FVector(4,-2,-5)))-Pivot).len()>.002f||
+           Sand::dot(Grip.z,Point(Cast.Sword->GetUpVector()*100.))<.9999f||
+           Sand::dot(Grip.x,Point(Cast.Sword->GetForwardVector()*100.))<.9999f)return Skip();
+        Sample.frame.hand=Point(Hand.GetLocation());
+        Sample.frame.rig.level=G.level;
+        Sample.weaponId=Cast.Sword->GetUniqueID();
+        Sample.bodyId=Other.Skin->GetUniqueID();
+        const bool Held=Sand::usesShield(Other.Kit)&&!Victim.severed&&!G.shieldFor(Victim).active;
+        if(Held&&Other.Shield)Sample.shieldId=Other.Shield->GetUniqueID();
+        Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true);
+        Action.guarding=Held&&G.fallGuard(Victim);
+        Action.parry=Action.guarding&&Victim.parry>0;
+        Action.thrust=Sample.motion.line==Sand::AttackMotion::Line::Point;
+        return Live.sample(Action,Tick,Sample,Dt,Hit);
+    }
+
     void Check(Sand::Game& G,FPerformer& Cast,FPerformer& Other,
                Sand::Fighter& Owner,Sand::Fighter& Victim,float Dt){
         const auto& Body=Owner.trauma;
@@ -76,3 +285,4 @@ struct FFallingWeapon {
         }
     }
 };
+#endif // BBAEBIUS_EDGE_TEST
