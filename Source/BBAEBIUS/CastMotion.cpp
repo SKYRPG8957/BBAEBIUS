@@ -17,6 +17,7 @@
 #include "PerformancePose.inl"
 
 #endif
+#include "HitMotion.h"
 
 // One clock for the authored UE take and its BMC1 overlay. Coordinates are
 // world cm except for the rig-local pelvis. Each proxy owns its two anchors.
@@ -179,6 +180,87 @@ struct CrawlArm {
 private:
     static float smooth(float t){t=cap(t);return t*t*(3-2*t);}
 };
+// Pose->Takes uses EAct::Hurt (9), independent of the BMC1 clip IDs.
+// Keep the original take when a flinch reaches full mix. On its way out,
+// reconstruct the same weighted pose before blending to the new action.
+struct HurtBlend {
+    static constexpr int Hurt=9;
+    int base=-1;
+    float at=0,mask[18]{},lower=1;
+    bool entering=false,leaving=false;
+
+    void step(const HitMotion& hit,int current,int previous,float from,float mix,float dt,float phase){
+        if(!hit.active||!(mix>=0&&mix<=1)||!(from>=0&&std::isfinite(from))||
+           !(dt>=0&&dt<=.125f)||!(phase>=0&&phase<=1)){
+            clear();return;
+        }
+        if(current==Hurt&&previous>=0&&previous<=7){
+            const bool continuing=entering&&previous==base;
+            base=previous;at=from;entering=true;leaving=false;
+            // Interrupted cuts can end far from the guard. Start their
+            // return sooner and spread it across the existing .36 s take.
+            const bool cut=base>=4&&base<=6;
+            const float start=cut?.10f:.42f;
+            const float u=cap((phase-start)/(1-start));
+            const float settle=u*(.4f+.6f*u*(3-2*u))*(cut?.88f:.90f);
+            // Allow the shield to tilt first. Ease the reach over .24 s
+            // instead of dragging a fully extended arm down in .12 s.
+            auto ease=[](float x){x=cap(x);return x*x*(3-2*x);};
+            const float hold=.85f*ease(u*(.25f+.75f*u));
+            lower=hit.arm&&hit.side==0?ease(phase*1.5f)/fmaxf(.000001f,ease(phase*3)):1.f;
+            for(int id=1;id<=18;++id){
+                float target=hit.weight(id);
+                // The other arm inherits the pelvis and spine rotations too.
+                // Retain its own keys through the short recoil.
+                if(hit.arm&&id==2)target*=.52f;
+                const bool opposite=hit.arm&&((hit.side==0&&id>=5&&id<=8)||
+                                               (hit.side==1&&id>=12&&id<=15));
+                if(opposite)target*=.30f;
+                if(id==1||(id>=9&&id<=11)||id>=16)target*=.43f;
+                target*=cut?.33f:.70f;
+                const bool protect=opposite||(hit.arm&&id<=2);
+                target+=(1-target)*(protect?hold:settle);
+                float& value=mask[id-1];
+                value=continuing?value+cap(target-value,-dt*7,dt*7):target;
+            }
+        }else if(previous==Hurt&&current>=0&&current<=7&&base>=0&&mix<1){
+            entering=false;leaving=true;
+            lower=fminf(1,lower+dt*7);
+        }else clear();
+    }
+    void clear(){base=-1;lower=1;entering=leaving=false;}
+    float weight(int id)const{
+        return base>=0&&id>=1&&id<=18?mask[id-1]:1.f;
+    }
+};
+
+// All positions are component-space cm. Solve about the captured bend
+// plane, without stretching a segment or changing the hand/sole rotation.
+struct HitLimb {
+    V joint{},end{};
+    static V handOffset(const HitMotion::Hand& hand,int side,V wrist){
+        const float room=cap((wrist.z-61.f)/18.f);
+        return {-hand.back,(side?1.f:-1.f)*hand.out,
+                -hand.down*(hand.down>0?room:1.f)};
+    }
+    bool solve(V original,V hinge,V tip,V root,V goal,V fallback,float bias=0){
+        const V upper=hinge-original,lower=tip-hinge;
+        const float a=upper.len(),b=lower.len(),span=(goal-root).len();
+        if(!(a>1&&b>1&&a<150&&b<150&&span>.001f&&span<400))return false;
+        const V line=(goal-root)*(1/span),was=(tip-original).unit();
+        const float d=cap(span,fabsf(a-b)+.001f,a+b);
+        const float x=(d*d+a*a-b*b)/(2*d);
+        V pole=upper-was*dot(upper,was);
+        pole=pole-line*dot(pole,line);
+        V safe=fallback-line*dot(fallback,line);
+        if(pole.len()<.05f)pole=safe;
+        if(!(pole.len()>.001f))return false;
+        const V bend=(pole.unit()+safe.unit()*cap(bias,0,.5f)).unit();
+        joint=root+line*x+bend*sqrtf(fmaxf(0,a*a-x*x));
+        end=root+line*d;
+        return std::isfinite(joint.len())&&std::isfinite(end.len());
+    }
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_STRIDE_TEST
@@ -265,6 +347,8 @@ struct FCastProxy final : FAnimInstanceProxy {
     FMeasuredPose Measured;
     Sand::StrideWarp Gait;
     Sand::CrawlArm LowArm;
+    Sand::HurtBlend Hurt;
+    UAnimSequence* HurtBase=nullptr;
     FReinPose Rein;
     FTreadPose Treads;
     Sand::RiderBalance Balance;
@@ -281,12 +365,16 @@ struct FCastProxy final : FAnimInstanceProxy {
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
+        HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
         if(State->Branch!=INDEX_NONE){
+            Hurt.clear();
             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
             return;
         }
-        if(!State->Takes.IsValidIndex(State->Current))return;
+        if(!State->Takes.IsValidIndex(State->Current)){
+            A=B=nullptr;Hurt.clear();return;
+        }
         Body=State->Body;
         Rein=State->Rein;
         Treads=State->Drive.mounted?State->Stirrups.Read(State->GetSkelMeshComponent()):FTreadPose{};
@@ -308,8 +396,16 @@ struct FCastProxy final : FAnimInstanceProxy {
         GuardTake=State->Takes.IsValidIndex(ShieldStep.take)?State->Takes[ShieldStep.take].Get():nullptr;
         if(State->Ground.ShowSoles&&!Footwork)Footwork=MakeUnique<FGroundPose>();
         if(Footwork)Footwork->Prepare(State->GetSkelMeshComponent(),State->Ground,Dt);
-        A=State->Takes[State->Current];B=State->Takes[State->Previous];
+        A=State->Takes[State->Current];
+        B=State->Takes.IsValidIndex(State->Previous)?State->Takes[State->Previous].Get():nullptr;
         TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;GuardLift=State->GuardLift;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
+        if(A&&B&&StandingHit()){
+            const float Phase=Sand::cap(TimeA/FMath::Max(.001f,A->GetPlayLength()));
+            Hurt.step(Body.reaction,State->Current,State->Previous,TimeB,T,Dt,Phase);
+            if(Hurt.leaving&&State->Takes.IsValidIndex(Hurt.base))
+                HurtBase=State->Takes[Hurt.base].Get();
+            if(Hurt.leaving&&!HurtBase)Hurt.clear();
+        }else Hurt.clear();
         if(Gait.live&&Cue.move()){
             if(A)TimeA=Gait.cycle*A->GetPlayLength();
             if(B&&T<1&&State->Previous>=1&&State->Previous<=3)TimeB=Gait.cycle*B->GetPlayLength();
@@ -379,6 +475,72 @@ struct FCastProxy final : FAnimInstanceProxy {
         FVector Previous=(Local(Root+2)*Lower).GetLocation();
         Align(Lower,Previous-Lower.GetLocation(),End-Lower.GetLocation());
         Local(Root+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
+    }
+    // Preserve the captured wrist/sole orientation in component space.
+    // Use the lengths of the animated rig for both segments.
+    static bool RecoilChain(FPoseContext& Out,int N,const FTransform& Before,
+                            const FTransform& After,int Side,const Sand::HitMotion::Hand* Hand,
+                            float KneeBias=0){
+        auto Local=[&](int Id)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(Id)];};
+        auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
+        auto Vector=[](Sand::V P){return FVector(P.x,P.y,P.z);};
+        const FTransform Original=Local(N)*Before,Mid=Local(N+1)*Original,Tip=Local(N+2)*Mid;
+        FTransform Upper=Local(N)*After;
+        const auto End=Point(Tip.GetLocation());
+        const auto Shift=Hand?Sand::HitLimb::handOffset(*Hand,Side,End):Sand::V{};
+        if(Hand&&Shift.len()<.001f)return false;
+        const float Sign=Side?1.f:-1.f;
+        const Sand::V Pole=Hand?Sand::V{-.25f,Sign*.74f,-1}:Sand::V{1,Sign*.10f,0};
+        Sand::HitLimb Fit;
+        if(!Fit.solve(Point(Original.GetLocation()),Point(Mid.GetLocation()),End,
+                      Point(Upper.GetLocation()),End+Shift,Pole,KneeBias))return false;
+        auto Align=[](FTransform& Bone,FVector From,FVector To){
+            const auto Delta=FQuat::FindBetweenNormals(From.GetSafeNormal(),To.GetSafeNormal());
+            Bone.SetRotation((Delta*Bone.GetRotation()).GetNormalized());
+        };
+        Align(Upper,(Local(N+1)*Upper).GetLocation()-Upper.GetLocation(),
+              Vector(Fit.joint)-Upper.GetLocation());
+        FTransform Lower=Local(N+1)*Upper;
+        Align(Lower,(Local(N+2)*Lower).GetLocation()-Lower.GetLocation(),
+              Vector(Fit.end)-Lower.GetLocation());
+        Local(N).SetRotation(Upper.GetRelativeTransform(After).GetRotation().GetNormalized());
+        Local(N+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation().GetNormalized());
+        Local(N+2).SetRotation(Tip.GetRelativeTransform(Lower).GetRotation().GetNormalized());
+        return true;
+    }
+    bool StandingHit()const{
+        return Body.active&&Body.reaction.active&&!Body.low&&!Body.oneLeg&&
+               Seat<=0&&Crawl<=0&&Crowd<=0&&Oath<=0&&SealHand<=0;
+    }
+    bool CanDip()const{
+        const auto& Feet=Body.support.usable;
+        return StandingHit()&&Body.reaction.sink>.001f&&Feet[0].knee&&Feet[1].knee&&
+               Feet[0].sole&&Feet[1].sole;
+    }
+    void Recoil(FPoseContext& Out)const{
+        if(!StandingHit())return;
+        const auto& Hit=Body.reaction;
+        auto Local=[&](int Id)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(Id)];};
+        if(CanDip()){
+            const FTransform Before=Local(1)*Local(0);
+            FTransform After=Before;
+            After.AddToTranslation(FVector(0,Hit.shift,-Hit.sink));
+            After.SetRotation((FQuat(FVector::ForwardVector,Hit.hipRoll)*Before.GetRotation()).GetNormalized());
+            // Commit the pelvis only if both legs have a usable bend plane.
+            const FTransform Save[]={Local(9),Local(10),Local(11)};
+            if(RecoilChain(Out,9,Before,After,1,nullptr,.35f*Body.buckle[1])){
+                if(RecoilChain(Out,16,Before,After,0,nullptr,.35f*Body.buckle[0]))
+                    Local(1)=After.GetRelativeTransform(Local(0));
+                else for(int K=0;K<3;++K)Local(9+K)=Save[K];
+            }
+        }
+        if(Hit.arm&&(Hit.side==0||Hit.side==1)){
+            const int I=Hit.side;
+            if((!I&&!Body.shieldArm)||SupportPose.side[I].reach>.001f)return;
+            const int N=I?6:13;
+            const FTransform Parent=Local(N-1)*Local(2)*Local(1)*Local(0);
+            RecoilChain(Out,N,Parent,Parent,I,&Hit.hand[I]);
+        }
     }
     // Keep the bend plane of the authored mounted pose. This solve is for
     // the bearing bar only. GroundPose handles the sand after dismounting.
@@ -473,11 +635,22 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         if(!A){Out.ResetToRefPose();return true;}
         Sample(Out,A,TimeA);
-        if(B && T<.999f){
+        const bool Weighted=Out.Pose.GetNumBones()==65&&Hurt.entering;
+        if(B && (T<.999f||Weighted)){
             FPoseContext Old(Out); Sample(Old,B,TimeB);
+            if(HurtBase&&Hurt.leaving&&Out.Pose.GetNumBones()==65){
+                FPoseContext Prior(Out);Sample(Prior,HurtBase,Hurt.at);
+                for(int Id=1;Id<=18;++Id){
+                    const FCompactPoseBoneIndex Bone(Id);
+                    FTransform Held;
+                    Held.Blend(Prior.Pose[Bone],Old.Pose[Bone],Hurt.weight(Id));
+                    Old.Pose[Bone]=Held;
+                }
+            }
             for(FCompactPoseBoneIndex Bone:Out.Pose.ForEachBoneIndex()){
                 FTransform Tmp;
-                Tmp.Blend(Old.Pose[Bone],Out.Pose[Bone],T);
+                const float Alpha=Weighted?T*Hurt.weight(Bone.GetInt()):T;
+                Tmp.Blend(Old.Pose[Bone],Out.Pose[Bone],Alpha);
                 Out.Pose[Bone]=Tmp;
             }
         }
@@ -621,13 +794,15 @@ struct FCastProxy final : FAnimInstanceProxy {
             }
         }
         if(Down>0 && Out.Pose.GetNumBones()==65){
-            Out.Pose[FCompactPoseBoneIndex(1)].AddToTranslation(FVector(0,0,-Down*23));
+            // Share the same depth with the pre-existing symmetric limp.
+            const float Dip=CanDip()?FMath::Max(0.f,Down-Body.reaction.sink/23):Down;
+            Out.Pose[FCompactPoseBoneIndex(1)].AddToTranslation(FVector(0,0,-Dip*23));
             for(int N:{9,16}){
                 if(Body.active&&!Body.support.usable[N==9?1:0].knee)continue;
                 auto& Thigh=Out.Pose[FCompactPoseBoneIndex(N)];
                 auto& Calf=Out.Pose[FCompactPoseBoneIndex(N+1)];
-                Thigh.SetRotation(FQuat(FVector::RightVector,-.74*Down)*Thigh.GetRotation());
-                Calf.SetRotation(FQuat(FVector::RightVector,1.44*Down)*Calf.GetRotation());
+                Thigh.SetRotation(FQuat(FVector::RightVector,-.74*Dip)*Thigh.GetRotation());
+                Calf.SetRotation(FQuat(FVector::RightVector,1.44*Dip)*Calf.GetRotation());
             }
         }
         if(Body.active&&Out.Pose.GetNumBones()==65){
@@ -647,7 +822,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             Twist(4,FVector::UpVector,.38f*Body.lookYaw);
             Twist(4,FVector::RightVector,.45f*Body.lookPitch);
             if(Body.release>.001f){
-                Reach(Out,13,FVector(9+9*Body.sway,-41-5*Body.sway,79+3*Body.sway),Body.release,-1);
+                Reach(Out,13,FVector(9+9*Body.sway,-41-5*Body.sway,79+3*Body.sway),Body.release*Hurt.lower,-1);
                 Twist(15,FVector::ForwardVector,.24f*Body.release);
             }
             if(Body.oneLeg){
@@ -667,6 +842,7 @@ struct FCastProxy final : FAnimInstanceProxy {
                 if(Arm.reach<=.001f)continue;
                 Reach(Out,I?6:13,FVector(Arm.wrist.x,Arm.wrist.y,Arm.wrist.z),Arm.reach,I?1:-1);
             }
+            Recoil(Out);
         }
         WarpStride(Out.Pose);
         if(Footwork)Footwork->Apply(Out.Pose);
