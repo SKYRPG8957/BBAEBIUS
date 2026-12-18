@@ -482,7 +482,7 @@ struct FArenaRuntime
 #if !UE_BUILD_SHIPPING
         if(FractureCheck && &Wielder==&Duel.a)Fracture.Watch(GearHit,Result);
 #endif
-        if(Result.weaponBroke||Result.shieldBroke)Edge.Live.cut();
+        if(Result.weaponBroke||Result.shieldBroke){Edge.Live.cut();Edge.Sweep.reset();}
     }
     FRaisedBridge Bridge;
     FRollingStones Gravel;
@@ -1503,7 +1503,7 @@ struct FArenaRuntime
     void Audio(USoundWaveProcedural* Wave)
     {
         SceneSound();
-        if(EndingAudio.Pump(Wave,Curtain,Paused,Muted))return;
+        if(EndingAudio.Pump(Wave,Curtain,Paused,Muted,Track))return;
         Mixer.bed.scene(Mixer.ready,Arrival.active()?Arrival.age():-1.f);
         if(InArmory()){
             Mixer.atmosphere(0,0,0,0,0);
@@ -2407,12 +2407,16 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const int Sample=++Runtime->PortableFrame;
         if(Sample==90){
             const bool Ready=Runtime->Title&&Runtime->Mixer.ready&&Pigments&&Runtime->BookFace.IsValid()&&
+                Runtime->Track.voices.count()>0&&Runtime->Stands.ready()&&
+                Runtime->InstrumentBank.Num()==Sand::BattleScore::BankWords&&
                 IFileManager::Get().FileSize(*(FPaths::ProjectContentDir()/TEXT("Movies/BbaebiusPrologue.mp4")))>100000000;
             if(!Ready){FPlatformMisc::RequestExitWithStatus(false,3);return;}
             const auto File=FPaths::ProjectSavedDir()/TEXT("PortableTitle.png");
             FScreenshotRequest::RequestScreenshot(File,false,false);
             const auto Record=FPaths::ProjectSavedDir()/TEXT("PortableCheck.txt");
-            FFileHelper::SaveStringToFile(TEXT("Rendered title, manuscript, game audio bank and opening are present."),*Record);
+            FFileHelper::SaveStringToFile(FString::Printf(
+                TEXT("Rendered title, manuscript, game audio bank and opening are present. Voices=%d instruments=%d stands=1"),
+                int32(Runtime->Track.voices.count()),int32(Sand::BattleScore::Tracks)),*Record);
         }else if(Sample>=99){
             FPlatformMisc::RequestExit(false);
         }
@@ -2555,6 +2559,7 @@ void AArenaHUD::DrawHUD()
         return;
     }
     if(!R.Paused&&R.Curtain.active()){
+        if(!SpokenLine.IsEmpty()&&!R.Curtain.subtitle())Say(Speaker,SpokenLine,682);
         R.Ending.Caption(R.Curtain,[&](float Alpha){DrawRect(C(0,0,0,Alpha),0,0,W,H);},
             [&](const wchar_t* LineText){Text(FString(LineText),720,684,22,Paper);});
         Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
@@ -2592,7 +2597,7 @@ void AArenaHUD::DrawHUD()
         }
         Say(Who,Words,Base);
     }
-    if(G.phase==Sand::Reward&&G.wait>=.85f)return;
+    if(G.phase==Sand::Reward)return;
     const TCHAR* Ranks[]={TEXT("NOVICIUS"),TEXT("TIRO"),TEXT("GLADIATOR"),TEXT("VETERANUS"),TEXT("PRIMUS PALUS")};
     const TCHAR* Titles[]={TEXT("훈련생"),TEXT("신인 검투사"),TEXT("일반 검투사"),TEXT("유명 검투사"),TEXT("최고 검투사")};
     const TCHAR* Classes[]={TEXT("검투사"),TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("레티아리우스"),TEXT("세쿠토르"),TEXT("투석병")};
