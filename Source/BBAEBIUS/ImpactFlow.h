@@ -19,12 +19,100 @@ struct ImpactFlow {
         V point{},along{};
         float age=0,width=0,wet=0;
     };
+    // Store short, independent emission samples. A live bridge forms only
+    // between adjacent high-pressure samples in the same pulse. Past drops
+    // retain their original trajectory when the hand or victim moves.
+    struct Knot {
+        V origin{},velocity{};
+        float born=-10,width=0;
+    };
+    struct Filament {
+        static constexpr int Max=8;
+        Knot knots[Max]{};
+        unsigned write=0;
+        float floor=0;
+        void add(V origin,V v,float time,float width,float base){
+            floor=base;
+            knots[write++%Max]={origin,v,time,width};
+        }
+        // Use the outside of each ring for the normals. A half-metre
+        // teleport or a late tick never draws a connector across the scene.
+        void draw(Mesh& m,V anchor,float time)const{
+            if(!write||!std::isfinite(time)||anchor.z<floor+.013f)return;
+            constexpr int Sides=7;
+            constexpr float co[Sides]={1,.62349f,-.22252f,-.90097f,-.90097f,-.22252f,.62349f};
+            constexpr float sn[Sides]={0,.781831f,.974928f,.433884f,-.433884f,-.974928f,-.781831f};
+            V left{},previous{},priorStep{},lastPos[Sides]{},lastN[Sides]{};
+            float lastTime=time,lastWidth=0;
+            int rings=0;
+            unsigned oldest=write<Max?write:Max;
+            auto ring=[&](V p,V along,float width,float age){
+                const V axis=along.unit();
+                if(!rings)left=sideOf(axis);
+                else left=left-axis*dot(left,axis);
+                if(left.len()<.03f)left=sideOf(axis);
+                left=left.unit();
+                const V upper=cross(axis,left);
+                V pos[Sides],ns[Sides];
+                for(int i=0;i<Sides;++i){
+                    ns[i]=left*co[i]+upper*sn[i];
+                    pos[i]=p+ns[i]*width;
+                }
+                if(rings){
+                    const float light=1-.29f*cap(age/.14f);
+                    auto put=[&](int i,bool last){
+                        const unsigned color=i==1?0xf73737:i==2?0xd91526:i==4?0x800418:0xb40b1a;
+                        m.put(last?lastPos[i]:pos[i],last?lastN[i]:ns[i],shade(color,light));
+                    };
+                    for(int i=0;i<Sides;++i){
+                        const int j=(i+1)%Sides;
+                        put(i,true);put(j,true);put(j,false);
+                        put(i,true);put(j,false);put(i,false);
+                    }
+                }
+                for(int i=0;i<Sides;++i){lastPos[i]=pos[i];lastN[i]=ns[i];}
+                ++rings;
+            };
+            for(unsigned k=0;k<oldest;++k){
+                const Knot& sample=knots[(write-1-k)%Max];
+                const float age=time-sample.born;
+                if(age<0||age>.135f||lastTime-sample.born>.043f||sample.width<.005f)break;
+                const V p=sample.origin+sample.velocity*age-Up*(4.905f*age*age);
+                if(p.z<floor+sample.width||!std::isfinite(p.len()))break;
+                if(!rings){
+                    if((p-anchor).len()>.19f)break;
+                    const V initial=p-anchor;
+                    if(initial.len()<.001f)continue;
+                    ring(anchor,initial,sample.width*.87f,0);
+                    previous=anchor;lastWidth=sample.width;
+                }
+                const V delta=p-previous;
+                const float d=delta.len();
+                if(d>.205f)break;
+                if(d<.003f)continue;
+                // Fast changes of the moving shoulder can invert the path.
+                // Break at that point and let free droplets carry on.
+                if(rings>1&&dot(priorStep,delta)<.46f*d)break;
+                priorStep=delta*(1.f/d);
+                const float taper=cap(1.f-age/.143f);
+                const float r=sample.width*(.18f+.61f*taper);
+                // Narrow the connecting neck as surface tension breaks the jet.
+                if(d>lastWidth*2.8f){
+                    const float neck=(lastWidth+r)*(.36f-.12f*cap(d/.12f));
+                    ring(previous+delta*.48f,delta,neck,age);
+                }
+                ring(p,delta,r,age);
+                previous=p;lastTime=sample.born;lastWidth=r;
+            }
+        }
+    };
     struct Source {
         int zone=Chest;
         bool right=false,detached=false;
         V prev{},normal{},tangent{},offset{};
         float age=0,life=0,pressure=0,next=0;
         unsigned index=0;
+        Filament thread;
     };
     struct Body {
         unsigned seen=0;
@@ -61,7 +149,7 @@ struct ImpactFlow {
         start.z=fmaxf(floor+.008f,start.z);
         const float h=start.z-floor;
         const float land=(velocity.z+sqrtf(sq(velocity.z)+19.62f*h))/9.81f;
-        const auto hue=local.roll()<.24f?0xaf101a:local.roll()<.57f?0x850715:0x5c0612;
+        const auto hue=local.roll()<.24f?0xe11c24:local.roll()<.57f?0xb40b1e:0x860718;
         arcs[(emitted++)%Capacity]={start,velocity,-delay,floor,land,width,tail,unsigned(hue),id};
     }
     void advance(Arc& a,float dt,float water){
@@ -74,7 +162,7 @@ struct ImpactFlow {
             V smear={a.speed.x,a.speed.y,0};
             if(smear.len()<.01f)smear={1,0,0};
             marks[landed++%MaxMarks]={end,smear.unit(),a.age-a.land,
-                a.width*(1.55f+.28f*cap(a.speed.len(),0,5))*(1+.36f*water),water};
+                a.width*(2.06f+.36f*cap(a.speed.len(),0,5))*(1+.36f*water),water};
         }
         a.width=0;
     }
@@ -110,6 +198,7 @@ struct ImpactFlow {
         const V spread=cross(normal,tangent).unit();
         const int count=hit.detached?34:4+int((thrust?11:20)*load);
         ++events;
+        V tip{};
         for(int i=0;i<count;++i){
             // A few coherent strands, then faster, thinner satellites.
             const bool jet=i<(hit.detached?6:thrust?1:3);
@@ -118,13 +207,16 @@ struct ImpactFlow {
             V path=outward+tangent*((thrust?.11f:.66f)+fan)+spread*((local.roll()-.5f)*.69f);
             const float scale=jet?.88f+.25f*local.roll():.46f+.92f*local.roll();
             const V v=carry(f)+path.unit()*(pace*scale)+Up*(.14f+local.roll()*(jet?.87f:1.52f));
-            const float w=(jet?.007f+.0058f*load:.0033f+.0055f*local.roll())*(.68f+.32f*load);
-            drop(id,start,v,floor,w,jet?.049f+.029f*local.roll():.006f+.016f*local.roll(),
+            const float w=(jet?.0082f+.0077f*load:.0036f+.0061f*local.roll())*(.68f+.32f*load);
+            if(i==0)tip=v;
+            drop(id,start,v,floor,w,jet?.036f+.027f*local.roll():.005f+.014f*local.roll(),
                  i==0?0:local.roll()*(jet?.032f:.078f));
         }
         if(!hit.detached&&(thrust||load<.39f))return;
         auto& s=source(roster[id],hit.zone,hit.right);
-        s={};
+        const Source empty{};
+        s=empty;
+        s.thread.add(start,tip,0,.012f*load,floor);
         s.zone=hit.zone;s.right=hit.right;s.detached=hit.detached;
         s.prev=start;s.pressure=load;s.normal=toBody(face,normal);
         s.tangent=toBody(face,tangent);
@@ -138,13 +230,13 @@ struct ImpactFlow {
     void follow(int id,const Fighter& f,Source& s,float dt,float floor,Anchor& locate,float water){
         if(s.life<=0||dt<=0)return;
         V pivot=locate(f,s.zone,s.right);
-        if(!finitePoint(pivot)){s={};return;}
+        if(!finitePoint(pivot)){const Source empty{};s=empty;return;}
         const V face=facing(f);
         const V now=pivot+fromBody(face,s.offset);
         const V normal=fromBody(face,s.normal);
         const V tangent=fromBody(face,s.tangent);
-        if((now-s.prev).len()>1.4f)s.prev=now;
-        if(f.hp<=0)s.life=fminf(s.life,s.age+.52f);
+        if((now-s.prev).len()>.56f){s.prev=now;s.thread.write=0;}
+        if(f.hp<=0)s.life=fminf(s.life,s.age+(s.detached?.96f:.52f));
         const float end=s.age+dt;
         while(s.next<s.life&&s.next<=end+.000001f){
             float t=s.next;
@@ -156,14 +248,15 @@ struct ImpactFlow {
             V out=normal+tangent*(.137f*sinf(13*t)+.12f*local.roll())+
                   (s.detached?outside(f,s.zone,s.right)*.54f:V{});
             V v=out.unit()*(.32f+3.12f*level)+carry(f)+Up*(-.45f+.94f*level);
-            float width=(.0046f+.0066f*level)*(.76f+.4f*local.roll());
+            float width=(.0052f+.0088f*level)*(.82f+.37f*local.roll());
+            s.thread.add(at,v,t,width*(s.detached?1.02f:1.f),floor);
             drop(id,at,v,floor,width,.023f+level*.019f);
             advance(arcs[(emitted-1)%Capacity],fmaxf(0,end-t),water);
             s.next+=.0175f+.048f*(1-level)*(1-level);
             ++s.index;
         }
         s.prev=now;s.age=end;
-        if(end>=s.life)s={};
+        if(end>=s.life){const Source empty{};s=empty;}
     }
     template<class Anchor>
     void step(const Game& g,float dt,float floor,Anchor&& locate){
@@ -186,7 +279,10 @@ struct ImpactFlow {
         for(int id=0;id<Actors;++id){
             const Fighter* p=id==0?&g.a:g.bySlot(id-1);
             auto& body=roster[id];
-            if(!p){body={};continue;}
+            if(!p){
+                if(body.seen){const Body empty{};body=empty;}
+                continue;
+            }
             const Fighter& f=*p;
             for(auto& stream:body.streams)follow(id,f,stream,dt,floor,locate,water);
             const unsigned pending=f.touchSerial-body.seen;
@@ -264,6 +360,8 @@ struct ImpactFlow {
                 last=tip;
             }
         }
+        for(const auto& body:roster)if(body.seen)
+            for(const auto& s:body.streams)if(s.life>0)s.thread.draw(mesh,s.prev,s.age);
         for(const auto& a:arcs)if(a.width>0&&a.age>=0)bead(mesh,a);
     }
 };
