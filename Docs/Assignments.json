@@ -4,9 +4,10 @@
   "claims": {
     "B1": {
       "ticket": "5f0227feede023c44d9234a7",
-      "state": "active",
+      "state": "review",
       "branch": "work/b1/arena-01-5f0227feed",
-      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced"
+      "base": "c7fdfe97f1ad0fff73cc3490c422435e55452db45395e9fe2e4144d3f0e0aced",
+      "revision": "96083000721a0756e1a0758cf27574a926d06422fa5d013cbe60fa846e6d39c3"
     },
     "D2": {
       "ticket": "dc3f779388e9d7de50009179",
