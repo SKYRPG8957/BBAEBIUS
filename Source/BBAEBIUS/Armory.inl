@@ -83,6 +83,69 @@ struct BladeMount {
         out.ready=true;
         return out;
     }
+    // The two E07 lunges end at different phases of the same take.
+    // Reach the shown point before the shorter of the two holds ends.
+    template<class Pose>
+    static float point(const Pose& pose,float show){
+        if(!(show>0))return 0;
+        if(pose.Current==BossEntrance::Lunge&&pose.Cue.clip==13)
+            return BossEntrance::ease(pose.Cue.phase/.32f);
+        return pose.Current==BossEntrance::Idle&&pose.Previous==BossEntrance::Lunge?show:0;
+    }
+    // Outside a live swing, follow the evaluated wrist into the ready pose.
+    // A guard button can change in one tick. The left arm's existing brace
+    // signal tracks the actual rise and lowering of the shield.
+    static BladeMount carry(const Fighter& f,V pivot,V hand,V other,float show,float stride,float brace,
+                            float pointWeight=0){
+        if(f.swing||f.charging||f.mounted||f.prone()||f.severed||f.trauma.falling()||
+           f.headLost||!(f.hp>0)||f.trauma.ending!=Condition::Active||
+           f.throwing!=Throw::None||f.school==School::Slinger||
+           !(show>=0&&show<=1&&brace>=0&&brace<=1&&stride>=0&&stride<=1&&
+             pointWeight>=0&&pointWeight<=1))return {};
+        const float lift=show>0?0:brace;
+        const float rest=cap(stride+.85f*lift,0,.85f);
+        // Run is the lightest steady ready pose (.48). Keep one third of
+        // the neutral direction so the point still reads during a stride.
+        const float held=(2.f/3)*cap(rest/.48f);
+        const float follow=show+(1-show)*held;
+        if(follow<=0)return {};
+        auto out=present(f,pivot,hand,other,follow,rest);
+        const bool lunge=pointWeight>0&&show>0&&
+                         (f.school==School::Hoplomachus||f.school==School::Retiarius);
+        if(!out.ready||(!lunge&&show>=1))return out;
+        const V front=f.face.unit(),side=front.right();
+        // A tap may have no held frame. Stay within the original ready-to-
+        // attack arc (43 degrees for a sword) without touching a live sample.
+        const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
+        const V start=(pole?front*.75f+side*.30f+Up*.36f:
+                            front*.80f+side*.33f-Up*.47f).unit();
+        const float along=dot(start,out.z),limit=pole?.94f:.73f;
+        if(show<1&&along<limit){
+            V tangent=out.z-start*along;
+            if(tangent.len()<.001f)tangent=cross(start,side);
+            const V bounded=start*limit+tangent.unit()*sqrtf(1-sq(limit));
+            out.z=mix(bounded,out.z,show).unit();
+        }
+        if(lunge){
+            // Stop when the fingers can no longer follow. The arm, not an
+            // independent rotation of the pole, supplies the remaining reach.
+            const V aim=(front+Up*.12f+side*.04f).unit();
+            const V toward=mix(out.z,aim,pointWeight).unit();
+            const V wrist=hand.unit();
+            const float ahead=dot(toward,wrist);
+            if(ahead>=.8f)out.z=toward;
+            else{
+                const V tangent=toward-wrist*ahead;
+                if(tangent.len()>.001f)out.z=wrist*.8f+tangent.unit()*.6f;
+            }
+        }else out.z=mix(out.z,(Up+front*.22f-side*.30f).unit(),lift*(.6f+.4f*lift)).unit();
+        const V lateral=mix(out.x,side,lift);
+        out.x=(lateral-out.z*dot(lateral,out.z)).unit();
+        FallingBlade::Frame blade;
+        FallingBlade::weapon(blade,f.school,f.weapon!=0);
+        if(!(out.x.len()>.99f&&out.z.len()>.99f)||!out.clear(blade,other))return {};
+        return out;
+    }
     static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other){
         if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
            !finite(pivot)||(!f.severed&&!finite(other))||!finite(motion.axis)||
@@ -150,6 +213,77 @@ private:
         return true;
     }
 };
+
+// The sling handle remains socket-local. Only the cords and pouch orbit the
+// eye. Reuse the authored triangles and put the pivot at the linen attachment.
+struct SlingCast {
+    static constexpr float Eye=.12f;
+    static constexpr float Pouch=.675f-Eye;
+    static void split(Mesh& grip,Mesh& cord){
+        // sling() emits one leather handle followed by two linen runs,
+        // each ending in half of the pouch. Split before adding trim.
+        if(grip.size%3||cord.size||&grip==&cord)return;
+        int first=0;
+        while(first<grip.size&&grip.data[first].color!=Linen)first+=3;
+        if(!first||first==grip.size)return;
+        for(int i=first;i<grip.size;++i){
+            const auto& v=grip.data[i];
+            cord.put(v.p-Up*Eye,v.n,v.color);
+        }
+        grip.size=first;
+    }
+    // The stone leaves at .38 s remaining, when castMissile clears throwing.
+    // Two Hermite arcs share the release velocity and stop at the same rest
+    // angle. Never advance a second timer or consult the target position.
+    static V direction(const Fighter& f){
+        constexpr float tail=AttackMotion::ContactAt;
+        const V look{f.face.x,f.face.y,0};
+        const V front=look.len()>.001f&&std::isfinite(look.len())?look.unit():V{1,0,0};
+        float angle=-1.45f;
+        const bool winding=f.throwing==Throw::Stone;
+        const bool released=f.throwing==Throw::None&&f.throwWait>=3.1f-tail&&
+                            f.throwWait<=3.1f&&f.swing<=tail;
+        if(f.school==School::Slinger&&f.move==Swing&&(winding||released)&&
+           f.hp>0&&!f.headLost&&f.trauma.ending==Condition::Active&&!f.trauma.falling()&&
+           f.wind>0&&std::isfinite(f.wind)&&f.swing>0&&std::isfinite(f.swing)){
+            constexpr float release=-.75f*Tau+.21f;
+            const float end=angle-Tau;
+            const float speed=1.4f*Tau/(f.wind+tail);
+            if(winding){
+                const float u=cap((f.wind+tail-f.swing)/f.wind);
+                angle+=(release-angle)*u*u*(3-2*u)+speed*f.wind*u*u*(1-u);
+            }else{
+                const float u=cap(1-f.swing/tail);
+                angle=release+(end-release)*u*u*(3-2*u)-speed*tail*u*sq(1-u);
+            }
+        }
+        return (front*cosf(angle)+Up*sinf(angle)+front.right()*.37f).unit();
+    }
+    // A visual launch has no authority over advanceMissile, the target or
+    // the guard test. Keep the arc height and converge on the same endpoint.
+    struct Flight {
+        V start{},goal{},delta{};
+        unsigned bout=0;
+        float elapsed=-1;
+        V offset(const Game& g,V pouch,bool attached){
+            const auto& shot=g.missile;
+            if(shot.type!=Throw::Stone||!(shot.flight>0&&shot.time>=0&&shot.time<shot.flight)){
+                elapsed=-1;
+                return {};
+            }
+            const bool first=elapsed<0||shot.time<elapsed||bout!=g.boutId||
+                             (start-shot.start).len()>.0001f||(goal-shot.goal).len()>.0001f;
+            if(first){
+                start=shot.start;goal=shot.goal;bout=g.boutId;
+                const V shift=pouch-start;
+                delta=attached&&g.b.school==School::Slinger&&shot.time<=.05f&&
+                      shift.len()<1.5f?shift:V{};
+            }
+            elapsed=shot.time;
+            return delta*(1-shot.time/shot.flight);
+        }
+    };
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_GRIP_TEST
@@ -199,6 +333,27 @@ static UProceduralMeshComponent* ForgePiece(USkeletalMeshComponent* Parent,FName
 static UProceduralMeshComponent* ForumPiece(USceneComponent* Parent,const Sand::Mesh& Source){
     return ForgePart(Parent,NAME_None,Source);
 }
+// One instance per arena. Call after Rival.Weapons, before the net wrapper.
+struct FSlingFlight {
+    Sand::SlingCast::Flight Arc;
+    void Draw(Sand::Mesh& Mesh,const Sand::Game& Game,const FPerformer& Rival){
+        Sand::flightGeometry(Mesh,Game);
+        Sand::V Pouch{};
+        bool Held=false;
+        if(Game.missile.type==Sand::Throw::Stone&&Game.missile.time<=.05f&&
+           Rival.Kit==Sand::School::Slinger&&!Rival.Fallen&&Rival.Skin&&Rival.Sword&&
+           Rival.Sword->GetAttachParent()==Rival.Skin&&Rival.Sword->IsVisible()){
+            for(const USceneComponent* Cord:Rival.Sword->GetAttachChildren()){
+                if(!Cord||!Cord->ComponentHasTag(TEXT("ArenaSlingCord"))||!Cord->IsVisible())continue;
+                const FVector P=Cord->GetComponentLocation()+Cord->GetUpVector()*(100.*Sand::SlingCast::Pouch);
+                Pouch={float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};
+                Held=true;break;
+            }
+        }
+        const auto Shift=Arc.offset(Game,Pouch,Held);
+        if(Shift.len()>0)for(int I=0;I<Mesh.size;++I)Mesh.data[I].p=Mesh.data[I].p+Shift;
+    }
+};
 void FPerformer::Equip(){
     Sand::Mesh M;
     if(Equipment&8){
@@ -211,6 +366,8 @@ void FPerformer::Equip(){
         return;
     }
     Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style));
+    Sand::Mesh Line;
+    if(Kit==Sand::School::Slinger)Sand::SlingCast::split(M,Line);
     if(Equipment&1){
         using namespace Sand;
         for(float Sign:{-1.f,1.f}){
@@ -221,6 +378,13 @@ void FPerformer::Equip(){
     }
     Sword=ForgePiece(Skin,"hand_r",M);
     Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(false)));
+    if(Line.size){
+        Sword->SetRelativeRotation(FRotationMatrix::MakeFromZX(FVector::ForwardVector,FVector::RightVector).Rotator());
+        auto* Cord=ForgePart(Sword,NAME_None,Line);
+        Cord->ComponentTags.Add(TEXT("ArenaSlingCord"));
+        Cord->SetRelativeLocation(WorldPoint(Sand::Up*Sand::SlingCast::Eye));
+        Cord->SetAbsolute(false,true,false);
+    }else if(!Extra&&Kit!=Sand::School::Slinger)Sword->ComponentTags.Add(TEXT("ArenaWeaponGrip"));
     M.size=0;
     Sand::secondaryGear(M,Kit,Style,Extra);
     if(Ally){
@@ -231,11 +395,11 @@ void FPerformer::Equip(){
     }
     if(Sand::usesShield(Kit))GroundShield.Fit(M,Kit,Style,Extra);
     Shield=ForgePiece(Skin,"hand_l",M);
-    // R1 is authored around the centre of the transverse hand grip.
-    // Align it with the palm in the ClaspL/FoldL pose on the main cast.
-    const bool RoundGrip=!Extra&&(Kit==Sand::School::Open||Kit==Sand::School::Thraex||
-        Kit==Sand::School::Hoplomachus);
-    Shield->SetRelativeLocation(RoundGrip?FVector(1.3,4.4,-7.3):FVector(4,0,-5));
+    // Both the tower and round meshes have their transverse grip at zero.
+    // Set the palm before the first Hold, even when FitHand is unavailable.
+    const bool HandGrip=!Extra&&Sand::usesShield(Kit);
+    if(HandGrip)Shield->ComponentTags.Add(TEXT("ArenaShieldGrip"));
+    Shield->SetRelativeLocation(HandGrip?WorldPoint(Sand::CourtAct::palm(true)):FVector(4,0,-5));
     if(Equipment&4){
         M.size=0;
         using namespace Sand;
@@ -375,10 +539,31 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     const FVector Up=FVector::UpVector;
     const bool Pole=Kit==Sand::School::Retiarius||Kit==Sand::School::Hoplomachus;
     if(Kit==Sand::School::Retiarius&&!Drop.active)Shield->SetVisibility(F.throwWait<=0&&!F.severed);
-    if(Sand::usesShield(Kit)&&(Fallen||Drop.active))GroundShield.Drop(Shield,F,Drop);
+    auto FollowParent=[](USceneComponent* Item){
+        if(!Item||!Item->IsUsingAbsoluteRotation())return;
+        const FQuat World=Item->GetComponentQuat();
+        Item->SetAbsolute(false,false,false);
+        Item->SetWorldRotation(World);
+    };
+    // On foot the wrist supplies position. Preserve the chosen world axes
+    // if the skeletal pose evaluates later in the tick. Mounted poses and
+    // loose equipment keep their own parent and rotation rules.
+    auto SetHeldAxes=[&](UProceduralMeshComponent* Item){
+        if(Extra||(Equipment&8)||Item->GetAttachParent()!=Skin)return;
+        if(F.mounted)FollowParent(Item);
+        else if(!Item->IsUsingAbsoluteRotation())Item->SetAbsolute(false,true,false);
+    };
+    if(Sand::usesShield(Kit)&&(Fallen||Drop.active)){
+        if(Shield->GetAttachParent()==Skin)FollowParent(Shield);
+        GroundShield.Drop(Shield,F,Drop);
+    }
     if(Fallen){
         auto Release=[&](UProceduralMeshComponent* Gear,FVector Half,float Center,double Spin){
             if(Gear->GetAttachParent()!=Skin)return;
+            FollowParent(Gear);
+            for(USceneComponent* Part:Gear->GetAttachChildren()){
+                if(Part&&Part->ComponentHasTag(TEXT("ArenaSlingCord")))FollowParent(Part);
+            }
             auto* Shape=NewObject<UBoxComponent>(Skin->GetOwner());
             Shape->SetWorldTransform(FTransform(Gear->GetComponentQuat(),Gear->GetComponentLocation()+Gear->GetUpVector()*Center));
             Shape->InitBoxExtent(Half);
@@ -403,6 +588,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
         if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
         if(F.block&&F.guardZone==Sand::Leg)Dir-=Up*.38;
+        if(Sand::usesShield(Kit))SetHeldAxes(Shield);
         Shield->SetWorldRotation(FRotationMatrix::MakeFromZX(Dir,Up).Rotator());
         GroundShield.Hold(Shield);
     }
@@ -411,37 +597,46 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     if(F.block)Axis=Up+Front*.22-Side*.3;
     if(F.charging)Axis=Front*(.8-F.charging)+Up*F.charging+Side*.54;
     if(Sword->GetAttachParent()!=Skin)return;
+    if(Kit==Sand::School::Slinger&&!(Equipment&8)){
+        const FVector AxisCord=WorldPoint(Sand::SlingCast::direction(F))*.01;
+        for(USceneComponent* Cord:Sword->GetAttachChildren()){
+            if(Cord&&Cord->ComponentHasTag(TEXT("ArenaSlingCord"))){
+                Cord->SetVisibility(Sword->IsVisible());
+                Cord->SetWorldRotation(FRotationMatrix::MakeFromZX(AxisCord,Side).Rotator());
+            }
+        }
+        return;
+    }
     FVector Lateral=Side;
     auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
     const float Show=(Extra||(Equipment&8))?0.f:Sand::BladeMount::showcase(F,Style,*Pose);
-    if(Show>0){
-        if(!Skin->DoesSocketExist(TEXT("hand_r"))||!Skin->DoesSocketExist(TEXT("hand_l")))return;
+    if(!F.swing&&!Extra&&!(Equipment&8)&&!F.severed&&
+       Skin->DoesSocketExist(TEXT("hand_r"))&&Skin->DoesSocketExist(TEXT("hand_l"))){
         const auto Hand=Skin->GetSocketTransform(TEXT("hand_r")).TransformVectorNoScale(FVector::ForwardVector);
-        const auto Grip=Sand::BladeMount::present(F,Metres(Sword->GetComponentLocation()),
-            {float(Hand.X),float(Hand.Y),float(Hand.Z)},Metres(Skin->GetSocketLocation(TEXT("hand_l"))),Show,Pose->Stride);
-        if(!Grip.ready)return;
-        Axis=WorldPoint(Grip.z)*.01;
-        Lateral=WorldPoint(Grip.x)*.01;
+        const auto Grip=Sand::BladeMount::carry(F,Metres(Sword->GetComponentLocation()),
+            {float(Hand.X),float(Hand.Y),float(Hand.Z)},Metres(Skin->GetSocketLocation(TEXT("hand_l"))),
+            Show,Pose->Stride,Pose->Weight,Sand::BladeMount::point(*Pose,Show));
+        if(Grip.ready){
+            Axis=WorldPoint(Grip.z)*.01;
+            Lateral=WorldPoint(Grip.x)*.01;
+        }else if(Show>0){FollowParent(Sword);return;}
     }else if(F.swing>0&&!(Equipment&8)){
         const auto Motion=Sand::BladeMount::motion(F,Style,Pose->Cue);
         if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
-            if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l")))return;
+            if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l"))){FollowParent(Sword);return;}
             const auto Other=F.severed?Sand::V{}:Metres(Skin->GetSocketLocation(TEXT("hand_l")));
             const auto Grip=Sand::BladeMount::solve(F,Motion,Sand::BladeMount::mace(Equipment,Style),
                                                     Metres(Sword->GetComponentLocation()),Other);
-            if(!Grip.ready)return; // Keep the attached orientation. C09a skips this sample.
+            if(!Grip.ready){FollowParent(Sword);return;} // C09a skips this sample.
             Axis=WorldPoint(Grip.z)*.01;
             Lateral=WorldPoint(Grip.x)*.01;
         }
-    }
-    if(F.throwing==Sand::Throw::Stone){
-        const double Spin=F.progress()*UE_DOUBLE_PI*2;
-        Axis=Front*FMath::Cos(Spin)+Up*FMath::Sin(Spin)+Side*.35;
     }
     if(F.trauma.falling()&&!F.swing){
         double U=F.trauma.low;
         Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
     }
+    SetHeldAxes(Sword);
     Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Lateral).Rotator());
 }
 
