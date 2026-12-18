@@ -22,7 +22,10 @@ def wiring():
     capture = "if(Runtime->Reel)Runtime->Capture();"
     assert room.count(capture) == normal.count(capture) == 1
     assert room.index("Store.Frame(") < room.index(capture) < room.index("return;")
-    assert normal.index("SetActorLocationAndRotation(") < normal.index(capture)
+    placement = mode.split("void PlaceArenaCamera(",1)[1].split("int ReadButtons(",1)[0]
+    assert placement.index("SetGameCameraCutThisFrame()") < placement.index("Camera->SetActorLocationAndRotation(Eye,Facing);")
+    # The intro has its own ShotEye. Verify the ordinary combat camera.
+    assert normal.index("PlaceArenaCamera(PlayerOwner,ViewCamera,Eye,Angle,ShotChange);") < normal.index(capture)
     assert '#include "ReplayCheck.inl"' in mode
     assert "FReplayCheck::VerifyKeys(G)" in mode
     assert "FReplayCheck::ReelKeys(Duel)" in mode

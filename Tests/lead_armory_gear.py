@@ -6,7 +6,7 @@ def build():
     code = (SRC / "Armory.inl").read_text(encoding="utf-8")
     equip = between(code, "void FPerformer::Equip()", "void FPerformer::Weapons(")
     weapons = between(code, "void FPerformer::Weapons(", "void FPerformer::Separate(")
-    order = ("if(Equipment&8)", "return;", "Sand::primaryGear(", "if(Equipment&1)",
+    order = ("if(Equipment&8)", "return;", "Sand::primaryGear(", "Sand::BladeMount::inlay(M,Kit,Equipment,Style);",
              'Sword=ForgePiece(Skin,"hand_r",M);\n    Sword->SetRelativeLocation(',
              "WeaponView.Capture(", "Sand::secondaryGear(", "if(Ally)", "GroundShield.Fit(",
              "Shield->SetRelativeLocation(", "ShieldView.Capture(")
@@ -45,6 +45,7 @@ struct Stage:Rig {
         Shield->Registered=true;Shield->Parent=Skin;Shield->Socket=2;
         Shield->Pose.p={21,37,143};Shield->Material=5;
         Mesh M;primaryGear(M,Kit,BladeMount::mace(Equipment,Style));
+        BladeMount::inlay(M,Kit,Equipment,Style);
         // CAPTURE PRIMARY
         M.size=0;secondaryGear(M,Kit,Style,Extra);
         const bool HandGrip=!Extra&&usesShield(Kit);
