@@ -4,6 +4,7 @@
 #include "RivalRhythm.h"
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
+#include "SplashStrand.h"
 #include "ImpactAcoustics.h"
 #include "ImpactCadence.h"
 #include "WoundSurface.h"
@@ -889,7 +890,8 @@ struct FArenaRuntime
         }
         if(StepFilm){
             PhysicsShot(TEXT("StepFilm"),CheckFrame-23);
-        }else if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+        }else if(Observe||Fresh||(FParse::Param(FCommandLine::Get(),TEXT("ArenaStepDetail"))&&StepLast&&
+                 (N%2==0)&&Duel.b.flash>0))FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
     }
     bool DirectionTest=FootActionCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
@@ -2415,6 +2417,13 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
     Runtime->Drops.draw(Runtime->Characters,Game);
     Runtime->Flow.draw(Runtime->Characters);
+    const int Streaks=Sand::SplashStrand::draw(Runtime->Characters,Runtime->Flow);
+#if !UE_BUILD_SHIPPING
+    if(Runtime->FootActionCheck&&Runtime->CheckFrame>=23&&Runtime->StepCase()<5&&Streaks>0)
+        UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_SPRAY c=%d f=%d count=%d"),Runtime->StepCase(),Runtime->StepFrame(),Streaks);
+#else
+    (void)Streaks;
+#endif
     // Drop geometry clears section 0 once. Both socket ends and all the
     // ballistic droplets must be appended afterwards and uploaded together.
     int Joined=0,Loose=0;
