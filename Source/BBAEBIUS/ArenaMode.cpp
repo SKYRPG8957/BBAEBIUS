@@ -685,8 +685,9 @@ struct FArenaRuntime
 #include "FootTripCheck.inl"
 #include "FractureCheck.inl"
 #include "SurfaceCheck.inl"
+#include "PoleCheck.inl"
 #include "StandCheck.inl"
-    bool Verify=TestTrips||SurfaceCheck||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+    bool Verify=TestTrips||PoleCheck||SurfaceCheck||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -914,7 +915,7 @@ struct FArenaRuntime
         return FReplayCheck::VerifyKeys(G);
     }
 #else
-    static constexpr bool Verify=false,SurfaceCheck=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
+    static constexpr bool Verify=false,PoleCheck=false,SurfaceCheck=false,FractureCheck=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false,Technical=false,TeamTest=false,ShopTest=false,DirectionTest=false;
 #endif
     void WeatherStep(int Step){
         auto& Sky=Duel.climate;
@@ -1448,7 +1449,7 @@ struct FArenaRuntime
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():SurfaceCheck?SurfaceKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():PoleCheck?PoleKeys():SurfaceCheck?SurfaceKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1472,7 +1473,8 @@ struct FArenaRuntime
             Duel.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!Director.First;
 #if !UE_BUILD_SHIPPING
             if(FractureCheck)FractureMouse(MouseX,MouseY);
-            if(SurfaceCheck)MouseX=MouseY=0;
+            if(SurfaceCheck){MouseX=SurfaceRun.mouseX();MouseY=0;}
+            if(PoleCheck)MouseX=MouseY=0;
             if(FootActionCheck)MouseX=MouseY=0;
             else if(DirectionTest){
                 MouseX=MouseY=0;
@@ -1491,7 +1493,7 @@ struct FArenaRuntime
 #endif
         }
         const auto Look=Tune.look(MouseX,MouseY,Duel.phase==Sand::Fight&&!!(Keys&Sand::Focus));
-        const bool LiveBlade=(!Verify||FractureCheck||SurfaceCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
+        const bool LiveBlade=(!Verify||FractureCheck||SurfaceCheck||PoleCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
             !TeamTest&&!NoonCheck&&Probe.Frame<0;
         const bool Selecting=Blade.input(Duel,Keys,Dt,Look.yaw,-Look.pitch,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
@@ -2196,13 +2198,13 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // blade and the accidental falling-edge checks below share one ledger.
     const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
-        const float PoseDt=(Runtime->DirectionTest||Runtime->SurfaceCheck)?1.f/60:Dt;
+        const float PoseDt=(Runtime->DirectionTest||Runtime->PoleCheck||Runtime->SurfaceCheck)?1.f/60:Dt;
         const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
         if(Accepted&1u)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
     }else Runtime->Blade.cancel();
     const bool LiveImpact=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Paused&&Game.traceMelee&&
-        (!Runtime->Verify||Runtime->FractureCheck||Runtime->SurfaceCheck)&&(!Runtime->InputTest||Runtime->DirectionTest)&&
+        (!Runtime->Verify||Runtime->FractureCheck||Runtime->SurfaceCheck||Runtime->PoleCheck)&&(!Runtime->InputTest||Runtime->DirectionTest)&&
         !Runtime->Reel&&!Runtime->TeamTest&&!Runtime->Meter.Run;
     Runtime->Cadence.step(Game,Dt,Runtime->Director.Mode,LiveImpact,
         Runtime->Blade.shift(Game),Hero.Pose,Rival.Pose,Runtime->Impacts.panels);
@@ -2325,7 +2327,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
             const bool Covered=Mark.zone==Sand::Chest||
                 (Mark.zone==Sand::Head&&Actor.Helm&&Actor.Helm->IsVisible())||
                 (Mark.zone==Sand::Arm&&Mark.right&&Victim.school!=Sand::School::Retiarius);
-            if(Sand::WoundPaint::append(Runtime->Characters,Mark,
+            if(FCuirassContact::Append(Runtime->Characters,Mark,
                 Meters(PoseAt.TransformPositionNoScale(WorldPoint(Mark.point))),
                 Meters(PoseAt.TransformVectorNoScale(WorldPoint(Mark.normal))),
                 Meters(PoseAt.TransformVectorNoScale(WorldPoint(Mark.tangent))),Covered))++SurfaceMarks;
@@ -2473,6 +2475,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->FractureView(Rival,Eye,Aim,Lens,Post);
     }
+    if(Runtime->PoleCheck){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->PoleView(Rival,Eye,Aim,Lens,Post);
+    }
     if(Runtime->SurfaceCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->SurfaceView(Rival,SurfaceMarks,Eye,Aim,Lens,Post);
@@ -2561,7 +2567,7 @@ void AArenaHUD::DrawHUD()
 #endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
-    if(R.TestTrips||R.SurfaceCheck||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
+    if(R.TestTrips||R.PoleCheck||R.SurfaceCheck||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
 #endif
     const auto& G=R.Duel;
     float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
