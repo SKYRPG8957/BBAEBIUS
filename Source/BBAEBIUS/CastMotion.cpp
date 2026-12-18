@@ -129,6 +129,170 @@ struct StrideWarp {
         return offset;
     }
 };
+// A held attack keeps its own take and contact time. Only the leg layer
+// advances with ground displacement, including an NPC's short forward burst.
+struct AttackSteps {
+    StrideWarp travel;
+    Footing::Foot contact[2];
+    float weight=0,gait=0,returnTime=0;
+    V previousHeel[2]{};
+    bool history=false;
+    bool fresh=false,launch=false,driving=false;
+    // CP04 has no Stance field. On A's foot-action branch, its grounded
+    // crouch, slide, jump and landing already own both knee targets.
+    template<class Ground> static bool reserved(const Ground&,long){return false;}
+    template<class Ground> static auto reserved(const Ground& frame,int)->decltype(frame.Stance.drop()>0){
+        return frame.InAir||frame.Stance.jump>0||frame.Stance.drop()>0;
+    }
+    static bool strike(int take){return take>=4&&take<=6;}
+    static float style(float speed){
+        return cap((speed-1.25f)/1.45f)+cap((speed-3.25f)/1.5f);
+    }
+    static float phase(float x){return x-floorf(x);}
+    float sample(int take)const{
+        // Match the right support in the three source takes to one clock.
+        return phase(travel.cycle+(take==1?.23f:take==2?.11f:.075f));
+    }
+    void step(bool grounded,const BodyReaction& body,int take,int previous,float blend,
+              const StrideWarp& ordinary,V root,V face,float dt){
+        fresh=launch=history=false;
+        if(!grounded||!body.active||body.low||body.oneLeg||body.reaction.active||
+           !body.support.usable[0].sole||!body.support.usable[1].sole||
+           take<0||take>7||(previous>7&&blend<.999f)||!(dt>0&&dt<=.1f)){
+            *this={};return;
+        }
+        const bool attacking=strike(take);
+        returnTime=attacking?0.f:returnTime+dt;
+        if(!attacking&&weight<=0){
+            travel=ordinary;
+            if(!travel.seeded){travel.seeded=true;travel.origin=root;travel.face=travel.axis=face;}
+            gait=style(travel.speed);
+            return;
+        }
+        const bool entering=weight<=0&&travel.live&&travel.speed>.12f;
+        // Drive a private cue. Measured.Update and the blade still receive
+        // the real attack clip, including its release window and return.
+        PerformanceCue drive{7,travel.cycle,1.f};
+        const float cycle=travel.cycle;
+        travel.step(true,root,face,drive,1.f,dt);
+        if(!travel.live){weight=0;return;}
+        const float speed=travel.speed;
+        if(speed>.055f){
+            // Shorten cross-steps to keep the inside foot in its lane.
+            if(dot(travel.axis,face)<-.26f)travel.axis=travel.axis*(-1);
+            const float lateral=dot(travel.axis,face.right());
+            travel.stride=fmaxf(speed/2.65f,travel.stride*(1.f-.34f*sq(lateral)));
+            travel.cycle=phase(cycle+(travel.reverse?-1.f:1.f)*speed*dt/travel.stride);
+        }
+        driving=attacking&&speed>.58f;
+        float target=attacking?Footing::smooth((speed-.055f)/.58f):0.f;
+        // The ordinary take starts again at phase zero. Close the distance
+        // to its supporting foot before dissolving the lower-body layer.
+        if(!attacking&&weight>.99f&&returnTime<.55f&&speed>.58f&&
+           take>=1&&take<=3&&ordinary.seeded){
+            const float sign=travel.reverse?-1.f:1.f;
+            const float delta=phase(sign*(ordinary.cycle-travel.cycle));
+            if(delta>.04f&&delta<.95f){
+                const float extra=fminf(delta,.48f*speed*dt/travel.stride);
+                travel.cycle=phase(travel.cycle+sign*extra);
+                travel.stride/=1.48f;
+                target=1.f;
+            }
+        }
+        fresh=weight<=0&&target>0;
+        launch=fresh&&!entering;
+        if(fresh){
+            for(auto& sole:contact)sole={};
+            for(auto& foot:travel.feet)foot={};
+        }
+        if(speed>.055f){
+            gait=launch?style(speed):gait+(style(speed)-gait)*(1-expf(-17.f*dt));
+        }
+        if(entering&&fresh)weight=target;
+        weight+=cap(target-weight,-dt*(attacking?9.f:6.f),dt*13.f);
+    }
+    float supportPhase(int side)const{
+        const float u=travel.cycle-(side?.21f:.71f);
+        return u-floorf(u+.5f);
+    }
+    // A short lunge can start several frames after the wind-up. Reuse the
+    // last planted heel on launch, including the 1.9 cm heel-to-tread offset.
+    void observe(V first,V second){
+        previousHeel[0]=first;previousHeel[1]=second;history=true;
+        if(!fresh)return;
+        if(launch){
+            const float lift=first.z-second.z;
+            const int hold=fabsf(lift)>1.6f?int(lift>0):int(dot(second-first,travel.axis)>0);
+            const float forward=dot(previousHeel[hold]-travel.origin,travel.axis);
+            travel.cycle=phase((hold?.21f:.71f)-cap(forward/(travel.stride*100),-.10f,.18f));
+        }
+        for(int i=0;i<2;i++)if(fabsf(supportPhase(i))<.245f&&previousHeel[i].z<travel.origin.z+3.4f){
+            auto& support=travel.feet[i];
+            support.down=true;support.pin=previousHeel[i]+travel.face*1.9f;
+            support.pin.z=travel.origin.z;
+        }
+    }
+    V soften(int side,V heel)const{
+        if(!history)return {};
+        V delta=previousHeel[side]-heel;
+        delta.z=0;
+        const float limit=(480.f+155.f*travel.speed)*travel.dt;
+        const float distance=delta.len();
+        V offset=distance>limit?delta*(1-limit/distance):V{};
+        // Even a sudden turn to face the strike must not swap the feet.
+        if(driving){
+            const V across=travel.face.right();
+            const float sign=side?1.f:-1.f;
+            const float lane=sign*dot(heel+offset-travel.origin,across);
+            offset=offset+across*(sign*fmaxf(0,6.f-lane));
+        }
+        return offset;
+    }
+    // Keep a support foot under the actor through the short flight in a
+    // run. Pressure on gravel is still resolved by Footing at the new point.
+    float settle(int side,float gap)const{
+        const float onGround=Footing::smooth((.345f-fabsf(supportPhase(side)))/.095f);
+        return fmaxf(0.f,gap-.18f)*onGround;
+    }
+    // The heel and forefoot marks do not include the rolled edge of the
+    // sandal. Check the lower edge of each row after blending both ankles.
+    float soleAdjust(int side,float height,float rise,float bank,bool flat)const{
+        using Sole=Footing::Sole;
+        const int column=bank>0?0:Sole::Cols-1;
+        float floor=1000;
+        for(int row=0;row<Sole::Rows;row++){
+            const float x=Sole::x(row),y=Sole::y(row,column,side?1.f:-1.f);
+            floor=fminf(floor,height+x*rise+y*bank+Sole::curve(x));
+        }
+        if(floor<-.32f)return -.32f-floor;
+        if(flat&&floor>1.25f&&fabsf(supportPhase(side))<=.25f)
+            return -fminf(floor-1.25f,3.f*weight);
+        return 0;
+    }
+    V steer(int side,V base,float gap){
+        auto& s=travel.feet[side];
+        const V across=travel.face.right();
+        const float sign=side?1.f:-1.f;
+        const float lateral=dot(travel.axis,across);
+        const float x=dot(base-travel.origin,travel.face);
+        const float u=supportPhase(side);
+        const float step=cap(-u*travel.stride*100,-36.f,33.f);
+        const float support=Footing::smooth((12-gap)/9)*Footing::smooth((.44f-fabsf(u))/.13f);
+        const float forward=x+(step-x)*support;
+        const V nominal=travel.origin+travel.axis*forward+across*(sign*(13+10*sq(lateral)))+
+            travel.face*(sign*lateral*10.f);
+        if(gap>3.5f)s.down=false;
+        if(!s.down&&gap<1.9f){s.pin=nominal+s.offset;s.down=true;}
+        if(s.down){
+            const V drift=s.pin-nominal;
+            s.offset=drift*(23.f/fmaxf(23.f,drift.len()));
+            s.pin=nominal+s.offset;
+        }else s.offset=s.offset*expf(-30*travel.dt);
+        V end=nominal+s.offset;
+        end=end+across*(sign*fmaxf(0,6.f-sign*dot(end-travel.origin,across)));
+        return end-base;
+    }
+};
 // Reuse the existing saddle, impact and recovery clocks. No live fighter
 // access or separate fall timer is needed on the animation worker.
 struct SaddleAction {
@@ -672,6 +836,9 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::LandingPose SupportPose;
     FMeasuredPose Measured;
     Sand::StrideWarp Gait;
+    Sand::AttackSteps Steps;
+    UAnimSequence* StepTake[2]{};
+    float StepTime[2]{},StepMix=0;
     Sand::CrawlArm LowArm;
     Sand::HurtBlend Hurt;
     Sand::GripAim WeaponHand,ShieldHand;
@@ -711,12 +878,12 @@ struct FCastProxy final : FAnimInstanceProxy {
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
         if(State->Branch!=INDEX_NONE){
-            Hurt.clear();
+            Hurt.clear();Steps={};
             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
             return;
         }
         if(!State->Takes.IsValidIndex(State->Current)){
-            A=B=nullptr;Hurt.clear();return;
+            A=B=nullptr;Hurt.clear();Steps={};return;
         }
         Body=State->Body;
         Rein=State->Rein;
@@ -734,6 +901,30 @@ struct FCastProxy final : FAnimInstanceProxy {
             Skin->GetSkeletalMeshAsset()&&Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()==65,
             {float(Root.X),float(Root.Y),float(Root.Z)}, {float(Forward.X),float(Forward.Y),0},
             Cue,State->Ground.Speed,Dt);
+        // Read last frame's feet before Prepare clears the ground result.
+        const bool CanStep=State->Ground.Active&&State->Ground.ShowSoles&&
+            !Sand::AttackSteps::reserved(State->Ground,0)&&!State->Drive.mounted&&
+            State->Seat<=0&&State->Crowd<=0&&State->Crawl<=0&&State->Oath<=0&&State->SealHand<=0&&
+            !Cue.recovery()&&!Cue.crawlStrike&&!Cue.gesture()&&
+            Skin->GetSkeletalMeshAsset()&&Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()==65;
+        Steps.step(CanStep,Body,State->Current,State->Previous,State->Mix,Gait,
+            {float(Root.X),float(Root.Y),float(Root.Z)},{float(Forward.X),float(Forward.Y),0},Dt);
+        if(Steps.weight>0&&Footwork&&Footwork->Result.Evaluated){
+            const auto* Heel=Footwork->Result.Heel;
+            Steps.observe({float(Heel[0].X),float(Heel[0].Y),float(Heel[0].Z)},
+                        {float(Heel[1].X),float(Heel[1].Y),float(Heel[1].Z)});
+        }
+        StepTake[0]=StepTake[1]=nullptr;
+        if(Steps.weight>0){
+            const int Slow=Steps.gait<1.f?1:2;
+            StepMix=Steps.gait-float(Slow-1);
+            for(int I=0;I<2;++I){
+                const int Id=Slow+I;
+                if(I&&StepMix<=.001f)break;
+                StepTake[I]=State->Takes.IsValidIndex(Id)?State->Takes[Id].Get():nullptr;
+                if(StepTake[I])StepTime[I]=Steps.sample(Id)*StepTake[I]->GetPlayLength();
+            }
+        }
         Measured.Update(Cue,Dt);
         ShieldStep=State->Cue.guard;
         GuardTake=State->Takes.IsValidIndex(ShieldStep.take)?State->Takes[ShieldStep.take].Get():nullptr;
@@ -1019,6 +1210,92 @@ struct FCastProxy final : FAnimInstanceProxy {
         Lower.SetRotation((FQuat::FindBetweenNormals(Source.GetSafeNormal(),Dest.GetSafeNormal())*Lower.GetRotation()).GetNormalized());
         Local(N+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
         Local(N+2).SetRotation(Stirrup.GetRelativeTransform(Lower).GetRotation().GetNormalized());
+    }
+    // The combat pose (including the weight shift and grounded spine) stays
+    // intact. Solve only the legs, from that pelvis to the moving take's soles.
+    void StepAttack(FPoseContext& Out){
+        if(Steps.weight<=0||!Footwork||!Footwork->Result.Evaluated||!StepTake[0]||
+           Out.Pose.GetNumBones()!=65)return;
+        using Index=FCompactPoseBoneIndex;
+        FPoseContext Legs(Out);
+        Sample(Legs,StepTake[0],StepTime[0]);
+        if(StepTake[1]&&StepMix>0){
+            FPoseContext Next(Out);
+            Sample(Next,StepTake[1],StepTime[1]);
+            for(int Id:{1,9,10,11,16,17,18}){
+                FTransform Joint;
+                Joint.Blend(Legs.Pose[Index(Id)],Next.Pose[Index(Id)],StepMix);
+                Legs.Pose[Index(Id)]=Joint;
+            }
+        }
+        const auto& World=Footwork->World;
+        const auto& Patch=Footwork->Frame.Stones;
+        const FTransform Hips=Out.Pose[Index(1)]*Out.Pose[Index(0)];
+        const FTransform Moving=Legs.Pose[Index(1)]*Legs.Pose[Index(0)];
+        for(int I=0;I<2;I++){
+            const Index Upper(I?9:16),Lower(I?10:17),End(I?11:18);
+            const auto Source=Legs.Pose[Upper]*Moving;
+            const auto Shin=Legs.Pose[Lower]*Source;
+            FTransform Goal=Legs.Pose[End]*Shin;
+            auto& Leg=Footwork->Legs[I];
+            const auto Base=Leg.Offset*Goal*World;
+            const auto P=Base.GetLocation(),X=Base.GetUnitAxis(EAxis::X),Y=Base.GetUnitAxis(EAxis::Y);
+            const float Z=float(P.Z-World.GetLocation().Z);
+            const float Gap=Z+float(FMath::Min(-2.*X.Z,11.*X.Z));
+            const float Settle=Steps.settle(I,Gap);
+            const auto D=Steps.steer(I,{float(P.X),float(P.Y),float(P.Z)},Gap-Settle);
+            auto& Sole=Steps.contact[I];
+            Sole.step({float(P.X)+D.x,float(P.Y)+D.y,Z-Settle,float(X.X),float(X.Y),
+                       float(X.Z),float(Y.Z),Leg.Sole.Outside},Patch,Footwork->Dt);
+            Goal.AddToTranslation(World.InverseTransformVectorNoScale(FVector(D.x,D.y,Sole.lift-Settle)));
+            Goal.SetRotation((FQuat(Footwork->Facing.GetForwardVector(),Sole.roll)*
+                FQuat(Footwork->Facing.GetRightVector(),-Sole.pitch)*Goal.GetRotation()).GetNormalized());
+            FTransform Thigh=Out.Pose[Upper]*Hips,Knee=Out.Pose[Lower]*Thigh,Foot=Out.Pose[End]*Knee;
+            FTransform Mix;
+            Mix.Blend(Foot,Goal,Steps.weight);
+            if(Steps.travel.feet[I].down&&Steps.driving&&Steps.weight<1.f){
+                auto Position=Goal.GetLocation();
+                Position.Z=Mix.GetLocation().Z;
+                Mix.SetLocation(Position);
+            }
+            const auto SolePose=Leg.Offset*Mix*World;
+            const auto Heel=SolePose.TransformPosition(FVector(-1.9,0,0));
+            const float Adjust=Steps.soleAdjust(I,float(SolePose.GetLocation().Z-World.GetLocation().Z),
+                float(SolePose.GetUnitAxis(EAxis::X).Z),float(SolePose.GetUnitAxis(EAxis::Y).Z),Patch.count==0);
+            const auto Ease=Steps.soften(I,{float(Heel.X),float(Heel.Y),float(Heel.Z)});
+            Mix.AddToTranslation(World.InverseTransformVectorNoScale(FVector(Ease.x,Ease.y,Adjust)));
+            const auto Span=Mix.GetLocation()-Thigh.GetLocation();
+            const double Length=(Thigh.GetLocation()-Knee.GetLocation()).Size()+
+                (Knee.GetLocation()-Foot.GetLocation()).Size();
+            if(Length<1)continue;
+            const auto Aim=Sand::StrideWarp::reach({float(Span.X),float(Span.Y),float(Span.Z)},float(Length-.12));
+            const FVector Target=Thigh.GetLocation()+FVector(Aim.x,Aim.y,Aim.z);
+            const auto Line=Span.GetSafeNormal();
+            const auto From=FVector::VectorPlaneProject(Knee.GetLocation()-Thigh.GetLocation(),
+                (Foot.GetLocation()-Thigh.GetLocation()).GetSafeNormal());
+            const auto To=FVector::VectorPlaneProject(Shin.GetLocation()-Source.GetLocation(),
+                ((Legs.Pose[End]*Shin).GetLocation()-Source.GetLocation()).GetSafeNormal());
+            auto Pole=FVector::VectorPlaneProject(From+(To-From)*Steps.weight,Line);
+            if(Pole.SizeSquared()<1.)Pole=Footwork->Facing.GetForwardVector();
+            const auto Bend=Knee.GetLocation()+Pole.GetSafeNormal()*45.;
+            AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Bend,Target,false,1.,1.);
+            Foot.SetRotation(Mix.GetRotation());
+            Out.Pose[Upper]=Thigh.GetRelativeTransform(Hips);
+            Out.Pose[Lower]=Knee.GetRelativeTransform(Thigh);
+            Out.Pose[End]=Foot.GetRelativeTransform(Knee);
+            // The tread render and tracks consume the final solve. Leave
+            // GroundPose's own Plant history for the ordinary take.
+            const FTransform Tread=Leg.Offset*Foot*World;
+            const double Side=I?1.:-1.;
+            auto& Result=Footwork->Result;
+            Result.Load[I]+=(Sole.load-Result.Load[I])*Steps.weight;
+            Leg.Sole.Sample(Patch,Tread,World.GetLocation().Z,Result.Load[I]);
+            Result.Forefoot[I]=Tread.TransformPosition(FVector(11,Side*2,0));
+            Result.ToeBox[I]=Tread.TransformPosition(FVector(13.05,Side*1.7,3.9));
+            Result.Heel[I]=Tread.TransformPosition(FVector(-1.9,0,0));
+            Result.Dent[I]=0;
+            for(float Depth:Leg.Sole.Dent)Result.Dent[I]=FMath::Max(Result.Dent[I],Depth);
+        }
     }
     // Apply stride warping before the regular GroundPose pass. It still owns
     // gravel height, leather deformation, balance, and the final socket samples.
@@ -1392,6 +1669,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         WarpStride(Out.Pose);
         if(Footwork)Footwork->Apply(Out.Pose);
+        StepAttack(Out);
         LandBoots(Out.Pose);
         LandShield(Out.Pose);
         if(SealHand>0&&Out.Pose.GetNumBones()==65){
