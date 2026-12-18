@@ -22,6 +22,7 @@ struct ArmorResponse {
         float wear = 0;
     };
     static constexpr int Capacity = 48;
+    static constexpr float BroadRadius = .055f, ShellThickness = .006f;
     Dent dents[Capacity]{};
     int count = 0;
     ArmorPart part = ArmorPart::Shield;
@@ -63,6 +64,12 @@ struct ArmorResponse {
             next.across2 = sq(radius);
             next.ahead2 = sq(radius + .023f*slope);
             next.behind2 = sq(radius + .006f*slope);
+            // The two half-ellipses spread a glancing strike over more
+            // area than a straight entry. Scale the load by the ratio of
+            // equivalent radii, with a smooth limit at the available travel.
+            const float meanLength = .5f*(sqrtf(next.ahead2)+sqrtf(next.behind2));
+            const float footprint = sqrtf(radius*meanLength)/BroadRadius;
+            next.load = load/(load+(1-load)*footprint);
         }
         for (int i = 0; i < count; ++i) {
             auto& dent = dents[i];
@@ -71,7 +78,7 @@ struct ArmorResponse {
             if ((dent.across2 > 0) != (next.across2 > 0) ||
                 (next.across2 > 0 && (dent.draw-next.draw).len() > .55f)) continue;
             if ((local.point-dent.center).len() < .012f && dot(normal,dent.outward) > .9f) {
-                dent.load += (1-dent.load)*load;
+                dent.load += (1-dent.load)*next.load;
                 return true;
             }
         }
@@ -87,7 +94,7 @@ struct ArmorResponse {
         const float mask = shield ? cap((radius-.135f)/.035f)*cap((p.z-.025f)/.035f) : 1;
         if (mask <= 0) return {};
 
-        const float width = shield ? .075f : .055f;
+        const float width = shield ? .075f : BroadRadius;
         V inward{};
         float wear = 0;
         for (int i = 0; i < count; ++i) {
@@ -101,6 +108,11 @@ struct ArmorResponse {
                 const float across2 = fmaxf(0, distance2-sq(along));
                 weight = 1-across2/dent.across2-sq(along)/(along > 0 ? dent.ahead2 : dent.behind2);
                 if (weight <= 0) continue;
+                // ShellCorslet has a 6 mm backing. A vertex of the inner
+                // shell can be nearer the contact than a coarse outer one.
+                // Attenuate with depth, independent of split vertex normals.
+                const float behind = fmaxf(0,-dot(delta,dent.outward));
+                weight /= sqrtf(1+sq(behind/ShellThickness));
             }
             const float influence = mask * dent.load * sq(weight);
             inward = inward - dent.outward * influence;

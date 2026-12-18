@@ -60,9 +60,24 @@ int main(){
         assert(fabsf(d.p.z-expected)<1.e-8f);
         if(fabsf(p.y)>.019f)assert(d.p.z==0);
         if(d.p.z<-.000001f)++(p.x>0?ahead:behind);
-        if(p.len()==0)assert(d.p.z==crush.data[i].p.z&&d.p.z==hole.data[i].p.z);
+        if(p.len()==0)assert(hole.data[i].p.z<d.p.z&&d.p.z<crush.data[i].p.z);
     }
     assert(ahead>behind);
+    // Keep the original broad response and 1.8 mm clearance. A point
+    // concentrates the same blow without widening its contact patch.
+    const float fixed=.0018f;
+    const float broadLoad=.55f*.95f;
+    assert(fabsf(broad.sample({},fixed).offset.len()-fixed*broadLoad)<1.e-8f);
+    assert(round.sample({.020f,0,0},fixed).offset.len()==0);
+    const auto gentle=strike({0,0,-1},Shape::Point);
+    assert(gentle.sample({},fixed).offset.len()<round.sample({},fixed).offset.len());
+    assert(point.sample({},fixed).offset.len()<fixed);
+    for(const auto* field:{&round,&mirror,&gentle}){
+        const float outside=field->sample({},fixed).offset.len();
+        const float inside=field->sample({0,0,-.006f},fixed).offset.len();
+        assert(inside>0&&inside<outside*.5f);
+        assert(field->sample({},0).offset.len()==0);
+    }
     // A polished dome is smooth through an entry, including the shared
     // corners where two adjacent triangles could have different normals.
     for(int i=0;i<grid.size;++i){
