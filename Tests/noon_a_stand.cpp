@@ -115,6 +115,56 @@ void successful(){
     t.crowd.step(g,.01f,true);
     assert(!s.thrown&&!s.activeFlowers&&s.event.kind==R::None);
 }
+void windup(int hz){
+    for(int action=0;action<6;++action){
+        Trial t(hz);auto& s=t.crowd;auto& g=t.g;
+        t.advance(hz*10);
+        t.pop(R::Jeer);t.quiet();
+        assert(!s.activeStones&&s.stones.act.held&&s.stones.visible(0).serial);
+        switch(action){
+        case 0: ++g.roundParries;break;
+        case 1: g.a.knock=.3f;break;
+        case 2: g.a.p=dir(1.4f)*114.f;break;
+        case 3: g.a.p={};break;
+        case 4: g.phase=Defeat;break;
+        case 5: g.restart();break;
+        }
+        t.advance();
+        assert(!s.stones.act.held&&!s.stones.visible(0).serial&&!s.stones.serial);
+        if(action==4)t.pop(R::Defeat);
+        t.advance(hz);t.quiet();
+        assert(!s.activeStones);
+    }
+}
+void roses(int hz){
+    Trial t(hz);auto& s=t.crowd;auto& g=t.g;
+    t.advance();
+    g.phase=Reward;
+    int first=0;
+    for(int n=0;n<hz*6;++n){
+        const int prior=s.salute.next;
+        t.advance();
+        assert(s.salute.next-prior<=1);
+        first+=s.salute.next!=prior;
+        assert(s.launched<=76&&s.thrown==76&&s.activeFlowers<=76);
+        if(n==hz/2)assert(first>=9);
+    }
+    assert(first==11&&s.launched==76);
+    bool spent[AudienceSeats::Front]{};
+    int total=0;
+    for(int slot=0;slot<s.MaxFlowers;++slot){
+        const V hand=s.stems[slot].hand;
+        if(!hand.z)continue;
+        const int id=(int(std::round(atan2f(hand.y,hand.x)*AudienceSeats::Front/Tau))+AudienceSeats::Front)%AudienceSeats::Front;
+        assert(AudienceSeats::open(id)&&!spent[id]);
+        spent[id]=true;++total;
+    }
+    assert(total==76);
+    for(int i=0;i<first;++i)assert(spent[s.salute.first[i].seat]);
+    t.pop(R::Victory);t.quiet();
+    g.restart();t.advance();
+    assert(!s.thrown&&!s.salute.count&&!s.salute.active);
+}
 void repetition(){
     Trial t(30);auto& g=t.g;auto& s=t.crowd;
     g.a.p={};g.b.p={1.5f,0,0}; // central duel never spawns overhead stones
@@ -147,7 +197,7 @@ void repetition(){
 }
 }
 int main(){
-    for(int hz:{30,60,120,144,240})timed(hz);
+    for(int hz:{30,60,120,144,240}){timed(hz);windup(hz);roses(hz);}
     interrupted();successful();repetition();
     std::puts("Stand: scenes, gate, approach, actual exchanges, independent consumers, ring, 4 lines and reset passed");
 }

@@ -4,6 +4,7 @@
 #include "FlowerFlight.h"
 #include "RoseGarland.h"
 #include "StandStones.h"
+#include "RailSalute.h"
 namespace Sand {
 struct Spectacle {
     using Reach=CrowdWave::Reach;
@@ -41,6 +42,7 @@ struct Spectacle {
     Event event{},events[History]{};
     unsigned sequence=0,available=0;
     StandStones stones;
+    RailSalute salute;
     int activeStones=0;
     // Each consumer owns a cursor. Discard overwritten events and cut the
     // queue at scene boundaries without reusing a serial on a new bout.
@@ -64,7 +66,7 @@ private:
         if(available<History)++available;
     }
     void clearStage(){
-        available=0;event={};stones.reset();activeStones=0;
+        available=0;event={};stones.reset();salute={};activeStones=0;
         engaged=false;chain=0;calls=0;
         jeerDelay=stoneDelay=kingDelay=counterTime=chainTime=0;
     }
@@ -81,25 +83,39 @@ private:
         stoneDelay=fmaxf(0,stoneDelay-dt);
         kingDelay=fmaxf(0,kingDelay-dt);
         engaged=engaged||exchange||g.distance()<7;
-        if(exchange){since=0;jeerDelay=0;return;}
+        if(!stones.act.held)stones.advanceAct(dt);
+        if(exchange){since=0;jeerDelay=0;stones.cancel();return;}
         // An initial approach, a forced fall, a gate or a frozen replay clock
         // cannot make the player responsible for a stalled exchange.
-        if(!engaged||!dt||g.a.knock||g.b.knock||g.a.stun||g.b.stun||g.a.root||g.a.broken||
+        if(!engaged||!dt)return;
+        if(g.a.knock||g.b.knock||g.a.stun||g.b.stun||g.a.root||g.a.broken||
            g.a.trauma.falling()||g.b.trauma.falling()||
-           (g.a.prone()&&!g.a.crawling())||(g.b.prone()&&!g.b.crawling()))return;
+           (g.a.prone()&&!g.a.crawling())||(g.b.prone()&&!g.b.crawling())){
+            stones.cancel();return;
+        }
         since+=dt;
         if(since>=7&&!jeerDelay){
             boo=1;cheer*=.3f;jeerDelay=17;
             wave.emit(CrowdWave::Boo,sector(middle),0,Reach::Local);
             send(Reaction::Jeer,middle,1);
         }
-        if(since>=10.5f&&!stoneDelay&&g.field&&!g.card.bridge()){
-            const auto* shot=stones.cast(g.a.p,bout*109u+stones.serial*37u,g.climate.ice);
-            if(shot){
-                activeStones=stones.count();
-                send(Reaction::Stone,shot->hand,shot->rock.v.len()/13.4f);
-                stoneDelay=28;
-            }else stoneDelay=2; // Try again only if a real seat can reach the sand.
+        const float lead=fmaxf(10.5f-since,stoneDelay);
+        if(!g.field||g.card.bridge()||g.a.p.len()<104.f)stones.cancel();
+        else if(stones.act.held){
+            // Keep the committed aim on empty sand. If the player has left
+            // the local row entirely, do not launch from an invisible arm.
+            if((g.a.p-stones.act.shot.aim).len()>10.f){
+                stones.cancel();stoneDelay=2;
+            }else{
+                stones.advanceAct(dt);
+                if(lead<=0)if(const auto* shot=stones.release()){
+                    activeStones=stones.count();
+                    send(Reaction::Stone,shot->hand,shot->rock.v.len()/13.4f);
+                    stoneDelay=28;
+                }
+            }
+        }else if(lead<=RailAct::Lead&&!stones.prepare(g.a.p,bout*109u+stones.serial*37u,g.climate.ice,lead)){
+            stoneDelay=2;
         }
         if(since>=14&&!kingDelay){
             static constexpr const char* lines[]={
@@ -128,24 +144,29 @@ public:
         if(!bouquets(target,reach,reach==Reach::Whole?76:23))return;
         cheer=1;boo=0;since=0;
     }
+    bool rose(int index,V target,V wind){
+        if(launched>=thrown)return false;
+        const V out=dir(Seats::angle(index));
+        const V hand=out*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(index%4));
+        const unsigned seed=bout*3411u+unsigned(index)+unsigned(thrown)*1031u+unsigned(launched);
+        const V aim=target.len()>105&&(target-hand).len()>21?out*115.f:target;
+        const int slot=flowers.cast(hand,aim,wind,seed);
+        if(slot<0)return false;
+        stems[slot]={seed%5u,decided&&launched%16==0,hand};
+        salute.used(index);++launched;
+        return true;
+    }
     void launch(int zone,int tier,int requested,V target,V wind){
         // The wave reaches all five tiers. Release its bouquets from real rail
         // positions in that same sector, never from thin air over the duel.
         int seats[(Seats::Front+Sectors-1)/Sectors],openSeats=0;
         const int begin=(zone*Seats::Front+Sectors-1)/Sectors;
         const int end=((zone+1)*Seats::Front+Sectors-1)/Sectors;
-        for(int seat=begin;seat<end;++seat)if(Seats::open(seat))seats[openSeats++]=seat;
+        for(int seat=begin;seat<end;++seat)if(Seats::open(seat)&&salute.free(seat))seats[openSeats++]=seat;
         const int count=requested<openSeats?requested:openSeats;
-        for(int i=0;i<count&&launched<thrown;++i){
+        for(int i=0;i<count&&salute.room(launched);++i){
             const int index=seats[((2*i+1)*openSeats/(2*count)+7*tier)%openSeats];
-            const V out=dir(Seats::angle(index));
-            const V hand=out*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(index%4));
-            const unsigned seed=bout*3411u+unsigned(index)+unsigned(thrown)*1031u+unsigned(launched);
-            const V aim=target.len()>105&&(target-hand).len()>21?out*115.f:target;
-            const int slot=flowers.cast(hand,aim,wind,seed);
-            if(slot<0)break;
-            stems[slot]={seed%5u,decided&&launched%16==0,hand};
-            ++launched;
+            if(!rose(index,target,wind))break;
         }
     }
     void step(const Game& g,float dt,bool title,bool live=true,const Gravel::Surface* surface=nullptr){
@@ -236,13 +257,22 @@ public:
                 wave.emit(CrowdWave::Boo,sector(g.a.p),0,Reach::Whole);
                 send(Reaction::Defeat,g.a.p,1,g.a.lastZone,g.a.lastSide);
             }else{
+                const int before=thrown;
                 applaud(middle,Reach::Whole);
+                salute.begin(g,middle,launched,thrown-before);
                 send(Reaction::Victory,middle,1,g.b.lastZone,g.b.lastSide);
             }
         }
         wave.step(dt,g.climate.rain,g.climate.snow);
         const V wind=V{1,.45f,0}*(.35f+3.f*g.climate.rain+.4f*g.climate.snow);
         flowers.step(dt,wind);
+        if(salute.active){
+            salute.elapsed+=dt;
+            while(salute.next<salute.count&&salute.first[salute.next].when<=salute.elapsed+1.e-6f){
+                const auto& order=salute.first[salute.next++];
+                if(!rose(order.seat,order.towards,wind))salute.used(order.seat);
+            }
+        }
         waveCheer=waveBoo=0;
         for(int zone=0;zone<Sectors;++zone)for(int tier=0;tier<CrowdWave::Tiers;++tier){
             const auto cell=wave.at(zone,tier);
