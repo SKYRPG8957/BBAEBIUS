@@ -438,6 +438,10 @@ void FPerformer::Equip(){
     }
     Sword=ForgePiece(Skin,"hand_r",M);
     Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(false)));
+    // Keep the original hand socket and the final upgrade geometry. The
+    // background split reads a copy before M is reused for the off hand.
+    if(!Extra&&Kit!=Sand::School::Slinger)
+        WeaponView.Capture(M,Sword,Kit,Sand::BladeMount::mace(Equipment,Style));
     if(Line.size){
         Sword->SetRelativeRotation(FRotationMatrix::MakeFromZX(FVector::ForwardVector,FVector::RightVector).Rotator());
         auto* Cord=ForgePart(Sword,NAME_None,Line);
@@ -460,6 +464,7 @@ void FPerformer::Equip(){
     const bool HandGrip=!Extra&&Sand::usesShield(Kit);
     if(HandGrip)Shield->ComponentTags.Add(TEXT("ArenaShieldGrip"));
     Shield->SetRelativeLocation(HandGrip?WorldPoint(Sand::CourtAct::palm(true)):FVector(4,0,-5));
+    if(HandGrip)ShieldView.Capture(M,Shield,Kit);
     if(Equipment&4){
         M.size=0;
         using namespace Sand;
@@ -613,6 +618,15 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         if(F.mounted)FollowParent(Item);
         else if(!Item->IsUsingAbsoluteRotation())Item->SetAbsolute(false,true,false);
     };
+    // Resolve owned releases before both the ordinary D04 drop and the
+    // ragdoll early return. The severed arm is the shield arm, not hand_r.
+    if(!Extra&&!(Equipment&8)){
+        if(Sand::usesShield(Kit)){
+            if(F.gear.shieldBroken&&Shield->GetAttachParent()==Skin)FollowParent(Shield);
+            ShieldView.Step(GroundShield,F,Drop,F.gear);
+        }
+        WeaponView.Step(F.gear,F,Fallen);
+    }
     if(Sand::usesShield(Kit)&&(Fallen||Drop.active)){
         if(Shield->GetAttachParent()==Skin)FollowParent(Shield);
         GroundShield.Drop(Shield,F,Drop);
@@ -637,7 +651,8 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Shape->SetPhysicsLinearVelocity(Front*48+Side*Spin*92+Up*30);
             Shape->SetPhysicsAngularVelocityInDegrees(Side*230*Spin+Up*115);
         };
-        Release(Sword,Pole?FVector(5,10,126):FVector(4,7,65),Pole?64:47,1);
+        if(!WeaponView.OwnsRelease())
+            Release(Sword,Pole?FVector(5,10,126):FVector(4,7,65),Pole?64:47,1);
         const bool Large=Kit==Sand::School::Murmillo||Kit==Sand::School::Secutor;
         if(!GroundShield.Released&&Shield->IsVisible())Release(Shield,Large?FVector(56,34,11):FVector(32,32,9),10,-1);
         return;
