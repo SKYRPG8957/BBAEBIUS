@@ -2,6 +2,8 @@
 
 [8개 기능 이슈와 전체 개발 순서](https://github.com/SKYRPG8957/BBAEBIUS/issues/1) · [네온과 GPT의 총괄 인계](Docs/DIRECTOR.md)
 
+[민우 모델 2종, 모션 19개와 UE 5.9 에셋 받기](Docs/STUDIO.md)
+
 ## GPT로 참여하기
 
 코딩 도구가 연결된 채팅을 각자 새 프로젝트 폴더에서 열고 아래 한 문장을 보낸다.

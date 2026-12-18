@@ -13,7 +13,7 @@
 - 원격 제어 창에서 연 프로그램은 원격 PC에서 실행된다. 노트북 자체를 쓰려면 원격 창을 최소화하고 **노트북에서 직접** [Windows 앱](https://learn.chatgpt.com/docs/windows/windows-app), [Git for Windows](https://git-scm.com/downloads/win), [Python](https://www.python.org/downloads/windows/) 3.11 이상을 설치한다. Git LFS 옵션도 켠다. 로그인 정보나 비밀 키는 채팅이나 저장소에 복사하지 않는다.
 - 소유자가 [저장소 접근 설정](https://github.com/SKYRPG8957/BBAEBIUS/settings/access)에서 나머지 세 명의 GitHub 계정에 쓰기 권한을 부여한다. 이미 권한이 있다면 그대로 사용한다. 각자 초대를 수락하고 자기 계정으로 연결한다. ChatGPT 비즈니스 멤버십과 GitHub 쓰기 권한은 별개다.
 - 두 채팅은 예를 들어 `D:\Arena\one`과 `D:\Arena\two`를 각각 로컬 프로젝트로 연다. 원격 데스크톱의 진행 중인 폴더, OneDrive 동기화 폴더, 같은 복제본의 두 창은 공유하지 않는다. 각 세션에서 `git rev-parse --show-toplevel`을 확인한다.
-- C++17 테스트는 컴파일러가 필요하다. Windows는 Visual Studio의 C++ 데스크톱 개발 도구, UE 편집은 UE 5.9와 게임 개발용 C++ 구성 요소까지 설치한다. 에셋 없이도 소스와 독립 검사를 진행할 수 있다. 패키징은 자료가 준비된 PC로 모아도 된다.
+- C++17 테스트는 컴파일러가 필요하다. Windows는 Visual Studio의 C++ 데스크톱 개발 도구, UE 편집은 UE 5.9와 게임 개발용 C++ 구성 요소까지 설치한다. 모델링과 모션 작업을 포함해 [공개 편집 자료](STUDIO.md)를 각 노트북에 설치할 수 있다. 에셋 없이도 소스와 독립 검사를 진행할 수 있다. 패키징은 자료가 준비된 PC로 모아도 된다.
 - [OpenAI 계정 안내](https://help.openai.com/en/articles/10471989-openai-account-sharing-policy)에 따라 각자 자기 계정을 사용한다. A1부터 D2까지는 이 프로젝트의 작업 번호다. 유료 시트 구매를 요청하거나 계정을 공유하지 않는다.
 
 ## GPT가 하는 순서
