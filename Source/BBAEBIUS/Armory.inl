@@ -11,6 +11,18 @@ struct BladeMount {
     V origin{},x{},z{};
     bool ready=false;
     static bool mace(int gear,int style){return (gear&16)||style==1||style==4;}
+    static void inlay(Mesh& m,School kit,int gear,int style){
+        // The shop keeps the upgrade bit on the selected weapon. A spear
+        // already has its own gilt ferrules. The straight blade detailing
+        // must not add a second crossguard or float beside another shape.
+        if(!(gear&1)||!(kit==School::Murmillo||kit==School::Secutor||
+           (kit==School::Open&&!mace(gear,style))))return;
+        for(float sign:{-1.f,1.f}){
+            V x={sign*.009f,0,0};
+            m.rod(Up*.153f+x,Up*.77f+x,.003f,.001f,Gilt,8);
+            m.rod(Up*.11f,Up*.07f+V{0,sign*.133f,0},.017f,.006f,Gilt,12);
+        }
+    }
     static AttackMotion motion(const Fighter& f,int style,const PerformanceCue& cue){
         // C02 slide cuts use Low. A stationary Trip and prone cuts share
         // that line but keep their own pitch.
@@ -1267,14 +1279,7 @@ void FPerformer::Equip(){
     Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style));
     Sand::Mesh Line;
     if(Kit==Sand::School::Slinger)Sand::SlingCast::split(M,Line);
-    if(Equipment&1){
-        using namespace Sand;
-        for(float Sign:{-1.f,1.f}){
-            V X={Sign*.009f,0,0};
-            M.rod(Up*.153f+X,Up*.77f+X,.003f,.001f,Gilt,8);
-            M.rod(Up*.11f,Up*.07f+V{0,Sign*.133f,0},.017f,.006f,Gilt,12);
-        }
-    }
+    Sand::BladeMount::inlay(M,Kit,Equipment,Style);
     Sword=ForgePiece(Skin,"hand_r",M);
     Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(false)));
     // Keep the original hand socket and the final upgrade geometry. The
