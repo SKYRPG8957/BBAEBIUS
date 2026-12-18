@@ -1,7 +1,23 @@
 // This fixture also runs in the standalone regression. It stages only the
 // starting positions, ordinary button presses and enemy windups.
 struct FRideScenario {
-    static constexpr int Last=840;
+    static constexpr int Last=840, SamplesPerTick=48000/60;
+    static int Picture(int N){return N>0&&N<=Last&&N%2==1?N/2:-1;}
+    static bool Still(int N){
+        for(int Shot:{41,57,84,160,184,193,199,207,218,230,266,328,338,437,521,528,
+                      534,541,551,568,602,649,680,707,744,771,784,823,832})
+            if(N==Shot)return true;
+        return false;
+    }
+    static int Segment(int N){return N<121?1:N<283?2:N<721?3:4;}
+    // The film keeps an exact 30 Hz cadence. Key poses falling between
+    // movie frames stay separate, never replacing or duplicating a frame.
+    static bool Extra(int N){return Still(N)&&Picture(N)<0;}
+    static float EjectPan(int N){
+        if(N<521||N>=721)return 0;
+        const float T=Sand::cap((N-521)/32.f);
+        return T*T*(3-2*T);
+    }
     static const Sand::Fighter& subject(const Sand::Game& G,int N){
         return N>=721?G.lanes[0].rival:G.b;
     }
@@ -43,9 +59,10 @@ struct FRideScenario {
 // fixes initial positions and the wind-up, never the outcome or crowd response.
 bool Survey=FParse::Param(FCommandLine::Get(),TEXT("ArenaSurvey"));
 bool Pebbles=FParse::Param(FCommandLine::Get(),TEXT("ArenaPebbles"));
-bool RideCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaRideCheck"));
+bool RideFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaRideFilm"));
+bool RideCheck=RideFilm||FParse::Param(FCommandLine::Get(),TEXT("ArenaRideCheck"));
 bool Technical=RideCheck||Survey||Pebbles||FParse::Param(FCommandLine::Get(),TEXT("ArenaTechnicalTest"));
-bool Film=FParse::Param(FCommandLine::Get(),TEXT("ArenaTechFilm"));
+bool Film=RideFilm||FParse::Param(FCommandLine::Get(),TEXT("ArenaTechFilm"));
 struct FTrial {
     float Bend=0,Other=0,Lean=0,Recovered=0,Speed=0,Drop=1000;
     int Poses=0,Failed=0,Loose=-1,Miss=-1;
@@ -77,11 +94,21 @@ bool RidePOV=FParse::Param(FCommandLine::Get(),TEXT("ArenaRidePOV"));
 FString RideDir;
 float RidePeakCm=0,RideSpeed=0;
 int RideCaptured=0;
-static bool RideStill(int N){
-    for(int Shot:{41,57,84,160,184,193,199,207,218,230,266,328,338,437,521,528,
-                  534,541,551,568,602,649,680,707,744,771,784,823,832})
-        if(N==Shot)return true;
-    return false;
+bool RideDetail=FParse::Param(FCommandLine::Get(),TEXT("ArenaRideDetail"));
+int RideExtras=0,RidePeakPCM=0;
+FString RideMarkers;
+void RideMix(){
+    if(CheckFrame<1||CheckFrame>FRideScenario::Last)return;
+    // Match the production stereo path even on -nosound. One mixer tick
+    // always occupies 800 sample frames, independent of GPU readback time.
+    int16 ProbePCM[1024];
+    for(int Remain=FRideScenario::SamplesPerTick;Remain>0;Remain-=512){
+        const int N=FMath::Min(Remain,512);
+        Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
+        MixVoices(ProbePCM,N);
+        for(int I=0;I<N*2;++I)RidePeakPCM=FMath::Max(RidePeakPCM,FMath::Abs(int(ProbePCM[I])));
+        ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
+    }
 }
 void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
     const int N=CheckFrame;
@@ -93,16 +120,29 @@ void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,F
     if(N==1){
         RideDir=FPaths::ProjectSavedDir()/TEXT("RideCheck")/FGuid::NewGuid().ToString();
         Trial.Expect(IFileManager::Get().MakeDirectory(*RideDir,true),TEXT("ride_directory"));
-        UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_BEGIN dir=%s film=%d pov=%d"),*RideDir,int(Film),int(RidePOV));
+        if(RideFilm){
+            ProofAudio.Reset(FRideScenario::Last*FRideScenario::SamplesPerTick*4);
+            RideMarkers=TEXT("tick,segment,reset,video_index,key_pose,extra_png,audio_sample,speed_mm_s,hero_hp100,foe_hp100,horse_hits,mounted,saddle_mm,lift_mm,gap_mm,hero_fall,foe_fall,swing_serial,swing_ms,sounds\n");
+        }
+        UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_BEGIN dir=%s film=%d pov=%d detail=%d stereo=%d"),
+               *RideDir,int(Film),int(RidePOV),int(RideDetail),int(RideFilm));
     }
     if(!RidePOV){
         // A near-profile view retains the hooves, rider and point of impact.
         // Keep both silhouettes inside the gate during the approach.
         const double Pull=FMath::Max(0.,(Q-P).Size()-340.);
         const FVector Centre=(P+Q)*.5;
-        Aim=Centre+FVector(0,0,N>=528&&N<721?93.:125.);
+        const double Pan=FRideScenario::EjectPan(N);
+        Aim=Centre+FVector(0,0,125.-32.*Pan);
         Eye=Centre+FVector(-131.,570.+Pull,155.+Pull*.11);
         Lens=58.f;
+        if(RideDetail&&N>=283){
+            // An oblique second take separates hands, shield rim and horse.
+            // Keep the same angle for each segment, including the impact.
+            Aim=Centre+FVector(46.,0,154.-82.*Pan);
+            Eye=Centre+FVector(226.,367.,243.-66.*Pan);
+            Lens=47.f;
+        }
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
         Post.DepthOfFieldFstop=11.f;
     }
@@ -131,7 +171,7 @@ void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,F
     if(N==836)
         Trial.Expect(!G.focused&&B.slot==0&&B.hp==B.maxHp&&Target.hp<Target.maxHp&&
                      G.mount.hits==1&&A.hp==A.maxHp,TEXT("ride_unlocked_lane"));
-    if(RideStill(N)){
+    if(FRideScenario::Still(N)){
         UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE frame=%d speed=%.2f hero=%.2f rival=%.2f horse_hits=%d mounted=%d saddle_cm=%.2f lift_cm=%.2f gap_m=%.2f"),
             N,G.horseSpeed(),A.hp,Target.hp,G.mount.hits,int(A.mounted),Hero.Saddle,100.f*Target.launchHeight(),A.mounted?0.f:(G.parked-A.p).len());
         if(!Film){
@@ -140,9 +180,24 @@ void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,F
         }
     }
     if(Film&&N<=FRideScenario::Last){
-        if(N%2==1){
-            FScreenshotRequest::RequestScreenshot(RideDir/FString::Printf(TEXT("%05d.png"),N/2),false,false);
+        const int Index=FRideScenario::Picture(N);
+        if(Index>=0){
+            FScreenshotRequest::RequestScreenshot(RideDir/FString::Printf(TEXT("%05d.png"),Index),false,false);
             ++RideCaptured;
+        }
+        if(RideFilm){
+            if(FRideScenario::Extra(N)){
+                FScreenshotRequest::RequestScreenshot(RideDir/FString::Printf(TEXT("Ride%04d.png"),N),false,false);
+                ++RideExtras;
+            }
+            RideMarkers.Appendf(TEXT("%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%d,%u\n"),
+                N,FRideScenario::Segment(N),int(FRideScenario::Start(N)),Index,int(FRideScenario::Still(N)),
+                int(FRideScenario::Extra(N)),(N-1)*FRideScenario::SamplesPerTick,FMath::RoundToInt(1000.f*G.horseSpeed()),
+                FMath::RoundToInt(100.f*A.hp),FMath::RoundToInt(100.f*Target.hp),G.mount.hits,int(A.mounted),
+                FMath::RoundToInt(10.f*Hero.Saddle),FMath::RoundToInt(1000.f*Target.launchHeight()),
+                FMath::RoundToInt(1000.f*(Target.p-A.p).len()),A.trauma.sequence,Target.trauma.sequence,
+                A.swingSerial,FMath::RoundToInt(1000.f*A.swing),unsigned(G.sounds));
+            return;
         }
         Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,G.climate.rain,G.climate.thunder,G.audibleHorse());
         Recorded.gravel(Gravel.Loud,Gravel.Rumble);
@@ -154,13 +209,25 @@ void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,F
             Trial.Expect(FFileHelper::SaveArrayToFile(Soundtrack,*(RideDir/TEXT("Soundtrack.pcm"))),TEXT("ride_audio"));
     }
     if(N==FRideScenario::Last+6){
-        int Present=0;
+        int Present=0,ExtraPresent=0;
         for(int I=1;I<=FRideScenario::Last;++I){
-            if(Film?(I%2!=1):!RideStill(I))continue;
-            const FString File=Film?FString::Printf(TEXT("%05d.png"),I/2):FString::Printf(TEXT("Ride%04d.png"),I);
+            const int Index=FRideScenario::Picture(I);
+            if(RideFilm&&FRideScenario::Extra(I)&&
+               IFileManager::Get().FileSize(*(RideDir/FString::Printf(TEXT("Ride%04d.png"),I)))>0)++ExtraPresent;
+            if(Film?(Index<0):!FRideScenario::Still(I))continue;
+            const FString File=Film?FString::Printf(TEXT("%05d.png"),Index):FString::Printf(TEXT("Ride%04d.png"),I);
             if(IFileManager::Get().FileSize(*(RideDir/File))>0)++Present;
         }
-        Trial.Expect(Present>0&&Present==RideCaptured,TEXT("ride_frames"));
+        Trial.Expect(Present==(Film?FRideScenario::Last/2:29)&&Present==RideCaptured,TEXT("ride_frames"));
+        if(RideFilm){
+            Trial.Expect(ExtraPresent==RideExtras,TEXT("ride_key_poses"));
+            Trial.Expect(FFileHelper::SaveStringToFile(RideMarkers,*(RideDir/TEXT("RideMarkers.csv")),
+                         FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM),TEXT("ride_markers"));
+            Trial.Expect(ProofAudio.Num()==FRideScenario::Last*FRideScenario::SamplesPerTick*4&&RidePeakPCM>0&&
+                         FFileHelper::SaveArrayToFile(ProofAudio,*(RideDir/TEXT("RideStereo.pcm"))),TEXT("ride_stereo"));
+            UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_FILM hz=30 ticks=840 extra=%d samples=%d peak=%d"),
+                   ExtraPresent,ProofAudio.Num()/4,RidePeakPCM);
+        }
         UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_END failures=%d frames=%d peak_cm=%.2f dir=%s"),
                Trial.Failed,Present,RidePeakCm,*RideDir);
         FPlatformMisc::RequestExitWithStatus(false,Trial.Failed?1:0);

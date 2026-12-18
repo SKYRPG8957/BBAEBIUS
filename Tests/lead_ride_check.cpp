@@ -14,7 +14,34 @@ int main(){
     g.mountedContact=&resolveMounted;
     float speed=0,peak=0;
     int oldHits=0,oldHurt=0;
+    int pictures=0,extras=0,poses=0,samples=0,segment=0;
+    assert(Script::Picture(-1)<0&&Script::Picture(0)<0);
+    static_assert(Script::Last==14*60&&Script::SamplesPerTick==48000/60);
+    float pan=0;
     for(int n=1;n<=Script::Last+6;++n){
+        if(n<=Script::Last){
+            if(Script::Start(n))++segment;
+            assert(Script::Segment(n)==segment);
+            const int frame=Script::Picture(n);
+            assert((frame>=0)==(n%2==1));
+            if(frame>=0){
+                assert(frame==pictures&&samples==pictures*1600);
+                ++pictures;
+            }
+            if(Script::Still(n)){
+                ++poses;
+                assert((frame>=0)!=Script::Extra(n));
+            }
+            if(Script::Extra(n)){
+                assert(n%2==0&&Script::Still(n));
+                ++extras;
+            }
+            samples+=Script::SamplesPerTick;
+            const float current=Script::EjectPan(n);
+            assert(current>=0&&current<=1);
+            if(!Script::Start(n))assert(current>=pan&&current-pan<.05f);
+            pan=current;
+        }else assert(Script::Picture(n)<0&&!Script::Extra(n));
         const int keys=Script::Keys(g,n);
         g.tick(1.f/60,keys);
         assert(&Script::subject(g,n)==(n<721?&g.b:&g.lanes[0].rival));
@@ -45,4 +72,6 @@ int main(){
             assert(!g.focused&&g.b.slot==0&&g.b.hp==g.b.maxHp&&g.lanes[0].rival.hp<g.lanes[0].rival.maxHp&&
                    g.mount.hits==1&&g.a.hp==g.a.maxHp);
     }
+    std::printf("ride film frames=%d samples=%d poses=%d extra=%d segments=%d\n",pictures,samples,poses,extras,segment);
+    assert(pictures==420&&samples==672000&&poses==29&&extras==16&&segment==4);
 }
