@@ -48,6 +48,7 @@ int ReadButtons(APlayerController* PC)
 #include "Performer.inl"
 #include "Armory.inl"
 #include "Forum.inl"
+#include "../Studio/Prologue/WestGate.inl"
 #include "Afterglow.inl"
 #include "Stable.inl"
 #include "Host.inl"
@@ -89,6 +90,7 @@ struct FArenaRuntime
     FWarHorse Steed;
     FHorseCoat Coat;
     FFieldCamera Director;
+    FWestGate Passage;
     FSquall Weather;
     FResolution Video;
     Sand::Spectacle Spectators;
@@ -203,7 +205,8 @@ struct FArenaRuntime
         return CheckFrame>=65 && CheckFrame<95?Guard:0;
     }
     bool ViewTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaViewTest"));
-    bool InputTest=ViewTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
+    bool GateTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaGateTest"));
+    bool InputTest=GateTest||ViewTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
     int CheckFrame=0, LastShot=-1;
     void TestController(APlayerController* PC){
         ++CheckFrame;
@@ -214,6 +217,15 @@ struct FArenaRuntime
                     Key,Pressed?IE_Pressed:IE_Released,Pressed?1.f:0.f,false,FPlatformTime::Cycles64()));
             }
         };
+        if(GateTest){
+            Pulse(EKeys::Enter,20);Pulse(EKeys::W,66,246);
+            Pulse(EKeys::V,104);Pulse(EKeys::V,162);Pulse(EKeys::V,197);
+            if(CheckFrame==334){
+                UE_LOG(LogTemp,Display,TEXT("ARENA_GATE_END entered=%d stop=%d"),int(Duel.entry.entered),Duel.entry.impacts);
+                FPlatformMisc::RequestExit(false);
+            }
+            return;
+        }
         if(ViewTest){
             Pulse(EKeys::Enter,20);Pulse(EKeys::W,25,48);Pulse(EKeys::F,50,22);
             Pulse(EKeys::V,77);Pulse(EKeys::D,98,20);Pulse(EKeys::V,174);
@@ -287,7 +299,7 @@ struct FArenaRuntime
         return Keys;
     }
 #else
-    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false;
+    static constexpr bool Verify=false,InputTest=false,Reel=false,ViewTest=false,GateTest=false;
 #endif
     void Play(APlayerController* PC,float Dt){
 #if !UE_BUILD_SHIPPING
@@ -419,6 +431,7 @@ struct FArenaRuntime
     void Audio(USoundWaveProcedural* Wave)
     {
         Mixer.atmosphere(Spectators.boo,Spectators.cheer,Duel.climate.rain,Duel.climate.thunder,Duel.a.mounted?Duel.a.speed:0);
+        Mixer.portcullis(Duel.entry,Title);
         Mixer.trigger(Duel.sounds,Duel.impact,Transition);
         Transition=false;
         while(Wave->GetAvailableAudioByteCount()<3072){
@@ -455,10 +468,11 @@ void AArenaHUD::BeginPlay()
         MovingBias->Set(-.5f,ECVF_SetByCode);
     Runtime->Duel.field=true;
 #if !UE_BUILD_SHIPPING
-    if((Runtime->InputTest&&!Runtime->ViewTest)||Runtime->Injury)Runtime->Duel.field=false;
+    if((Runtime->InputTest&&!Runtime->ViewTest&&!Runtime->GateTest)||Runtime->Injury)Runtime->Duel.field=false;
 #endif
     Runtime->Duel.climate.random.seed=Runtime->Verify||Runtime->Reel?1926:FPlatformTime::Cycles();
     Runtime->Duel.playerView=!Runtime->Verify&&!Runtime->Reel&&Runtime->Duel.field;
+    Runtime->Duel.requestEntry=Runtime->Duel.playerView&&!Runtime->ViewTest;
     Runtime->Duel.restart();
     FString Record;
     for(int Index=0;Index<2;++Index){
@@ -472,6 +486,7 @@ void AArenaHUD::BeginPlay()
     PlayerOwner->SetInputMode(FInputModeGameOnly());
     AActor* Stage=World->SpawnActor<AActor>();
     BuildForum(Stage);
+    if(Runtime->Duel.requestEntry)Runtime->Passage.Build(World);
     Runtime->Weather.Link(Stage);
     Geometry=NewObject<UProceduralMeshComponent>(Stage);
     Geometry->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -533,6 +548,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     auto& Hero=Runtime->Hero;
     auto& Rival=Runtime->Rival;
     const int Gear=(Game.upgrades[0]>0?1:0)|(Game.upgrades[1]>0?2:0)|(Game.upgrades[2]>0?4:0);
+    Runtime->Passage.Pose(Game.entry.enabled,Game.entry.lift,Runtime->Clock);
     Hero.Saddle=Runtime->Steed.Update(GetWorld(),Game,Dt);
     Runtime->Coat.Animate(Runtime->Steed.Horse,Runtime->Steed.Facing,Runtime->Clock,Game.climate.water,Game.a.speed);
     Runtime->Host.Update(GetWorld(),Game,Runtime->Clock,Dt,Runtime->Title);
@@ -580,6 +596,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
     const float Harm=Runtime->Title?0.f:Sand::cap(Game.a.flash*3.f+Game.a.trauma.dizzy*.24f+
         (1.f-Game.a.hp/Game.a.maxHp)*.16f+FMath::Min(Game.a.bleed*.02f,.18f));
+    Post.AutoExposureBias=.48f+(!Runtime->Title&&Game.entry.enabled?.58f*(1.f-Game.entry.outside):0.f);
     Post.VignetteIntensity=Runtime->Title?.49f:.24f+Harm*.54f;
     Post.bOverride_ColorSaturation=true;
     Post.ColorSaturation=FVector4(1,1,1,1.f-Harm*.46f);
@@ -624,6 +641,14 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Director.Frame(Game,Dt,Hero.Skin->GetSocketLocation("head"),Hero.Saddle,Eye,Aim,Lens);
         Post.DepthOfFieldFocalDistance=800.f;Post.DepthOfFieldFstop=16.f;
 #if !UE_BUILD_SHIPPING
+        if(Runtime->GateTest){
+            int N=Runtime->CheckFrame;
+            if(N==52||N==98||N==120||N==145||N==170||N==201||N==227||N==279||N==326){
+                UE_LOG(LogTemp,Display,TEXT("GATE frame=%d first=%d x=%.3f lift=%.3f outside=%.3f rival=%.3f elapsed=%.2f"),
+                    N,int(Eyes),Game.a.p.x,Game.entry.lift,Game.entry.outside,Game.b.p.x,Game.elapsed);
+                FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Gate%d.png"),N),false,false);
+            }
+        }
         if(Runtime->ViewTest){
             int N=Runtime->CheckFrame;
             if(N==45||N==53||N==69||N==88||N==115||N==146||N==168||N==178||N==198||N==220){
@@ -760,7 +785,13 @@ void AArenaHUD::DrawHUD()
         if(G.playerView&&G.phase==Sand::Fight&&!R.Paused&&!PlayerOwner->IsInputKeyDown(EKeys::Tab)){
             const auto& A=G.a;
             if(A.flash>0)DrawRect(C(.50f,.025f,.015f,A.flash*.40f),0,0,W,H);
-            if(G.distance()>7){
+            if(G.entry.holding()&&!G.entry.moving){
+                Box(519,633,402,71,C(.013f,.009f,.006f,.77f));
+                Box(594,633,252,1.3f,Gold);
+                Text(TEXT("서 쪽   문"),720,652,12,Gold);
+                Text(TEXT("민우, 네 차례다. 문 앞으로."),720,679,17,Paper);
+            }
+            if(!G.entry.holding()&&G.distance()>7){
                 FVector2D Mark;
                 if(PlayerOwner->ProjectWorldLocationToScreen(WorldPoint(G.b.p)+FVector(0,0,211),Mark)){
                     float X=(Mark.X-X0)/S,Y=(Mark.Y-Y0)/S;

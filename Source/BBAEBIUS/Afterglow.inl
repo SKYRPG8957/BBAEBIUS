@@ -18,6 +18,24 @@ struct FAfterglow {
             P.Append({Center-X-Y,Center+X-Y,Center+X+Y,Center-X+Y});
             for(int J=0;J<4;J++)Tint.Add(C);
         };
+        // Four oil lamps. Wind pulls the tip toward the open grille.
+        // Preserve the section layout if a new round removes the passage.
+        for(int I=0;I<4;++I){
+            FVector Bowl(-11600.+(I/2)*615.,I%2?301.:-301.,202.);
+            for(int J=0;J<10;++J){
+                if(!G.entry.enabled||(Bowl-Eye).SizeSquared()>2250000.){
+                    Quad(FVector::ZeroVector,FVector::ZeroVector,FVector::ZeroVector,FColor::Black);
+                    continue;
+                }
+                const float Phase=Time*(6.7f+I*.4f)+I*4.5f;
+                const float T=J/9.f;
+                const float Flutter=FMath::Sin(Phase-4*T)*3.8f+FMath::Sin(2.3f*Phase+T)*1.5f;
+                const float Height=21.f+FMath::Cos(Phase*1.34f)*4.f+FMath::Sin(Phase*2.1f)*1.9f;
+                FVector At=Bowl+FVector(T*(Flutter+G.entry.outside*4.f),2.*T*FMath::Sin(Phase*.9f),T*Height);
+                const float W=10.f-7.f*T;
+                Quad(At,Across*W,Up*(W+3),FColor(255,uint8(147-72*T),21,uint8(130-100*T)));
+            }
+        }
         FRandomStream Stream(806);
         for(int J=0;J<290;J++){
             float Phase=J*27.11f;
