@@ -46,9 +46,27 @@ struct CastNeck {
         return turn(local,frame.slice[row])+frame.centre*t;
     }
 };
+
+// Armory.inl::Separate stores left arm, head and left leg in their Zone
+// slots, and the right thigh or ankle in slot 4. A right forearm hit
+// cannot borrow the shield arm's cut, even when that cut already exists.
+struct ImpactSite {
+    static constexpr int RightLeg=4,Count=5;
+    const char* bone;
+    int slot;
+    static constexpr ImpactSite select(int zone,bool right){
+        if(zone==Arm)return right?ImpactSite{"lowerarm_r",-1}:ImpactSite{"lowerarm_l",Arm};
+        if(zone==Leg)return right?ImpactSite{"calf_r",RightLeg}:ImpactSite{"calf_l",Leg};
+        if(zone==Head)return {"head",Head};
+        return {nullptr,-1};
+    }
+    template<typename Source> const Source* cut(const Source (&sites)[Count])const{
+        return slot>=0&&slot<Count&&!sites[slot].Parent.IsNone()?&sites[slot]:nullptr;
+    }
+};
 } // namespace Sand
 
-#ifndef BBAEBIUS_NECK_GEOMETRY_ONLY
+#if !defined(BBAEBIUS_NECK_GEOMETRY_ONLY) && !defined(BBAEBIUS_IMPACT_ORIGIN_ONLY)
 #include "CastMotion.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Animation/AnimSequence.h"
@@ -174,14 +192,15 @@ struct FPerformer {
     UMaterialInstanceDynamic* Locks=nullptr;
     UCastMotion* Pose=nullptr;
     struct FSource { FName Parent;FVector Offset=FVector::ZeroVector; };
-    FSource Wounds[5]{};
+    FSource Wounds[Sand::ImpactSite::Count]{};
     FVector ImpactLocation(int Zone,const Sand::Fighter& F,bool Right=false) const {
-        const auto& Socket=Wounds[Zone==Sand::Leg&&Right?4:Zone];
-        if(!Socket.Parent.IsNone())
-            return Skin->GetSocketTransform(Socket.Parent).TransformPosition(Socket.Offset);
-        if(Zone==Sand::Head)return Skin->GetSocketLocation(TEXT("head"))+WorldPoint(F.face)*.085;
-        if(Zone==Sand::Arm)return Skin->GetSocketLocation(TEXT("lowerarm_l"));
-        if(Zone==Sand::Leg)return Skin->GetSocketLocation(Right?TEXT("calf_r"):TEXT("calf_l"));
+        const auto Site=Sand::ImpactSite::select(Zone,Right);
+        if(const auto* Cut=Site.cut(Wounds))
+            return Skin->GetSocketTransform(Cut->Parent).TransformPosition(Cut->Offset);
+        if(Site.bone){
+            const FVector Pivot=Skin->GetSocketLocation(FName(Site.bone));
+            return Zone==Sand::Head?Pivot+WorldPoint(F.face)*.085:Pivot;
+        }
         return FMath::Lerp(Skin->GetSocketLocation(TEXT("spine_01")),Skin->GetSocketLocation(TEXT("neck_01")),.57)+
             WorldPoint(F.face)*.155;
     }
@@ -405,4 +424,4 @@ struct FPerformer {
         for(FName N:{FName("FoldL"),FName("FoldR")})Skin->SetMorphTarget(N,.88f);
     }
 };
-#endif // BBAEBIUS_NECK_GEOMETRY_ONLY
+#endif // UE performer
