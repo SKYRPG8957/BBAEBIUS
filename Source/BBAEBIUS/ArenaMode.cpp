@@ -862,7 +862,7 @@ struct FArenaRuntime
             int Active=0;
             float Spread=0;
             for(const auto& Drop:Flow.arcs){
-                if(Drop.owner!=Duel.b.slot||!(Drop.width>0&&Drop.age>=0))continue;
+                if(Drop.owner!=Duel.b.slot+1||!(Drop.width>0&&Drop.age>=0))continue;
                 ++Active;
                 Spread=FMath::Max(Spread,(Drop.point(Drop.age)-At).len());
             }

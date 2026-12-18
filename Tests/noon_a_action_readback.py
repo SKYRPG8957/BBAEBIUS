@@ -1,8 +1,12 @@
 """Follow each measured low hit into the actual active blood pool and injury reaction."""
 from pathlib import Path
 import re,sys
-src=(Path(__file__).resolve().parents[1]/'Source/BBAEBIUS/ArenaMode.cpp').read_text('utf-8-sig')
+root=Path(__file__).resolve().parents[1]
+src=(root/'Source/BBAEBIUS/ArenaMode.cpp').read_text('utf-8-sig')
 assert 'ARENA_STEP_RESPONSE ' in src and 'Flow.arcs' in src
+assert 'Drop.owner!=Duel.b.slot+1||' in src
+pool=(root/'Source/BBAEBIUS/ImpactFlow.h').read_text('utf-8-sig')
+assert 'g.bySlot(id-1)' in pool
 for arg in sys.argv[1:]:
     raw=Path(arg).read_text('utf-8-sig',errors='replace')
     hits=[int(x) for x in re.findall(r'ARENA_STEP_HIT c=(\d+)',raw)]
