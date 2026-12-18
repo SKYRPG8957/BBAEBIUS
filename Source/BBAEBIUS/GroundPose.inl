@@ -69,7 +69,73 @@ struct FSlideMotion {
     }
 };
 
+// Only the game thread touches a Chaos component. Save the height at which
+// each sphere stopped, including its radius. Values are in component cm.
+struct FBoardLegSupport {
+    static constexpr int Samples=5;
+    struct Stop { double x=0,y=0,z=0; };
+    struct Lift { double knee=0,ankle=0;int count=0; };
+    struct Direction { double horizontal=0,vertical=0; };
+    Stop stops[Samples]{};
+    Lift last{};
+    int sequence=0;
+    static float radius(int i){return !i?8.4f:i==4?6.5f:7.3f;}
+    static bool board(bool detached,bool visible,bool simulated,bool tagged,double top,double slope,
+                      double axis,double vertical){
+        return detached&&visible&&simulated&&tagged&&top>.35&&top<24&&slope>.38&&
+               std::fabs(axis)>.52&&std::fabs(vertical)<125.;
+    }
+    void begin(int serial,bool usable){
+        if(!usable||serial<=0){*this={};return;}
+        if(sequence!=serial){*this={};sequence=serial;}
+        for(auto& stop:stops)stop={};
+    }
+    void record(int index,double x,double y,double z){
+        if(sequence&&index>=0&&index<Samples&&x*x+y*y<200.*200.&&z>.35&&z<34.&&z>stops[index].z)
+            stops[index]={x,y,z};
+    }
+    // Project the two endpoint corrections onto the half-space at each
+    // sample. Both coefficients are non-negative, so later contacts cannot
+    // undo an earlier one. Ignore old sweeps after a turning recovery.
+    Lift solve(Stop start,Stop end,double soleLift,double dt){
+        if(!sequence||!(dt>=0&&dt<=.15)){last={};return {};}
+        Lift out{};
+        for(int i=0;i<Samples;++i){
+            const auto& p=stops[i];
+            if(!p.z)continue;
+            const double v=.25*i,u=1.-v;
+            const double dx=start.x*u+end.x*v-p.x,dy=start.y*u+end.y*v-p.y;
+            if(!(dx*dx+dy*dy<14.*14.))continue;
+            const double need=p.z+.4-(start.z+out.knee)*u-(end.z+out.ankle)*v;
+            if(!(need>0&&need<30.))continue;
+            const double gain=need/(u*u+v*v);
+            out.knee+=u*gain;out.ankle+=v*gain;++out.count;
+        }
+        // Stop penetration immediately. Ease only the release, without
+        // interpreting the previous adjusted pose as a new source pose.
+        const double decay=std::exp(-30.*dt);
+        out.knee=std::fmin(26.,std::fmax(out.knee,last.knee*decay));
+        out.ankle=std::fmin(26.,std::fmax(out.ankle,last.ankle*decay));
+        if(out.knee<.03)out.knee=0;
+        if(out.ankle<.03)out.ankle=0;
+        last=out;
+        if(out.knee||out.ankle)out.ankle=std::fmax(out.ankle,std::fmin(16.,soleLift));
+        return out;
+    }
+    // Keep the authored plan-view direction while solving the vertical
+    // component exactly. A nearly straight leg cannot grow to reach a prop.
+    static Direction direction(double length,double dz){
+        if(!(length>1&&length<100&&std::isfinite(dz)))return {};
+        const double z=std::fmax(-length+.01,std::fmin(length-.01,dz));
+        return {std::sqrt(std::fmax(0.,length*length-z*z)),z};
+    }
+};
+
 #ifndef BBAEBIUS_SLIDE_TEST
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
+#include "CollisionShape.h"
+
 struct FGroundPose {
     FSlideMotion Slide;
     struct FLeg {
@@ -87,6 +153,100 @@ struct FGroundPose {
     int32 NeckBone=INDEX_NONE,SpineBone=INDEX_NONE,HipBone=INDEX_NONE;
     float Dt=0;
     bool Bound=false;
+    FBoardLegSupport Rest[2];
+    void ReadBoards(USkeletalMeshComponent* Skin){
+        auto* State=!Frame.Active&&Frame.ShowSoles?Cast<UCastMotion>(Skin->GetAnimInstance()):nullptr;
+        auto* Scene=State?Skin->GetWorld():nullptr;
+        if(!Scene||!State->Body.active||!State->Body.low||!State->Body.sequence||
+           State->Seat>.01f||State->Drive.mounted||Skin->IsSimulatingPhysics()||!(Dt>=0&&Dt<=.15f)){
+            Rest[0]={};Rest[1]={};return;
+        }
+        using Support=FBoardLegSupport;
+        const double Floor=World.GetLocation().Z;
+        const FCollisionObjectQueryParams Objects(ECC_PhysicsBody);
+        const FCollisionQueryParams Query(SCENE_QUERY_STAT(ArenaBoardSupport),false);
+        TArray<FHitResult> Hits;
+        for(int I=0;I<2;++I){
+            auto& Pad=Rest[I];
+            const auto& Limb=State->Body.support.usable[I];
+            const FName Joint=I?TEXT("calf_r"):TEXT("calf_l");
+            const auto Socket=Legs[I].Socket;
+            Pad.begin(State->Body.sequence,Limb.sole&&Limb.knee&&
+                !Skin->IsBoneHiddenByName(Joint)&&!Skin->IsBoneHiddenByName(Socket));
+            if(!Pad.sequence)continue;
+            const FVector Knee=Skin->GetSocketLocation(Joint),Ankle=Skin->GetSocketLocation(Socket);
+            if(FMath::Min(Knee.Z,Ankle.Z)-Floor>46.)continue;
+            for(int J=0;J<Support::Samples;++J){
+                FVector From=FMath::Lerp(Knee,Ankle,.25*J);
+                From.Z=Floor+46.;
+                Hits.Reset();
+                // The same actor can own both the falling skeleton and the
+                // detached shield. Ignore held gear, not the owner.
+                Scene->SweepMultiByObjectType(Hits,From,From-FVector(0,0,48),FQuat::Identity,
+                    Objects,FCollisionShape::MakeSphere(Support::radius(J)),Query);
+                for(const FHitResult& Hit:Hits){
+                    auto* Piece=Cast<UProceduralMeshComponent>(Hit.GetComponent());
+                    if(!Piece||Hit.bStartPenetrating||!Support::board(!Piece->GetAttachParent(),
+                        Piece->IsVisible(),Piece->IsSimulatingPhysics(),Piece->ComponentHasTag(TEXT("ArenaShieldGrip")),
+                        Hit.ImpactPoint.Z-Floor,Hit.ImpactNormal.Z,Piece->GetUpVector().Z,
+                        Piece->GetPhysicsLinearVelocityAtPoint(Hit.ImpactPoint).Z))continue;
+                    const FVector Stop=World.InverseTransformPosition(Hit.Location);
+                    Pad.record(J,Stop.X,Stop.Y,Stop.Z);
+                }
+            }
+        }
+    }
+    // Inactive regular planting includes falls, rides and rolls. Only a
+    // living fall with measured board contacts can enter this correction.
+    void RestOnBoards(FCompactPose& Bones){
+        if(!Rest[0].sequence&&!Rest[1].sequence)return;
+        using Index=FCompactPoseBoneIndex;
+        auto Compact=[&](int32 Id){return Bones.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Id));};
+        const Index Pelvis=Compact(HipBone);
+        if(!Pelvis.IsValid())return;
+        const Index Root=Bones.GetParentBoneIndex(Pelvis);
+        if(!Root.IsValid())return;
+        const FTransform Hips=Bones[Pelvis]*Bones[Root];
+        auto Point=[](FVector P){return FBoardLegSupport::Stop{P.X,P.Y,P.Z};};
+        for(int I=0;I<2;++I){
+            if(!Rest[I].sequence)continue;
+            const Index End=Compact(Legs[I].Ankle);
+            if(!End.IsValid())continue;
+            const Index Lower=Bones.GetParentBoneIndex(End);
+            if(!Lower.IsValid())continue;
+            const Index Upper=Bones.GetParentBoneIndex(Lower);
+            if(!Upper.IsValid()||Bones.GetParentBoneIndex(Upper)!=Pelvis)continue;
+            FTransform Thigh=Bones[Upper]*Hips,Knee=Bones[Lower]*Thigh,Foot=Bones[End]*Knee;
+            const FVector A=Thigh.GetLocation(),B=Knee.GetLocation(),C=Foot.GetLocation();
+            const auto Bottom=Legs[I].Offset*Foot;
+            const double Sole=.32+FSlideMotion::sole(Bottom.GetUnitAxis(EAxis::X).Z,Bottom.GetUnitAxis(EAxis::Y).Z,
+                Bottom.GetUnitAxis(EAxis::Z).Z,I?1.:-1.)-Bottom.GetLocation().Z;
+            const auto Lift=Rest[I].solve(Point(B),Point(C),Sole,Dt);
+            if(!Lift.knee&&!Lift.ankle)continue;
+            auto Raise=[](FTransform& Bone,FVector Span,double Z){
+                const auto D=FBoardLegSupport::direction(Span.Size(),Z);
+                const FVector Heading=Span.GetSafeNormal2D();
+                if(!D.horizontal||Heading.IsNearlyZero())return;
+                const auto Goal=Heading*D.horizontal+FVector(0,0,D.vertical);
+                const auto Rotation=FQuat::FindBetweenNormals(Span.GetSafeNormal(),Goal.GetSafeNormal());
+                Bone.SetRotation((Rotation*Bone.GetRotation()).GetNormalized());
+            };
+            // Compute both target directions in component space. Applying the
+            // parent's rotation twice would also roll the ankle and the boot.
+            Raise(Thigh,B-A,B.Z+Lift.knee-A.Z);
+            Knee.SetLocation((Bones[Lower]*Thigh).GetLocation());
+            Raise(Knee,C-B,C.Z+Lift.ankle-Knee.GetLocation().Z);
+            Foot.SetLocation((Bones[End]*Knee).GetLocation());
+            Bones[Upper]=Thigh.GetRelativeTransform(Hips);
+            Bones[Lower]=Knee.GetRelativeTransform(Thigh);
+            Bones[End]=Foot.GetRelativeTransform(Knee);
+#if !UE_BUILD_SHIPPING
+            if(Lift.count)UE_LOG(LogTemp,Display,
+                TEXT("SHIELD_REST drop=%d side=%d samples=%d knee_cm=%.2f ankle_cm=%.2f"),
+                Rest[I].sequence,I,Lift.count,Knee.GetLocation().Z-B.Z,Foot.GetLocation().Z-C.Z);
+#endif
+        }
+    }
     void Prepare(USkeletalMeshComponent* Skin,const FArenaGroundFrame& In,float Delta){
         Frame=In;Dt=Delta;Result={};
         if(!Bound){
@@ -134,6 +294,7 @@ struct FGroundPose {
             Next.GetLocation()-World.GetLocation()));
         Slide.step(Frame.Stance,Frame.Active&&!Frame.InAir,Frame.Speed,Move.X,Move.Y,Dt);
         World=Next;
+        ReadBoards(Skin);
     }
     void Finish(USkeletalMeshComponent* Skin){
         if(Bound)for(FLeg& Leg:Legs)Leg.Sole.Draw(Skin,Leg.Socket,Leg.Offset,Frame.ShowSoles);
@@ -141,7 +302,8 @@ struct FGroundPose {
 
     // No scene queries, UObjects or component writes in the parallel evaluation.
     void Apply(FCompactPose& Bones){
-        if(!Bound||!Frame.Active)return;
+        if(!Bound)return;
+        if(!Frame.Active){RestOnBoards(Bones);return;}
         using Index=FCompactPoseBoneIndex;
         struct FChain { Index Thigh,Knee,Ankle,Arm; FTransform Foot; };
         FChain Chain[2];
