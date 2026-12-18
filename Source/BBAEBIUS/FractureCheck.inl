@@ -30,7 +30,7 @@ struct FFractureScenario {
     Sand::DirectionInput::Axis mouse{};
     void Begin(Sand::Game& g,bool blade,int seed=2,bool first=false){
         *this=FFractureScenario{};
-        sword=blade;eyes=first;plan=seed>=0&&seed<6?seed:2;
+        sword=blade;eyes=first;plan=seed>=0&&seed<12?seed:2;
         g.field=g.playerView=true;
         g.extendedStory=g.requestEntry=g.endless=g.veteran=false;
         g.series=Sand::Series::Classic;g.level=1;g.purse.mace=!sword;
@@ -47,6 +47,13 @@ struct FFractureScenario {
         if(breakAt)return sword?(missAt?1.054f:probeRange):1.15f;
         // When a line finds resistance, repeat it on the same part of the
         // shield. Otherwise vary only stance distance and steering input.
+        // Gear1 showed a fast guard 45.7 cm from the hand. Back up to
+        // present the outside of the sword. Try a closer, steeper mace arc.
+        if(plan>=6){
+            constexpr float club[6]={1.715f,1.625f,1.945f,1.745f,1.770f,1.555f};
+            constexpr float blade[6]={2.225f,2.145f,2.065f,2.185f,2.075f,2.305f};
+            return (sword?blade:club)[plan-6];
+        }
         constexpr float stand[6]={1.80f,1.83f,1.72f,1.77f,1.88f,1.80f};
         return stand[plan]+(sword?.1f:0);
     }
@@ -71,6 +78,7 @@ struct FFractureScenario {
             if(age-breakAt<114||followAt||age-breakAt>After-36)return 0;
         }else if(attempts==MaxAttempts||age>MaxTicks-88)return 0;
         if(startAt&&age-startAt<81)return 0;
+        if(!breakAt&&plan>=6&&b.guard<77.f)return 0;
         // Creep into range with ordinary input. Never move a fighter by
         // assigning positions after the initial placement.
         const float gap=(b.p-a.p).len()-Range();
@@ -78,10 +86,22 @@ struct FFractureScenario {
         if(a.speed>.09f)return 0;
         constexpr Line cuts[6]={Line::FromRight,Line::FromLeft,Line::FromRight,
                                 Line::LowRight,Line::FromLeft,Line::High};
-        line=breakAt?(sword?Line::Point:Line::FromRight):cuts[plan];
         button=breakAt&&sword?Heavy:Light;
+        if(breakAt){
+            line=sword?Line::Point:Line::FromRight;
+            charge=12;
+        }else if(plan<6){
+            line=cuts[plan];charge=sword?14:22;
+        }else{
+            constexpr Line club[6]={Line::High,Line::High,Line::FromRight,
+                                    Line::FromLeft,Line::High,Line::High};
+            constexpr Line blade[6]={Line::FromRight,Line::FromRight,Line::FromRight,
+                                     Line::FromLeft,Line::FromLeft,Line::FromRight};
+            constexpr int light[6]={10,16,12,11,12,22},edge[6]={14,9,18,16,12,9};
+            line=(sword?blade:club)[plan-6];
+            charge=(sword?edge:light)[plan-6];
+        }
         mouse=DirectionInput::axis(line);
-        charge=breakAt?12:sword?14:22;
         startAt=age;
         if(!breakAt)++attempts;
         return capture|button;
@@ -131,7 +151,7 @@ struct FFractureScenario {
             }
         }else if(fresh&&t.guarded&&!breakAt)++errors;
         if(!breakAt&&startAt&&age-startAt==73&&attempts!=firstPass){
-            constexpr int next[6]={1,5,4,2,0,3};
+            constexpr int next[12]={1,5,4,2,0,3,7,8,9,10,11,6};
             plan=next[plan];
         }
         if(!breakAt&&view.bend>.20f){
@@ -199,7 +219,7 @@ bool FractureFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaFractureFilm"));
 bool FracturePOV=FParse::Param(FCommandLine::Get(),TEXT("ArenaFracturePOV"));
 bool FractureFirst=FParse::Param(FCommandLine::Get(),TEXT("ArenaFractureFirstPerson"));
 FFractureScenario Fracture;
-FString FractureDir,FractureFile,FractureRows;
+FString FractureDir,FractureFile,FractureRows,FracturePoses;
 int FractureCase=0,FractureFaults=0,FractureShots=0,FractureWrites=0,FracturePlan=2;
 int FractureWait=0,FractureStart=0,FracturePeak=0;
 bool FractureNext=false,FractureDone=false,FractureSkip=false,FractureTake=false;
@@ -216,6 +236,9 @@ void FractureEnd(){
            !FFileHelper::SaveArrayToFile(FracturePCM,*(FractureDir/TEXT("stereo-48000.s16le"))))
             ++FractureFaults;
     }
+    if(!FracturePoses.IsEmpty()&&!FFileHelper::SaveStringToFile(FracturePoses,
+        *(FractureDir/TEXT("poses.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
+        ++FractureFaults;
     if(!FractureShots||FractureShots!=FractureWrites||
        !FFileHelper::SaveStringToFile(FractureRows,*(FractureDir/TEXT("metrics.csv")),
           FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))++FractureFaults;
@@ -316,6 +339,28 @@ FFractureScenario::Parts FractureParts(FPerformer& Opponent,FVector& Center){
     if(V.count)Center/=double(V.count);
     return V;
 }
+// Capture only measured actor frames around active swings. This table is
+// for reproducing missed approaches off-line. It never feeds the verdict.
+void RecordFracturePose(FPerformer& Opponent){
+    const auto& A=Duel.a;
+    if(Fracture.plan<6||Fracture.breakAt||!A.edgeDriven||!A.swing||A.swing>.54f||A.swing<.23f||
+       !Hero.Sword||!Hero.Skin||!Opponent.Shield||!Hero.Pose)return;
+    const auto M=Sand::BladeMount::motion(A,Hero.Style,Hero.Pose->Cue);
+    const auto P=FFallingWeapon::Attachment(Hero.Sword);
+    const auto S=FFallingWeapon::Attachment(Opponent.Shield);
+    const auto H=FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("hand_r")));
+    if(FracturePoses.IsEmpty()){
+        FracturePoses=TEXT("tick,case,swing,plan,remaining,wind,force,guard,closed,line,lead,follow,range,")
+            TEXT("ax,ay,az,bx,by,bz,hx,hy,hz,px,py,pz,xx,xy,xz,yx,yy,yz,zx,zy,zz,")
+            TEXT("ox,oy,oz,ux,uy,uz,vx,vy,vz,wx,wy,wz\n");
+    }
+    FracturePoses+=FString::Printf(TEXT("%d,%d,%u,%d,%.6f,%.6f,%.6f,%d,%d,%d,%.6f,%.6f,%.6f"),
+        CheckFrame,FractureCase,A.swingSerial,Fracture.plan,A.swing,A.wind,A.force,
+        int(Duel.b.block),int(A.edgeClosed),int(M.line),M.lead,M.follow,Duel.distance());
+    for(auto B:{A.p,Duel.b.p,H,P.origin,P.x,P.y,P.z,S.origin,S.x,S.y,S.z})
+        FracturePoses+=FString::Printf(TEXT(",%.6f,%.6f,%.6f"),B.x,B.y,B.z);
+    FracturePoses+=TEXT("\n");
+}
 void FractureView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
     if(!FractureCheck||FractureDone||FractureSkip)return;
     using S=FFractureScenario;
@@ -326,6 +371,7 @@ void FractureView(FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPo
        Sand::BladeMount::mace(Hero.Equipment,Hero.Style)==R.sword||
        !Duel.a.gear.weaponId||!Duel.b.gear.shieldId||Duel.b.gear.shieldBroken||Duel.a.gear.weaponBroken||
        Duel.a.gear.weaponWear||Duel.b.gear.shieldWear||V.count||V.grip||V.bend>.01f))++R.errors;
+    RecordFracturePose(Opponent);
     R.Read(Duel,Duel.a.gear,Duel.b.gear,V);
     const int Since=R.breakAt?R.age-R.breakAt:-1;
     const bool Flying=V.count&&Since>=0&&Since<91;
