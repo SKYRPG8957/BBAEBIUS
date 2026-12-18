@@ -31,7 +31,9 @@ int main(){
     for(auto k:{"intro.king","intro.oath","intro.prepare","intro.rival","intro.minwoo","boss.02",
                "boss.announce","shop.greet","shop.sale","shop.insufficient","combat.parry","combat.block",
                "hero.chest","hero.arm","hero.leg","hero.head","rival.hit","rival.spent","hero.spent",
-               "horse.flee","crowd.throw","crowd.jeer","crowd.counter","crowd.cheer","result.victory","result.defeat"})b.add(k);
+               "horse.flee","crowd.throw","crowd.jeer","crowd.counter","crowd.cheer","result.victory","result.defeat",
+               "hero.strike","rival.strike","ride.mount","hero.last","hero.bleed","crowd.storm",
+               "ending.summit","ending.ash","ending.wind","ending.sorry"})b.add(k);
     while(b.count<300)b.add("king.urge");
     S s;Game g;g.boutId=9;
     auto now=[&](Space p){s.begin(g,p,false,false,100,100);};
@@ -73,5 +75,20 @@ int main(){
     v.stage=Shop::Visit::Inspect;v.cue=Shop::Visit::Refuse;s.merchant(v);is("shop.insufficient");
     v.stage=Shop::Visit::Handover;v.cue=Shop::Visit::Coins;s.merchant(v);is("shop.sale");
     now(Space::Epilogue);is("");now(Space::Title);is("");
+    g.phase=Fight;g.b.hp=100;g.a.breath=99;g.time=14;
+    now(Space::Fight);
+    ++g.a.swingSerial;g.a.swing=.35;g.a.move=Slash;s.exchange(g);is("hero.strike");
+    s.voices.stop();s.exchange(g);is("");
+    g.time+=4;s.exchange(g);is("");
+    g.a.bleed=2;s.exchange(g);is("hero.bleed");
+    s.voices.stop();g.time+=6;s.exchange(g);is("");
+    g.a.mounted=true;s.exchange(g);is("ride.mount");
+    s.voices.stop();g.a.hp=0;g.time+=6;g.climate.bolt=1;s.exchange(g);is("");
+    now(Space::Epilogue);
+    s.finale(false,1.1);is("");
+    s.finale(true,.8);is("ending.summit");s.finale(true,3.4);is("ending.ash");
+    s.finale(true,6.2);is("ending.wind");s.finale(true,13.2);is("");
+    s.finale(true,18.8);is("ending.sorry");s.finale(true,20.9);is("");
+    now(Space::Title);is("");
     std::puts("300 synthetic BVO1 rows: one-shot cues, skip, role, wound, promotion, rotation, subtitles and merchant passed");
 }

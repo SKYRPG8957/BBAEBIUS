@@ -14,6 +14,46 @@ struct SceneVoices : ArenaBus {
     unsigned lastEvent=0;
     bool fled=false,spent[2]{},sold=false;
     int lastShop=-1;
+    unsigned said=0,swings[2]{};
+    float nextVoice=0;
+    bool rolling=false,bolt=false;
+    // No delayed or repeated battle shouts after a UI, KO or slot change.
+    void exchange(const Game& g){
+        const bool strikeA=g.a.swingSerial!=swings[0]&&g.a.swing>0;
+        const bool strikeB=g.b.swingSerial!=swings[1]&&g.b.swing>0;
+        swings[0]=g.a.swingSerial;swings[1]=g.b.swingSerial;
+        const bool evade=!rolling&&g.a.dodge>0;
+        const bool lightning=!bolt&&g.climate.bolt>0;
+        rolling=g.a.dodge>0;bolt=g.climate.bolt>0;
+        if(space!=Space::Fight||input.paused||g.phase!=Fight||king()||
+           g.a.hp<=0||g.a.headLost||g.b.hp<=0||g.b.headLost||
+           g.contacts||g.deflections||g.blocks||voices.active()||g.time<nextVoice)return;
+        auto once=[&](unsigned flag,bool on,const char* key){
+            if(!on||(said&flag)||!line(key))return false;
+            said|=flag;return true;
+        };
+        if(once(1,g.a.hp<g.a.maxHp*.16f,"hero.last")||
+           once(2,g.a.warmth<89.f,"hero.cold")||
+           once(4,g.a.bleed>.95f,"hero.bleed")||
+           once(8,g.a.mounted,"ride.mount")||
+           once(16,g.a.mounted&&g.a.speed>4.5f,"ride.run")||
+           once(32,g.a.mounted&&g.a.speed>5.f&&g.elapsed>12.f,"crowd.ride")||
+           once(64,g.a.prone()&&!g.a.mounted,"crowd.fall")||
+           once(128,lightning,"crowd.storm")){
+            nextVoice=g.time+4.25f;return;
+        }
+        if((strikeA&&line(g.a.move==Thrust?"hero.thrust":"hero.strike"))||
+           (strikeB&&line("rival.strike"))||(evade&&line("hero.evade"))||
+           once(256,!g.b.mounted&&g.elapsed>9.f&&g.distance()>3.1f,"rival.dare"))
+            nextVoice=g.time+3.5f;
+    }
+    void finale(bool won,double time){
+        if(!won||space!=Space::Epilogue||input.paused)return;
+        // Use absolute film time. Skipped cues are never replayed together.
+        const int frame=time<.52?0:time<3.39?1:time<6.16?2:time<9.1?3:time<17.45?4:time<18.73?5:time<20.68?6:7;
+        static constexpr const char* keys[]={"","ending.summit","ending.ash","ending.wind","","","ending.sorry",""};
+        cut(frame,keys[frame]);
+    }
     static Space classify(const Game& g,bool title,const StoryEntrance& arrival,bool boss,bool ending,bool lodge){
         if(ending)return Space::Epilogue;
         if(title)return Space::Title;
@@ -27,6 +67,8 @@ struct SceneVoices : ArenaBus {
         if(!initialized||bout!=g.boutId||space!=s){
             fled=g.mount.fled;spent[0]=spent[1]=sold=false;
             lastShop=-1;
+            said=0;nextVoice=g.time;rolling=g.a.dodge>0;bolt=g.climate.bolt>0;
+            swings[0]=g.a.swingSerial;swings[1]=g.b.swingSerial;
         }
         context(g,s,paused,muted,musicGain,speechGain);
     }
@@ -74,7 +116,7 @@ struct SceneVoices : ArenaBus {
     void contact(const Game& g){
         if(space!=Space::Fight||input.paused||king())return;
         if(g.mount.fled&&!fled){fled=true;line("horse.flee");return;}
-        if(g.deflections){line("combat.parry");return;}
+        if(g.deflections){choice((g.deflections&1)?"hero.guard":"rival.guard","combat.parry");return;}
         if(g.contacts&~g.blocks){
             const bool hero=(g.contacts&~g.blocks&1)!=0;
             const auto& f=hero?g.a:g.b;
@@ -85,7 +127,7 @@ struct SceneVoices : ArenaBus {
             };
             const int z=f.lastZone;
             if(z<0||z>3||!line(injured[hero?0:1][z]))line(hero?"hero.hit":"rival.hit");
-        }else if(g.blocks)line("combat.block");
+        }else if(g.blocks)choice((g.blocks&1)?"hero.guard":"rival.guard","combat.block");
         else for(int i=0;i<2;++i){
             const auto& f=i?g.b:g.a;
             if(f.breath>42)spent[i]=false;
