@@ -1,4 +1,5 @@
 #include "Audience.h"
+#include "GalleryCast.h"
 #include "Engine/Texture2D.h"
 #include "MeshDescription.h"
 #include "StaticMeshAttributes.h"
@@ -39,8 +40,9 @@ struct FGalleryActors {
         Mesh.ReserveNewTriangles(Body.indices/3);
         TArray<FVertexInstanceID> Keys;
         Keys.Reserve(Body.points);
+        const Sand::GalleryCast::Dye ClothDye(Body);
         for(uint32 I=0;I<Body.points;++I){
-            const auto V=Body.vertex(I);
+            const auto V=ClothDye.vertex(Body,I);
             auto Id=Mesh.CreateVertex();
             P[Id]={V.position[0],V.position[1],V.position[2]};
             auto Corner=Mesh.CreateVertexInstance(Id);
@@ -123,6 +125,7 @@ struct FGalleryActors {
             Part->InstancingRandomSeed=12583+I*101;
             Groups[I]=Part;
         }
+        Sand::GalleryCast CastPlan;
         Dice D;int Total=0;
         for(int Band=0;Band<3;++Band)for(int Sector=0;Sector<Sectors;++Sector){
             const auto& Plan=Cavea[Band];
@@ -131,11 +134,12 @@ struct FGalleryActors {
                 const double Angle=AudienceSeats::galleryAngle(Band,Sector,Row,Seat,D.roll()*.21);
                 FVector Out(FMath::Cos(Angle),FMath::Sin(Angle),0);
                 if(AudienceSeats::reserved(Band,Row,Angle))continue;
-                auto* Group=Groups[FMath::Min(int(D.roll()*File::People),File::People-1)];
+                auto* Group=Groups[CastPlan.next(Band,Sector,Row,Seat,D.roll())];
                 const auto Origin=Out*(Plan.distance(Row)+D.roll()*9.-4.5)+FVector(0,0,Plan.height(Row));
                 const auto Face=(-Out).RotateAngleAxis(32*D.roll()-16,FVector::UpVector).Rotation();
                 const double Size=.895+D.roll()*.177;
-                int Id=Group->AddInstance(FTransform(Face,Origin,FVector(Size)));
+                const auto Fit=Sand::GalleryCast::shape(Band,Sector,Row,Seat,float(Size));
+                int Id=Group->AddInstance(FTransform(Face,Origin,FVector(Fit.x,Fit.y,Fit.z)));
                 Group->SetCustomDataValue(Id,0,float(Sector*Wave::Tiers+AudienceSeats::tierFor(Band,Row)),false);
                 ++Total;
             }
