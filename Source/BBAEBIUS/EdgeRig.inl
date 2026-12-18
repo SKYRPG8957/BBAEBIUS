@@ -30,6 +30,24 @@ public:
                owner.swing>0&&!owner.held&&!owner.charging&&!owner.stun&&
                owner.throwing==Throw::None&&owner.move!=Bash&&owner.move!=Net;
     }
+    // The retained handle is a child of the original socket component.
+    // The latter stays visible for tracking even after section 0 is hidden.
+    template<class Part>
+    static bool visibleFace(Part* item){
+        if(!item||!item->IsVisible())return false;
+        const auto* section=item->GetProcMeshSection(0);
+        return section&&section->bSectionVisible&&section->ProcVertexBuffer.Num()>=3;
+    }
+    template<class Part>
+    static Part* attachedEdge(Part* sword,Part* stub,bool broken){
+        if(!broken)return visibleFace(sword)?sword:nullptr;
+        if(!sword||!sword->IsVisible()||!visibleFace(stub)||stub->GetAttachParent()!=sword)return nullptr;
+        return stub;
+    }
+    static void handShape(FallingBlade::Frame& frame,School kit,bool mace,bool broken){
+        FallingBlade::weapon(frame,kit,mace);
+        WeaponRemnant::trim(frame,kit,mace,broken);
+    }
     void reset(){*this=MeasuredStrike{};}
     // At the accepted sweep, before gearAt projects the contact into the
     // moving shield frame. World metres/second and outward unit normal.
@@ -244,6 +262,16 @@ private:
 struct FFallingWeapon {
     Sand::FallingBlade Sweep;
     Sand::MeasuredStrike Live;
+    bool FallBroken=false;
+    static bool ShieldVisible(FPerformer& Figure,const Sand::Fighter& Person){
+        if(!Person.hasShield()||Figure.GroundShield.Released||!Figure.Shield||
+           !Figure.Shield->IsVisible()||Figure.Shield->GetAttachParent()!=Figure.Skin)return false;
+        if(Sand::MeasuredStrike::visibleFace(Figure.Shield))return true;
+        // A dented board can present a painted replacement section.
+        for(auto* Child:Figure.Shield->GetAttachChildren())
+            if(Sand::MeasuredStrike::visibleFace(Cast<UProceduralMeshComponent>(Child)))return true;
+        return false;
+    }
     static Sand::V Point(FVector P){return {float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};}
     static Sand::GearStress::Frame Attachment(const UProceduralMeshComponent* Mesh){
         auto Axis=[](FVector D){return Sand::V{float(D.X),float(D.Y),float(D.Z)};};
@@ -258,14 +286,13 @@ struct FFallingWeapon {
                         FPerformer& Target,const Sand::Fighter& Source,const Sand::Fighter& Victim,
                         bool ShieldHeld,bool Equipped=false){
         const bool Mace=Equipped?Sand::BladeMount::mace(Attacker.Equipment,Attacker.Style):Source.weapon!=0;
-        Sand::FallingBlade::weapon(Frame,Attacker.Kit,Mace);
+        Sand::MeasuredStrike::handShape(Frame,Attacker.Kit,Mace,Source.gear.weaponBroken);
         const auto& Weapon=Attacker.Sword->GetComponentTransform();
         Frame.blade=Transform(Weapon,Frame.blade);
         for(int I=0;I<Frame.extras;++I)Frame.extra[I]=Transform(Weapon,Frame.extra[I]);
         // Nine overlapping strips approximate the shield held by hand_l.
         // Distinct negative IDs let the sweep match each moving strip.
-        if(ShieldHeld&&!Target.GroundShield.Released&&
-           Target.Shield&&Target.Shield->IsVisible()&&Target.Shield->GetAttachParent()==Target.Skin){
+        if(ShieldHeld&&ShieldVisible(Target,Victim)){
             const auto& Shield=Target.Shield->GetComponentTransform();
             for(int I=0;I<9;++I){
                 const auto Strip=Transform(Shield,Sand::FallingBlade::guard(Target.Kit,I));
@@ -324,6 +351,8 @@ struct FFallingWeapon {
            Cast.Skin->IsBoneHiddenByName(TEXT("lowerarm_r"))||
            Cast.Skin->IsBoneHiddenByName(TEXT("hand_r"))||
            (!Owner.severed&&!Cast.Skin->DoesSocketExist(TEXT("hand_l"))))return Skip();
+        auto* EdgeMesh=Sand::MeasuredStrike::attachedEdge(Cast.Sword,Cast.WeaponView.GripPart(),Owner.gear.weaponBroken);
+        if(!EdgeMesh)return Skip();
         Sample.remaining=Owner.swing;
         Sample.motion=Sand::BladeMount::motion(Owner,Cast.Style,Cast.Pose->Cue);
         Sample.ground=GroundZ;
@@ -340,9 +369,9 @@ struct FFallingWeapon {
            !(Sand::dot(Grip.x,Point(Cast.Sword->GetForwardVector()*100.))>=.9999f))return Skip();
         Sample.frame.hand=Point(Hand.GetLocation());
         Sample.frame.rig.level=G.level;
-        Sample.weaponId=Cast.Sword->GetUniqueID();
+        Sample.weaponId=EdgeMesh->GetUniqueID();
         Sample.bodyId=Other.Skin->GetUniqueID();
-        const bool Held=Sand::usesShield(Other.Kit)&&!Victim.severed&&!G.shieldFor(Victim).active;
+        const bool Held=ShieldVisible(Other,Victim)&&!G.shieldFor(Victim).active;
         if(Held&&Other.Shield){
             Sample.shieldId=Other.Shield->GetUniqueID();
             Sample.weapon=Sand::GearStress::weaponFor(Cast.Kit,Sand::BladeMount::mace(Cast.Equipment,Cast.Style));
@@ -360,7 +389,12 @@ struct FFallingWeapon {
     void Check(Sand::Game& G,FPerformer& Cast,FPerformer& Other,
                Sand::Fighter& Owner,Sand::Fighter& Victim,float Dt){
         const auto& Body=Owner.trauma;
+        if(FallBroken!=Owner.gear.weaponBroken){
+            FallBroken=Owner.gear.weaponBroken;
+            Sweep.reset();
+        }
         if(!G.fallWindow(Owner,Victim)||G.distance()>4.f||!Cast.Skin||!Other.Skin||
+           !Sand::MeasuredStrike::attachedEdge(Cast.Sword,Cast.WeaponView.GripPart(),Owner.gear.weaponBroken)||
            !Cast.Sword||!Cast.Sword->IsVisible()||Cast.Sword->GetAttachParent()!=Cast.Skin||
            Cast.Skin->GetOwner()->IsHidden()||Other.Skin->GetOwner()->IsHidden()){
             Sweep.reset();
