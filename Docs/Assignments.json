@@ -97,9 +97,10 @@
     },
     "G2": {
       "ticket": "98803c847bd70d290a778a9e",
-      "state": "active",
+      "state": "review",
       "branch": "work/g2/arena-01-98803c847b",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "cbe42d10bb765981a4123617f2c54e38fb4be4dfe75a1f38562e33fa2a4da2bf"
     }
   }
 }
