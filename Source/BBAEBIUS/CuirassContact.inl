@@ -191,6 +191,121 @@ public:
         return true;
     }
 };
+
+// A mark is evaluated on the original curved face, in the same local frame
+// as the dent. Its fine grid only interpolates that face's existing bent
+// positions. No second displaced skin, new collision or independent decal.
+struct CuirassFinish {
+    static constexpr int Limit=12288;
+    V center{},normal{},tangent{},side{};
+    float length=0,width=0,depth=0,power=0,slide=0;
+    bool point=false;
+
+    bool begin(const WoundMark& hit){
+        if(!hit.serial||hit.zone!=Chest||hit.layer!=WoundLayer::Plate||
+           (hit.kind!=WoundKind::Puncture&&hit.kind!=WoundKind::Bruise)||
+           !std::isfinite(hit.point.len())||!(fabsf(hit.normal.len()-1)<.01f)||
+           !(fabsf(hit.tangent.len()-1)<.01f)||!(fabsf(dot(hit.tangent,hit.normal))<.01f)||
+           !(hit.incidence>=0&&hit.incidence<=1&&hit.severity>=0&&hit.severity<=1&&
+             hit.depth>=0&&hit.depth<=1&&hit.pressure()>0))return false;
+        center=hit.point;normal=hit.normal;tangent=hit.tangent;
+        side=cross(normal,tangent);power=hit.pressure();slide=1-hit.incidence;
+        point=hit.kind==WoundKind::Puncture;
+        length=point?.022f+.014f*power+.014f*slide:.036f+.032f*power;
+        width=point?.014f+.010f*power:.028f+.023f*power;
+        depth=point?.012f:.020f;
+        return true;
+    }
+    V local(V p)const{
+        const V d=p-center;
+        return {dot(d,tangent)/length,dot(d,side)/width,dot(d,normal)/depth};
+    }
+    // Test the face's bounds, not just its corners. The point can be
+    // inside a triangle while all three corners miss the narrow entry.
+    int divisions(const Vertex* face)const{
+        const V a=face[0].p,b=face[1].p,c=face[2].p;
+        if(dot(a-center,a-center)>.18f*.18f||
+           dot(face[0].n+face[1].n+face[2].n,normal)<1.15f)return 0;
+        const V u=local(a),v=local(b),w=local(c);
+        auto gap=[](float x,float y,float z){
+            return fmaxf(0,fmaxf(fminf(x,fminf(y,z)),-fmaxf(x,fmaxf(y,z))));
+        };
+        if(sq(gap(u.x,v.x,w.x))+sq(gap(u.y,v.y,w.y))+sq(gap(u.z,v.z,w.z))>=1)return 0;
+        const float edge=fmaxf((a-b).len(),fmaxf((a-c).len(),(b-c).len()));
+        return int(cap(ceilf(edge/(point?.0018f:.0034f)),1,14));
+    }
+    static int samples(int steps){return (steps+1)*(steps+2)/2;}
+    // Keep the source triangle's orientation. The UE adapter applies the
+    // same index reversal as ForgePart, including the alternate diagonals.
+    template<class Emit,class Triangle>
+    static void grid(int steps,Emit emit,Triangle triangle){
+        int row=0;
+        for(int i=0;i<=steps;++i){
+            const int span=steps+1-i;
+            for(int j=0;j<span;++j){
+                emit(V{float(steps-i-j)/steps,float(i)/steps,float(j)/steps});
+                if(j+1==span)continue;
+                const int k=row+j;
+                triangle(k,k+span,k+1);
+                if(j+2<span)triangle(k+1,k+span,k+span+1);
+            }
+            row+=span;
+        }
+    }
+
+    struct Finish { Tint color; V direction; float metal; };
+    // Patina's RGB bytes are linear. Alpha controls both metallic and
+    // roughness. Only an exposed lip loses the dull oxide finish.
+    void apply(V p,Finish& coat)const{
+        const V q=local(p);
+        const float r2=dot(q,q);
+        if(!(r2<1)||dot(coat.direction,normal)<.35f)return;
+        const float x=q.x,y=q.y;
+        const float burr=sinf(14*x+8*y)+.45f*sinf(28*y-3*x);
+        const float tooth=.82f+.18f*sinf(29*x-11*y+burr);
+        auto band=[](float d,float spread){return sq(cap(1-sq(d/spread)));};
+        const float fade=cap(3*(1-r2))*(.42f+.58f*power);
+        float lip,shadeIn,gx,gy;
+        if(point){
+            // A slit with a pinched end, a folded cutting lip and two
+            // narrower scores pulled along the projected spear motion.
+            const float crossway=y-.035f*burr-.08f*x*x;
+            const float edge=fabsf(crossway)+.48f*fabsf(x-.055f);
+            const float split=.29f+.055f*power;
+            const float sideSign=crossway>=0?1.f:-1.f;
+            const float ridge=band(edge-split,.139f);
+            const float rake=cap(3.2f*(x-.08f));
+            const float scratch=band(crossway-.52f+.36f*x-.025f*burr,.093f)+
+                               .57f*band(crossway+.32f-.20f*x,.082f);
+            const float lead=cap(.55f+.24f*sideSign+.54f*x);
+            lip=tooth*(ridge*lead+scratch*rake*(.51f+.49f*slide));
+            shadeIn=cap((split-edge)*13+.43f)+.29f*band(edge-split-.15f,.13f);
+            gx=-.19f*(x>=.055f?1.f:-1.f)*ridge;
+            gy=-sideSign*(.43f*ridge+.19f*scratch*rake);
+        }else{
+            // A wide compressed bowl. Expose short facets along the
+            // advancing fold, with a second off-axis crease behind it.
+            const float r=sqrtf(r2);
+            const float edge=r-.56f-.042f*burr;
+            const float lead=cap(.28f+1.48f*x+.29f*y);
+            const float ridge=band(edge,.143f);
+            const float fold=band(x+.37f*y*y-.25f-.04f*burr,.084f)*cap(1-2*y*y);
+            lip=tooth*(lead*ridge+.49f*fold);
+            shadeIn=.84f*cap((.57f-r)*4.5f)+.38f*band(edge+.13f,.092f);
+            const float curve=(.38f*ridge+.23f*cap(1-r2*2))*(.72f+.28f*lead);
+            gx=-x*curve-.12f*fold;
+            gy=-y*curve;
+        }
+        const float polish=cap(lip*fade);
+        const bool bronze=(coat.color>>16)>(coat.color&255)*1.2f;
+        const Tint clean=bronze?0xe7ac66:0xc9d3da;
+        coat.color=CuirassSurface::mixColor(coat.color,0x010102,shadeIn*fade);
+        coat.color=CuirassSurface::mixColor(coat.color,clean,polish);
+        coat.metal+=(.91f-coat.metal)*polish;
+        const V tilt=tangent*gx+side*gy;
+        coat.direction=(coat.direction+(tilt-coat.direction*dot(tilt,coat.direction))*fade).unit();
+    }
+};
 } // namespace Sand
 
 #if defined(WITH_ENGINE) && WITH_ENGINE
@@ -239,7 +354,115 @@ struct FCuirassContact {
         // Vertex order, material alpha, UVs and tangents belong to ForgePart.
         Part->UpdateMeshSection(0,Positions,Normals,TArray<FVector2D>(),Colors,TArray<FProcMeshTangent>());
     }
+    // Move only touched exterior triangles into the second material section.
+    // Section zero retains its original vertex numbering for damage, finds,
+    // and round resets. The ranges never draw on top of each other.
+    struct FFinish {
+        struct FFace { int32 First,Steps; };
+        TArray<FFace> Faces;
+        TArray<Sand::CuirassFinish> Marks;
+        int32 Total=0;
+
+        void Add(FProcMeshSection& Base,const Sand::Mesh& Rest,const Sand::WoundMark& Hit){
+            Sand::CuirassFinish NewMark;
+            if(!NewMark.begin(Hit)||Marks.Num()>=Sand::WoundResponse::Capacity)return;
+            TArray<FFace> Pending;
+            auto& Ids=Base.ProcIndexBuffer;
+            int32 Need=0;
+            for(int32 I=0;I<Rest.size;I+=3){
+                const int32 N=NewMark.divisions(Rest.data+I);
+                if(!N||Ids[I+1]==uint32(I))continue;
+                // Only accept the non-indexed winding emitted by ForgePart.
+                if(Ids[I]!=uint32(I)||Ids[I+1]!=uint32(I+2)||Ids[I+2]!=uint32(I+1))return;
+                Need+=Sand::CuirassFinish::samples(N);
+                if(Need+Total>Sand::CuirassFinish::Limit)return;
+                Pending.Add(FFace{I,N});
+            }
+            if(!Total&&!Need)return;
+            for(const auto& Face:Pending){
+                const int32 I=Face.First;
+                Ids[I+1]=Ids[I+2]=uint32(I);
+                Faces.Add(Face);
+            }
+            Marks.Add(NewMark);
+            Total+=Need;
+        }
+        void Draw(UProceduralMeshComponent* Part,const FProcMeshSection& Base,const Sand::Mesh& Rest){
+            FProcMeshSection Detail;
+            Detail.ProcVertexBuffer.Reserve(Total);
+            Detail.ProcIndexBuffer.Reserve(Total*5);
+            for(const auto& Face:Faces){
+                const int32 First=Detail.ProcVertexBuffer.Num();
+                const auto* V=Base.ProcVertexBuffer.GetData()+Face.First;
+                const auto* R=Rest.data+Face.First;
+                Sand::CuirassFinish::grid(Face.Steps,[&](Sand::V W){
+                    const double A=W.x,B=W.y,C=1.-A-B;
+                    auto Blend=[&](const auto& X,const auto& Y,const auto& Z){return X*A+Y*B+Z*C;};
+                    FProcMeshVertex Q=V[0];
+                    Q.Position=Blend(V[0].Position,V[1].Position,V[2].Position);
+                    Q.UV0=Blend(V[0].UV0,V[1].UV0,V[2].UV0);
+                    const FVector Normal=Blend(V[0].Normal,V[1].Normal,V[2].Normal).GetSafeNormal();
+                    const auto& U=V[0].Color;
+                    const auto& Y=V[1].Color;
+                    const auto& Z=V[2].Color;
+                    const auto Color=(uint32(Blend(U.R,Y.R,Z.R)+.5)<<16)|
+                        (uint32(Blend(U.G,Y.G,Z.G)+.5)<<8)|uint32(Blend(U.B,Y.B,Z.B)+.5);
+                    Sand::CuirassFinish::Finish Coat{Color,Metres(Normal*100.),
+                        float(Blend(U.A,Y.A,Z.A)/255.)};
+                    const Sand::V Point=R[0].p*W.x+R[1].p*W.y+R[2].p*W.z;
+                    for(const auto& Mark:Marks)Mark.apply(Point,Coat);
+                    Q.Normal=WorldPoint(Coat.direction)*.01;
+                    const auto Axis=Blend(V[0].Tangent.TangentX,V[1].Tangent.TangentX,V[2].Tangent.TangentX);
+                    Q.Tangent.TangentX=(Axis-Q.Normal*(Axis|Q.Normal)).GetSafeNormal();
+                    Q.Color=FColor(uint8(Coat.color>>16),uint8(Coat.color>>8),uint8(Coat.color),
+                                   uint8(Sand::cap(Coat.metal)*255+.5f));
+                    Detail.SectionLocalBox+=Q.Position;
+                    Detail.ProcVertexBuffer.Add(Q);
+                },[&](int A,int B,int C){
+                    Detail.ProcIndexBuffer.Add(First+A);
+                    Detail.ProcIndexBuffer.Add(First+C);
+                    Detail.ProcIndexBuffer.Add(First+B);
+                });
+            }
+            Part->SetMaterial(1,Part->GetMaterial(0));
+            Part->SetProcMeshSection(1,Detail);
+        }
+        // A section change rebuilds the component's render proxy. Update
+        // the original face array in place to avoid a second full upload.
+        bool Publish(UProceduralMeshComponent* Part,const Sand::Mesh& Rest,
+                     const Sand::Mesh& Shape,const Sand::WoundMark* Hit){
+            if(!Part||!Part->IsRegistered())return false;
+            auto* Base=Part->GetProcMeshSection(0);
+            if(!Base||Base->bEnableCollision||Base->ProcVertexBuffer.Num()!=Shape.size||
+               Base->ProcIndexBuffer.Num()!=Shape.size||Shape.size!=Rest.size)return false;
+            if(!Total){
+                const auto* Other=Part->GetProcMeshSection(1);
+                if(Other&&Other->ProcVertexBuffer.Num())return false;
+            }
+            if(Hit)Add(*Base,Rest,*Hit);
+            if(!Total)return false;
+            for(int32 I=0;I<Shape.size;++I){
+                const auto& Source=Shape.data[I];
+                auto& Dest=Base->ProcVertexBuffer[I];
+                Dest.Position=WorldPoint(Source.p);
+                Dest.Normal=WorldPoint(Source.n)*.01;
+                Dest.Color=FColor(uint8(Source.color>>16),uint8(Source.color>>8),
+                                  uint8(Source.color),Dest.Color.A);
+            }
+            if(Hit)Draw(Part,*Base,Rest);
+            else{
+                for(const auto& Face:Faces){
+                    Base->ProcIndexBuffer[Face.First+1]=Face.First+2;
+                    Base->ProcIndexBuffer[Face.First+2]=Face.First+1;
+                }
+                Part->ClearMeshSection(1);
+            }
+            return true;
+        }
+        void Clear(){Total=0;Faces.Reset();Marks.Reset();}
+    };
     struct FTrack {
+        FFinish Finish;
         TWeakObjectPtr<USkeletalMeshComponent> Skin;
         TWeakObjectPtr<UProceduralMeshComponent> Part;
         Sand::Mesh Rest,Bent;
@@ -250,7 +473,9 @@ struct FCuirassContact {
         Sand::WoundMark Seen[Sand::WoundResponse::Capacity]{};
         int32 Count=0;
         void Reset(){
-            if(Printed||Surface.damage.count)FCuirassContact::Upload(Part.Get(),Rest);
+            if((Printed||Surface.damage.count)&&!Finish.Publish(Part.Get(),Rest,Rest,nullptr))
+                FCuirassContact::Upload(Part.Get(),Rest);
+            Finish.Clear();
             Rest.size=Bent.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
             Surface.damage=Sand::ArmorResponse{};
         }
@@ -317,7 +542,7 @@ struct FCuirassContact {
         const int32 Painted=Sand::CuirassSurface::imprint(Track.Rest,Bent,Local,
             Track.Pigment.GetData(),Track.Pigment.Num());
         if(!Painted&&!Track.Surface.damage.count)return false;
-        Upload(Part,Bent);
+        if(!Track.Finish.Publish(Part,Track.Rest,Bent,&Local))Upload(Part,Bent);
         Track.Printed=true;
         const auto Wear=Track.Surface.damage.sample(Local.point,Sand::CuirassSurface::Travel);
         Mark.point=Metres(Target.InverseTransformPositionNoScale(
