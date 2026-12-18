@@ -72,7 +72,8 @@ int ReadButtons(APlayerController* PC)
     Read(EKeys::LeftMouseButton,Light);Read(EKeys::RightMouseButton,Heavy);
     Read(EKeys::F,Guard);Read(EKeys::MiddleMouseButton,Focus);Read(EKeys::Left,TurnLeft);Read(EKeys::Right,TurnRight);
     Read(EKeys::J,Light);Read(EKeys::K,Heavy);Read(EKeys::Q,Aim);
-    Read(EKeys::LeftShift,Dodge);Read(EKeys::SpaceBar,Guard);Read(EKeys::E,Shove);
+    Read(EKeys::LeftShift,Dodge);Read(EKeys::C,Sand::Crouch);
+    Read(EKeys::SpaceBar,Sand::Jump);Read(EKeys::E,Shove);
     Read(EKeys::One,One);Read(EKeys::Two,Two);Read(EKeys::Three,Three);Read(EKeys::Four,Four);Read(EKeys::R,Restart);
     return Result;
 }
@@ -717,7 +718,85 @@ struct FArenaRuntime
     }
     bool ViewTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaViewTest"));
     bool GateTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaGateTest"));
-    bool DirectionTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
+    // FArenaRuntime development replay. The target is held in place between hits.
+    // Inputs travel through APlayerController and the measured blade. Never synthesize a hit.
+    bool FootActionCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaFootActionCheck"));
+    static constexpr int StepSpan=146;
+    unsigned StepLast=0;
+    int StepMask=0,StepZones=0;
+    int StepCase()const{return (CheckFrame-23)/StepSpan;}
+    int StepFrame()const{return (CheckFrame-23)%StepSpan;}
+    template<class TPress>
+    void StepKeys(TPress&& Pulse){
+        Pulse(EKeys::Enter,20,2);
+        if(CheckFrame<23)return;
+        const int Test=StepCase(),N=StepFrame(),Start=CheckFrame-N;
+        if(Test>=5){
+            UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_END actions=%d zones=%d"),StepMask,StepZones);
+            FPlatformMisc::RequestExit(false);return;
+        }
+        if(!N){
+            Tune.resetMouse();Duel.round();
+            constexpr float Distances[]={1.44f,7.51f,7.92f,1.40f,4.15f};
+            float Gap=Distances[Test];
+            if(Test==1)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepDry="),Gap);
+            if(Test==2)FParse::Value(FCommandLine::Get(),TEXT("ArenaStepWet="),Gap);
+            Duel.a.p={-FMath::Clamp(Gap,1.1f,12.f),0,0};Duel.b.p={0,0,0};
+            Duel.a.face={1,0,0};Duel.b.face={-1,0,0};
+            Duel.yaw=Duel.elevation=Duel.orbit=0;Duel.think=90;
+            Duel.b.hp=Duel.b.maxHp=600;Duel.b.armor=.35f;Duel.b.root=30;
+            Duel.climate.forced=Test==2?Sand::Climate::Storm:Sand::Climate::Clear;
+            Duel.climate.season(Duel.level);Duel.climate.water=Test==2?1.f:0.f;
+            Duel.travel=Duel.drift={};Director.Fresh=true;Intro=0;StepLast=0;
+        }
+        auto Key=[&](const FKey& K,int At,int Hold){Pulse(K,Start+At,Hold);};
+        if(!Test){
+            Key(EKeys::C,12,94);Key(EKeys::F,26,10);Key(EKeys::LeftMouseButton,61,8);
+        }else if(Test<=2){
+            Key(EKeys::W,8,64);Key(EKeys::LeftControl,68,41);
+            Key(EKeys::LeftMouseButton,69,5);
+        }else if(Test==3){
+            Key(EKeys::SpaceBar,35,10);Key(EKeys::LeftMouseButton,36,6);
+        }else{
+            Key(EKeys::W,14,80);Key(EKeys::LeftMouseButton,31,13);
+        }
+    }
+    void StepObserve(FVector& Eye,FVector& Aim,float& Lens){
+        if(CheckFrame<23||StepCase()>=5||!Hero.Skin||!Hero.Pose)return;
+        const auto& Player=Duel.a;
+        const auto& Ground=Hero.Pose->GroundResult;
+        const auto& Stance=Player.posture.pose;
+        const int Test=StepCase(),N=StepFrame();
+        const FVector Root=Hero.Skin->GetComponentLocation();
+        auto Bone=[&](const FName& Name){return Hero.Skin->GetSocketLocation(Name)-Root;};
+        const FVector L=Bone(TEXT("foot_l")),R=Bone(TEXT("foot_r")),H=Bone(TEXT("pelvis"));
+        UE_LOG(LogTemp,Display,TEXT("ARENA_STEP c=%d f=%d x=%.4f speed=%.3f air=%d slide=%d duck=%.3f low=%.3f lift=%.3f loads=%.2f,%.2f pelvis=%.1f legs=%.1f,%.1f,%.1f,%.1f heels=%.2f,%.2f toes=%.2f,%.2f cut=%d swing=%.3f block=%d scrape=%d"),
+            Test,N,Player.p.x,Player.speed,int(Player.posture.airborne()),int(Player.sliding()),
+            Stance.duck,Stance.slide,Player.posture.height,Ground.Load[0],Ground.Load[1],H.Z,L.X,L.Z,R.X,R.Z,
+            Ground.Heel[0].Z,Ground.Heel[1].Z,Ground.ToeBox[0].Z,Ground.ToeBox[1].Z,
+            int(Player.cut),float(Player.swing),int(Player.block),Player.posture.abrasions);
+        if(Player.swing>0)StepMask|=1<<Test;
+        const bool Fresh=StepLast!=Duel.b.touchSerial;
+        if(Fresh){
+            StepLast=Duel.b.touchSerial;
+            const auto& Touch=Duel.b.touch(StepLast);
+            if(Touch.measured.valid()&&!Touch.measured.shield&&
+               ((Test<3&&Touch.zone==Sand::Leg)||(Test==3&&Touch.zone==Sand::Head)))StepZones|=1<<Test;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_STEP_HIT c=%d f=%d serial=%u measured=%d zone=%d bone=%d shield=%d height=%.3f"),
+                Test,N,StepLast,int(Touch.measured.valid()),Touch.zone,Touch.measured.bone,int(Touch.measured.shield),Touch.measured.point.z);
+        }
+        const bool Slide=Test==1||Test==2;
+        const bool Observe=Slide?(N>=62&&N<=110&&N%6==2):
+            !Test?(N==8||N==31||N==60||N==71||N==79||N==86||N==99||N==124):
+            (N>=20&&N<=100&&N%10==0);
+        const FVector Focus=WorldPoint(Player.p)+FVector(58,0,Test==3?125.:88.);
+        if(!FParse::Param(FCommandLine::Get(),TEXT("ArenaStepPOV"))){
+            Aim=Focus;Eye=Aim+FVector(-94,-434,30);Lens=55;
+        }
+        if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+            FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
+    }
+    bool DirectionTest=FootActionCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaDirectionTest"));
     bool InputTest=GateTest||ViewTest||DirectionTest||FParse::Param(FCommandLine::Get(),TEXT("ArenaInputTest"));
     int DirectionFailures=0;
     int CheckFrame=0, LastShot=-1;
@@ -730,6 +809,7 @@ struct FArenaRuntime
                     Key,Pressed?IE_Pressed:IE_Released,Pressed?1.f:0.f,false,FPlatformTime::Cycles64()));
             }
         };
+        if(FootActionCheck){StepKeys(Pulse);return;}
         if(DirectionTest){
             Pulse(EKeys::Enter,20);
             if(CheckFrame==23){
@@ -1393,7 +1473,8 @@ struct FArenaRuntime
 #if !UE_BUILD_SHIPPING
             if(FractureCheck)FractureMouse(MouseX,MouseY);
             if(SurfaceCheck)MouseX=MouseY=0;
-            if(DirectionTest){
+            if(FootActionCheck)MouseX=MouseY=0;
+            else if(DirectionTest){
                 MouseX=MouseY=0;
                 if(CheckFrame==45)MouseX=24;
                 if(CheckFrame==60){MouseX=-18;MouseY=23;}
@@ -1439,7 +1520,7 @@ struct FArenaRuntime
         }
         Duel.tick(Dt,Keys);
 #if !UE_BUILD_SHIPPING
-        if(DirectionTest){
+        if(DirectionTest&&!FootActionCheck){
             using L=Sand::BladeLine;
             const int N=CheckFrame;
             auto Expect=[&](L Expected,bool First){
@@ -2395,6 +2476,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->SurfaceCheck){
         ViewCamera->GateOffset=FVector2D::ZeroVector;
         Runtime->SurfaceView(Rival,SurfaceMarks,Eye,Aim,Lens,Post);
+    }
+    if(Runtime->FootActionCheck){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->StepObserve(Eye,Aim,Lens);
+        Post.DepthOfFieldFstop=11;Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }
     if(Runtime->ImpactCheck)Runtime->ImpactView(Eye,Aim,Lens,Post);
     if(Runtime->StandCheck){
