@@ -153,9 +153,10 @@
     },
     "K2": {
       "ticket": "bef6097b2a8619a7eef54607",
-      "state": "active",
+      "state": "review",
       "branch": "work/k2/arena-01-bef6097b2a",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "234316124c332ccaca9276965978901feb85207a0ce1453839c429473a2d7d9c"
     }
   }
 }
