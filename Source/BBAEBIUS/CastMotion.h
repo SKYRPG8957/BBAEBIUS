@@ -48,6 +48,14 @@ struct FArenaGroundFrame {
     bool Shuffle=false;
     bool ShieldArm=true;
     float Speed=0;
+    Sand::CombatStep::Pose Stance{};
+    bool InAir=false;
+    void Observe(const Sand::Fighter& F){
+        Stance=Active?F.posture.pose:Sand::CombatStep::Pose{};
+        InAir=Active&&F.posture.airborne();
+        Speed=Active?F.speed:0;
+        Shuffle=Active&&!F.swing&&!F.held&&!F.stun&&!F.broken&&!F.posture.busy();
+    }
 };
 
 struct FArenaGroundResult {
