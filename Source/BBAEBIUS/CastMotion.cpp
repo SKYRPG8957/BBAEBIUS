@@ -746,9 +746,68 @@ struct GripAim {
     V normal{};
     float halfHeight=0;
     V rimTravel{};
+    bool walkingShield=false,raising=false;
+    V carryFace{};
+    // In the board's width/depth plane, test the nearest point on each
+    // strip of towerShield(false). Mirror the other half. The four-layer
+    // cap extends 18.8922 cm from the shoulder, the rim 1.4 cm from the
+    // wood. The same allowance covers the rolled ends and brass straps.
+    static bool clearCap(float across,float depth){
+        if(depth>0)return false;
+        const float y=fabsf(across),pitch=29.5f/8;
+        float z=14.4f;
+        for(int i=0;i<8;++i){
+            const float next=14.4f-11.4f*sq((i+1)*.125f);
+            const float dy=y-i*pitch,dz=depth-z,slope=next-z;
+            const float f=cap((dy*pitch+dz*slope)/(sq(pitch)+sq(slope)));
+            if(sq(dy-f*pitch)+sq(dz-f*slope)<sq(19.f+1.4f))return false;
+            z=next;
+        }
+        return true;
+    }
+    // During approach the handle can bring the whole board inside the
+    // shoulder plate even at constant yaw. Pivot the forearm about the
+    // elbow, keeping the upper arm, hand orientation and socket offset.
+    V carry(V shoulder,V elbow,V wrist,V grip)const{
+        const V n=carryFace;
+        const float reach=(wrist-grip).len();
+        if(!(dot(n,n)>.99f&&reach>7&&reach<10))return {};
+        const V fore=wrist-elbow,side=cross(n,Up);
+        const float length=fore.len(),h=dot(fore,n);
+        if(!(length>12&&length<52&&fabsf(h)<.96f*length))return {};
+        const float across=dot(shoulder-grip,side),back=dot(shoulder-grip,n);
+        // Preserve the elbow and cuff allowances from shelter as the guard
+        // unwinds. The cuff is 38% of the way from the elbow to the wrist.
+        const float rim=dot(elbow-grip,n)+5.8f;
+        const float cuff=dot(elbow-grip,n)+.38f*h+2.14f;
+        const float lower=fmaxf(0,fmaxf(rim,cuff));
+        if(lower<=0&&clearCap(across,back))return {};
+        const float span=sqrtf(sq(length)-sq(h));
+        const V tangent=(fore-n*h)*(1/span);
+        const float rate=dot(tangent,side);
+        const float bound=length*sinf(fminf(1.38f,asinf(h/length)+.42f));
+        float lo=fminf(bound,h+lower),hi=bound;
+        // The wrist follows a circle. Update the lateral distance too so
+        // the high part of the curved board can pass in front of the cap.
+        for(int i=0;i<10&&hi-lo>.01f;++i){
+            const float mid=.5f*(lo+hi);
+            const float lateral=sqrtf(sq(length)-sq(mid))-span;
+            if(clearCap(across-rate*lateral,back-(mid-h)))hi=mid;
+            else lo=mid;
+        }
+        if(!(hi>h))return {};
+        return n*(hi-h)+tangent*(sqrtf(sq(length)-sq(hi))-span);
+    }
     void trackRim(const GripAim& last,int current,int previous,float blend,float brace,float dt){
         // A missing, changed or abruptly reoriented board breaks the arc.
         rimTravel={};
+        carryFace={};
+        if(walkingShield&&GripFit::shortTower(halfHeight)&&dt>0&&dt<=.05f&&brace>=0&&brace<=1){
+            // The component still has the previous displayed yaw. Use
+            // Performer's guard rates and the same facing as Weapons.
+            auto face=[](float t){return V{.49f+.51f*t,-1.f+.85f*t,0}.unit();};
+            if(dot(normal,face(brace))>.99f)carryFace=face(cap(brace+(raising?18.f:-6.f)*dt));
+        }
         const bool compact=GripFit::shortTower(halfHeight)&&guardReturn&&last.braced;
         // BossEntrance::bind lowers the board with exactly 1 - Mix.
         // In live play, the guard and take blend have independent clocks.
@@ -774,6 +833,9 @@ struct GripAim {
         GripAim result{local,direction.unit(),1};
         result.cutting=!left&&cue.attack!=AttackMotion::Line::None&&cue.attack!=AttackMotion::Line::Shield;
         result.braced=left&&cue.attack==AttackMotion::Line::None;
+        result.walkingShield=result.braced&&cue.shield&&
+            (cue.clip==7||cue.clip==9)&&current>=B::Walk&&current<=3;
+        result.raising=cue.guard.moving;
         result.guardReturn=result.braced&&current==B::Idle&&previous==B::Guard&&
             cue.clip<0&&cue.guard.take<0&&fabsf(stride-.85f*blend)<.00001f;
         if(left||cue.attack!=AttackMotion::Line::None)return result;
@@ -1140,6 +1202,8 @@ struct FCastProxy final : FAnimInstanceProxy {
             Fit.shelter(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),
                         Aim.normal,Aim.halfHeight,Aim.rimTravel);
         if(!Fit.ready)return;
+        const auto Shift=Root==13?Aim.carry(Point(Shoulder),Fit.joint,Fit.end,Point(Pivot)):Sand::V{};
+        Fit.end=Fit.end+Shift;
         const auto NewUpper=(Vector(Fit.joint)-Shoulder).GetSafeNormal();
         const auto NewLower=(Vector(Fit.end)-Vector(Fit.joint)).GetSafeNormal();
         const auto DU=FQuat::FindBetweenNormals((Elbow-Shoulder).GetSafeNormal(),NewUpper);
@@ -1159,7 +1223,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         // Commit all three local rotations together, only after checking
         // the actual socket transform, including scale, to 0.2 mm.
         const auto Check=Tip*(Lower*(Upper*Parent));
-        if(!((Check.TransformPosition(Offset)-Pivot).SizeSquared()<=.02*.02))return;
+        if(!((Check.TransformPosition(Offset)-Pivot-Vector(Shift)).SizeSquared()<=.02*.02))return;
         Local(Root)=Upper;Local(Root+1)=Lower;Local(Root+2)=Tip;
         History.Current=H;
     }
