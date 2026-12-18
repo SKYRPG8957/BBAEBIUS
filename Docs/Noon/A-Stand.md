@@ -25,4 +25,4 @@ while(Runtime->Spectators.next(Runtime->LastCrowdEvent,E)){
 - 교전 중단 7초 후 Jeer, 10.5초 후 실제 좌석에서 닿는 위치에 한해 Stone, 첫 착지 때 Landing, 14초 후 King을 낸다. 연속 지연 중 각각 17·28·39초 간격으로 제한한다. King은 4문장을 순환한다. 팀 음성 `king.urge`가 준비되기 전에는 `UTF8_TO_TCHAR(E.line)`을 사용한다.
 - 받아치기는 기존 23송이다. 직후 1.4초 안의 유효 반격은 Counter로 일어서기와 함성을 강조한다. 피격 없이 2.4초 이내 간격으로 3회 유효타를 넣으면 Streak으로 가까운 관중이 12송이까지 던진다. 승리는 기존 76송이 Victory, 패배는 전 구역 야유 Defeat다. Champion에서 Reward로 넘어갈 때 중복되지 않는다.
 
-`Tests/noon_a_stand.cpp`에서 30~240Hz, 시계 중단과 재시작, 플레이 상태, 동시 소비·이력 초과, 반격과 연속타, 자막 순환을 검사했다. 기존 `crowd_integration`, `audience`, `technical`, `crowd_wave`, `match_timeline`, `noon_c06`도 통과했다. BCW2의 비공개 관중 자료는 독립 검사에서 합성 표본으로 대체해 화면 품질은 미판정이다.
+`Tests/noon_a_stand.cpp`에서 30~240Hz, 시계 중단과 재시작, 플레이 상태, 동시 소비·이력 초과, 반격과 연속타, 자막 순환을 검사했다. 기존 `crowd_integration`, `audience`, `technical`, `crowd_wave`, `match_timeline`, `noon_c06`도 통과했다. 관중석의 빈 자리 개수와 이벤트 수를 구분해 UE의 멤버 가림 오류 C4458을 수정했다. 꽃을 던질 때 이벤트 수가 변하지 않는지도 검사한다. BCW2의 비공개 관중 자료는 독립 검사에서 합성 표본으로 대체해 화면 품질은 미판정이다.

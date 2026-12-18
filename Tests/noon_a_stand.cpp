@@ -137,6 +137,10 @@ void repetition(){
     unsigned n=0;Event e;
     while(s.next(t.cursor,e)){assert(e.kind==R::Streak);++n;}
     assert(n==Spectacle::History);
+    const auto retained=s.available;
+    const auto beforeLaunch=s.sequence;
+    s.launch(0,1,3,g.a.p,{});
+    assert(s.available==retained&&s.sequence==beforeLaunch);
     const auto prior=s.event.serial;
     g.restart();g.a.p={};g.b.p={1.6f,0,0};t.advance(220);
     assert(t.pop(R::Jeer).serial>prior);

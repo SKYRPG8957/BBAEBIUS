@@ -131,13 +131,13 @@ public:
     void launch(int zone,int tier,int requested,V target,V wind){
         // The wave reaches all five tiers. Release its bouquets from real rail
         // positions in that same sector, never from thin air over the duel.
-        int seats[(Seats::Front+Sectors-1)/Sectors],available=0;
+        int seats[(Seats::Front+Sectors-1)/Sectors],openSeats=0;
         const int begin=(zone*Seats::Front+Sectors-1)/Sectors;
         const int end=((zone+1)*Seats::Front+Sectors-1)/Sectors;
-        for(int seat=begin;seat<end;++seat)if(Seats::open(seat))seats[available++]=seat;
-        const int count=requested<available?requested:available;
+        for(int seat=begin;seat<end;++seat)if(Seats::open(seat))seats[openSeats++]=seat;
+        const int count=requested<openSeats?requested:openSeats;
         for(int i=0;i<count&&launched<thrown;++i){
-            const int index=seats[((2*i+1)*available/(2*count)+7*tier)%available];
+            const int index=seats[((2*i+1)*openSeats/(2*count)+7*tier)%openSeats];
             const V out=dir(Seats::angle(index));
             const V hand=out*(Seats::Rail-.31f)+Up*(Seats::Floor+1.46f+.08f*(index%4));
             const unsigned seed=bout*3411u+unsigned(index)+unsigned(thrown)*1031u+unsigned(launched);
