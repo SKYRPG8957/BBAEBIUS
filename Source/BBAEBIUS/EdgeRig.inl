@@ -360,8 +360,8 @@ struct FFallingWeapon {
         const auto Pivot=Point(Cast.Sword->GetComponentLocation());
         const auto Palm=Point(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(false))));
         const auto Off=Owner.severed?Sand::V{}:Point(Cast.Skin->GetSocketLocation(TEXT("hand_l")));
-        const auto Grip=Sand::BladeMount::solve(Owner,Sample.motion,
-            Sand::BladeMount::mace(Cast.Equipment,Cast.Style),Pivot,Off);
+        const auto Grip=FitHeldBlade(Owner,Sample.motion,
+            Sand::BladeMount::mace(Cast.Equipment,Cast.Style),Pivot,Off,Cast.Skin);
         // Reject an old attachment or a skipped pose instead of fabricating
         // a blade from the requested direction. Use the evaluated mesh below.
         if(!Grip.ready||!Sand::MeasuredStrike::attached(Palm,Pivot)||
