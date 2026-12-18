@@ -27,7 +27,7 @@ public:
     // Snapshot of the last evaluated pose for a loose body segment.
     int32 Branch=INDEX_NONE;
     TArray<FTransform> Snapshot;
-    float At=0,From=0,Mix=1,Weight=0,Down=0,Stride=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
+    float At=0,From=0,Mix=1,Weight=0,GuardLift=0,Down=0,Stride=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
     virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* Proxy) override;
 };

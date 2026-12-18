@@ -1,44 +1,66 @@
-// The shoulder rig follows acceleration at a different rate from hand aim.
+// The player owns yaw, pitch, shoulder, view distance and lens.
+// Only the height of the support follows the animated pose.
 struct FFieldCamera{
-    FVector Boom=FVector::ZeroVector,Focus=FVector::ZeroVector;
-    float Fov=68,Bank=0;
-    bool Fresh=true;
-    void Frame(const Sand::Game& G,float Dt,FVector& Eye,FVector& Look,float& Lens){
-        using namespace Sand;
-        const auto& A=G.a;
-        float Pace=cap(A.speed/(A.mounted?16:6.4f));
-        float Near=cap((7.4f-G.distance())/5.2f);
-        float Riding=A.mounted?1:0;
-        FVector F=WorldPoint(G.forward())*.01,R=FVector::UpVector^F,Z=FVector::UpVector;
-        FVector Anchor=WorldPoint(A.p)+Z*(134+Riding*80-A.trauma.low*70);
-        float Pitch=.106f+G.elevation;
-        float Bob=sinf(A.step)*Pace, Step=cosf(2*A.step)*Pace;
-        float D=375+Riding*186-76*Pace+Near*20;
-        float Offset=74+Near*33;
-        FVector Goal=Anchor-F*(D*cosf(Pitch))+Z*(D*sinf(Pitch)+32+Riding*38)+R*Offset;
-        FVector Target=Anchor+F*451-Z*(451*tanf(Pitch)+15)+R*45;
-        if(G.focused){
-            FVector Mid=FMath::Lerp(Anchor,WorldPoint(G.b.p)+Z*(115-G.b.trauma.low*62),.43);
-            FVector Flank=Anchor-F*(291+Riding*143)+R*(278+Riding*65)+Z*(64+Riding*54);
-            Goal=FMath::Lerp(Goal,Flank,double(Near));
-            Target=FMath::Lerp(Target,Mid,double(Near));
+    float Distance=248.f,Shoulder=1.f,Bank=0.f,Height=158.f;
+    bool Fresh=true,First=false;
+    int Mode=0;
+    void Controls(bool Toggle,int Wheel){
+        if(Toggle){
+            Mode=(Mode+1)%4;
+            First=Mode==1;
+            Shoulder=Mode==2?-1.f:1.f;
+            Distance=Mode==3?385.f:248.f;
+            Fresh=true;
         }
-        float Intended=66+Pace*10+Riding*3-Near*4-A.charging*6-G.shake*13;
-        float Lean=cap(Sand::dot(A.stride,G.forward().right()),-1,1)*Pace*1.65f;
-        bool Snap=Fresh||(Goal-Boom).Length()>1600;
-        auto Ease=[Dt](float Speed){return 1.-FMath::Exp(-Speed*Dt);};
-        Boom=Snap?Goal:FMath::Lerp(Boom,Goal,Ease(G.focused?10.f:19.f));
-        Focus=Snap?Target:FMath::Lerp(Focus,Target,Ease(G.focused?13.f:30.f));
-        Fov=Snap?Intended:FMath::Lerp(Fov,Intended,float(Ease(6)));
-        Bank=FMath::Lerp(Bank,Lean+A.trauma.dizzy*1.25f*sinf(G.time*4.f),float(Ease(5)));
-        // Prevent the spring from cutting through the player on abrupt reversals.
-        if((Boom-Anchor).Size2D()<205)Boom=Goal;
-        Eye=Boom+Z*(Step*(1.9+Riding*1.7)+G.shake*11*sinf(G.time*109))+R*(Bob*2.7);
-        Eye.Z=FMath::Max(Eye.Z,46.);
-        Look=Focus+Z*(Step*1.12+G.shake*6*sinf(G.time*94))+R*(Bob*1.5);
-        Lens=Fov;Fresh=false;
+        if(Wheel>0){
+            if(Distance<=110.f){First=true;Mode=1;Fresh=true;}
+            else Distance=FMath::Max(110.f,Distance-35.f);
+        }else if(Wheel<0){
+            if(First){First=false;Mode=0;Shoulder=1.f;Fresh=true;}
+            else Distance=FMath::Min(515.f,Distance+35.f);
+        }
+    }
+    void Frame(const Sand::Game& G,float Dt,const FVector& Head,float Saddle,FVector& Eye,FVector& Look,float& Lens){
+        const auto& A=G.a;
+        const FVector Z=FVector::UpVector;
+        const FVector Base=WorldPoint(A.p),Front=WorldPoint(G.forward())*.01;
+        const FVector Side=Z^Front;
+        const FVector Ray=Front*FMath::Cos(G.elevation)-Z*FMath::Sin(G.elevation);
+        const float Low=Sand::cap(A.trauma.low);
+        const float Pose=FMath::Clamp(float(Head.Z-Base.Z),34.f,205.f+Saddle);
+        const float Rest=158.f+Saddle-114.f*Low;
+        const float Target=First?Pose:FMath::Lerp(Rest,Pose,.22f);
+        if(Fresh||FMath::Abs(Height-Target)>65.f)Height=Target;
+        else Height=FMath::Lerp(Height,Target,1.f-FMath::Exp(-Dt*(First?22.f:12.f)));
+        if(First){
+            const FVector Body=WorldPoint(A.face)*.01;
+            Eye=FVector(Head.X,Head.Y,Base.Z+Height+5.f)+Body*16.+Ray*6.;
+            Lens=91.f;
+        }else{
+            const float Length=Distance+(A.mounted?75.f:0.f);
+            FVector Anchor=Base+Z*(Height+8.f);
+            FVector Arm=-Ray*Length+Side*(Shoulder*FMath::Min(53.f,Length*.27f));
+            float Ratio=1.f;
+            if(Arm.Z<0)Ratio=FMath::Clamp(float((Anchor.Z-23.)/-Arm.Z),0.f,1.f);
+            // Stop the boom inside the arena wall. Never rotate the view to compensate.
+            const double Wall=G.radius()*100.+55.;
+            if((Anchor+Arm*Ratio).Size2D()>Wall){
+                float Lo=0.f,Hi=Ratio;
+                for(int N=0;N<10;++N){
+                    float Mid=(Lo+Hi)*.5f;
+                    if((Anchor+Arm*Mid).Size2D()<Wall)Lo=Mid;else Hi=Mid;
+                }
+                Ratio=Lo;
+            }
+            Eye=Anchor+Arm*Ratio;
+            Lens=80.f;
+        }
+        Eye.Z=FMath::Max(Eye.Z,20.);
+        Look=Eye+Ray*800.;
+        Bank=0;Fresh=false;
     }
 };
+
 #if ARENA_DLSS
 #include "DLSSLibrary.h"
 #endif

@@ -8,7 +8,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     TArray<FTransform> Frozen;
     UAnimSequence* A=nullptr;
     UAnimSequence* B=nullptr;
-    float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
+    float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
         FAnimInstanceProxy::PreUpdate(In,Dt);
@@ -19,7 +19,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         if(!State->Takes.IsValidIndex(State->Current))return;
         A=State->Takes[State->Current];B=State->Takes[State->Previous];
-        TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
+        TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;GuardLift=State->GuardLift;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
     }
     static void Sample(FPoseContext& Pose,UAnimSequence* Seq,float Time){
         Pose.ResetToRefPose();
@@ -87,7 +87,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             Reach(Out,6,FVector(31,36,103),Ready,1);
             Reach(Out,13,FVector(36,-31,116),Ready,-1);
         }
-        Reach(Out,13,FVector(46,-10,135),Brace,-1);
+        Reach(Out,13,FVector(46,-10,135+GuardLift),Brace,-1);
         if((Labor>0||Flinch>0) && Out.Pose.GetNumBones()==65){
             auto& Chest=Out.Pose[FCompactPoseBoneIndex(2)];
             auto& Neck=Out.Pose[FCompactPoseBoneIndex(3)];

@@ -175,10 +175,10 @@ static void BuildForum(AActor* Stage){
     auto* Sun=NewObject<UDirectionalLightComponent>(Stage);
     Sun->SetMobility(EComponentMobility::Movable);
     Sun->SetWorldRotation(FRotator(-23,133,0));
-    Sun->SetLightColor(FLinearColor(1,.76f,.51f));
+    Sun->SetLightColor(FLinearColor(1,.83f,.66f));
     Sun->SetIntensity(11.5f);
     Sun->SetAtmosphereSunLight(true);
-    Sun->SetLightSourceAngle(2.5f);
+    Sun->SetLightSourceAngle(1.2f);
     Sun->SetVolumetricScatteringIntensity(1.5f);
     Sun->RegisterComponent();
     auto* Sky=NewObject<USkyLightComponent>(Stage);
@@ -195,9 +195,9 @@ static void BuildForum(AActor* Stage){
     Bounce->SetVolumetricScatteringIntensity(.07f);
     Bounce->RegisterComponent();
     auto* Mist=NewObject<UExponentialHeightFogComponent>(Stage);
-    Mist->SetFogDensity(.025f);
+    Mist->SetFogDensity(.018f);
     Mist->SetFogHeightFalloff(.25f);
-    Mist->SetStartDistance(240);
+    Mist->SetStartDistance(1100);
     Mist->SetVolumetricFog(true);
     Mist->SetVolumetricFogDistance(19000);
     Mist->SetFogInscatteringColor(FLinearColor(.18f,.245f,.315f));
