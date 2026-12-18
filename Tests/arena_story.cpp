@@ -141,6 +141,40 @@ static void team(int hz){
         CHECK(g.b.p.z==DeckZ&&g.a.p.z==DeckZ);
     }
 }
+static void riderLanes(int hz){
+    auto g=at(7);
+    const float dt=1.f/hz;
+    g.b.p=g.a.p+V{9,0};g.b.root=60;g.think=60;
+    auto& lane=g.lanes[0];
+    lane.ally.finish(Condition::Incapacitated);
+    lane.rival.p=g.a.p+V{1.76f,.5f};
+    lane.rivalThink=0;
+    const int slot=g.b.slot;
+    for(int i=0;i<20*hz&&g.a.mounted;++i){
+        g.tick(dt,0);
+        CHECK(g.b.slot==slot&&g.a.hp==g.a.maxHp&&!g.a.trauma.evidence);
+    }
+    CHECK(g.mount.hits==3&&g.mount.fled&&!g.a.mounted);
+    for(int i=0;i<3*hz;++i){
+        g.tick(dt,i%2?Ride:0);
+        CHECK(!lane.rival.swing&&!lane.challengesRider&&g.a.hp==g.a.maxHp);
+    }
+    CHECK(g.b.slot==slot&&g.standing(false)==5);
+
+    // A committed strike is never retargeted mid-windup to the rider.
+    g=at(7);g.think=60;g.b.root=60;
+    lane.rival.p=g.a.p+V{1.8f,0};lane.rival.face={-1,0};
+    lane.ally.p=g.a.p+V{4,0};
+    lane.rival.start(Slash,.42f,true);lane.rival.swing=.385f;
+    g.tick(dt,0);
+    CHECK(!g.mount.hits&&!lane.challengesRider);
+    // A manual dismount cancels an in-flight attack by an extra without
+    // letting it land on either the player or the fighter in that lane.
+    lane.rival.start(Slash,.42f,true);lane.rival.swing=.48f;
+    lane.challengesRider=true;
+    g.tick(dt,Ride);g.tick(dt,0);
+    CHECK(!lane.rival.swing&&!g.mount.hits&&g.a.hp==g.a.maxHp);
+}
 static void master(){
     Game g=at(10);
     g.a.p={0,0,0};g.b.p={1.6f,0,0};
@@ -252,15 +286,23 @@ static void eliteNet(int hz){
     for(int bout:{10,15,21}){
         auto live=at(bout,Series::Infinite);
         CHECK(live.b.school==School::Retiarius&&live.a.mounted==(bout>=15));
-        bool thrown=false,bound=false,finish=false;
-        for(int i=0;i<hz*12&&!live.a.knock;++i){
+        const bool mounted=live.a.mounted;
+        bool thrown=false,bound=false,finish=false,ejected=false;
+        for(int i=0;i<hz*(mounted?25:12)&&live.a.hp>=live.a.maxHp;++i){
             live.tick(dt,0);
             if(live.missile.type==Throw::CastNet)thrown=true;
-            if(live.a.root>0){CHECK(thrown);bound=true;}
+            if(live.a.root>0||live.mount.snare>0){CHECK(thrown);bound=true;}
             if(bound&&live.b.finisher&&live.b.move==Thrust&&live.b.swing>0)finish=true;
+            if(mounted&&!ejected){
+                CHECK(live.a.hp==live.a.maxHp&&!live.a.root);
+                if(live.mount.fled){
+                    CHECK(!live.a.mounted&&live.mount.hits==3&&live.a.knock>0);
+                    ejected=true;
+                }
+            }
         }
         CHECK(thrown&&bound&&finish&&live.a.knock>0&&live.a.hp<live.a.maxHp);
-        CHECK(!live.a.mounted);
+        CHECK(!live.a.mounted&&ejected==mounted);
     }
     std::printf("Elite net, guard, evade, lost hand and trident finish passed at %d Hz\n",hz);
 }
@@ -305,7 +347,7 @@ static bool play(int hz,int seed){
 int main(){
     schedule();rotation();master();
     for(int hz:{30,60,120}){
-        team(hz);missiles(hz);eliteNet(hz);
+        team(hz);missiles(hz);eliteNet(hz);riderLanes(hz);
         int crowns=0;
         for(int seed:{18,42,186,87,649,201})crowns+=play(hz,seed);
         std::printf("Champions %d at %d Hz\n",crowns,hz);

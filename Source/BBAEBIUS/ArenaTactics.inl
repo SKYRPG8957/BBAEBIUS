@@ -4,6 +4,7 @@ Encounter card;
 struct Pair {
     Fighter ally,rival;
     float allyThink=0,rivalThink=0;
+    bool challengesRider=false;
 };
 Pair lanes[4];
 Relic squadShields[9];
@@ -160,7 +161,7 @@ void limitGround(Fighter& f)const{
 void limitArena(Fighter& f){
     if(card.bridge()){
         f.p.x=cap(f.p.x,-DeckX,DeckX);f.p.y=cap(f.p.y,-DeckY,DeckY);f.p.z=DeckZ;
-    }else if(field&&mountedContact&&(a.mounted||parkedHorse)){
+    }else if(field&&mountedContact&&horseObstacle()){
         mountedContact(*this,f);
     }else limitGround(f);
 }
@@ -193,8 +194,9 @@ void advanceMissile(float dt){
     const V aim=a.p+Up*(a.prone()?.42f:1.14f);
     if(!a.hp||!b.hp||a.dodge>.08f||(aim-missile.p).len()>(net?1.1f:.57f))return;
     V line=(a.p-missile.start).unit();
-    a.push=line;
     const bool frontal=dot(a.face,line)<-.25f;
+    if(mountHit(a,line,frontal,net?Net:Swing))return;
+    a.push=line;
     const float d=a.receive(net?Net:Swing,Chest,b.power,net?0:.38f,frontal);
     if(d<0)return;
     impact=d;
@@ -338,7 +340,7 @@ void swapFocus(Pair& lane){
     // Keep identity, health, wound timers, dropped gear and the renderer slot with
     // each combatant. An old windup must never be redirected to a new target.
     if(lane.rival.hp<=0)return;
-    b.interrupt();lane.rival.interrupt();
+    b.interrupt();lane.rival.interrupt();lane.challengesRider=false;
     b.guardZone=lane.rival.guardZone=Chest;
     Fighter old=b;b=lane.rival;lane.rival=old;
     lane.rivalThink=.55f;
@@ -366,6 +368,17 @@ void teamStep(float dt){
         Pair& lane=lanes[i];
         Fighter& ally=lane.ally;
         Fighter& foe=lane.rival;
+        // A flanking fighter may answer a passing rider, even after losing
+        // their own opponent. Commit at windup. Never redirect a live swing
+        // between the ally and a rider, or pursue someone on foot.
+        if(lane.challengesRider&&!a.mounted){
+            foe.interrupt();lane.rivalThink=fmaxf(lane.rivalThink,.55f);
+        }
+        if(!foe.swing){
+            const float riderGap=(a.p-foe.p).len();
+            lane.challengesRider=a.mounted&&a.hp>0&&foe.hp>0&&!foe.prone()&&
+                riderGap<=2.65f&&(ally.hp<=0||riderGap+.28f<(ally.p-foe.p).len());
+        }
         auto advance=[&](Fighter& f,Fighter& target,float& delay){
             if(f.hp<=0)return;
             f.decay(dt);
@@ -378,6 +391,15 @@ void teamStep(float dt){
                 V center=mix(a.p,b.p,.32f);
                 V point=center+dir((i+.5f)*Tau*.25f+roundTime*.11f)*(5.6f+float(i%2));
                 V to=point-f.p;
+                // Circle the duel instead of crossing a stationary horse to
+                // reach a waiting point on the far side of the arena.
+                if(a.mounted){
+                    const V away=f.p-a.p;
+                    const float distance=away.len();
+                    const V radial=away.unit();
+                    if(distance<4.2f&&dot(to,radial)<0)
+                        to=radial.right()*(dot(to,radial.right())<0?-2.f:2.f)+radial*(4.2f-distance);
+                }
                 f.face=(center-f.p).unit();
                 f.block=f.canBlock()&&f.freeToAct()&&to.len()<1.25f;
                 walk(f,to.unit()*fminf(3.f,to.len()*1.55f),dt);
@@ -390,6 +412,7 @@ void teamStep(float dt){
                 // Both paired fighters skirt the player's duel instead of walking through it.
                 const Fighter* duelists[]={&a,&b};
                 for(const Fighter* main:duelists){
+                    if(main==&target)continue;
                     V away=f.p-main->p;
                     if(away.len()<3.3f)steering=steering+away.unit()*(3.3f-away.len())*1.6f;
                 }
@@ -398,7 +421,8 @@ void teamStep(float dt){
             limitArena(f);
         };
         advance(ally,foe,lane.allyThink);
-        advance(foe,ally,lane.rivalThink);
+        Fighter& target=lane.challengesRider?a:ally;
+        advance(foe,target,lane.rivalThink);
         if(ally.hp&&foe.hp){
             V delta=foe.p-ally.p;
             if(delta.len()<1.04f){
@@ -406,7 +430,7 @@ void teamStep(float dt){
                 ally.p=ally.p-shift;foe.p=foe.p+shift;
             }
             strike(ally,foe,dt);
-            if(foe.hp)strike(foe,ally,dt);
         }
+        if(foe.hp>0&&target.hp>0)strike(foe,target,dt);
     }
 }
