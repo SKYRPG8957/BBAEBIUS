@@ -814,6 +814,17 @@ struct FArenaRuntime
             Sand::MeasuredStrike::handShape(Model,Hero.Kit,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),
                 Player.gear.weaponBroken);
             const auto Tip=Held.origin+Held.z*Model.blade.b.z;
+            if(Test<3&&N>=55&&N<110){
+                const Sand::Segment Edge{Held.origin+Held.z*Model.blade.a.z,Tip,Model.blade.radius};
+                auto Clearance=[&](bool Right){
+                    const auto Knee=Hero.Skin->GetSocketLocation(Right?TEXT("calf_r"):TEXT("calf_l"));
+                    const auto Ankle=Hero.Skin->GetSocketLocation(Right?TEXT("foot_r"):TEXT("foot_l"));
+                    const Sand::Segment Shin{FRollingStones::Metric(Knee),FRollingStones::Metric(Ankle),.065f};
+                    return 100.f*(sqrtf(Sand::closest(Edge,Shin).dist2)-Edge.radius-Shin.radius);
+                };
+                UE_LOG(LogTemp,Display,TEXT("ARENA_SELF_EDGE c=%d f=%d left_cm=%.3f right_cm=%.3f"),
+                    Test,N,Clearance(false),Clearance(true));
+            }
             double Rim=999.;
             const auto Board=Hero.Shield->GetComponentTransform();
             for(const FVector& Loc:Hero.GroundShield.Hull)
@@ -843,7 +854,7 @@ struct FArenaRuntime
             Aim=Focus;Eye=Aim+FVector(-94,Side*506,30);Lens=56;
         }
         if(StepFilm){
-            if(Test<4)PhysicsShot(TEXT("StepFilm"),CheckFrame-23);
+            PhysicsShot(TEXT("StepFilm"),CheckFrame-23);
         }else if(Observe||Fresh)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
             FString::Printf(TEXT("FootAct%d_%03d.png"),Test,N),false,false);
     }
@@ -1684,7 +1695,7 @@ struct FArenaRuntime
         const bool ImpactMovie=ImpactCheck&&ImpactFilm&&CheckFrame>0&&CheckFrame<=3*ImpactFrames;
         const bool ShieldMovie=ShieldCheck&&ShieldFilm&&CheckFrame>0;
         const bool ShopMovie=ShopTest&&ShopFilm&&CheckFrame>0&&CheckFrame<=840;
-        const bool StepMovie=StepFilm&&CheckFrame>=23&&CheckFrame<23+4*StepSpan;
+        const bool StepMovie=StepFilm&&CheckFrame>=23&&CheckFrame<23+5*StepSpan;
         const bool TripMovie=TripFilm&&CheckFrame>0&&CheckFrame<=2*FTripReview::Span;
         if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie){
             // -nosound has no device pulling the queue. Run the same stereo
@@ -1704,7 +1715,7 @@ struct FArenaRuntime
                     for(int I=0;I<2*N;++I)StereoPeak=FMath::Max(StereoPeak,FMath::Abs(int(ProbePCM[I])));
                 }
             }
-            if(StepMovie&&CheckFrame==22+4*StepSpan)SaveProofAudio(TEXT("StepFilm"));
+            if(StepMovie&&CheckFrame==22+5*StepSpan)SaveProofAudio(TEXT("StepFilm"));
             if(TripMovie&&CheckFrame==2*FTripReview::Span)SaveProofAudio(TEXT("TripFilm"));
             if(ShopMovie&&CheckFrame==840)SaveProofAudio(TEXT("ShopFilm"));
             if(ImpactMovie&&CheckFrame==3*ImpactFrames)SaveProofAudio(TEXT("ImpactFilm"));
