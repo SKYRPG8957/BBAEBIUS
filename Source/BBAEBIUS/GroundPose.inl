@@ -177,8 +177,9 @@ struct FGripClearance {
         const V axis=old.unit(),pole=upper-axis*dot(upper,axis);
         const bool straight=pole.len()<.06f;
         const V bend=pole.unit(),hold=arm.palm-arm.wrist;
-        // Draw the hand out on the sword side. Keep a little vertical
-        // clearance and the authored elbow plane throughout the reach.
+        // Leave room for the forearm roll applied last by SeatGrip. Fade
+        // this reserve at the boundary so a glancing pass cannot pop.
+        const float roomAfterRoll=.75f+std::fmin(.80f,.75f-before);
         auto test=[&](V move){
             const V dir=(old+move).unit();
             const float d=straight?old.len():std::fmin((old+move).len(),a+b-.01f);
@@ -190,11 +191,13 @@ struct FGripClearance {
             const V wrist=arm.shoulder+dir*d;
             const float travel=(wrist-arm.wrist).len();
             if(!(travel<=18.f&&(elbow-arm.elbow).len()<18.f))return Fit{};
-            if(gap(elbow,wrist,wrist+hold,leg)<.75f)return Fit{};
+            if(gap(elbow,wrist,wrist+hold,leg)<roomAfterRoll)return Fit{};
             return Fit{elbow,wrist,travel};
         };
         Fit best;
-        const float sign=Sand::cap((arm.palm.y-leg.knee.y)/5.f,-1.f,1.f);
+        // Carry the sword outside until half the palm radius has crossed
+        // the knee. A widely folded rear knee still clears on the inside.
+        const float sign=Sand::cap((arm.palm.y-leg.knee.y+2.4f)/5.f,-1.f,1.f);
         for(V move:{V{0,sign*.94f,.34f},V{0,sign*.49f,.87f},V{-.32f,sign*.94f,.11f}}){
             move=move.unit();
             float low=0;
