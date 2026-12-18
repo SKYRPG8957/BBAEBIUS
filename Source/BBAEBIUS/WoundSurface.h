@@ -119,7 +119,7 @@ public:
     // For the matching piece pass the opposite outward axis, same tangent
     // and detached=true. Reverse winding too, preserving the outline at t=0.
     static bool append(Mesh& mesh,V center,V outward,V tangent,int zone,float seconds,
-                       bool foot = false,float limit = .1f,bool detached = false) {
+                       bool foot = false,float limit = .1f,bool detached = false,bool backing = false) {
         const float r = fminf(radius(zone,foot),limit);
         const float distance = center.len();
         if (!(r > 0) || !std::isfinite(limit) || !std::isfinite(distance) ||
@@ -147,6 +147,39 @@ public:
             emit(f.a);
             emit(detached ? f.c : f.b);
             emit(detached ? f.b : f.c);
+        }
+        if(backing){
+            // Carry the exposed rim into the hidden shoulder instead of
+            // leaving a floating wafer where the skinned vertices collapse.
+            // The seam is sampled from ring 5, not from another ideal circle.
+            const float depth=foot?.56f:zone==Head?.72f:zone==Arm?1.06f:.86f;
+            const float flare=zone==Arm?.28f:.088f;
+            Vertex last[Sides]{},next[Sides]{};
+            for(int j=0;j<Sides;++j)last[j]=world[1+5*Sides+j];
+            const auto put=[&](const Vertex& v){mesh.put(v.p,v.n,v.color);};
+            const auto face=[&](const Vertex& a,const Vertex& b,const Vertex& c){
+                put(a);put(detached?c:b);put(detached?b:c);
+            };
+            for(int h=1;h<=4;++h){
+                const float u=h*.25f;
+                for(int j=0;j<Sides;++j){
+                    const auto& rim=shape.points[1+5*Sides+j];
+                    const float ripple=sinf(4.1f*rim.p.y-6.3f*rim.p.x);
+                    const float scale=1+u*(flare+.078f*ripple)-.216f*u*u*u;
+                    const V v={rim.p.x*scale,rim.p.y*scale,rim.p.z-u*depth};
+                    const V n=turn(V{rim.p.x,rim.p.y,.12f-.29f*u}.unit());
+                    const auto edge=blend(0x69171b,0xb44938,.39f+.28f*ripple+.12f*wet);
+                    const auto skin=blend(0xa55236,Skin,.78f+.14f*ripple);
+                    next[j]={center+turn(v)*r,n,blend(edge,skin,cap(u*1.95f-.11f+.14f*ripple))};
+                }
+                for(int j=0;j<Sides;++j){
+                    const int k=(j+1)%Sides;
+                    face(last[j],next[j],next[k]);face(last[j],next[k],last[k]);
+                }
+                for(int j=0;j<Sides;++j)last[j]=next[j];
+            }
+            const Vertex stop{center-z*(r*(depth+.14f)),z*(-1.f),0x6d211b};
+            for(int j=0;j<Sides;++j)face(stop,last[(j+1)%Sides],last[j]);
         }
         return true;
     }
