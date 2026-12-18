@@ -119,7 +119,7 @@ void train(Fighter& f,int rank,School school,int slot){
 void prepareCard(){
     exposedFor=handOver=0;focusChanges=0;missile={};
     for(auto& item:squadShields)item={};
-    for(auto& lane:lanes)lane={};
+    for(auto& lane:lanes)lane=Pair{};
     if(!card.ranked()){study={};return;}
     train(b,card.rank,card.school,0);
     resetStudy();
