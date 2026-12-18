@@ -269,10 +269,10 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
                 Slider(Task::AimX,TEXT("수평 감도"),282);
                 Slider(Task::AimY,TEXT("수직 감도"),336);
                 Toggle(Task::Link,TEXT("감도 연동"),R.Tune.linked,390);
-                Slider(Task::Tracking,TEXT("주시 중 배율"),444);
+                Slider(Task::Tracking,TEXT("휠 방향 감도"),444);
                 Toggle(Task::FlipX,TEXT("좌우 반전"),R.Tune.flipX,498);
                 Toggle(Task::FlipY,TEXT("상하 반전"),R.Tune.flipY,552);
-                if(Panel.Focus==Task::Tracking)Hint=TEXT("휠 버튼을 누르는 동안 시점 회전 속도를 조절합니다.");
+                if(Panel.Focus==Task::Tracking)Hint=TEXT("휠 버튼을 누른 채 공격 방향을 바꾸는 감도를 조절합니다.");
                 else if(Panel.Focus==Task::Link)Hint=TEXT("연동을 켜면 수평 감도를 두 축에 적용합니다.");
                 else Hint=TEXT("막대를 끌거나 숫자를 선택해 직접 입력하세요.");
             }else{
@@ -309,18 +309,19 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Row(A,0,TEXT("W A S D"),TEXT("이동"));
             Row(A,1,TEXT("마우스  /  휠"),TEXT("시점 회전  /  거리 조절"));
             Row(A,2,TEXT("V  /  Alt"),TEXT("시점 전환  /  둘러보기"));
-            Row(A,3,TEXT("휠 클릭  /  Q"),TEXT("상대 주시  /  공격 부위"));
+            Row(A,3,TEXT("휠 클릭"),TEXT("상대 쪽 바라보기"));
             Row(A,4,TEXT("Shift  /  Ctrl"),TEXT("회피  /  걷기"));
             Row(A,5,TEXT("H  /  G"),TEXT("승하마  /  단체전 상대 전환"));
             Row(A,6,TEXT("Tab"),TEXT("전투 정보"));
             Row(B,0,TEXT("좌클릭  /  J"),G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
             Row(B,1,TEXT("우클릭  /  K"),G.purse.mace?TEXT("강타"):TEXT("찌르기"));
-            Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기"));
+            Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기  ·  방향 바꾸기"));
             Row(B,3,TEXT("F  /  Space"),TEXT("방어  ·  타격 직전 받아치기"));
             Row(B,4,TEXT("E"),TEXT("방패 밀기  /  상점 상호작용"));
             Row(B,5,TEXT("F3  /  F5"),TEXT("성능 정보  /  업스케일링"));
             Row(B,6,TEXT("Esc  /  P"),TEXT("일시 정지"));
             Rule(126,605,1170);
+            Lit(TEXT("1인칭은 마우스로, 3인칭은 휠 버튼을 누른 채 마우스로 베기 방향을 정합니다."),128,632,16,Milk,1150,-1);
             Choice(Task::Return,TEXT("돌아가기"),126,666,285,17);
             Lit(TEXT("War Horse  /  vinish.dev  ·  CC BY 4.0  ·  Adapted coat, mane and riding"),1295,705,12,Dim,805,1);
 #if ARENA_DLSS
