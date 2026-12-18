@@ -7,6 +7,7 @@
 #include "Hemorrhage.h"
 #include "HeadImpactClock.h"
 #include "DirectionInput.h"
+#include "CombatStep.h"
 
 namespace Sand {
 constexpr float Tau = 6.283185307f;
@@ -38,7 +39,8 @@ enum Move { Slash, Thrust, Swing, Smash, Bash, Trip, Net };
 constexpr int FinalRound=5;
 enum Phase { Fight, Reward, Defeat, Champion };
 enum Button { Forward=1, Back=2, Left=4, Right=8, Light=16, Heavy=32, Guard=64,
-    Dodge=128, Aim=256, One=512, Two=1024, Three=2048, Restart=4096, Shove=8192, Focus=16384, TurnLeft=32768, TurnRight=65536, ContinueRun=131072, Creep=262144, Ride=524288, CycleRival=1048576, Four=2097152 };
+    Dodge=128, Aim=256, One=512, Two=1024, Three=2048, Restart=4096, Shove=8192, Focus=16384, TurnLeft=32768, TurnRight=65536, ContinueRun=131072, Creep=262144, Ride=524288, CycleRival=1048576, Four=2097152,
+    Crouch=4194304, Jump=8388608 };
 enum Sound { StepDust=1, Clash=2, Hit=4, Roar=8, Gasp=16, Whoosh=32 };
 struct Rule {int hp,guard;float duration;};
 constexpr Rule Rules[7][3]={
@@ -116,8 +118,14 @@ struct Fighter {
     }
     // Carry a live victim over the sand on the same timed fall used by the
     // ground contact solver. A subsequent fall never replays an old launch.
+    CombatStep posture{};
+    float scrapeTime=0;
+    int lastScrapedSide=0;
+    bool sliding()const{return posture.sliding();}
+    bool lowStrike()const{return posture.low()&&!mounted&&!prone()&&!legLost&&!ankle;}
     int launch=0;
     float launchHeight()const{
+        if(posture.airborne()&&hp>0)return posture.height;
         if(!launch||launch!=trauma.sequence||!trauma.descending()||!hp)return 0;
         const float t=trauma.fallTime;
         const float landing=fminf(trauma.contact,.6f);
@@ -213,6 +221,7 @@ struct Fighter {
         if(gear.shieldBroken)applyGearDamage();
         throwWait=fmaxf(0,throwWait-dt);
         hitAge=fminf(10,hitAge+dt);
+        scrapeTime=fmaxf(0.f,scrapeTime-dt);
         shieldDelay=fmaxf(0,shieldDelay-dt);
         armPain=fmaxf(0,armPain-dt*.39f);
         if(evade.duration){
@@ -241,7 +250,7 @@ struct Fighter {
         if(lung>0){
             breath=cap(breath-dt*lung,0,100);
             if(breath<=0)finish(Condition::Incapacitated);
-        }else if(hp>0&&!held&&!swing&&!dodge){
+        }else if(hp>0&&!held&&!swing&&!dodge&&!posture.busy()){
             const float rate=!mounted&&speed>4.2f?-6.f:block?7.f:18.f;
             breath=cap(breath+dt*rate,0,100);
         }
@@ -1087,6 +1096,82 @@ struct Game {
             }
             burst(t.p,0,18);
     }
+    // Use the same ring, post centres, bridge rails and fighter clearance as
+    // ordinary travel. The stride is independent of camera and render rate.
+    ActionTravel::Contact sweepStep(ActionTravel::Point from,ActionTravel::Point to)const{
+        CombatStep::Sweep s{from,to};
+        if(card.bridge()){
+            s.hit.floor=DeckZ;
+            s.wall({1,0,0},DeckX);s.wall({-1,0,0},DeckX);
+            s.wall({0,1,0},DeckY);s.wall({0,-1,0},DeckY);
+        }else{
+            s.circle({},radius(),true);
+            if(posts&&from.planar()>PoleBand-.25f)
+                for(int i=0;i<PoleCount;i++)
+                    s.circle({posts[i].x,posts[i].y,0},WalkingPost);
+        }
+        auto avoid=[&](const Fighter& f){
+            if(f.hp>0&&!f.prone())s.circle({f.p.x,f.p.y,0},f.mounted?1.35f:1.04f);
+        };
+        avoid(b);
+        if(card.teams())for(const auto& l:lanes){avoid(l.ally);avoid(l.rival);}
+        return s.hit;
+    }
+    bool stepAction(float dt,int keys,V wish){
+        auto& pose=a.posture;
+        if(!field||!playerView||entry.holding()||a.mounted||a.hp<=0){
+            pose={};return false;
+        }
+        const float floor=card.bridge()?DeckZ:0;
+        ActionTravel::Input in;
+        in.position={a.p.x,a.p.y,floor};
+        const V velocity=a.stride*a.speed;
+        in.velocity={velocity.x,velocity.y,0};
+        in.wish={wish.x,wish.y,0};
+        in.control=(keys&Creep)!=0;
+        in.jump=(keys&Jump)!=0;
+        in.stamina=a.breath;
+        in.wetness=card.bridge()?cap(.42f*climate.water):cap(climate.water);
+        in.friction=card.bridge()?1.13f:1-.43f*climate.ice;
+        in.injury=cap(a.trauma.limp);
+        in.leftFoot=in.rightFoot=!a.legLost&&!a.ankle&&!a.bothLegsLost;
+        in.rightLead=cosf(a.step)<0;
+        in.grounded=!pose.airborne()&&!a.hop&&fabsf(a.p.z-floor)<.04f;
+        in.enabled=canLower(a)&&!(keys&(Dodge|Ride));
+        // Never start travel halfway through a held action. Continue feeding
+        // the held state, so recovery is not treated as a fresh key press.
+        if(!pose.busy()&&(a.swing||a.held||a.locked||(keys&(Guard|Shove))))in.grounded=false;
+        const auto out=pose.advance(in,dt,floor,(keys&Crouch)!=0,
+            [&](auto from,auto to){return sweepStep(from,to);});
+        if(!out.owns)return false;
+        if(!canLower(a)&&!pose.airborne()){
+            travel={};return false;
+        }
+        if(out.started){
+            if(!a.lung)a.breath=fmaxf(0.f,a.breath-out.cost);
+            a.block=false;a.parry=0;dashBuild=0;
+        }
+        if(out.scrape>0){
+            // Once per dry slide, never a blade contact or a new bleeding source.
+            a.injury[Leg]+=.018f*out.scrape;
+            a.slow=fmaxf(a.slow,.32f);
+            a.lastScrapedSide=out.leg;
+            a.scrapeTime=.5f;
+        }
+        const V before=a.p;
+        a.p={out.position.x,out.position.y,floor};
+        travel={out.velocity.x,out.velocity.y,0};
+        a.speed=(a.p-before).len()/dt;
+        if(a.speed>.05f)a.stride=(a.p-before).unit();
+        if(out.landed||(out.started&&a.sliding())){
+            burst(a.p,0,out.landed?13:8);sounds|=StepDust;steps|=1;
+        }
+        return true;
+    }
+    static bool canLower(const Fighter& f){
+        return !f.mounted&&!f.prone()&&!f.hop&&!f.stun&&!f.broken&&!f.dodge&&!f.knock&&
+            !f.root&&!f.legLost&&!f.ankle&&!f.bothLegsLost&&!f.trauma.falling()&&f.hp>0;
+    }
     void walk(Fighter& f,V v,float dt){
         if(f.prone())v=f.crawling()?v.unit()*.79f:V{};
         if(f.root>0||f.stun||f.broken)v={};
@@ -1199,7 +1284,7 @@ struct Game {
         }
         if(a.hp && b.hp){
             mountDelay=fmaxf(0,mountDelay-dt);
-            if(horseUnlocked() && !a.ankle && (tap&Ride) && a.freeToAct()&&!a.legLost&&!mountDelay){
+            if(horseUnlocked() && !a.posture.busy() && !a.ankle && (tap&Ride) && a.freeToAct()&&!a.legLost&&!mountDelay){
                 if(a.mounted){
                     parked=a.p;horseYaw=atan2f(a.face.y,a.face.x);
                     parkedHorse=true;a.p=a.p+a.face.right()*1.34f;
@@ -1225,6 +1310,10 @@ struct Game {
             V view=onFoot?footTurn.axes(a.face,forward(),freeLook,ahead||across):
                 playerView&&freeLook&&!firstView?a.face:forward();
             V wish=(view*float(ahead)+view.right()*float(across)).unit();
+            const bool traveling=stepAction(dt,keys,wish);
+            if(traveling){
+                keys&=~(Dodge|Guard|Shove|Ride);tap&=~(Dodge|Guard|Shove|Ride);
+            }
             const bool facingAttack=a.held||(keys&(Light|Heavy|Guard|Shove));
             if(onFoot&&a.freeToAct()&&!a.root&&!facingAttack&&!(tap&Dodge)){
                 footTurn.step(a,wish,dt);
@@ -1237,7 +1326,7 @@ struct Game {
                 }
             }
             if(playerView && !a.prone()&&!a.severed){
-                a.guardZone=elevation>.34f?Leg:elevation<-.09f?Head:Chest;
+                a.guardZone=a.lowStrike()||elevation>.34f?Leg:elevation<-.09f?Head:Chest;
             }
             if(a.prone())a.target=Leg;
             if(!traceMelee&&(tap&Aim)&&!a.prone()&&!a.swing)a.target=(a.target+1)%4;
@@ -1273,6 +1362,8 @@ struct Game {
                             const int action=a.weapon?((a.held&Light)?Swing:Smash):((a.held&Light)?Slash:Thrust);
                             if(traceMelee&&!a.prone()){
                                 const auto next=action==Thrust?BladeLine::Point:
+                                    (a.lowStrike()||((keys&Crouch)&&canLower(a)&&!a.posture.airborne()))?BladeLine::LowLeft:
+                                    a.posture.airborne()?BladeLine::High:
                                     requestedCut==BladeLine::Free?a.cut:requestedCut;
                                 if(next!=a.cut)a.chamber=0;
                                 a.cut=next;a.chamber=cap(a.chamber+dt/.15f);
@@ -1324,16 +1415,16 @@ struct Game {
                 }
             }
             if(field){
-                bool Push=wish.len()>.1f && !a.block && !a.swing && !a.held && !(keys&Creep) && a.freeToAct();
+                bool Push=!traveling&&!a.posture.duck&&wish.len()>.1f && !a.block && !a.swing && !a.held && !(keys&Creep) && a.freeToAct();
                 dashBuild=cap(dashBuild+dt*(Push?1.27f:-4.f));
                 float Clear=playerView?1.f:cap((dist-2.4f)/4.5f);
                 float Run=Clear*dashBuild*dashBuild*(3-2*dashBuild);
-                float Pace=keys&Creep?1.28f:3.28f+Run*3.16f;
+                float Pace=(keys&Creep)||a.posture.duck>0?1.28f:3.28f+Run*3.16f;
                 if(a.mounted){
                     Pace=(keys&Creep)?3.6f:(a.block||a.held||a.swing)?5.6f:Gallop;
                     if(focused)Pace=fminf(Pace,3.9f+Clear*12.37f);
                     ride(wish,Pace,dt);
-                }else{
+                }else if(!traveling){
                     V Change=wish*Pace-travel;
                     float Accel=(wish.len()<.1f||a.swing||dist<3.8f)?32:16;
                     Accel*=climate.traction();
@@ -1392,6 +1483,7 @@ struct Game {
             missile={};
             if(card.teams())for(auto& lane:lanes){lane.ally.interrupt();lane.rival.interrupt();}
             a.interrupt();b.interrupt();a.speed=b.speed=0;
+            a.posture={};b.posture={};
         }
     }
     // A paid visit has already applied its upgrades. Leaving without an
