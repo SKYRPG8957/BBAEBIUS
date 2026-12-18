@@ -1,5 +1,6 @@
 #include "ShieldSight.h"
 #include "MotionComfort.h"
+#include "LowFraming.h"
 
 // The player owns yaw, pitch, shoulder, view distance and lens.
 // Only the height of the support follows the animated pose.
@@ -10,13 +11,14 @@ struct FFieldCamera{
     FVector2D GateOffset=FVector2D::ZeroVector;
     Sand::ShieldSight Sight;
     Sand::MotionComfort Motion;
+    Sand::LowFraming LowView;
     float Manual=0;
     void Correction(const Sand::Game& G,const FPerformer& Hero,const FPerformer& Rival,UWorld* World,float Dt,
             float Aspect,FVector& Eye,FVector& Aim,float& Lens){
         const auto& A=G.a;
         GateOffset=FVector2D::ZeroVector;
         if(First||G.phase!=Sand::Fight||G.entry.holding()){
-            Sight.reset();Motion.reset();return;
+            Sight.reset();Motion.reset();LowView.reset();return;
         }
         const FVector Ray=(Aim-Eye).GetSafeNormal();
         const FVector Right=(FVector::UpVector^Ray).GetSafeNormal();
@@ -25,17 +27,17 @@ struct FFieldCamera{
         // Converge on the player's own forward axis. A projection shift can
         // disappear in the player camera cache, so compose the actual view ray.
         // Never pull yaw toward a target or feed camera motion back into combat.
+        double LowDrop=0.;
         auto Compose=[&](){
             const FVector Pivot=WorldPoint(A.p)+FVector::UpVector*(Height+13.);
             const FVector ToPivot=Pivot-Eye;
             const double Depth=FMath::Max(90.,ToPivot|Ray)+FMath::Clamp(.70*Boom,120.,230.);
             const double Across=.87*(ToPivot|Right);
             const double Lower=FMath::Min(74.,.30*Boom)*FMath::Clamp(1.-FMath::Square(Ray.Z/.42),0.,1.);
-            const double Vertical=(ToPivot|Up)-Lower;
+            const double Vertical=(ToPivot|Up)-Lower-LowDrop;
             const FVector Direction=(Depth*Ray+Across*Right+Vertical*Up).GetSafeNormal();
             Aim=Eye+Direction*800.;
         };
-        if(G.freeLook){Sight.reset();Motion.reset();Compose();return;}
         auto Point=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
         auto Room=[&](FVector P,FVector V,double Max){
             FHitResult Hit;
@@ -45,6 +47,20 @@ struct FFieldCamera{
                 FCollisionShape::MakeSphere(8.f),Query))return FMath::Max(0.,Max*Hit.Time-2.);
             return Max;
         };
+        auto MakeRoom=[&](FVector Offset,bool Allowed){
+            const auto Shift=LowView.step(A.posture,Dt,Boom,Shoulder,G.elevation,float(Offset|Right),Allowed);
+            Offset+=Right*Shift.across+Up*Shift.rise;
+            if(Offset.SizeSquared()>.01){
+                const FVector Towards=Offset.GetSafeNormal();
+                const double AllowedDistance=Room(Eye,Towards,Offset.Size());
+                LowDrop=Shift.lower*AllowedDistance/Offset.Size();
+                Eye+=Towards*AllowedDistance;
+            }
+            Compose();
+        };
+        if(G.freeLook){
+            Sight.reset();Motion.reset();MakeRoom(FVector::ZeroVector,false);return;
+        }
         const auto Front=Point(Ray*100);
         const auto Rel=G.b.p-A.p;
         const bool InFront=Sand::dot(Rel.unit(),G.forward())>.72f;
@@ -97,12 +113,7 @@ struct FFieldCamera{
         Cue.reduction=.67f;
         const auto FX=Motion.step(Dt,Cue);
         FVector Offset=WorldPoint(Result.offset)+100.*(Ray*FX.localShift.x+Right*FX.localShift.y+Up*FX.localShift.z);
-        if(Offset.SizeSquared()>.01){
-            const FVector Towards=Offset.GetSafeNormal();
-            Offset=Towards*Room(Eye,Towards,Offset.Size());
-            Eye+=Offset;
-        }
-        Compose();
+        MakeRoom(Offset,InFront&&!A.mounted&&!A.prone()&&!A.legLost&&A.hp>0&&Near>0);
         Bank=FX.roll;Lens+=FX.fovDelta;
     }
     void Controls(bool Toggle,int Wheel){
@@ -122,7 +133,7 @@ struct FFieldCamera{
         }
     }
     void Frame(const Sand::Game& G,float Dt,const FVector& Head,float Saddle,FVector& Eye,FVector& Look,float& Lens){
-        if(Fresh){Sight.reset();Motion.reset();Manual=0;}
+        if(Fresh){Sight.reset();Motion.reset();LowView.reset();Manual=0;}
         const auto& A=G.a;
         const FVector Z=FVector::UpVector;
         const FVector Base=WorldPoint(A.p),Front=WorldPoint(G.forward())*.01;
