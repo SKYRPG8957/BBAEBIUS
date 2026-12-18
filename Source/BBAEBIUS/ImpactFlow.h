@@ -68,7 +68,7 @@ struct ImpactFlow {
         if(a.width<=0)return;
         a.age+=dt;
         if(a.age<a.land)return;
-        if(a.width>=.0058f){
+        if(a.width>=.0048f){
             V end=a.point(a.land);
             end.z=a.floor+.004f;
             V smear={a.speed.x,a.speed.y,0};
@@ -118,8 +118,8 @@ struct ImpactFlow {
             V path=outward+tangent*((thrust?.11f:.66f)+fan)+spread*((local.roll()-.5f)*.69f);
             const float scale=jet?.88f+.25f*local.roll():.46f+.92f*local.roll();
             const V v=carry(f)+path.unit()*(pace*scale)+Up*(.14f+local.roll()*(jet?.87f:1.52f));
-            const float w=(jet?.010f+.008f*load:.0037f+.0065f*local.roll())*(.68f+.32f*load);
-            drop(id,start,v,floor,w,jet?.061f+.043f*local.roll():.007f+.022f*local.roll(),
+            const float w=(jet?.007f+.0058f*load:.0033f+.0055f*local.roll())*(.68f+.32f*load);
+            drop(id,start,v,floor,w,jet?.049f+.029f*local.roll():.006f+.016f*local.roll(),
                  i==0?0:local.roll()*(jet?.032f:.078f));
         }
         if(!hit.detached&&(thrust||load<.39f))return;
@@ -156,7 +156,7 @@ struct ImpactFlow {
             V out=normal+tangent*(.137f*sinf(13*t)+.12f*local.roll())+
                   (s.detached?outside(f,s.zone,s.right)*.54f:V{});
             V v=out.unit()*(.32f+3.12f*level)+carry(f)+Up*(-.45f+.94f*level);
-            float width=(.0055f+.009f*level)*(.76f+.4f*local.roll());
+            float width=(.0046f+.0066f*level)*(.76f+.4f*local.roll());
             drop(id,at,v,floor,width,.023f+level*.019f);
             advance(arcs[(emitted-1)%Capacity],fmaxf(0,end-t),water);
             s.next+=.0175f+.048f*(1-level)*(1-level);
@@ -201,6 +201,57 @@ struct ImpactFlow {
             }
         }
     }
+    // Build one swept liquid bead with rounded ends. Sample along its
+    // trajectory and keep the normals continuous across each section.
+    static void bead(Mesh& mesh,const Arc& a){
+        const float t=a.age;
+        const float fall=cap(1-t*2.9f);
+        const float r=a.width*(.54f+.37f*fall);
+        const float stride=fminf(t,a.tail*(.15f+.27f*fall));
+        V velocity=a.speed-Up*(9.81f*t);
+        V axis=velocity.len()>.001f?velocity.unit():Up;
+        const float len=fminf(r*(a.tail>.053f?10.f:5.2f),velocity.len()*stride);
+        const float stretch=len/r;
+        const float curl=cap(stretch*.24f);
+        const float tail=velocity.len()>.001f?len/velocity.len():0;
+        const V crossline=sideOf(axis),binormal=cross(axis,crossline);
+        const float ratio=.96f-.22f*curl;
+        const V center=a.point(t);
+        const V old=a.point(t-tail);
+        V start=old-axis*(r*.78f),last=center+axis*r;
+        constexpr int Sides=6;
+        V pos[2][Sides],norm[2][Sides];
+        constexpr float st[3]={.065f,.7f,.98f};
+        const float sizes[3]={.56f-.36f*curl,.93f-.29f*curl,.79f};
+        const float incl[3]={-.91f+.53f*curl,-.23f,.61f};
+        V outward[Sides];
+        constexpr float k=.866025404f;
+        constexpr float cs[Sides]={1,.5f,-.5f,-1,-.5f,.5f},sn[Sides]={0,k,k,0,-k,-k};
+        for(int j=0;j<Sides;j++)outward[j]=crossline*cs[j]+binormal*(sn[j]*ratio);
+        const unsigned back=shade(a.tint,.68f),front=shade(a.tint,1.23f);
+        for(int i=0;i<3;i++){
+            const int n=i&1;
+            const float u=st[i];
+            V c=a.point(t-tail*(1-u))+axis*(r*(u*1.09f-.55f));
+            for(int j=0;j<Sides;++j){
+                pos[n][j]=c+outward[j]*(r*sizes[i]);
+                norm[n][j]=(outward[j]+axis*incl[i]).unit();
+            }
+            auto ring=[&](int a0,int j){
+                mesh.put(pos[a0&1][j],norm[a0&1][j],a0==0?back:a0==1?a.tint:front);
+            };
+            for(int j=0;j<Sides;++j){
+                int h=(j+1)%Sides;
+                if(i==0){
+                    mesh.put(start,axis*(-1),back);ring(i,h);ring(i,j);
+                }else{
+                    ring(i-1,j);ring(i-1,h);ring(i,h);
+                    ring(i-1,j);ring(i,h);ring(i,j);
+                }
+                if(i==2){ring(i,j);ring(i,h);mesh.put(last,axis,front);}
+            }
+        }
+    }
     void draw(Mesh& mesh)const{
         for(const auto& m:marks)if(m.width>0){
             const float r=m.width*cap(.32f+m.age*9)*cap((11-4*m.wet-m.age)*1.7f);
@@ -213,21 +264,7 @@ struct ImpactFlow {
                 last=tip;
             }
         }
-        for(const auto& a:arcs)if(a.width>0&&a.age>=0){
-            const float t=a.age;
-            const float duration=fminf(t,a.tail*(.32f+.68f*cap(1-2*t)));
-            const float width=a.width*(.65f+.35f*cap(1-t*2.1f));
-            const V axis=(a.speed-Up*(9.81f*t)).unit();
-            const V head=a.point(t);
-            const V base=a.point(t-duration)-axis*width;
-            const V end=head+axis*width;
-            if((head-base).len()<.0005f||(end-head).len()<.0005f)continue;
-            const V right=sideOf(axis);
-            // Two tapered surfaces meet at the thick end, not a line facing
-            // one camera. Colour and radius thin as the trail separates.
-            mesh.rod(base,head,0,width,a.tint,5,right,.81f);
-            mesh.rod(head,end,width,0,shade(a.tint,1.16f),5,right,.81f);
-        }
+        for(const auto& a:arcs)if(a.width>0&&a.age>=0)bead(mesh,a);
     }
 };
 } // namespace Sand
