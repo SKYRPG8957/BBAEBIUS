@@ -8,15 +8,17 @@ struct FSurfaceScenario {
     unsigned round=0;
     Plan setup{};
     static Plan placement(bool spear,int index){
+        // The free mace swing rises through the leg first. Hold the wheel
+        // and sweep horizontally using the ordinary directional input.
         constexpr Plan club[Attempts]={
-            {1.67f,-.07f,false},{1.55f,0,false},{1.75f,-.11f,true},{1.63f,.06f,false},
-            {1.72f,0,false},{1.45f,-.05f,true},{1.54f,-.16f,false},{1.69f,-.15f,true},
-            {1.57f,.12f,false},{1.39f,-.04f,false}
+            {1.78f,-.06f,true},{1.78f,-.06f,true},{1.73f,0,false},{1.73f,0,false},
+            {1.65f,-.09f,true},{1.65f,-.09f,true},{1.84f,.015f,true},{1.84f,.015f,true},
+            {1.54f,-.04f,false},{1.54f,-.04f,false}
         };
         constexpr Plan point[Attempts]={
-            {2.53f,-.056f,true},{2.38f,-.09f,true},{2.45f,0,true},{2.59f,-.12f,true},
-            {2.30f,-.045f,true},{2.53f,.035f,true},{2.24f,-.12f,true},{2.43f,-.165f,true},
-            {2.35f,.04f,true},{2.61f,-.01f,true}
+            {2.24f,-.12f,true},{2.22f,-.115f,true},{2.29f,-.125f,true},{2.26f,-.10f,true},
+            {2.20f,-.13f,true},{2.32f,-.13f,true},{2.21f,-.09f,true},{2.21f,-.145f,true},
+            {2.28f,-.11f,true},{2.31f,-.14f,true}
         };
         return spear?point[index]:club[index];
     }
@@ -39,7 +41,12 @@ struct FSurfaceScenario {
     }
     int keys(){
         ++age;
-        return age>=Ready&&age<Ready+Hold?(setup.heavy?Sand::Heavy:Sand::Light):0;
+        const int wheel=!pole&&age>=5&&age<=Ready+Hold+4?Sand::Focus:0;
+        const int attack=age>=Ready&&age<Ready+Hold?(setup.heavy?Sand::Heavy:Sand::Light):0;
+        return wheel|attack;
+    }
+    float mouseX()const{
+        return !pole&&age==11?(trial%2?32.f:-32.f):0.f;
     }
     bool matches(const Sand::Game& g,const Sand::WoundMark& mark,int visible,
                  int moved,float displacement)const{
@@ -161,6 +168,9 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
             Hit.action,Hit.measured.bone,Hit.measured.zone,int(Seen.layer),int(Seen.kind),
             Visible,Hit.depth,Hit.measured.closing,Changed,Maximum*1000,int(Pass));
         if(Pass){
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_POINT case=%d cut=%d xyz=%.3f,%.3f,%.3f normal=%.3f,%.3f,%.3f"),
+                SurfaceCase,int(Duel.a.cut),Seen.point.x,Seen.point.y,Seen.point.z,
+                Seen.normal.x,Seen.normal.y,Seen.normal.z);
             SurfaceRun.accepted=SurfaceRun.age;
             SurfaceIndex=Peak;SurfacePiece=Part;SurfaceRest=PlateState.Rest.data[Peak].p;
         }else SurfaceRun.age=FSurfaceScenario::Timeout;
@@ -175,8 +185,10 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
         const auto Frame=Opponent.Skin->GetSocketTransform(Opponent.Skin->GetBoneName(Seen.bone));
         Aim=Frame.TransformPositionNoScale(WorldPoint(Seen.point));
     }
-    Eye=Aim+Front*75.-Side*44.+FVector(0,0,11);
-    Lens=40;
+    // The opponent carries the shield on the left. Look across the
+    // weapon side, under the helmet brim, so the chest stays readable.
+    Eye=Aim+Front*77.+Side*33.+FVector(0,0,-7);
+    Lens=47;
     Post.DepthOfFieldFstop=11;
     Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
     if(SurfaceRun.age==FSurfaceScenario::Ready+FSurfaceScenario::Hold-4)SurfaceShot(0);

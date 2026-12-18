@@ -25,12 +25,13 @@ int main(){
         int frame=0;
         while(!s.expired()){
             int keys=s.keys();
-            blade.input(g,keys,1.f/60,0,0,true);
+            blade.input(g,keys,1.f/60,s.mouseX()*.003f,0,true);
             g.tick(1.f/60,keys);
             assert(g.traceMelee&&!g.b.touchSerial&&g.b.hp==initialHP);
             if(!g.a.edgeDriven||!g.a.swing)continue;
             ++frame;
             assert(g.a.move==(spear?Thrust:s.setup.heavy?Smash:Swing));
+            assert(g.a.cut==(spear?BladeLine::Point:i%2?BladeLine::FromRight:BladeLine::FromLeft));
             assert(!s.matches(g,{},1,1,.001f)); // a timed attack alone is never proof
         }
         assert(frame>0&&g.a.swingSerial==1&&!s.complete());
