@@ -1,5 +1,7 @@
 #pragma once
 #include "RiderBalance.h"
+#include "MountedContact.h"
+#include "ArenaSurface.h"
 
 namespace Sand {
 // Components are measured in centimetres on the Studio War Horse and the
@@ -22,9 +24,270 @@ struct RideDrive {
     Direction face,stride;
     float hp=0,dt=0,speed=0,phase=0;
     bool mounted=false,reset=false;
+    static RideDrive snapshot(const Fighter& f,float seconds,float cycle,bool newRider){
+        return {{f.face.x,f.face.y},{f.stride.x,f.stride.y},f.hp,seconds,f.speed,cycle,
+                f.mounted&&f.hp>0&&!f.ankle&&!f.legLost&&!f.bothLegsLost&&!f.knock,newRider};
+    }
     RiderPose evaluate(RiderBalance& body,const SaddleMotion* support=nullptr)const{
         if(reset)body.reset();
         return body.follow(*this,dt,phase,support);
     }
 };
-}
+
+// One solver for the two principal horses. Fighter positions are in metres,
+// heading is independent of the camera, and only the game thread writes back.
+class RidePair {
+public:
+    struct Input {
+        V heading{};                  // desired horizontal nose direction
+        float pace=0;                 // m/s, negative backs up
+        ArenaSurface::Sample soil{};  // previous completed surface sample
+    };
+    struct Ground {float grip=1,mud=0,limit=Game::Gallop;};
+    enum class Stop { None,Wall,Pole,Bridge,Walker,Horse };
+    struct Motion {
+        bool owns=false;
+        Stop stop=Stop::None;
+        V velocity{};
+        float distance=0,seconds=0; // metres travelled, time to first obstruction
+    };
+    struct Step {
+        Motion a{},b{};
+        bool hit=false; // one fresh horse contact per encounter, no damage here
+        float closing=0,seconds=0;
+        V normal{};     // from a towards b
+    };
+    void reset(){*this=RidePair{};}
+    bool waiting()const{return awaiting;}
+    // Call once after round setup and each focus exchange. Never remount a
+    // released rider just because the other one is still in the saddle.
+    bool bind(Game& game){
+        if(!game.horseUnlocked()||game.card.bridge()){
+            game.a.mounted=game.b.mounted=false;
+            reset();return false;
+        }
+        if(!ready||bout!=game.boutId||rival!=game.b.slot){
+            if(ready&&bout==game.boutId&&game.card.teams()){
+                for(auto& lane:game.lanes)
+                    if(lane.rival.slot==rival)lane.rival.mounted=false;
+            }
+            if(!ready||bout!=game.boutId)heroNose={};
+            rivalNose={};
+            ready=true;bout=game.boutId;rival=game.b.slot;touching=false;
+            game.b.mounted=false;
+            awaiting=game.a.mounted&&eligible(game.a)&&eligible(game.b);
+        }
+        if(!eligible(game.b)){game.b.mounted=false;awaiting=false;}
+        if(!eligible(game.a))game.a.mounted=false;
+        // A newly selected walker may already be inside the future horse
+        // hull. Keep the current position and wait for a free footprint.
+        if(awaiting&&game.a.mounted){
+            V axis;
+            Body next=body(game.b);
+            next.ridden=true;
+            if(obstacle(game,next.p,next.front)==Stop::None&&
+               separate(body(game.a,heroNose),next,axis)>.001f){
+                game.b.mounted=true;awaiting=false;
+            }
+        }
+        if(!game.a.mounted)heroNose={};
+        if(!game.b.mounted)rivalNose={};
+        return game.a.mounted&&game.b.mounted;
+    }
+    static Ground ground(const Climate& sky,const ArenaSurface::Sample& soil,bool deck){
+        // Water and ice already have persistence in Climate/ArenaSurface.
+        // Never advance a shared surface a second time for the opponent.
+        const float water=cap(fmaxf(sky.water,soil.water));
+        const float ice=cap(fmaxf(sky.ice,soil.ice));
+        const float mud=deck?0:water*(.76f+.24f*cap(soil.depthMm()/30))*(1-ice);
+        const float grip=fminf(soil.traction,1-.45f*water-.72f*ice)-.17f*mud;
+        return {cap(grip,.20f,1.f),mud,Game::Gallop*(1-.162f*water-.04f*ice-.06f*mud)};
+    }
+    // Aim beside the opposing shoulder: two nose-to-nose horses stop beyond
+    // sword reach. Only observed positions and facing enter this approach.
+    static Input approach(const Fighter& rider,const Fighter& other,float flank){
+        V to=other.p-rider.p;to.z=0;
+        const float d=to.len();
+        const V side=other.face.right().unit()*(flank<0?-1.f:1.f);
+        const V toward=(to+side*2.14f).unit();
+        const bool back=d<1.78f;
+        return {back?to.unit():toward,back?-1.7f:cap((d-2.4f)*1.45f,1.6f,13.f)};
+    }
+    // Check the same caps as the measured War Horse and the actual arena
+    // doorway. A bridge card stays on foot even when an old save says mounted.
+    static Stop obstacle(const Game& game,V p,V facing){
+        p.z=0;
+        if(game.card.bridge()){
+            for(auto part:Mounted::parts)for(float end:{part.start,part.end}){
+                const V q=p+facing*end;
+                if(fabsf(q.x)+part.radius>DeckX||fabsf(q.y)+part.radius>DeckY)return Stop::Bridge;
+            }
+            return Stop::None;
+        }
+        if(p.len()>game.radius())return Stop::Wall;
+        if(p.len()+Mounted::nose>=Game::PoleBand){
+            for(auto part:Mounted::parts)for(float end:{part.start,part.end}){
+                const V q=p+facing*end;
+                if(q.len()+part.radius>Mounted::portal().wall(q,part.radius))return Stop::Wall;
+            }
+            if(game.posts)for(int i=0;i<Game::PoleCount;i++)
+                if(Mounted::separate(p,facing,game.posts[i],Mounted::pole,true).len()>0)return Stop::Pole;
+        }
+        if(game.parkedHorse&&!game.a.mounted){
+            V axis;
+            const Body parked{game.parked,dir(game.horseYaw),0,true};
+            if(separate({p,facing,0,true},parked,axis)<0)return Stop::Horse;
+        }
+        if(game.card.teams())for(const auto& lane:game.lanes)
+            for(const Fighter* f:{&lane.ally,&lane.rival})
+                if(f->hp>0&&!f->prone()&&Mounted::separate(p,facing,f->p,Mounted::walker,true).len()>0)
+                    return Stop::Walker;
+        return Stop::None;
+    }
+    static float gap(const Fighter& a,const Fighter& b){
+        V axis;return separate(body(a),body(b),axis);
+    }
+    Step tick(Game& game,const Input& first,const Input& second,float dt){
+        Step out;
+        if(!riderFinite(dt)||dt<=0||dt>.1f||game.phase!=Fight||
+           !valid(game.a,first)||!valid(game.b,second))return out;
+        bind(game);
+        Body a=body(game.a,heroNose),b=body(game.b,rivalNose);
+        out.a.owns=a.ridden;out.b.owns=b.ridden;
+        if(!a.ridden&&!b.ridden){touching=false;return out;}
+        const Ground x=ground(game.climate,first.soil,false),y=ground(game.climate,second.soil,false);
+        const int count=int(fmaxf(1,std::ceil(dt*180-.00001f)));
+        const float h=dt/count;
+        for(int i=0;i<count;++i){
+            const float at=i*h;
+            Body u=advance(game,game.a,a,first,x,h,at,out.a);
+            Body v=advance(game,game.b,b,second,y,h,at,out.b);
+            if(game.a.hp>0&&game.b.hp>0)resolve(a,b,u,v,h,at,out);
+            out.a.distance+=(u.p-a.p).len();out.b.distance+=(v.p-b.p).len();
+            a=u;b=v;
+        }
+        publish(game.a,a,out.a);publish(game.b,b,out.b);
+        if(a.ridden){game.horseYaw=atan2f(a.front.y,a.front.x);heroNose=a.front;}
+        if(b.ridden)rivalNose=b.front;
+        return out;
+    }
+
+private:
+    struct Body {V p,front;float speed;bool ridden;};
+    unsigned bout=0;
+    int rival=-1;
+    V heroNose{},rivalNose{};
+    bool ready=false,touching=false,awaiting=false;
+    static bool eligible(const Fighter& f){
+        return f.hp>0&&!f.ankle&&!f.headLost&&!f.legLost&&!f.bothLegsLost&&!f.knock&&!f.trauma.falling();
+    }
+    static bool valid(const Fighter& f,const Input& c){
+        return riderFinite(f.p.x)&&riderFinite(f.p.y)&&riderFinite(f.p.z)&&riderFinite(f.speed)&&
+               riderFinite(f.face.x)&&riderFinite(f.face.y)&&riderFinite(c.heading.x)&&
+               riderFinite(c.heading.y)&&riderFinite(c.pace);
+    }
+    static Body body(const Fighter& f,V nose={}){
+        // AI and lock-on may steer the rider's gaze before this call. Keep
+        // the horse on its own continuous heading until an actual release.
+        const V heading=nose.len()>.5f?nose:V{f.face.x,f.face.y,0};
+        const V forward=heading.len()>.001f?heading.unit():V{1,0,0};
+        const float sign=dot(f.stride,forward)<0?-1.f:1.f;
+        return {f.p,forward,f.mounted?cap(f.speed*sign,-2.25f,Game::Gallop):0.f,f.mounted};
+    }
+    static void publish(Fighter& f,const Body& b,Motion& motion){
+        if(!motion.owns)return;
+        f.p=b.p;f.face=b.front;f.speed=fabsf(b.speed);
+        f.stride=b.front*(b.speed<0?-1.f:1.f);
+        f.step+=3.45f*motion.distance;
+        motion.velocity=b.front*b.speed;
+    }
+    static Body between(const Body& a,const Body& b,float u){
+        return {mix(a.p,b.p,u),mix(a.front,b.front,u).unit(),a.speed+(b.speed-a.speed)*u,a.ridden};
+    }
+    static void stop(Motion& out,Stop obstacle,float seconds){
+        if(out.owns&&out.stop==Stop::None){out.stop=obstacle;out.seconds=seconds;}
+    }
+    static Body advance(const Game& game,const Fighter& f,const Body& b,const Input& in,
+                        Ground ground,float dt,float at,Motion& out){
+        if(!b.ridden)return b;
+        V want=in.heading;want.z=0;
+        want=want.len()>.001f?want.unit():b.front;
+        const float rate=2.95f*ground.grip/(1+.081f*fabsf(b.speed));
+        const float error=atan2f(dot(want,b.front.right()),dot(want,b.front));
+        const float turn=cap(error,-rate*dt,rate*dt);
+        const V front=(b.front*cosf(turn)+b.front.right()*sinf(turn)).unit();
+        const float pace=f.block||f.swing||f.held?5.6f:ground.limit;
+        float goal=cap(in.pace,-2.25f,pace)*cap(1.18f*dot(front,want),0,1);
+        if(f.root||f.stun||f.broken)goal=0;
+        if(f.slow)goal*=.43f;
+        const bool brake=b.speed*goal<0||fabsf(goal)<fabsf(b.speed);
+        const float acceleration=(brake?40.f:32.f)*ground.grip;
+        // Integrate through the exact instant of reaching the target speed,
+        // including a full stop partway through this substep.
+        const float time=fminf(dt,fabsf(goal-b.speed)/acceleration);
+        const float speed=time<dt?goal:b.speed+cap(goal-b.speed,-acceleration*dt,acceleration*dt);
+        const float distance=(b.speed+speed)*.5f*time+speed*(dt-time);
+        Body next{b.p+(b.front+front).unit()*distance,front,speed,true};
+        const auto block=obstacle(game,next.p,next.front);
+        if(block==Stop::None)return next;
+        float lo=0,hi=1;
+        for(int i=0;i<14;i++){
+            const float mid=(lo+hi)*.5f;
+            const Body test=between(b,next,mid);
+            if(obstacle(game,test.p,test.front)==Stop::None)lo=mid;
+            else hi=mid;
+        }
+        stop(out,block,at+lo*dt);
+        Body safe=between(b,next,lo);
+        safe.speed=0;return safe;
+    }
+    static Segment hull(const Body& b,int i){
+        if(!b.ridden)return {b.p,b.p,Mounted::walker};
+        const auto part=Mounted::parts[i];
+        return {b.p+b.front*part.start,b.p+b.front*part.end,part.radius};
+    }
+    static float separate(const Body& a,const Body& b,V& normal){
+        const V line=b.p-a.p;
+        normal=line.unit();
+        if(line.len()>4)return line.len()-2*Mounted::nose;
+        float best=100;
+        for(int i=0;i<(a.ridden?3:1);++i)for(int j=0;j<(b.ridden?3:1);++j){
+            const Segment x=hull(a,i),y=hull(b,j);
+            const auto nearPair=closest(x,y);
+            const float gap=sqrtf(nearPair.dist2)-x.radius-y.radius;
+            if(gap>=best)continue;
+            best=gap;
+            const V axis=y.at(nearPair.v)-x.at(nearPair.u);
+            if(axis.len()>.0001f)normal=axis.unit();
+        }
+        return best;
+    }
+    void resolve(const Body& a,const Body& b,Body& u,Body& v,float dt,float at,Step& out){
+        V n;
+        const float start=separate(a,b,n);
+        if(start>.045f)touching=false;
+        if(start>.30f)return;
+        const float end=separate(u,v,n);
+        if(end>.00015f||end>=start)return;
+        // Resolve both positions at one common time; never push a rider
+        // sideways through the other horse or through the nearest rail.
+        float lo=0,hi=1;
+        for(int i=0;i<14;i++){
+            const float mid=(lo+hi)*.5f;
+            if(separate(between(a,u,mid),between(b,v,mid),n)>.00015f)lo=mid;
+            else hi=mid;
+        }
+        auto x=between(a,u,lo),y=between(b,v,lo);
+        separate(x,y,n);
+        const float seconds=at+lo*dt;
+        const auto kind=a.ridden&&b.ridden?Stop::Horse:Stop::Walker;
+        if(!touching&&kind==Stop::Horse&&!out.hit){
+            out.hit=true;out.normal=n;out.seconds=seconds;
+            out.closing=fmaxf(0,dot(u.front*u.speed-v.front*v.speed,n));
+        }
+        touching=true;
+        stop(out.a,kind,seconds);stop(out.b,kind,seconds);
+        x.speed=y.speed=0;u=x;v=y;
+    }
+};
+} // namespace Sand
