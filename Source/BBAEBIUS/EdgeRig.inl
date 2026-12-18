@@ -268,7 +268,7 @@ struct FFallingWeapon {
            !Figure.Shield->IsVisible()||Figure.Shield->GetAttachParent()!=Figure.Skin)return false;
         if(Sand::MeasuredStrike::visibleFace(Figure.Shield))return true;
         // A dented board can present a painted replacement section.
-        for(auto* Child:Figure.Shield->GetAttachChildren())
+        for(USceneComponent* Child:Figure.Shield->GetAttachChildren())
             if(Sand::MeasuredStrike::visibleFace(Cast<UProceduralMeshComponent>(Child)))return true;
         return false;
     }
