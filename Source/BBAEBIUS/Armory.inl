@@ -1,4 +1,158 @@
 #include "GladiatorGear.h"
+#include "Performance.h"
+#include "FallingBlade.h"
+#include "CourtPerformance.h"
+#include "BossEntrance.h"
+
+namespace Sand {
+// World metres, local +Z along the weapon. The origin is the component
+// attached to hand_r, including its authored socket offset.
+struct BladeMount {
+    V origin{},x{},z{};
+    bool ready=false;
+    static bool mace(int gear,int style){return (gear&16)||style==1||style==4;}
+    static AttackMotion motion(const Fighter& f,int style,const PerformanceCue& cue){
+        // C02 slide cuts use Low. A stationary Trip and prone cuts share
+        // that line but keep their own pitch.
+        const bool slide=cue.attack==AttackMotion::Line::Low&&f.move!=Trip&&!f.prone();
+        return AttackMotion::pose(f,style<0?0:style,slide,cue.kick);
+    }
+    V world(V p)const{return origin+x*p.x+cross(z,x)*p.y+z*p.z;}
+    static constexpr float Palm=.048f+.005f;
+    // BossEntrance::bind supplies a non-combat take. A normal walking cue has
+    // mass, a combat cut has an attack line and a live guard has a guard take.
+    template<class Pose>
+    static float showcase(const Fighter& f,int style,const Pose& pose){
+        using B=BossEntrance;
+        const auto& cue=pose.Cue;
+        if(style<0||f.swing||f.charging||f.throwing!=Throw::None||f.mounted||f.recoil||
+           f.dodge||f.hp<=0||f.headLost||f.trauma.ending!=Condition::Active||f.stun||f.knock||
+           f.broken||f.severed||f.prone()||f.trauma.falling()||
+           cue.attack!=AttackMotion::Line::None||cue.guard.take>=0)return 0;
+        const int now=pose.Current,prev=pose.Previous;
+        if(now==B::Walk&&prev==B::Idle&&cue.clip==7&&cue.loop&&cue.mass==0)return 1;
+        if(prev==B::Walk&&now==B::Guard&&f.block&&cue.clip<0&&
+           fabsf(pose.Stride-.85f*(1-pose.Weight))<.00001f&&
+           (fabsf(pose.GuardLift-15*pose.Weight)<.00001f||
+            fabsf(pose.GuardLift+8*pose.Weight)<.00001f))return 1;
+        if(prev==B::Walk&&!f.block&&((now==B::Cut&&(cue.clip==10||cue.clip==11))||
+           (now==B::Lunge&&cue.clip==13)||(now==B::HeavyCut&&cue.clip==12)))return 1;
+        // On return, bind raises Stride with the same .31 s ease as Mix.
+        if(now==B::Idle&&prev>=B::Cut&&prev<=B::Guard&&cue.clip<0&&!f.block&&
+           fabsf(pose.Stride-.85f*pose.Mix)<.00001f)return 1-cap(pose.Mix);
+        return 0;
+    }
+    static BladeMount present(const Fighter& f,V pivot,V hand,V other,float weight,float stride){
+        V front=f.face;
+        const School kit=f.school;
+        if(!(weight>0&&weight<=1)||!std::isfinite(stride)||!finite(f.p)||!finite(pivot)||!finite(other)||
+           !(hand.len()>.99f&&hand.len()<1.01f)||!(front.len()>.99f&&front.len()<1.01f)||
+           fabsf(front.z)>.001f)return {};
+        front=front.unit();
+        hand=hand.unit();
+        // ClaspR runs along wrist X. When the captured wrist rolls behind
+        // the shoulder, keep the point in front without reversing the haft.
+        FallingBlade::Frame local;
+        FallingBlade::weapon(local,kit,f.weapon!=0);
+        if(!(local.blade.radius>0))return {};
+        const float grip=dot(pivot-f.p,front);
+        float minimum=-.32f;
+        for(int i=0;i<=local.extras;++i){
+            const auto e=local.edge(i);
+            minimum=fmaxf(minimum,(.10f+fabsf(e.b.y)+e.radius-grip)/e.b.z);
+        }
+        const float ahead=dot(hand,front);
+        if(minimum>=1)return {};
+        if(ahead<minimum){
+            const V tangent=hand-front*ahead;
+            hand=front*minimum+(tangent.len()>.001f?tangent.unit():Up)*sqrtf(1-sq(minimum));
+        }
+        const bool pole=kit==School::Hoplomachus||kit==School::Retiarius;
+        const V idle=pole?front*.75f+front.right()*.3f+Up*.36f:
+                          front*.8f+front.right()*.33f+Up*(-.47f+stride*.82f);
+        BladeMount out;
+        out.origin=pivot;out.z=mix(idle.unit(),hand,weight).unit();
+        if(!out.align(front))return {};
+        const V side=front.right();
+        // Keep the idle roll reference until the blade nearly parallels
+        // the actor's side. There the projected side becomes singular.
+        const float across=dot(side,out.z);
+        const V rest=(side-out.z*across).unit();
+        out.x=mix(rest,out.x,cap((fabsf(across)-.85f)/.13f)).unit();
+        if(!(out.x.len()>.99f)||!out.clear(local,other))return {};
+        out.ready=true;
+        return out;
+    }
+    static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other){
+        if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
+           !finite(pivot)||(!f.severed&&!finite(other))||!finite(motion.axis)||
+           !(motion.axis.len()>.99f&&motion.axis.len()<1.01f))return {};
+        const V look{f.face.x,f.face.y,0};
+        const V front=look.len()>.001f?look.unit():V{1,0,0};
+        FallingBlade::Frame local;
+        FallingBlade::weapon(local,f.school,blunt);
+        if(!(local.blade.radius>0))return {};
+        BladeMount out;
+        out.origin=pivot;out.z=motion.axis.unit();
+        const bool club=f.school==School::Open&&blunt;
+        if(!f.severed&&!out.avoid(local,other,front,club))return {};
+        if(!out.align(front)||(!f.severed&&!out.clear(local,other)))return {};
+        out.ready=true;
+        return out;
+    }
+private:
+    static bool finite(V p){return std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);}
+    bool avoid(const FallingBlade::Frame& local,V other,V front,bool club){
+        const V span=other-origin;
+        const float d=span.len(),haft=Palm+(club?.025f:.021f)+.0001f;
+        if(!(d>haft))return false;
+        const V to=span*(1/d);
+        float limit=sqrtf(1-sq(haft/d));
+        // At axial distance t the wrist clears a section of radius r if
+        // d*d + t*t - 2*d*t*cos(angle) >= r*r. Minimise the cosine bound
+        // over each finite section. A wide head never extends to the grip.
+        for(int i=0;i<=local.extras;++i){
+            const auto e=local.edge(i);
+            const float width=club?.137f:e.radius+fmaxf(fabsf(e.a.y),fabsf(e.b.y));
+            const float r=Palm+width+.0001f;
+            const float t=cap(sqrtf(fmaxf(0,d*d-r*r)),e.a.z,e.b.z);
+            limit=fminf(limit,(d*d+t*t-r*r)/(2*d*t));
+        }
+        const float along=dot(z,to);
+        if(along<=limit)return true;
+        const float sine=sqrtf(1-sq(limit));
+        V tangent=z-to*along;
+        // A nearly centred thrust can pass from below the wrist to above
+        // in one tick. Guide it around the sword side through the crossing.
+        const V side=front.right();
+        const V away=side-to*dot(side,to);
+        const float depth=cap((along-limit)/fmaxf(.0001f,1-limit));
+        tangent=tangent+away*(depth*sine);
+        if(tangent.len()<.0001f)tangent=cross(fabsf(to.z)<.9f?Up:front,to);
+        z=(to*limit+tangent.unit()*sine).unit();
+        return true;
+    }
+    bool align(V front){
+        // Carry the lateral axis by the shortest rotation from forward to
+        // the cut. Projecting the old side onto a sideways cut can flip it.
+        const V side=front.right();
+        const float d=1+dot(front,z);
+        if(!(d>.001f))return false;
+        x=(side-(front+z)*(dot(side,z)/d)).unit();
+        return finite(x)&&x.len()>.99f;
+    }
+    bool clear(const FallingBlade::Frame& local,V other)const{
+        for(int i=0;i<=local.extras;++i){
+            const auto e=local.edge(i);
+            const Segment edge{world(e.a),world(e.b),e.radius};
+            if(closest(edge,{other,other,0}).dist2<sq(Palm+e.radius))return false;
+        }
+        return true;
+    }
+};
+} // namespace Sand
+
+#ifndef BBAEBIUS_GRIP_TEST
 #include "Caliga.h"
 #include "Harness.h"
 #include "Serialization/MemoryReader.h"
@@ -56,7 +210,7 @@ void FPerformer::Equip(){
         CastHead=FPortrait::For(Style).Spawn(Skin);
         return;
     }
-    Sand::primaryGear(M,Kit,(Equipment&16)||Style==1||Style==4);
+    Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style));
     if(Equipment&1){
         using namespace Sand;
         for(float Sign:{-1.f,1.f}){
@@ -66,7 +220,7 @@ void FPerformer::Equip(){
         }
     }
     Sword=ForgePiece(Skin,"hand_r",M);
-    Sword->SetRelativeLocation({4,-2,-5});
+    Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(false)));
     M.size=0;
     Sand::secondaryGear(M,Kit,Style,Extra);
     if(Ally){
@@ -215,7 +369,7 @@ void FPerformer::Equip(){
         }
     }
 }
-void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& Drop){
+void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand::Relic& Drop){
     const FVector Front=WorldPoint(F.face)*.01;
     const FVector Side=WorldPoint(F.face.right())*.01;
     const FVector Up=FVector::UpVector;
@@ -256,19 +410,29 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
     if(Pole)Axis=Front*.75+Side*.3+Up*.36;
     if(F.block)Axis=Up+Front*.22-Side*.3;
     if(F.charging)Axis=Front*(.8-F.charging)+Up*F.charging+Side*.54;
-    if(F.swing){
-        float T=F.swing>.38f?-(F.swing-.38f)/F.wind:1-F.swing/.38f;
-        float H=F.target==Sand::Head?157:F.target==Sand::Leg?58:119;
-        FVector Goal=WorldPoint(Enemy.p)+Up*H-Sword->GetComponentLocation();
-        if((Goal|Front)<0)Goal=Front*150;
-        FVector Hit=Goal.GetSafeNormal();
-        if(fabsf(T)>.54f && F.move!=Sand::Thrust){
-            float Return=Sand::cap((fabsf(T)-.54f)*2.175f);
-            Hit=FMath::Lerp(Hit,Front+Up*.3,double(Return)).GetSafeNormal();
+    if(Sword->GetAttachParent()!=Skin)return;
+    FVector Lateral=Side;
+    auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
+    const float Show=(Extra||(Equipment&8))?0.f:Sand::BladeMount::showcase(F,Style,*Pose);
+    if(Show>0){
+        if(!Skin->DoesSocketExist(TEXT("hand_r"))||!Skin->DoesSocketExist(TEXT("hand_l")))return;
+        const auto Hand=Skin->GetSocketTransform(TEXT("hand_r")).TransformVectorNoScale(FVector::ForwardVector);
+        const auto Grip=Sand::BladeMount::present(F,Metres(Sword->GetComponentLocation()),
+            {float(Hand.X),float(Hand.Y),float(Hand.Z)},Metres(Skin->GetSocketLocation(TEXT("hand_l"))),Show,Pose->Stride);
+        if(!Grip.ready)return;
+        Axis=WorldPoint(Grip.z)*.01;
+        Lateral=WorldPoint(Grip.x)*.01;
+    }else if(F.swing>0&&!(Equipment&8)){
+        const auto Motion=Sand::BladeMount::motion(F,Style,Pose->Cue);
+        if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
+            if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l")))return;
+            const auto Other=F.severed?Sand::V{}:Metres(Skin->GetSocketLocation(TEXT("hand_l")));
+            const auto Grip=Sand::BladeMount::solve(F,Motion,Sand::BladeMount::mace(Equipment,Style),
+                                                    Metres(Sword->GetComponentLocation()),Other);
+            if(!Grip.ready)return; // Keep the attached orientation. C09a skips this sample.
+            Axis=WorldPoint(Grip.z)*.01;
+            Lateral=WorldPoint(Grip.x)*.01;
         }
-        if(F.move==Sand::Thrust)Axis=Hit+Up*(T*T*.38);
-        else if(F.weapon||F.force>.48f)Axis=Hit*cosf(T*1.62f)-Up*sinf(T*1.62f);
-        else Axis=Hit*cosf(T*1.79f)-Side*sinf(T*1.79f)-Up*(T*.34);
     }
     if(F.throwing==Sand::Throw::Stone){
         const double Spin=F.progress()*UE_DOUBLE_PI*2;
@@ -278,7 +442,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const
         double U=F.trauma.low;
         Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);
     }
-    Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Side).Rotator());
+    Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(Axis,Lateral).Rotator());
 }
 
 void FPerformer::Separate(FName Bone,Sand::V Push){
@@ -355,3 +519,4 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     UE_LOG(LogTemp,Display,TEXT("SEPARATE bone=%s count=%d body=%d length=%.1f"),
         *Bone.ToString(),Pieces,Shape->IsSimulatingPhysics(),Link.Size());
 }
+#endif // BBAEBIUS_GRIP_TEST
