@@ -1,3 +1,4 @@
+#include "../Source/BBAEBIUS/Scene.h"
 #include "../Source/BBAEBIUS/DirectionLive.h"
 #include "../Source/BBAEBIUS/BleedTrace.h"
 #define BBAEBIUS_SURFACE_SCENARIO_ONLY
@@ -37,6 +38,20 @@ int main(){
     assert(!s.approach({},drive,touch,outside).thrust(touch));
     touch.blade=.5f;
     assert(!s.approach(before,drive,touch,outside).thrust(touch));
+    FSurfaceScenario::Layers layer;
+    const Vertex front{{0,0,0},Up,0},back{{0,0,-.006f},Up*(-1),0};
+    const Vertex side{{.01f,0,0},Up,0},corner{{0,.01f,0},Up,0};
+    layer.see(back,back.p-Up*.0008f,Up,0);
+    assert(layer.inner==1&&layer.back>.0007f&&!layer.outer&&layer.peak==-1);
+    layer.see(front,front.p+Up*.001f,Up,1);
+    assert(!layer.outer); // an outward bump is not a dent
+    for(int i=2;i<6;++i)layer.see(front,front.p-Up*.0002f,Up,i);
+    assert(layer.sites==1&&layer.peak==2&&layer.outer==4);
+    layer.see(side,side.p-Up*.0003f,Up,6);
+    layer.see(side,side.p-Up*.0003f,Up,7);
+    assert(layer.sites==2&&layer.peak==6);
+    layer.see(corner,corner.p-Up*.00025f,Up,8);
+    assert(layer.sites==3&&layer.depth<layer.back&&layer.peak==6);
     int cases=0;
     for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
         s.begin(g,spear,i);

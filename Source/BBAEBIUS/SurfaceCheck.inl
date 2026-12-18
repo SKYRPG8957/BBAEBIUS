@@ -26,6 +26,26 @@ struct FSurfaceScenario {
         return {Sand::dot(velocity,axis),-Sand::dot(touch.relative,outward),
                 Sand::dot(velocity.unit(),axis),-Sand::dot(touch.relative.unit(),outward)};
     }
+    struct Layers {
+        int peak=-1,outer=0,inner=0,sites=0;
+        float depth=0,back=0;
+        Sand::V first{},edge{};
+        void see(const Sand::Vertex& vertex,Sand::V moved,Sand::V axis,int index){
+            const float distance=Sand::dot(vertex.p-moved,axis);
+            if(!(distance>1.e-6f))return;
+            const float facing=Sand::dot(vertex.n.unit(),axis);
+            if(facing<-.5f){++inner;back=fmaxf(back,distance);return;}
+            if(!(facing>.5f))return;
+            if(distance>depth){depth=distance;peak=index;}
+            ++outer;
+            // ForgePart duplicates triangle corners. Require an area
+            // spanning three distinct positions on the visible surface.
+            const auto delta=vertex.p-first;
+            if(!sites){first=vertex.p;sites=1;}
+            else if(sites==1&&delta.len()>.001f){edge=delta;sites=2;}
+            else if(sites==2&&Sand::cross(delta,edge).len()>1.e-6f)sites=3;
+        }
+    };
     static Plan placement(bool spear,int index){
         // An idle rival always turns to face the hero. Reverse the roles
         // for a rear hit, leaving both forearms intact and fully collidable.
@@ -231,18 +251,21 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     }
     if(!SurfaceRun.accepted&&Victim.touchSerial&&Hit.measured.valid()&&
        SurfaceRun.age<FSurfaceScenario::Timeout){
-        int32 Changed=0,Peak=INDEX_NONE;
-        float Maximum=0;
+        FSurfaceScenario::Layers Shell;
         auto* Part=PlateState.Part.Get();
         const auto* Section=Part?Part->GetProcMeshSection(0):nullptr;
-        if(Section&&PlateState.Rest.size==Section->ProcVertexBuffer.Num()){
+        if(Section&&PlateState.Rest.size==Section->ProcVertexBuffer.Num()&&PlateState.Surface.damage.count==1){
+            const auto Outside=PlateState.Surface.damage.dents[0].outward;
             for(int32 I=0;I<PlateState.Rest.size;++I){
                 const auto P=FCuirassContact::Metres(Section->ProcVertexBuffer[I].Position);
-                const float D=(P-PlateState.Rest.data[I].p).len();
-                if(D>1.e-6f)++Changed;
-                if(D>Maximum){Maximum=D;Peak=I;}
+                Shell.see(PlateState.Rest.data[I],P,Outside,I);
             }
         }
+        const int32 Changed=Shell.outer,Peak=Shell.peak;
+        const float Maximum=Shell.depth;
+        UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_LAYERS case=%d attempt=%d outer=%d outer_mm=%.4f inner=%d inner_mm=%.4f distinct_triangle=%d"),
+            SurfaceCase,SurfaceRun.trial,Shell.outer,Shell.depth*1000,Shell.inner,Shell.back*1000,
+            int(Shell.sites==3));
         FSurfaceScenario::Drive MotionAtPlate{};
         if(SurfaceRun.lastAge+1==SurfaceRun.age&&Seen.bone>0&&Seen.layer==Sand::WoundLayer::Plate){
             const auto AnchorPose=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
@@ -257,7 +280,7 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
                 SurfaceCase,SurfaceRun.trial,Hit.measured.blade,MotionAtPlate.along,MotionAtPlate.axial,
                 MotionAtPlate.normal,MotionAtPlate.incidence,Ideal*1000,Ideal>0?Maximum/Ideal:0.f,Facing);
         }
-        const bool Pass=SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum)&&
+        const bool Pass=Shell.sites==3&&SurfaceRun.matches(Duel,Seen,Visible,Changed,Maximum)&&
             (!SurfaceRun.pole||MotionAtPlate.thrust(Hit.measured));
         UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_HIT case=%d attempt=%d age=%d range=%.3f yaw=%.3f action=%d bone=%d zone=%d layer=%d kind=%d visible=%d depth=%.3f closing=%.3f changed=%d max_mm=%.4f pass=%d"),
             SurfaceCase,SurfaceRun.trial,SurfaceRun.age,SurfaceRun.setup.range,SurfaceRun.setup.yaw,
