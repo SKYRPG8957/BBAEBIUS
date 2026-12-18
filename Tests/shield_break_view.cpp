@@ -3,6 +3,7 @@
 // run through the real ShieldBreakView.inl. Chaos itself needs an engine run.
 #include "../Source/BBAEBIUS/ShieldFracture.h"
 #include "../Source/BBAEBIUS/GladiatorGear.h"
+#include <atomic>
 #include <cassert>
 #include <cstdio>
 #include <functional>

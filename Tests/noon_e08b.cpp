@@ -1,3 +1,4 @@
+#include "../Source/BBAEBIUS/SceneVoices.h"
 #include "../Source/BBAEBIUS/StoryEpilogue.h"
 #include <cassert>
 #include <cstdio>
@@ -46,6 +47,7 @@ struct USoundWaveProcedural {
 #include "../Source/BBAEBIUS/StoryEpilogueAudio.inl"
 int main(){
     FStoryEpilogueAudio out;
+    Sand::SceneVoices bus;
     assert(out.Load(L"odd")==0&&out.Load(L"long")==0);
     for(bool withVoice:{false,true})for(bool won:{true,false}){
         assert(out.Load(withVoice?L"bank":L"absent")==int(withVoice)*2);
@@ -55,10 +57,10 @@ int main(){
         USoundWaveProcedural wave;
         int voiceEdges=0,captionEdges=0;bool speaking=false,visible=false;int audible=0;
         for(int i=0;film.active();i++){
-            assert(out.Pump(&wave,film,false,false));
+            assert(out.Pump(&wave,film,false,false,bus));
             int n=wave.GetAvailableAudioByteCount();
             assert(n>=6400&&n<=26624);
-            assert(out.Pump(&wave,film,false,false)&&n==wave.GetAvailableAudioByteCount());
+            assert(out.Pump(&wave,film,false,false,bus)&&n==wave.GetAvailableAudioByteCount());
             bool subtitle=film.subtitle()!=nullptr;
             captionEdges+=subtitle&&!visible;visible=subtitle;
             const auto& clip=won?out.Plea:out.Death;
@@ -79,15 +81,15 @@ int main(){
             film.advance(g,1.f/30,false,false);
         }
         assert(captionEdges==1&&voiceEdges==int(withVoice)&&audible>15000);
-        assert(!out.Pump(&wave,film,false,false)&&wave.data.empty());
+        assert(!out.Pump(&wave,film,false,false,bus)&&wave.data.empty());
     }
     USoundWaveProcedural wave;Sand::StoryEpilogue f;
     Sand::Game g;g.selectSeries(Sand::Series::Story);g.level=18;g.phase=Sand::Champion;g.wait=1;
     assert(f.begin(g,false));f.time=13.5;
-    assert(out.Pump(&wave,f,false,false)&&!wave.quiet());
-    assert(out.Pump(&wave,f,true,false)&&wave.quiet());
-    assert(out.Pump(&wave,f,false,true)&&wave.quiet());
+    assert(out.Pump(&wave,f,false,false,bus)&&!wave.quiet());
+    assert(out.Pump(&wave,f,true,false,bus)&&wave.quiet());
+    assert(out.Pump(&wave,f,false,true,bus)&&wave.quiet());
     f.advance(g,.1f,true,false);
-    assert(!out.Pump(&wave,f,false,false)&&wave.data.empty());
+    assert(!out.Pump(&wave,f,false,false,bus)&&wave.data.empty());
     puts("48 kHz stereo, 2 lines with/without PCM, silence, mute, pause and skip cleanup OK");
 }
