@@ -135,7 +135,14 @@ class RiderBalance {
 	Spring pace, turn, inertia, rise, sweep;
 	SaddleMotion support;
 	float hold = 0, contactWeight = 0;
-	bool seated = false;
+	float velocityX = 0, velocityY = 0; // planar velocity in world axes, m/s
+	bool seated = false, haveVelocity = false;
+	static constexpr float gallop = 16.27f;
+	static constexpr float maxAcceleration = 32.f; // mounted acceleration in Game::update
+
+	static float paceSpeed(float speed) {
+		return std::fmax(0.f, std::fmin(speed, gallop));
+	}
 
 	SaddleMotion estimated() const {
 		const float brace = 1.6f * inertia.value - .35f * sweep.value;
@@ -209,6 +216,26 @@ class RiderBalance {
 		return result;
 	}
 
+	RiderPose advance(float elapsed, float speed, float lateral, float forward, float phase,
+	                  const SaddleMotion* contact) {
+		// Limit catch-up after a hitch. Never advance the horse or the game clock.
+		const float dt = std::fmin(elapsed, .05f);
+		const float stride = speed / gallop;
+		const float angle = 6.283185307f * std::remainder(phase, 1.f);
+		// Scale the equilibrium lean atan(lateral acceleration / g) for a seated rider.
+		turn.follow(.72f * std::atan(lateral / 9.81f), 13.f, dt);
+		// Retain the last braking impulse at zero speed, then unload at rest.
+		const float load = std::fmin(1.f, 4.f * (stride + pace.value));
+		const float braking = std::fmax(-1.f, std::fmin(1.f, -forward / maxAcceleration));
+		inertia.follow(braking * load, 15.f, dt);
+		pace.follow(stride, 12.f, dt);
+		rise.follow(stride * std::sin(angle), 28.f, dt);
+		sweep.follow(stride * std::cos(angle), 28.f, dt);
+		followSupport(contact, dt);
+		seated = true;
+		return pose();
+	}
+
 public:
 	void reset() { *this = RiderBalance{}; }
 
@@ -222,24 +249,53 @@ public:
 		if (!riderFinite(elapsed) || elapsed <= 0 || !riderFinite(speedMps) || !riderFinite(turnRate) ||
 		    !riderFinite(acceleration) || !riderFinite(phase))
 			return pose();
-		// Limit catch-up after a hitch. Never advance the horse or the game clock.
-		const float dt = std::fmin(elapsed, .05f);
-		constexpr float gallop = 16.27f;
-		const float speed = std::fmax(0.f, std::fmin(speedMps, gallop));
-		const float stride = speed / gallop;
-		const float angle = 6.283185307f * std::remainder(phase, 1.f);
-		// Scale the equilibrium lean atan(v * yawRate / g) for a seated rider.
-		turn.follow(.72f * std::atan(speed * turnRate / 9.81f), 13.f, dt);
-		// Retain the last braking impulse at zero speed, then unload at rest.
-		const float load = std::fmin(1.f, 4.f * (stride + pace.value));
-		const float braking = std::fmax(-1.f, std::fmin(1.f, -acceleration / 32.f));
-		inertia.follow(braking * load, 15.f, dt);
-		pace.follow(stride, 12.f, dt);
-		rise.follow(stride * std::sin(angle), 28.f, dt);
-		sweep.follow(stride * std::cos(angle), 28.f, dt);
-		followSupport(contact, dt);
-		seated = true;
-		return pose();
+		haveVelocity = false;
+		const float speed = paceSpeed(speedMps);
+		return advance(elapsed, speed, speed * turnRate, acceleration, phase, contact);
+	}
+
+	// Pass Game::a after tick. Fighter::face can track an opponent even when the
+	// horse moves sideways. Measure velocity in world space before projecting it.
+	template<class Rider>
+	RiderPose follow(const Rider& rider, const float& elapsed, const float& phase,
+	                 const SaddleMotion* contact = nullptr) {
+		if (!rider.mounted || !riderFinite(rider.hp) || rider.hp <= 0) {
+			reset();
+			return {};
+		}
+		const auto& face = rider.face;
+		const auto& stride = rider.stride;
+		auto isDirection = [](const auto& v) {
+			return riderFinite(v.x) && riderFinite(v.y) && std::fabs(v.x*v.x + v.y*v.y - 1.f) < .01f;
+		};
+		if (!riderFinite(elapsed) || elapsed <= 0 || !riderFinite(phase) || !riderFinite(rider.speed) ||
+		    !isDirection(face) || (rider.speed > .05f && !isDirection(stride)))
+			return pose();
+		// Game::walk leaves the last stride in place at rest. Game::tick caps time at 100 ms.
+		const float speed = paceSpeed(rider.speed);
+		const float vx = speed > .05f ? stride.x * speed : 0.f;
+		const float vy = speed > .05f ? stride.y * speed : 0.f;
+		const float dt = std::fmin(elapsed, .1f);
+		float dx = haveVelocity ? vx - velocityX : 0.f;
+		float dy = haveVelocity ? vy - velocityY : 0.f;
+		// Charging scales speed in a single frame. Spread that change over time
+		// using the horse's acceleration limit, preserving the direction of travel.
+		const float limit = maxAcceleration * dt;
+		const float distance2 = dx*dx + dy*dy;
+		if (distance2 > limit * limit) {
+			const float fraction = limit / std::sqrt(distance2);
+			dx *= fraction;
+			dy *= fraction;
+			velocityX += dx;
+			velocityY += dy;
+		} else {
+			velocityX = vx;
+			velocityY = vy;
+		}
+		haveVelocity = true;
+		const float lateral = (face.x * dy - face.y * dx) / dt;
+		const float forward = (face.x * dx + face.y * dy) / dt;
+		return advance(elapsed, speed, lateral, forward, phase, contact);
 	}
 };
 

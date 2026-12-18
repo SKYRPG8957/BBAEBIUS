@@ -119,6 +119,43 @@ static void interruptions() {
 	nearPose(step(rider, 0), {});
 }
 
+static void riderSamples() {
+	const float dt = 1.f / 60;
+	Fighter a;
+	a.mounted = true;
+	a.speed = 12;
+	a.face = a.stride = {1, 0};
+	RiderBalance rider;
+	const auto first = rider.follow(a, dt, 0);
+	RiderBalance control = rider;
+	// Only the facing changes. Differencing local velocities would invent a turn.
+	const auto straight = control.follow(a, dt, .1f);
+	a.face = {0, 1};
+	nearPose(rider.follow(a, dt, .1f), straight);
+	a.stride = {};
+	nearPose(rider.follow(a, dt, .2f), straight);
+	a.stride = {0, 1000};
+	nearPose(rider.follow(a, dt, .2f), straight);
+	a.stride = {0, 1};
+	const std::uint32_t invalid = 0x7fc00000u;
+	std::memcpy(&a.face.x, &invalid, sizeof(invalid));
+	nearPose(rider.follow(a, dt, .2f), straight);
+	a.face = {0, 1};
+	nearPose(rider.follow(a, 0, .2f), straight);
+	const auto turned = rider.follow(a, dt, .2f);
+	assert(turned.back.bank > 0);
+	nearPose(turned, control.follow(a, dt, .2f));
+	a.hp = 0;
+	nearPose(rider.follow(a, 0, .2f), {});
+	a.hp = 100;
+	nearPose(rider.follow(a, dt, 0), first);
+	a.mounted = false;
+	nearPose(rider.follow(a, 0, .2f), {});
+	a.mounted = true;
+	a.face = a.stride = {-1, 0};
+	nearPose(rider.follow(a, dt, 0), first);
+}
+
 static void contactGeometry() {
 	// Vertical motion already passed through Stable.inl must not be applied twice.
 	auto spine = [](RiderOffset) { return RiderOffset{0, 0, 5}; };
@@ -236,10 +273,10 @@ struct RideTrial {
 	RiderBalance rider;
 	float dt;
 
-	explicit RideTrial(int hz) : dt(1.f / hz) {
+	explicit RideTrial(int hz, int weather = Climate::Clear) : dt(1.f / hz) {
 		g.level = 4;
 		g.field = true;
-		g.climate.forced = Climate::Clear;
+		g.climate.forced = weather;
 		g.round();
 		g.yaw = g.horseYaw = 0;
 		g.a.p = {-120, 0};
@@ -250,17 +287,14 @@ struct RideTrial {
 	}
 
 	RiderPose tick(int keys) {
-		const float before = g.a.speed;
-		const V face = g.a.face;
 		control.tick(dt, keys);
 		g.tick(dt, keys);
-		const float turn = std::atan2(cross(face, g.a.face).z, dot(face, g.a.face));
 		const float phase = g.time * 2.32f;
 		const float lift = .3f * g.a.speed * std::sin(Tau * phase);
 		const RiderOffset shift{0, 0, lift};
 		const SaddleMotion motion{shift, shift, shift};
 		const bool riding = g.a.mounted && g.a.hp > 0;
-		auto p = rider.update(riding, dt, g.a.speed, turn / dt, (g.a.speed - before) / dt, phase, &motion);
+		auto p = rider.follow(g.a, dt, phase, &motion);
 		assert(p.contactWeight == (riding ? 1.f : 0.f));
 		assert(g.a.p.x == control.a.p.x && g.a.p.y == control.a.p.y && g.a.speed == control.a.speed);
 		assert(g.a.hp == control.a.hp && g.b.hp == control.b.hp);
@@ -269,6 +303,60 @@ struct RideTrial {
 		return p;
 	}
 };
+
+// Tracking an opponent can turn the head away from the actual change of course.
+static void focusedStrafe(int hz, int weather, int side) {
+	RideTrial run(hz, weather);
+	for (int i = 0; i < 2 * hz; ++i) run.tick(Forward);
+	run.g.b.p = run.control.b.p = run.g.a.p + V{80, 0};
+	const int strafe = side > 0 ? Right : Left;
+	RiderPose pose;
+	for (int i = 0; i < 3 * hz / 10; ++i) pose = run.tick(strafe | (i == 0 ? Focus : 0));
+	const auto& rider = run.g.a;
+	assert(run.g.focused && rider.mounted && rider.speed > 8);
+	assert(rider.face.y * side < 0 && rider.stride.y * side > 0);
+	assert(pose.back.bank * side > .09f && pose.pelvis.right * side > 1.5f);
+}
+
+static void slipperyReversal(int hz, int weather, int side) {
+	RideTrial run(hz, weather);
+	const int first = Forward | (side > 0 ? TurnRight : TurnLeft);
+	const int reverse = Forward | (side > 0 ? TurnLeft : TurnRight);
+	for (int i = 0; i < 2 * hz; ++i) run.tick(Forward);
+	RiderPose pose;
+	for (int i = 0; i < 7 * hz / 10; ++i) pose = run.tick(first);
+	assert(pose.back.bank * side > .1f);
+	for (int i = 1; i <= 7 * hz / 10; ++i) {
+		const auto& a = run.g.a;
+		const V before = a.stride * a.speed;
+		pose = run.tick(reverse);
+		if (i == hz / 5) {
+			// The reins have reversed for 200 ms, but the horse is still sliding.
+			assert(dot(a.stride * a.speed - before, a.face.right()) * side > 0);
+			assert(pose.back.bank * side > .09f);
+		}
+	}
+	assert(pose.back.bank * side < -.09f);
+	for (int i = 0; i < 3 * hz; ++i) pose = run.tick(0);
+	assert(run.g.a.speed < .0001f);
+	nearPose(pose, {});
+}
+
+static void chargeAtDifferentRates(int weather) {
+	RideTrial slow(30, weather), fast(120, weather);
+	float peak = 0;
+	for (int i = -60; i < 60; ++i) {
+		// Charge for 300 ms, release, then accelerate back to a gallop.
+		const int keys = Forward | (i >= 0 && i < 9 ? Light : 0);
+		const auto a = slow.tick(keys);
+		RiderPose b;
+		for (int j = 0; j < 4; ++j) b = fast.tick(keys);
+		if (i >= 0) peak = std::fmax(peak, std::fabs(a.pelvis.forward - b.pelvis.forward));
+		if (i == 9) assert(slow.g.a.swing && fast.g.a.swing);
+	}
+	std::printf("weather %d charge 30 vs 120 Hz fore-aft difference %.4f cm\n", weather, peak);
+	assert(peak < .06f);
+}
 
 // Replay the same moving pose with manual dismount, a miss and a hit.
 static void checkExits(const RideTrial& start, int side, int keys) {
@@ -356,10 +444,16 @@ static void crossingAndDuel(int hz) {
 int main() {
 	directionsAndGait();
 	interruptions();
+	riderSamples();
 	contactGeometry();
+	for (int weather : {Climate::Clear, Climate::Storm, Climate::Winter}) chargeAtDifferentRates(weather);
 	for (int hz : {30, 60, 120}) {
 		movingContacts(hz);
 		reverseAndStop(hz);
+		for (int weather : {Climate::Clear, Climate::Storm, Climate::Winter})
+			for (int side : {-1, 1}) focusedStrafe(hz, weather, side);
+		for (int weather : {Climate::Storm, Climate::Winter})
+			for (int side : {-1, 1}) slipperyReversal(hz, weather, side);
 		for (int side : {-1, 1}) turningDismounts(hz, side);
 		std::printf("%d Hz both turns, charging and swinging: Ride, miss and forced dismount OK\n", hz);
 		crossingAndDuel(hz);
