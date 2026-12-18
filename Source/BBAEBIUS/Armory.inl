@@ -3,6 +3,7 @@
 #include "FallingBlade.h"
 #include "CourtPerformance.h"
 #include "BossEntrance.h"
+#include "WoundSurface.h"
 
 namespace Sand {
 // World metres, local +Z along the weapon. The origin is the component
@@ -535,7 +536,7 @@ struct LooseSleeve {
     // Soft cloth loses its shoulder support. Ease the excess fabric onto
     // the upper arm while retaining the original cuff and surface folds.
     // The axial, radial and tangent factors form the normal correction.
-    static Vertex drape(Vertex v,V axis){
+    static Vertex drape(Vertex v,V axis,bool trim=false){
         const float z=dot(v.p,axis);
         const V radial=v.p-axis*z;
         const float r=radial.len();
@@ -543,15 +544,82 @@ struct LooseSleeve {
         const V u=radial*(1/r);
         const float span=fmaxf(0,r-.077f),back=fmaxf(0,-z-.023f);
         const float a=1/(1+span/.016f),b=1/(1+back/.020f);
-        const float scale=(r-span*(1-a))/r;
+        // The biceps widen under the cuff. Blend onto their envelope
+        // without pulling the unsupported shoulder cap back outwards.
+        const float t=cap((z-.055f)/.055f),height=trim?.0185f:.0175f;
+        const float s=cap((z-.025f)/.03f);
+        const float body=.074f*s*s*(3-2*s)+height*t*t*(3-2*t);
+        const float raw=r-span*(1-a);
+        const float delta=body-raw,root=sqrtf(delta*delta+.00000225f);
+        const float w=.5f*(1+delta/root);
+        const float scale=(raw+.5f*(delta+root))/r;
+        const float slope=w*6*(.074f*s*(1-s)/.03f+height*t*(1-t)/.055f);
         const V axial=axis*dot(axis,v.n),across=u*dot(u,v.n);
+        const V projected=across*(1/fmaxf(.0007f,(1-w)*a*a));
         v.p=radial*scale+axis*(z+back*(1-b));
-        v.n=((v.n-axial-across)*(1/scale)+axial*(1/(b*b))+across*(1/(a*a))).unit();
+        v.n=((v.n-axial-across)*(1/scale)+(axial-axis*(slope*dot(projected,u)))*(1/(b*b))+projected).unit();
+        return v;
+    }
+    // On the short manica a raised elbow can leave the whole inside
+    // hem above the cut. Let that side slide down the arm under tension.
+    // Keep the trim on the same surface and shear its normals with it.
+    static Vertex unfold(Vertex v,V arm,V normal){
+        const float t=cap((-v.p.z-.005f)/.035f);
+        const float gain=t*t*(3-2*t),slope=6*t*(1-t)/.035f;
+        const float along=-dot(arm,normal);
+        const V bias=normal-Up*.15f;
+        const float lift=dot(v.p,bias)+.003f;
+        if(t<=0||lift<=0||along<.4f)return v;
+        const V change=bias*gain-Up*(slope*lift);
+        const float d=along+dot(change,arm);
+        if(d<.02f)return v;
+        v.p=v.p+arm*(gain*lift/along);
+        v.n=(v.n-change*(dot(v.n,arm)/d)).unit();
         return v;
     }
     static constexpr float Seat=.0235f;
+    // Intersect the actual detachable patch below its uneven rim, once
+    // per separation. The visible lining follows this section even when
+    // the arm rotates around the socket or its aspect ratio changes.
+    struct Mouth {
+        struct Segment { V a,b; };
+        Segment edge[2*WoundSurface::Sides]{};
+        int count=0;
+        V normal{};
+        float depth=0;
+        bool sample(V n,V tangent,float radius){
+            normal=n;depth=Seat-.155f*radius;count=0;
+            if(tangent.len()==0){
+                tangent=cross(n,fabsf(n.x)<.9f?V{1,0,0}:Up).unit();
+            }
+            Mesh patch;
+            if(!WoundSurface::append(patch,n*Seat,n,tangent,Arm,0,false,radius,true,true))return false;
+            for(int i=0;i<patch.size;i+=3){
+                V hit[2];int used=0;
+                for(int j=0;j<3;++j){
+                    const V a=patch.data[i+j].p,b=patch.data[i+(j+1)%3].p;
+                    const float s=dot(a,n)-depth,t=dot(b,n)-depth;
+                    if((s<=0)!=(t<=0))hit[used++]=mix(a,b,s/(s-t));
+                }
+                if(used!=2)continue;
+                if(count==2*WoundSurface::Sides)return false;
+                edge[count++]={hit[0],hit[1]};
+            }
+            return count>=WoundSurface::Sides;
+        }
+        float reach(V u)const{
+            const V side=cross(normal,u);
+            float r=0;
+            for(int i=0;i<count;++i){
+                const auto& e=edge[i];
+                const float a=dot(e.a,side),b=dot(e.b,side);
+                if((a<=0)!=(b<=0))r=fmaxf(r,dot(mix(e.a,e.b,a/(a-b)),u));
+            }
+            return r;
+        }
+    };
     template<class Dress>
-    static bool open(const Mesh& original,V outward,V arm,const Dress& cut,float radius,Mesh& loose,Mesh& collar){
+    static bool open(const Mesh& original,V outward,V arm,const Dress& cut,float radius,Mesh& loose,Mesh& collar,V tangent={}){
         if(loose.size||collar.size||&loose==&collar||original.size<3||original.size%3||
            !(outward.len()>.99f&&outward.len()<1.01f&&arm.len()>.99f&&arm.len()<1.01f&&
              radius>.04f&&radius<.09f))return false;
@@ -564,6 +632,8 @@ struct LooseSleeve {
         }
         const V normal=outward.unit();
         arm=arm.unit();
+        Mouth mouth;
+        if(!mouth.sample(normal,tangent,fminf(radius,WoundSurface::radius(Arm))))return false;
         // A small continuous variation keeps neighbouring triangles
         // on the same cut edge, including across the wrapped UV seam.
         auto plane=[&](V p,bool rigid){
@@ -586,6 +656,7 @@ struct LooseSleeve {
             };
             tri(a,b,c);tri(a,c,d);
         };
+        const bool shortCuff=!cut.champion&&(cut.school==School::Thraex||cut.school==School::Retiarius);
         int borders=0;
         for(int i=0;i<original.size;i+=3){
             const bool rigid=i>=metal;
@@ -594,7 +665,8 @@ struct LooseSleeve {
             Vertex v[3],poly[4],edge[2];int points=0,cuts=0;
             for(int k=0;k<3;++k){
                 v[k]=original.data[i+k];
-                if(!rigid)v[k]=drape(v[k],arm);
+                if(!rigid&&shortCuff)v[k]=unfold(v[k],arm,normal);
+                if(!rigid)v[k]=drape(v[k],arm,v[k].color!=cut.cloth);
             }
             for(int k=0;k<3;++k){
                 const Vertex a=v[k],b=v[(k+1)%3];
@@ -614,8 +686,25 @@ struct LooseSleeve {
             // Retain the plate finish on the cut lip. Only the fabric
             // edge turns under the recessed socket. Never cap its centre.
             strip(output,n,a,b,c,d,edge[0].color);
-            if(!rigid&&edge[0].color==cut.cloth)
-                strip(output,n,d,c,y*(radius*.82f)-n*.013f,x*(radius*.82f)-n*.013f,shade(cut.cloth,.54f));
+            if(rigid||edge[0].color!=cut.cloth)continue;
+            // Roll the torn cloth inwards, catching the light on the
+            // return. The last 2 mm tuck into the exposed wall. Varying
+            // tension along the edge avoids a flat circular plug.
+            auto roll=[&](V p,V u,V (&fold)[5]){
+                const float r=mouth.reach(u);
+                const float wrinkle=.0025f*sinf(12*u.x+9*u.y-5*u.z)+.0017f*cosf(7*u.z-11*u.y);
+                const V end=u*r+n*mouth.depth;
+                fold[0]=p;
+                fold[1]=mix(p,end,.28f)+n*(wrinkle-.004f);
+                fold[2]=mix(p,end,.68f)+n*(.001f-.55f*wrinkle);
+                fold[3]=end+u*.0025f-n*(.001f-.23f*wrinkle);
+                fold[4]=end-u*.002f;
+                for(int j=1;j<5;++j)fold[j]=fold[j]+arm*fmaxf(0,-.048f-dot(fold[j],arm));
+            };
+            V l[5],r[5];roll(d,x,l);roll(c,y,r);
+            constexpr float light[]={.70f,.85f,.74f,.54f};
+            for(int j=0;j<4;++j)
+                strip(output,n,l[j],r[j],r[j+1],l[j+1],shade(cut.cloth,light[j]));
         }
         return borders>0&&loose.size>0;
     }
@@ -1333,7 +1422,6 @@ struct ArenaHelm {
 #include "Portrait.inl"
 #include "Components/BoxComponent.h"
 #include "PhysicsEngine/BodySetup.h"
-#include "WoundSurface.h"
 #include "PhysicsEngine/SphylElem.h"
 #include "CollisionQueryParams.h"
 // A detached helmet follows the existing physics piece. Only partition
@@ -1931,8 +2019,10 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
                         Matched=Section->ProcVertexBuffer[I].Position.Equals(WorldPoint(Intact.data[I].p),.001);
                     const auto Facing=Pivot.InverseTransformVectorNoScale(-Axis.GetSafeNormal());
                     const auto Along=Pivot.InverseTransformVectorNoScale((Skin->GetSocketLocation(Bend)-Pivot.GetLocation()).GetSafeNormal());
+                    const auto Seam=Pivot.InverseTransformVectorNoScale(Frame.TransformVectorNoScale(Source.PartAlong));
                     if(Matched&&Sand::LooseSleeve::open(Intact,FLooseFit::Metres(Facing*100.),
-                        FLooseFit::Metres(Along*100.),Cut,Sand::WoundSurface::radius(Sand::Arm),Open,Collar)){
+                        FLooseFit::Metres(Along*100.),Cut,Sand::WoundSurface::radius(Sand::Arm),Open,Collar,
+                        FLooseFit::Metres(Seam*100.))){
                         // Match the donor's hidden vest section. Material
                         // instances transfer to the piece, visibility does not.
                         const int32 Vest=Skin->GetMaterialIndex(TEXT("Weave"));
