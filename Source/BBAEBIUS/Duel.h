@@ -1,5 +1,6 @@
 #pragma once
 #include <math.h>
+#include "../Studio/Prologue/Entry.h"
 
 namespace Sand {
 constexpr float Tau = 6.283185307f;
@@ -261,6 +262,8 @@ struct Climate {
 struct Game {
     Climate climate;
     V drift;
+    ArenaStory::Entry entry;
+    bool requestEntry=false;
     Fighter a,b;
     Dice rng;
     int level=1,phase=Fight,prev=0,sounds=0,count=0,upgrades[3]={};
@@ -325,6 +328,7 @@ struct Game {
     }
     Game(){round();}
     void round(){
+        entry.reset(requestEntry&&playerView&&field&&level==1&&!endless);
         a=Fighter{}; b=Fighter{};
         yaw=elevation=0;focused=false;
         a.p={-1.65f,0,0}; b.p={1.65f,0,0}; a.face={1,0,0};b.face={-1,0,0};
@@ -336,6 +340,10 @@ struct Game {
             yaw=bearings[style()];
             a.face=dir(yaw);b.face=a.face*(-1);
             a.p=a.face*(-approach(style())*.59f); b.p=a.p+a.face*approach(style());
+            if(entry.enabled){
+                a.p={ArenaStory::Entry::Start,0,0};
+                b.p=a.p+a.face*approach(0);
+            }
             parked=a.p;horseYaw=yaw;
         }
         if(field){
@@ -433,7 +441,12 @@ struct Game {
         v=v*((.55f+.0045f*f.warmth)*(1-.28f*f.trauma.limp-.12f*f.trauma.fatigue-.05f*f.trauma.strain));
         f.speed=v.len();
         if(f.speed>.05f)f.stride=v.unit();
+        const V Was=f.p;
         f.p=f.p+v*dt;
+        if(entry.enabled){
+            entry.collide(Was.x,Was.y,f.p.x,f.p.y);
+            if(dt>0)f.speed=(f.p-Was).len()/dt;
+        }
         float old=f.step;
         f.step+=dt*f.speed*3.45f;
         if(int(old*2/Tau)!=int(f.step*2/Tau)){
@@ -469,7 +482,9 @@ struct Game {
             }
             return;
         }
-        roundTime+=dt;elapsed+=dt;perfect=fmaxf(0,perfect-dt);
+        if(entry.enabled)entry.tick(a.p.x,dt);
+        if(!entry.holding()){roundTime+=dt;elapsed+=dt;}
+        perfect=fmaxf(0,perfect-dt);
         readCooldown=fmaxf(0,readCooldown-dt);
         countered=fmaxf(0,countered-dt);
         opening=fmaxf(0,opening-dt);
@@ -605,6 +620,7 @@ struct Game {
                 V Want=b.face*Enemy+b.face.right()*Flank;
                 V Delta=Want-drift;
                 drift=drift+Delta.unit()*fminf(Delta.len(),dt*19*(1-.45f*climate.water-.72f*climate.ice));
+                if(entry.holding())drift={};
                 walk(b,drift*(1-.162f*climate.water-.04f*climate.ice),dt);
                 engage=cap(engage+dt*(dist<5?2.3f:-.96f));
             }else{

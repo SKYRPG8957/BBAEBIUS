@@ -52,6 +52,9 @@ struct FFieldCamera{
                 }
                 Ratio=Lo;
             }
+            Ratio=FMath::Min(Ratio,G.entry.cameraFraction(
+                float(Anchor.X*.01),float(Anchor.Y*.01),float(Anchor.Z*.01),
+                float(Arm.X*.01),float(Arm.Y*.01),float(Arm.Z*.01)));
             Eye=Anchor+Arm*Ratio;
             Lens=80.f;
         }

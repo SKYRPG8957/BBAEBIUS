@@ -1,6 +1,7 @@
 #pragma once
 #include "Duel.h"
 #include <stdint.h>
+#include <initializer_list>
 
 namespace Sand {
 // Event-driven 24 kHz mono mix. No file access or gameplay RNG in the audio path.
@@ -22,7 +23,15 @@ struct ArenaAudio {
     Resonator steel[4],voices[3];
     float low=0,mid=0,deep=0,metal=0,thud=0,breath=0,sweep=0,feet=0;
     float bell=0,beat=0,drumPhase=0,impactPhase=0,melodyPhase=0,pitch=0;
-    float cheer=0,volume=0;
+    float cheer=0,volume=0,shelter=0;
+    int notches=0,stopCount=0;
+    void portcullis(const ArenaStory::Entry& story,bool title){
+        if(!story.enabled||title){shelter=0;notches=stopCount=0;return;}
+        shelter=1-story.outside;
+        if(story.links>notches){metal=.32f+(story.links%3)*.075f;thud=.17f;impactPhase=0;}
+        if(story.impacts>stopCount){metal=.59f;thud=.68f;impactPhase=0;}
+        notches=story.links;stopCount=story.impacts;
+    }
     float jeer=0,ovation=0,weather=0,thunder=0,hoof=0,pace=0;
     float mouths[8]={},bass=0,rhythm=0,rainBed=0;
     void atmosphere(float boo,float acclaim,float rain,float boom,float gallop){
@@ -84,6 +93,7 @@ struct ArenaAudio {
             rainBed+=.058f*(white-rainBed);
             mix+=weather*(.023f*white+.19f*rainBed)+ovation*(crowd*.091f+mid*.11f);
             mix+=thunder*deep*1.9f;
+            mix*=1-.78f*shelter;
             if(pace>.1f){
                 rhythm+=pace/(Rate*7.25f);
                 float at=fmodf(rhythm,1.f);
@@ -100,7 +110,7 @@ struct ArenaAudio {
             mix+=beat*(advance(drumPhase,47+beat*52)*.29f+.18f*deep);
             mix+=bell*(.17f*advance(melodyPhase,pitch)+.074f*sinf(2*melodyPhase)
                        +.046f*sinf(3*melodyPhase)+.023f*sinf(5*melodyPhase));
-            mix+=delay[cursor]*(.19f/32768);
+            mix+=delay[cursor]*((.19f+.19f*shelter)/32768);
             mix=mix/(1+.65f*fabsf(mix));
             delay[cursor]=int16_t(31000*cap(mix,-1,1));
             cursor=(cursor+1)%4111;
