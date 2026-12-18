@@ -21,6 +21,7 @@ struct FSquall {
         float Rain=Climate.rain,Snow=Climate.snow,Wet=Climate.water,Ice=Climate.ice,Storm=FMath::Max(Rain,Snow);
         float Flash=Climate.bolt>.29f|| (Climate.bolt>.115f&&Climate.bolt<.19f)?1:0;
         if(Ground){
+            Ground->SetScalarParameterValue("Seconds",Clock);Ground->SetScalarParameterValue("Rain",Rain);
             Ground->SetScalarParameterValue("Wetness",Wet);Ground->SetScalarParameterValue("Ice",Ice);
         }
         if(Sun && FMath::Abs(Last-(Storm+Flash*2))>.01f){

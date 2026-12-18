@@ -37,6 +37,36 @@ inline void blade(Mesh& m,bool mace){
         Strip(.84f,.08f,1,0,Edge);
     }
 }
+// Mounted spiculum with a faceted leaf, a wrapped grip and a socketed butt.
+// Collision follows the actual iron blade. The ash haft is not a cutting edge.
+constexpr float LanceRoot=1.16f,LanceTip=1.96f;
+inline void lance(Mesh& m){
+    V cross={1,0,0},thick={0,1,0};
+    m.rod(Up*-.58f,Up*1.28f,.019f,.0155f,0x723c21,20);
+    m.rod(Up*-.71f,Up*-.59f,.001f,.024f,Iron,18);
+    m.rod(Up*-.59f,Up*-.54f,.024f,.021f,Gilt,18);
+    m.rod(Up*-.21f,Up*.28f,.021f,.021f,Leather,18);
+    for(int j=0;j<15;++j){
+        float z=j*.03f-.183f;
+        m.rod(Up*z,Up*(z+.004f),.0216f,.0216f,Dark,16);
+    }
+    for(float z:{-.225f,.28f,.94f,1.06f,1.13f})
+        m.rod(Up*z,Up*(z+.022f),.023f,.021f,Gilt,22);
+    m.rod(Up*1.15f,Up*1.35f,.025f,.016f,Steel,24);
+    float station[]={LanceRoot,1.32f,1.49f,1.68f,1.84f,LanceTip};
+    float radius[]={.016f,.039f,.062f,.044f,.027f,.0003f};
+    for(int j=0;j<5;j++)for(float s:{-1.f,1.f})for(float face:{-1.f,1.f}){
+        auto v=[&](int n,float w,float k){
+            return Up*station[n]+cross*(s*w*radius[n])+thick*(face*k*radius[n]);
+        };
+        auto band=[&](float a,float b,float h,float k,Tint tone){
+            m.quad(v(j,a,h),v(j,b,k),v(j+1,b,k),v(j+1,a,h),tone);
+        };
+        band(0,.24f,.37f,.18f,Iron);
+        band(.24f,.85f,.18f,.055f,Steel);
+        band(.85f,1,.055f,0,Edge);
+    }
+}
 inline void buckler(Mesh& m,int style){
     Tint Dye[]={0x4c1610,0x1b2828,0x473922,0x3a1929,0x181a20,0x172b36};
     Tint Alloy=style<0?Steel:Gilt;
