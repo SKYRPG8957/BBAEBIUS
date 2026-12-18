@@ -125,9 +125,10 @@
     },
     "I2": {
       "ticket": "82681d0c17c8065148a9290e",
-      "state": "active",
+      "state": "review",
       "branch": "work/i2/arena-01-82681d0c17",
-      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504"
+      "base": "d2aa97fb5fa3c43b4e936b5fe19c4eedc1471b1ecd6a7ec31cb3371e7242c504",
+      "revision": "aad1c6410d32ac1768fcab9f3588f3e07214a36fad4bb2d50324188b4279fd72"
     }
   }
 }
