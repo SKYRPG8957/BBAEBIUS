@@ -566,7 +566,7 @@ struct FArenaRuntime
         if(CheckFrame==46)IFileManager::Get().MakeDirectory(*Dir,true);
         FString File=Dir/FString::Printf(TEXT("%05d.png"),CheckFrame-46);
         FScreenshotRequest::RequestScreenshot(File,false,false);
-        Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.a.mounted?Duel.a.speed:0);
+        Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
         Recorded.trigger(Duel.sounds,Duel.impact,Transition);
         int16 Samples[800];
         Recorded.render(Samples,800,Duel.cheer,Title,Duel.phase,false,false);
@@ -1458,7 +1458,7 @@ struct FArenaRuntime
             }
             Visit.cue=State::Quiet;
         }else{
-            Mixer.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.a.mounted?Duel.a.speed:0);
+            Mixer.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
             if(!Paused)Mixer.bed.gravel(Gravel.Loud,Gravel.Rumble);
             Mixer.trigger(Duel,Title,Paused,Transition);
         }
@@ -1857,7 +1857,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     const int Gear=(Game.purse.mace?16:Game.upgrades[0]>0?1:0)|(Game.upgrades[1]>0?2:0)|(Game.upgrades[2]>0?4:0);
     Runtime->Passage.Pose(Game.entry.enabled,Game.entry.lift,Runtime->Clock);
     Hero.Saddle=Runtime->Steed.Update(GetWorld(),Game,Dt);
-    Runtime->Coat.Animate(Runtime->Steed.Horse,Runtime->Steed.Facing,Runtime->Clock,Game.climate.water,Game.a.mounted?Game.a.speed:0.f,Runtime->Steed.Coat());
+    Runtime->Coat.Animate(Runtime->Steed.Horse,Runtime->Steed.Facing,Runtime->Clock,Game.climate.water,Game.horseSpeed(),Runtime->Steed.Coat());
     Runtime->Team.Update(GetWorld(),Game,Runtime->Terrain,Runtime->Clock,Dt);
     const bool AtCourt=Runtime->Arrival.court();
     const bool ShowingBoss=Runtime->Boss.active();
@@ -2340,6 +2340,11 @@ void AArenaHUD::DrawHUD()
         return;
     }
     {
+        // Share the same brief cue between combat and the expanded HUD.
+        const TCHAR* MountCue=G.mount.fled&&G.mount.escapeAge<2.2f?TEXT("군마 이탈   "):
+            G.a.mounted&&G.mount.snare>0?TEXT("군마가 그물에 묶임   "):
+            G.a.mounted&&G.mount.hits==2?TEXT("군마 이탈 임박   "):
+            G.a.mounted&&G.mount.startled>0?TEXT("군마 동요   "):nullptr;
         if(G.playerView&&G.phase==Sand::Fight&&!R.Paused&&!PlayerOwner->IsInputKeyDown(EKeys::Tab)){
             const auto& A=G.a;
             if(A.flash>0)DrawRect(C(.50f,.025f,.015f,A.flash*.40f),0,0,W,H);
@@ -2359,7 +2364,7 @@ void AArenaHUD::DrawHUD()
             if(R.Intro>.15f){
                 Text(TEXT("F  막기      V  시점      Tab  전투 정보"),720,746,14,Paper);
             }
-            if(A.hp<A.maxHp||A.breath<90||A.guard<97||A.block||A.held){
+            if(MountCue||A.hp<A.maxHp||A.breath<90||A.guard<97||A.block||A.held){
                 const float Values[]={A.hp/A.maxHp,A.guard*.01f,A.breath*.01f};
                 const C Swatch[]={Red,Gold,Blue};
                 for(int I=0;I<3;++I){
@@ -2367,6 +2372,7 @@ void AArenaHUD::DrawHUD()
                     Box(50,732+10*I,188*Sand::cap(Values[I]),3,Swatch[I]);
                 }
                 FString Signs;
+                if(MountCue)Signs+=MountCue;
                 if(A.bleed)Signs+=TEXT("출혈   ");
                 if(A.prone())Signs+=TEXT("포복   ");
                 else if(A.legLost||A.slow)Signs+=TEXT("다리 부상   ");
@@ -2417,6 +2423,7 @@ void AArenaHUD::DrawHUD()
             Fill(F.canBlock()?F.guard*.01f:0,87,7,Gold);
             Fill(F.breath*.01f,100,5,Blue);
             FString Status;
+            if(!RightSide&&MountCue)Status+=MountCue;
             if(F.crawling())Status+=TEXT("포복  ");
             else if(F.trauma.falling())Status+=TEXT("넘어짐  ");
             else if(F.trauma.grip>.53f&&!F.severed)Status+=TEXT("악력 저하  ");
