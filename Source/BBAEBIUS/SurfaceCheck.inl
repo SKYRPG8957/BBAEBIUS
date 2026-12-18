@@ -83,6 +83,19 @@ struct FSurfaceScenario {
                mark.point.z>-.07f&&mark.point.z<.32f&&fabsf(mark.normal.z)<.88f&&
                visible==1&&moved>0&&displacement>1.e-6f&&displacement<=.001801f;
     }
+    // A swept contact lies between two poses. Report the current weapon
+    // envelope and the projection onto the plate separately from the hit.
+    static float gap(Sand::Segment blade,Sand::V point){
+        return sqrtf(Sand::closest(blade,{point,point,0}).dist2)-blade.radius;
+    }
+    int capture()const{
+        if(age==Ready+Hold-4)return 0;
+        if(!accepted)return -1;
+        if(age==accepted)return 3;
+        if(age==accepted+2)return 1;
+        if(age==accepted+Settle)return 2;
+        return -1;
+    }
     bool complete()const{return accepted&&age>=accepted+Settle;}
     bool expired()const{return !accepted&&age>=Timeout;}
 };
@@ -102,7 +115,7 @@ void SurfaceFinish(){
     if(SurfaceDone)return;
     SurfaceDone=true;
     if(SurfacePasses!=FSurfaceScenario::Cases||SurfaceRestarts!=FSurfaceScenario::Cases||
-       SurfaceShots<6||SurfaceShots!=SurfaceWrites)++SurfaceFaults;
+       SurfaceShots<8||SurfaceShots!=SurfaceWrites)++SurfaceFaults;
     UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_END passed=%d resets=%d screenshots=%d written=%d failures=%d"),
         SurfacePasses,SurfaceRestarts,SurfaceShots,SurfaceWrites,SurfaceFaults);
     FPlatformMisc::RequestExitWithStatus(false,SurfaceFaults?6:0);
@@ -134,8 +147,11 @@ int SurfaceKeys(){
 }
 void SurfaceShot(int Stage){
     if(!SurfaceFile.IsEmpty()){++SurfaceFaults;return;}
-    SurfaceFile=SurfaceDir/FString::Printf(TEXT("%s_%02d_%d.png"),
-        SurfaceRun.pole?TEXT("Spear"):TEXT("Mace"),SurfaceRun.trial,Stage);
+    const auto* Label=SurfaceRun.pole?TEXT("Spear"):TEXT("Mace");
+    if(Stage==3)SurfaceFile=SurfaceDir/FString::Printf(TEXT("%s_%02d_%d_hit.png"),
+        Label,SurfaceRun.trial,0);
+    else SurfaceFile=SurfaceDir/FString::Printf(TEXT("%s_%02d_%d.png"),
+        Label,SurfaceRun.trial,Stage);
     ++SurfaceShots;SurfaceWait=0;
     FScreenshotRequest::RequestScreenshot(SurfaceFile,false,false);
 }
@@ -175,9 +191,11 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     });
     const auto& Hit=Victim.touch(Victim.touchSerial);
     auto& Striker=SurfaceRun.pole?Hero:Opponent;
+    Sand::Segment CurrentBlade{};
     if(!SurfaceRun.accepted&&Striker.Sword&&Attacker.swing>.25f&&Attacker.swing<.54f){
         Sand::FallingBlade::Frame Rig;
         FFallingWeapon::Collect(Rig,Striker,Subject,Attacker,Victim,false,true);
+        CurrentBlade=Rig.blade;
         const auto Grip=FFallingWeapon::Point(Striker.Sword->GetComponentLocation());
         for(int32 I=0;I<Rig.count;++I){
             const auto& Capsule=Rig.body[I];
@@ -231,6 +249,13 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     if(SurfaceRun.accepted&&Seen.valid()&&Seen.bone>0){
         const auto Frame=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
         Aim=Frame.TransformPositionNoScale(WorldPoint(Seen.point));
+        if(SurfaceRun.age==SurfaceRun.accepted&&CurrentBlade.radius>0){
+            const auto WorldMark=FCuirassContact::Metres(Aim);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_ALIGNMENT case=%d attempt=%d age=%d projection_mm=%.2f blade_gap_mm=%.2f tip_mm=%.2f radius_mm=%.2f"),
+                SurfaceCase,SurfaceTrial,SurfaceRun.age,(WorldMark-Hit.measured.point).len()*1000,
+                FSurfaceScenario::gap(CurrentBlade,WorldMark)*1000,
+                (WorldMark-CurrentBlade.b).len()*1000,CurrentBlade.radius*1000);
+        }
     }
     // The opponent carries the shield on the left. Look across the
     // weapon side, under the helmet brim, so the chest stays readable.
@@ -238,10 +263,9 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     Lens=42;
     Post.DepthOfFieldFstop=11;
     Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
-    if(SurfaceRun.age==FSurfaceScenario::Ready+FSurfaceScenario::Hold-4)SurfaceShot(0);
-    if(SurfaceRun.accepted&&SurfaceRun.age==SurfaceRun.accepted+2)SurfaceShot(1);
+    const int32 CaptureStage=SurfaceRun.capture();
+    if(CaptureStage>=0)SurfaceShot(CaptureStage);
     if(SurfaceRun.complete()){
-        SurfaceShot(2);
         if(Visible!=1||Seen.layer!=Sand::WoundLayer::Plate||
            Victim.touchSerial!=1||PlateState.Surface.damage.count!=1)++SurfaceFaults;
         // Reset in the same equipment before swapping roles. Check that the

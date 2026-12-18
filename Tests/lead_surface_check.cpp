@@ -13,6 +13,10 @@ int main(){
     Game g;
     DirectionLive blade;
     FSurfaceScenario s;
+    const Segment edge{{0,0,0},{0,0,1},.04f};
+    assert(fabsf(s.gap(edge,{.06f,0,.6f})-.02f)<1.e-6f);
+    assert(fabsf(s.gap(edge,{0,0,1.12f})-.08f)<1.e-6f);
+    assert(fabsf(s.gap(edge,{0,0,-.01f})+.03f)<1.e-6f);
     int cases=0;
     for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
         s.begin(g,spear,i);
@@ -31,6 +35,7 @@ int main(){
         while(!s.expired()){
             int keys=s.keys(g);
             if(keys&Forward)++steps;
+            assert(s.capture()==(s.age==s.Ready+s.Hold-4?0:-1));
             blade.input(g,keys,1.f/60,s.mouseX()*.003f,0,true);
             g.tick(1.f/60,keys);
             assert(g.traceMelee&&!target.touchSerial&&target.hp==initialHP);
@@ -71,7 +76,11 @@ int main(){
         hit.measured.time=2;assert(!s.matches(g,m,1,2,.001f));hit.measured.time=.42f;
         s.accepted=s.age;
         assert(!s.complete()&&!s.expired()&&!s.matches(g,m,1,2,.001f));
-        for(int n=0;n<s.Settle;++n)s.keys(g);
+        assert(s.capture()==3);
+        for(int n=1;n<=s.Settle;++n){
+            s.keys(g);
+            assert(s.capture()==(n==2?1:n==s.Settle?2:-1));
+        }
         assert(s.complete());
         ++cases;
     }
