@@ -548,6 +548,7 @@ struct FArenaRuntime
     Sand::Game Duel;
     Sand::RivalRhythm Rhythm;
     Sand::Mesh Characters;
+    Sand::Mesh LoosePatch;
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
     Sand::BleedTrace Trace;
@@ -2459,7 +2460,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // Drop geometry clears section 0 once. Both socket ends and all the
     // ballistic droplets must be appended afterwards and uploaded together.
     int Joined=0,Loose=0;
-    auto AppendCut=[&](FVector At,FVector Out,FVector Along,int Zone,float Seconds,bool Ankle,bool Detached){
+    auto AppendCut=[&](FVector At,FVector Out,FVector Along,int Zone,float Seconds,bool Ankle,bool Detached,
+            FPerformer::FSource* Piece=nullptr){
+        if(Piece&&Piece->Paint(Zone,Geometry->GetMaterial(0),Runtime->LoosePatch,*Runtime)){
+            ++Loose;return;
+        }
         if(Sand::WoundSurface::append(Runtime->Characters,Meters(At),Meters(Out).unit(),Meters(Along).unit(),
             Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached,true)){
             if(Detached)++Loose;else ++Joined;
