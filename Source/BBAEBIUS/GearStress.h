@@ -136,6 +136,19 @@ struct GearStress {
             r.sideLoad=r.rim*bent*flatHit*sq(reach)*cap((r.energy-24.f)/65.f);
             weaponWear=cap(weaponWear+.56f*sq(r.sideLoad)*(1+.42f*weaponWear));
             if(weaponWear>=1.f)weaponBroken=r.weaponBroke=true;
+        }else if(heavy&&metal>.42f&&(mace||i.weapon==Weapon::Pole)){
+            // A haft has no cutting plane. Only the transverse reaction at a
+            // hard fitting and a matching transverse swing load the socket.
+            // Axial thrusts and ordinary blows to the boards do not bend it.
+            const float reaction=cross(axis,n).len();
+            const float motion=cross(axis,h.relative.unit()).len();
+            const float bend=cap((reaction-.50f)/.44f)*cap((motion-.50f)/.44f);
+            const float leverage=mace?cap((r.lever-.53f)/.29f):cap((r.lever-1.08f)/.53f);
+            const float severe=mace?cap((r.energy-83.f)/68.f):cap((r.energy-36.f)/50.f);
+            r.sideLoad=cap((metal-.42f)/.54f)*bend*leverage*severe;
+            const float fatigue=(mace?.26f:.31f)*sq(r.sideLoad)*(1+.5f*weaponWear);
+            weaponWear=cap(weaponWear+fatigue);
+            if(weaponWear>=1.f)weaponBroken=r.weaponBroke=true;
         }
         return r;
     }
