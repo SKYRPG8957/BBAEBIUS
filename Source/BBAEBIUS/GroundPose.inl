@@ -1,4 +1,5 @@
 #include "CombatStep.h"
+#include "Duel.h"
 #include "Footing.h"
 
 // Component axes are forward, right, up. Actor travel is measured in cm
@@ -151,6 +152,68 @@ struct FBoardLegSupport {
     }
 };
 
+// Use the same wrist, forearm, knee and shin radii as MakeImpactRig.
+// Component-space centimetres, X forward and Y toward the weapon hand.
+struct FGripClearance {
+    using V=Sand::V;
+    struct Arm { V shoulder,elbow,wrist,palm; };
+    struct Leg { V knee,ankle; };
+    struct Fit { V elbow,wrist;float travel=0; };
+    static float gap(V elbow,V wrist,V palm,Leg leg){
+        auto dist=[](V a,V b,V c,V d){return std::sqrt(Sand::closest({a,b,0},{c,d,0}).dist2);};
+        const auto hand=std::fmin(dist(wrist,palm,leg.knee,leg.ankle)-6.5f,
+                                  dist(wrist,palm,leg.knee,leg.knee)-8.4f)-4.8f;
+        const auto cuff=std::fmin(dist(elbow,wrist,leg.knee,leg.ankle)-6.5f,
+                                  dist(elbow,wrist,leg.knee,leg.knee)-8.4f)-5.f;
+        return std::fmin(hand,cuff);
+    }
+    static Fit room(Arm arm,Leg leg){
+        const V old=arm.wrist-arm.shoulder,upper=arm.elbow-arm.shoulder;
+        const float a=upper.len(),b=(arm.wrist-arm.elbow).len();
+        const float grip=(arm.palm-arm.wrist).len(),shin=(leg.knee-leg.ankle).len();
+        if(!(a>12&&a<52&&b>12&&b<52&&grip>6&&grip<12&&shin>20&&shin<65&&old.len()>2))return {};
+        const float before=gap(arm.elbow,arm.wrist,arm.palm,leg);
+        if(!(before<.75f&&before>=-14.f))return {};
+        const V axis=old.unit(),pole=upper-axis*dot(upper,axis);
+        const bool straight=pole.len()<.06f;
+        const V bend=pole.unit(),hold=arm.palm-arm.wrist;
+        // Draw the hand out on the sword side. Keep a little vertical
+        // clearance and the authored elbow plane throughout the reach.
+        auto test=[&](V move){
+            const V dir=(old+move).unit();
+            const float d=straight?old.len():std::fmin((old+move).len(),a+b-.01f);
+            const float den=1+dot(axis,dir);
+            if(!(d>std::fabs(a-b)+.05f&&den>.25f))return Fit{};
+            const auto side=(bend-(axis+dir)*(dot(dir,bend)/den)).unit();
+            const float x=(a*a-b*b+d*d)/(2*d);
+            const V elbow=arm.shoulder+dir*x+side*(straight?pole.len():std::sqrt(std::fmax(0.f,a*a-x*x)));
+            const V wrist=arm.shoulder+dir*d;
+            const float travel=(wrist-arm.wrist).len();
+            if(!(travel<=18.f&&(elbow-arm.elbow).len()<18.f))return Fit{};
+            if(gap(elbow,wrist,wrist+hold,leg)<.75f)return Fit{};
+            return Fit{elbow,wrist,travel};
+        };
+        Fit best;
+        const float sign=Sand::cap((arm.palm.y-leg.knee.y)/5.f,-1.f,1.f);
+        for(V move:{V{0,sign*.94f,.34f},V{0,sign*.49f,.87f},V{-.32f,sign*.94f,.11f}}){
+            move=move.unit();
+            float low=0;
+            for(float high:{2.f,4.f,8.f,12.f,17.f}){
+                auto fit=test(move*high);
+                if(!fit.travel){low=high;continue;}
+                for(int j=0;j<6;++j){
+                    const float mid=(low+high)*.5f;
+                    auto next=test(move*mid);
+                    if(next.travel){fit=next;high=mid;}else low=mid;
+                }
+                if(!best.travel||fit.travel<best.travel*.86f)best=fit;
+                break;
+            }
+        }
+        return best;
+    }
+};
+
 #ifndef BBAEBIUS_SLIDE_TEST
 #include "Engine/World.h"
 #include "CollisionQueryParams.h"
@@ -267,6 +330,59 @@ struct FGroundPose {
 #endif
         }
     }
+    FVector WeaponOffset=FVector::ZeroVector;
+    void ReadLowCut(USkeletalMeshComponent* Skin){
+        WeaponOffset=FVector::ZeroVector;
+        if(!Frame.Active||Frame.InAir||Frame.Stance.duck+Frame.Stance.slide<.10f)return;
+        const auto* State=Cast<UCastMotion>(Skin->GetAnimInstance());
+        if(!State||State->Seat>.01f||State->Drive.mounted||State->Body.low||
+           (State->Cue.attack!=Sand::AttackMotion::Line::Low&&State->Cue.attack!=Sand::AttackMotion::Line::None)||
+           Skin->IsBoneHiddenByName(TEXT("hand_r")))return;
+        for(const auto* Item:Skin->GetAttachChildren()){
+            if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||
+               Item->GetAttachSocketName()!=TEXT("hand_r")||!Item->ComponentHasTag(TEXT("ArenaWeaponGrip")))continue;
+            WeaponOffset=Item->GetRelativeLocation();break;
+        }
+    }
+    void ClearWrist(FCompactPose& Bones,FCompactPoseBoneIndex Arm,FCompactPoseBoneIndex LowerLeg,
+                    FCompactPoseBoneIndex Ankle){
+        if(WeaponOffset.IsNearlyZero()||Legs[1].Hand<0)return;
+        using Index=FCompactPoseBoneIndex;
+        const Index Hand=Bones.GetBoneContainer().MakeCompactPoseIndex(FMeshPoseBoneIndex(Legs[1].Hand));
+        if(!Hand.IsValid())return;
+        const Index Fore=Bones.GetParentBoneIndex(Hand);
+        if(!Fore.IsValid()||Bones.GetParentBoneIndex(Fore)!=Arm)return;
+        auto ParentOf=[&](Index Id){
+            FTransform Parent=FTransform::Identity;
+            for(Index J=Bones.GetParentBoneIndex(Id);J.IsValid();J=Bones.GetParentBoneIndex(J))
+                Parent=Parent*Bones[J];
+            return Parent;
+        };
+        auto Point=[&](FVector P){
+            const auto A=Facing.UnrotateVector(P);
+            return Sand::V{float(A.X),float(A.Y),float(A.Z)};
+        };
+        auto Vector=[&](Sand::V P){return Facing.RotateVector(FVector(P.x,P.y,P.z));};
+        const auto Shoulder=ParentOf(Arm),Shin=Bones[LowerLeg]*ParentOf(LowerLeg);
+        FTransform Upper=Bones[Arm]*Shoulder,Elbow=Bones[Fore]*Upper,Palm=Bones[Hand]*Elbow;
+        const auto Fit=FGripClearance::room({Point(Upper.GetLocation()),Point(Elbow.GetLocation()),
+            Point(Palm.GetLocation()),Point(Palm.TransformPosition(WeaponOffset))},
+            {Point(Shin.GetLocation()),Point((Bones[Ankle]*Shin).GetLocation())});
+        if(!Fit.travel)return;
+        const FVector A=Upper.GetLocation(),B=Elbow.GetLocation(),C=Palm.GetLocation();
+        const auto Aim=[&](FTransform& Bone,FVector Before,FVector After){
+            const auto Q=FQuat::FindBetweenNormals(Before.GetSafeNormal(),After.GetSafeNormal());
+            Bone.SetRotation((Q*Bone.GetRotation()).GetNormalized());
+        };
+        const auto Joint=Vector(Fit.elbow),Wrist=Vector(Fit.wrist);
+        Aim(Upper,B-A,Joint-A);
+        Aim(Elbow,C-B,Wrist-Joint);
+        Elbow.SetLocation(Joint);
+        Palm.SetLocation(Wrist);
+        Bones[Arm]=Upper.GetRelativeTransform(Shoulder);
+        Bones[Fore]=Elbow.GetRelativeTransform(Upper);
+        Bones[Hand]=Palm.GetRelativeTransform(Elbow);
+    }
     void Prepare(USkeletalMeshComponent* Skin,const FArenaGroundFrame& In,float Delta){
         Frame=In;Dt=Delta;Result={};
         if(!Bound){
@@ -315,6 +431,7 @@ struct FGroundPose {
         Slide.step(Frame.Stance,Frame.Active&&!Frame.InAir,Frame.Speed,Move.X,Move.Y,Dt);
         World=Next;
         ReadBoards(Skin);
+        ReadLowCut(Skin);
     }
     void Finish(USkeletalMeshComponent* Skin){
         if(Bound)for(FLeg& Leg:Legs)Leg.Sole.Draw(Skin,Leg.Socket,Leg.Offset,Frame.ShowSoles);
@@ -506,6 +623,7 @@ struct FGroundPose {
             Result.Load[I]=Load;
             for(float D:Leg.Sole.Dent)Result.Dent[I]=FMath::Max(Result.Dent[I],D);
         }
+        ClearWrist(Bones,Chain[1].Arm,Chain[1].Knee,Chain[1].Ankle);
         Result.Side=B.side;Result.Evaluated=true;
     }
 };
