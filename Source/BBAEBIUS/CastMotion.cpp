@@ -19,6 +19,7 @@
 
 #endif
 #include "HitMotion.h"
+#include "BossEntrance.h"
 
 // One clock for the authored UE take and its BMC1 overlay. Coordinates are
 // world cm except for the rig-local pelvis. Each proxy owns its two anchors.
@@ -366,6 +367,182 @@ struct HitLimb {
         return std::isfinite(joint.len())&&std::isfinite(end.len());
     }
 };
+
+// Component-space centimetres, as in Reach. Keep the socket's palm on the
+// equipment pivot. Move the elbow only as far as the two link lengths allow.
+struct GripFit {
+    V joint{},end{},axis{},palm{};
+    float sweep=0,roll=0;
+    bool ready=false;
+    static V turn(V v,V n,float a){
+        const float c=cosf(a);
+        return v*c+cross(n,v)*sinf(a)+n*(dot(n,v)*(1-c));
+    }
+    V apply(V v)const{return turn(turn(v,axis,sweep),palm,roll);}
+    static float room(V palm,V offhand,V axis){
+        // C08a/C09a take the opposite wrist as input. Include the hand
+        // radius, the sica's bend, the widest head and the trident tines.
+        const V d=offhand-palm;
+        const float u=dot(d,axis);
+        const auto gap=[&](float from,float to){return (d-axis*cap(u,from,to)).len();};
+        const float clearance=fminf(fminf(gap(0,190)-10,gap(46,71)-17),
+                                    fminf(gap(68,95)-35,gap(146,172)-21));
+        // A palm radius under 10 cm and 1.48 rad of turn move the wrist by
+        // at most 14.8*weight cm. Smoothstep(x) <= 1.125*x on [0,1].
+        const float t=cap(clearance/20);
+        return t*t*(3-2*t);
+    }
+    static GripFit place(V shoulder,V elbow,V wrist,V offset,V axis,float desired){
+        const V upper=elbow-shoulder,lower=wrist-elbow,reach=wrist-shoulder;
+        const float a=upper.len(),b=lower.len(),span=reach.len(),radius=offset.len();
+        if(!(a>12&&a<52&&b>12&&b<52&&span>1&&span<=a+b+.001f&&
+             radius>7&&radius<10&&axis.len()>.99f&&axis.len()<1.01f&&desired>0&&desired<=1.48f))return {};
+        axis=axis.unit();
+        const V old=reach.unit(),pole=upper-old*dot(upper,old),fore=lower.unit(),p=offset.unit();
+        if(pole.len()<.01f)return {};
+        const V side=pole.unit();
+        const float minDot=fminf(.50f,dot(p,fore)-.001f);
+        GripFit best{elbow,wrist,axis,p};
+        const auto tryAngle=[&](float t){
+            const V palm=turn(p,axis,t);
+            const V end=wrist+offset-palm*radius;
+            const float d=(end-shoulder).len();
+            if(!(d>fabsf(a-b)+.01f&&d<a+b-.001f&&(end-wrist).len()<=radius))return false;
+            const V dir=(end-shoulder).unit();
+            const float den=1+dot(dir,old);
+            if(den<.01f)return false;
+            // Parallel transport the captured bend as the reach changes.
+            const V bend=(side-(old+dir)*(dot(dir,side)/den)).unit();
+            const float x=(a*a-b*b+d*d)/(2*d);
+            const float r=sqrtf(fmaxf(0,a*a-x*x));
+            const V arc=cross(dir,bend),start=shoulder+dir*x+bend*r;
+            // Near the wrist limit use up to 3 cm of the remaining elbow
+            // travel to reduce wrist flexion, on the same two-link circle.
+            const float need=cap((minDot+.18f-dot(palm,(end-start).unit()))/.22f);
+            const float travel=cap(6-(start-elbow).len(),0,3)*cap(t*2)*need;
+            const float bias=cap(-dot(arc,palm)*1.8f,-1,1)*cap(travel/fmaxf(1,r),0,.4f);
+            const V joint=shoulder+dir*x+(bend*cosf(bias)+arc*sinf(bias))*r;
+            if(!((joint-elbow).len()<=6.f&&dot(palm,(end-joint).unit())>=minDot))return false;
+            best={joint,end,axis,palm,t};
+            return true;
+        };
+        if(!tryAngle(desired)){
+            float lo=0,hi=desired;
+            for(int i=0;i<8;++i){
+                const float mid=(lo+hi)*.5f;
+                if(tryAngle(mid))lo=mid;
+                else hi=mid;
+            }
+        }
+        best.ready=best.sweep>.0001f;
+        return best;
+    }
+    static GripFit fit(V shoulder,V elbow,V wrist,V offset,V fingers,V target,float weight,bool braced=false){
+        if(!(weight>0&&weight<=1&&fingers.len()>.99f&&fingers.len()<1.01f&&
+             target.len()>.99f&&target.len()<1.01f))return {};
+        const V fore=(wrist-elbow).unit(),p=offset.unit();
+        fingers=fingers.unit();target=target.unit();
+        const V across=cross(fingers,target);
+        const float sine=across.len(),cosine=dot(fingers,target);
+        if(!(sine>.0001f&&cosine>-.98f))return {};
+        weight*=cap((cosine+.98f)/.12f);
+        const V normal=across.unit();
+        // A turn toward the haft leaves a free roll around it. Bias this
+        // roll toward the forearm. It vanishes at a parallel projection.
+        const float angle=atan2f(sine,cosine);
+        const V aligned=turn(p,normal,angle);
+        const V guide=mix(fore,p,.30f);
+        const float along=dot(aligned,guide)-dot(aligned,target)*dot(guide,target);
+        // Facing across the guard, spend more of the same angular budget
+        // on forearm roll. Ease through zero even for opposite projections.
+        const float opposed=braced?cap(-2*along):0,bound=1+.45f*opposed;
+        const float rollToArm=atan2f(dot(target,cross(aligned,guide)),fmaxf(braced?.25f:.20f,along));
+        const float twist=cap(rollToArm*(1+opposed),-bound,bound)*cap(angle*1.5f);
+        const float sc=sinf(.5f*angle),cc=cosf(.5f*angle),st=sinf(.5f*twist),ct=cosf(.5f*twist);
+        const V spin=normal*(sc*ct)+target*(st*cc)+cross(target,normal)*(st*sc);
+        if(spin.len()<=.0001f)return {};
+        const V axis=spin.unit();
+        const float limit=1.48f*weight;
+        const float desired=fminf(limit,2*atan2f(spin.len(),ct*cc)*weight);
+        GripFit best=place(shoulder,elbow,wrist,offset,axis,desired);
+        best.finish(fingers,target,weight,1.25f);
+        return best;
+    }
+    // Roll about the palm radius leaves all three joint centres in place.
+    void finish(V fingers,V target,float weight,float gain){
+        if(!(palm.len()>.99f&&weight>0&&weight<=1&&gain>0&&sweep<=1.48f*weight))return;
+        const float budget=fminf(1.48f*weight-sweep,.70f*weight);
+        const V aim=turn(fingers,axis,sweep);
+        roll=cap(gain*weight*dot(palm,cross(aim,target)),-budget,budget);
+        ready=sweep+fabsf(roll)>.0001f;
+    }
+    // The palm is now fixed. The remaining degree of freedom is rotation
+    // about shoulder -> wrist. Bring a flared elbow in without pulling the
+    // shoulder inward or moving either end of the chain.
+    void tuck(V shoulder,V elbow,V wrist,V offset,float side){
+        const float a=(elbow-shoulder).len(),b=(wrist-elbow).len();
+        if(!(a>12&&a<52&&b>12&&b<52&&offset.len()>7&&offset.len()<10))return;
+        const V before=ready?joint:elbow,tip=ready?end:wrist,p=ready?palm:offset.unit();
+        const float wide=cap((side*(before.y-shoulder.y)-10)/7);
+        const float travel=cap(6-(before-elbow).len(),0,4.5f);
+        if(!(wide*travel>.001f&&(tip-shoulder).len()>1))return;
+        const V line=(tip-shoulder).unit(),base=shoulder+line*dot(line,before-shoulder);
+        const V pole=before-base;
+        if(pole.len()<.1f)return;
+        const float pull=cap(-side*cross(line,pole.unit()).y*1.5f,-1,1);
+        const float minDot=fminf(.5f,dot(p,(tip-before).unit())-.0001f);
+        const float bias=cap(travel*wide*pull/pole.len(),-.30f,.30f);
+        if(fabsf(bias)<=.001f)return;
+        const auto canBend=[&](float t){
+            const V next=base+turn(pole,line,bias*t);
+            if(side*(next.y-before.y)>=0||dot(p,(tip-next).unit())<minDot)return false;
+            if(!ready){axis=palm=p;end=tip;sweep=roll=0;}
+            joint=next;ready=true;
+            return true;
+        };
+        if(canBend(1))return;
+        float lo=0,hi=1;
+        for(int i=0;i<6;++i){
+            const float mid=.5f*(lo+hi);
+            if(canBend(mid))lo=mid;
+            else hi=mid;
+        }
+    }
+};
+// The game thread owns the attached components. Only this small value crosses
+// into Evaluate. The contact frame and the shield normal stay with Weapons.
+struct GripAim {
+    V offset{},axis{};
+    float weight=0;
+    bool cutting=false,braced=false;
+    static GripAim read(V local,V direction,bool left,const PerformanceCue& cue,
+                        int current,int previous,float blend,float stride){
+        using B=BossEntrance;
+        if(!(local.len()>7&&local.len()<10&&direction.len()>.99f&&direction.len()<1.01f&&
+             current>=B::Idle&&current<=B::Guard&&blend>=0&&blend<=1&&stride>=0&&stride<=1)||
+             cue.recovery()||cue.gesture()||cue.crawlStrike||(left&&cue.lostShieldArm))return {};
+        GripAim result{local,direction.unit(),1};
+        result.cutting=!left&&cue.attack!=AttackMotion::Line::None&&cue.attack!=AttackMotion::Line::Shield;
+        result.braced=left&&cue.attack==AttackMotion::Line::None;
+        if(left||cue.attack!=AttackMotion::Line::None)return result;
+        // Never feed the last wrist direction back into the same E07 take.
+        // On a lunge the arm supplies the reach that the haft alone cannot.
+        if(current==B::Walk&&previous==B::Idle&&cue.clip==7&&cue.loop&&cue.mass==0)return {local,result.axis,0};
+        const V point=V{1,.04f,.12f}.unit();
+        if(previous==B::Walk){
+            if(current==B::Lunge&&cue.clip==13)return {local,point,B::ease(cue.phase/.32f)};
+            if((current==B::Cut&&(cue.clip==10||cue.clip==11))||
+               (current==B::HeavyCut&&cue.clip==12)||
+               (current==B::Guard&&cue.clip<0&&cue.guard.take<0))return {local,result.axis,0};
+        }
+        if(current==B::Idle&&previous>=B::Cut&&previous<=B::Guard&&cue.clip<0&&
+           fabsf(stride-.85f*blend)<.00001f){
+            if(previous==B::Lunge)result.axis=mix(point,result.axis,blend).unit();
+            else result.weight=blend;
+        }
+        return result;
+    }
+};
 } // namespace Sand
 
 #ifndef BBAEBIUS_STRIDE_TEST
@@ -453,6 +630,20 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::StrideWarp Gait;
     Sand::CrawlArm LowArm;
     Sand::HurtBlend Hurt;
+    Sand::GripAim WeaponHand,ShieldHand;
+    // Multiple evaluations in one update read the same prior rotation.
+    // A missing grip or hitch breaks the history. 30 rad/s allows just
+    // over the measured 26 deg guard transition in one 60 Hz frame.
+    struct FGripHistory {
+        FQuat Previous=FQuat::Identity,Current=FQuat::Identity;
+        double Step=-1;
+        bool Sampled=false;
+        void Begin(float Dt){
+            Previous=Current;
+            Step=Sampled&&Dt>=0&&Dt<=.05f?30.*Dt:-1.;
+            Sampled=false;
+        }
+    } WeaponHistory,ShieldHistory;
     UAnimSequence* HurtBase=nullptr;
     Sand::SaddleAction Saddle;
     FReinPose Rein;
@@ -471,6 +662,8 @@ struct FCastProxy final : FAnimInstanceProxy {
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
+        WeaponHand={};ShieldHand={};
+        WeaponHistory.Begin(Dt);ShieldHistory.Begin(Dt);
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
         if(State->Branch!=INDEX_NONE){
@@ -524,6 +717,27 @@ struct FCastProxy final : FAnimInstanceProxy {
         Crawl*=Free;Ready*=Free;Down*=Free;
         LowArm=Sand::CrawlArm::sample(Cue,Body.active&&Body.low&&Body.support.grounded&&
             Crawl>.5f&&Seat<=0&&SealHand<=0,Body.shieldArm);
+        if(!Body.active||Body.low||Body.oneLeg||Body.reaction.active||Hurt.entering||Hurt.leaving||
+           State->Drive.mounted||Seat>0||Crowd>0||Crawl>0||Oath>0||SealHand>0||
+           State->Current>Sand::BossEntrance::Guard||!Skin->GetSkeletalMeshAsset()||
+           Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()!=65)return;
+        // Read the actual C12 attachments on the game thread. A hidden,
+        // detached, flexibly mounted or untagged prop has no grip target.
+        auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
+        for(const USceneComponent* Item:Skin->GetAttachChildren()){
+            if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||!Item->IsUsingAbsoluteRotation())continue;
+            const FName Socket=Item->GetAttachSocketName();
+            const bool Left=Socket==TEXT("hand_l");
+            if((!Left&&Socket!=TEXT("hand_r"))||
+               !Item->ComponentHasTag(Left?TEXT("ArenaShieldGrip"):TEXT("ArenaWeaponGrip"))||
+               (Left&&(!Body.shieldArm||Body.release>.001f))||SupportPose.side[Left?0:1].reach>.001f||
+               Skin->IsBoneHiddenByName(Socket)||Skin->IsBoneHiddenByName(Left?TEXT("lowerarm_l"):TEXT("lowerarm_r"))||
+               Skin->IsBoneHiddenByName(Left?TEXT("upperarm_l"):TEXT("upperarm_r")))continue;
+            const auto Along=Left?-Item->GetRightVector():Item->GetUpVector();
+            const auto Axis=Skin->GetComponentTransform().InverseTransformVectorNoScale(Along);
+            (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
+                Left,Cue,State->Current,State->Previous,State->Mix,State->Stride);
+        }
     }
     virtual void PostEvaluate(UAnimInstance* In) override{
         FAnimInstanceProxy::PostEvaluate(In);
@@ -584,6 +798,74 @@ struct FCastProxy final : FAnimInstanceProxy {
         FVector Previous=(Local(Root+2)*Lower).GetLocation();
         Align(Lower,Previous-Lower.GetLocation(),End-Lower.GetLocation());
         Local(Root+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
+    }
+    static void SeatGrip(FPoseContext& Out,int Root,const Sand::GripAim& Aim,FGripHistory& History,
+                         const Sand::GripAim* Blade=nullptr){
+        if(!(Aim.offset.len()>7)||Out.Pose.GetNumBones()!=65)return;
+        auto Local=[&](int Id)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(Id)];};
+        auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
+        auto Vector=[](Sand::V P){return FVector(P.x,P.y,P.z);};
+        const auto Chest=Local(2)*Local(1)*Local(0);
+        const auto Parent=Local(Root-1)*Chest;
+        const auto Arm=Local(Root)*Parent,Forearm=Local(Root+1)*Arm,Hand=Local(Root+2)*Forearm;
+        const auto Shoulder=Arm.GetLocation(),Elbow=Forearm.GetLocation(),Wrist=Hand.GetLocation();
+        const auto Offset=Vector(Aim.offset),Pivot=Hand.TransformPosition(Offset);
+        float Weight=Aim.weight;
+        if(Blade&&Blade->cutting){
+            const auto Right=Local(8)*Local(7)*Local(6)*Local(5)*Chest;
+            const auto Grip=Right.TransformPosition(Vector(Blade->offset));
+            Weight*=Sand::GripFit::room(Point(Grip),Point(Wrist),Blade->axis);
+        }
+        const auto Fingers=Point(Hand.TransformVectorNoScale(FVector::ForwardVector));
+        auto Fit=Sand::GripFit::fit(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),
+            Fingers,Aim.axis,Weight,Aim.braced);
+        History.Current=Hand.GetRotation();History.Sampled=true;
+        auto RotateHand=[&](const Sand::GripFit& Q){
+            return (FQuat(Vector(Q.palm),Q.roll)*FQuat(Vector(Q.axis),Q.sweep)).GetNormalized();
+        };
+        if(History.Step>=0&&Fit.ready){
+            const FQuat Want=RotateHand(Fit)*History.Current;
+            const double Dot=FMath::Abs(History.Previous|Want);
+            const double Angle=2.*FMath::Acos(FMath::Min(1.,Dot));
+            if(Angle>History.Step&&Angle>.0001){
+                // A rapid change of roll can coincide with a fast cut.
+                // Re-solve the shorter arc to keep the held pivot fixed.
+                const auto Goal=FQuat::Slerp(History.Previous,Want,History.Step/Angle).GetNormalized();
+                const auto Delta=Goal*History.Current.Inverse();
+                const Sand::V Axis=Point(FVector(Delta.X,Delta.Y,Delta.Z))*(Delta.W<0?-1.f:1.f);
+                const float Turn=fminf(1.48f*Weight,2*atan2f(Axis.len(),fabsf(float(Delta.W))));
+                auto Short=Sand::GripFit::place(Point(Shoulder),Point(Elbow),Point(Wrist),
+                    Point(Pivot-Wrist),Axis.unit(),Turn);
+                if(Short.ready){
+                    Short.finish(Fingers,Point(Goal.RotateVector(FVector::ForwardVector)),Weight,1);
+                    if(FMath::Abs(History.Previous|(RotateHand(Short)*History.Current))>Dot)Fit=Short;
+                }
+            }
+        }
+        Fit.tuck(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),Root==13?-1.f:1.f);
+        if(!Fit.ready)return;
+        const auto NewUpper=(Vector(Fit.joint)-Shoulder).GetSafeNormal();
+        const auto NewLower=(Vector(Fit.end)-Vector(Fit.joint)).GetSafeNormal();
+        const auto DU=FQuat::FindBetweenNormals((Elbow-Shoulder).GetSafeNormal(),NewUpper);
+        const auto DL=FQuat::FindBetweenNormals((Wrist-Elbow).GetSafeNormal(),NewLower);
+        const auto DH=RotateHand(Fit);
+        // Share pronation with the forearm about its new axis. This cannot
+        // move the elbow, wrist or socket, even under a rotated pelvis.
+        const FQuat Diff=DH*DL.Inverse();
+        const double Spin=FMath::Clamp(2.*FMath::Atan2(NewLower|FVector(Diff.X,Diff.Y,Diff.Z),Diff.W),-1.04,1.04);
+        const FQuat U=(DU*Arm.GetRotation()).GetNormalized();
+        const FQuat L=(FQuat(NewLower,Spin)*DL*Forearm.GetRotation()).GetNormalized();
+        const FQuat H=(DH*Hand.GetRotation()).GetNormalized();
+        auto Upper=Local(Root),Lower=Local(Root+1),Tip=Local(Root+2);
+        Upper.SetRotation((Parent.GetRotation().Inverse()*U).GetNormalized());
+        Lower.SetRotation((U.Inverse()*L).GetNormalized());
+        Tip.SetRotation((L.Inverse()*H).GetNormalized());
+        // Commit all three local rotations together, only after checking
+        // the actual socket transform, including scale, to 0.2 mm.
+        const auto Check=Tip*(Lower*(Upper*Parent));
+        if(!((Check.TransformPosition(Offset)-Pivot).SizeSquared()<=.02*.02))return;
+        Local(Root)=Upper;Local(Root+1)=Lower;Local(Root+2)=Tip;
+        History.Current=H;
     }
     // Preserve the captured wrist/sole orientation in component space.
     // Use the lengths of the animated rig for both segments.
@@ -1066,6 +1348,8 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bone(8).SetRotation(FQuat::Slerp(Bone(8).GetRotation(),Arm.GetRotation().Inverse()*Grip,
                 double(SealHand)).GetNormalized());
         }
+        SeatGrip(Out,6,WeaponHand,WeaponHistory);
+        SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
         return true;
     }
 };
