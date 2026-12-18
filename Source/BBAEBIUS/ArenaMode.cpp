@@ -8,6 +8,7 @@
 #include "Terraces.h"
 #include "ArenaAudio.h"
 #include "ArenaMix.h"
+#include "SceneVoices.h"
 #include "Prologue.h"
 #include "FolioControls.h"
 #include "FrameHistory.h"
@@ -94,6 +95,7 @@ int ReadButtons(APlayerController* PC)
 #include "FieldCamera.inl"
 #include "ArenaStage.inl"
 #include "RollingStones.inl"
+#include "CrowdStoneView.inl"
 #include "ArenaTracks.inl"
 #include "MountedContact.h"
 #include "CameraTuning.h"
@@ -509,6 +511,7 @@ struct FArenaRuntime
     Sand::StoryEntrance Arrival;
     FContractSet Chamber;
 #include "StoryCamera.inl"
+#include "SoundStage.inl"
     TSharedPtr<const FCompositeFont> BookFace;
     Folio::Link Hover=Folio::Link::NoneHere;
     static constexpr Folio::Area TitleSettings{340,636,200,46};
@@ -609,7 +612,8 @@ struct FArenaRuntime
 #include "ArmoryCheck.inl"
 #include "ImpactCheck.inl"
 #include "ShieldCheck.inl"
-    bool Verify=ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+#include "StandCheck.inl"
+    bool Verify=StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -1295,7 +1299,7 @@ struct FArenaRuntime
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1437,6 +1441,7 @@ struct FArenaRuntime
     // directions come from the same simulation step used for the camera.
     void Audio(USoundWaveProcedural* Wave)
     {
+        SceneSound();
         if(EndingAudio.Pump(Wave,Curtain,Paused,Muted))return;
         Mixer.bed.scene(Mixer.ready,Arrival.active()?Arrival.age():-1.f);
         if(InArmory()){
@@ -1464,6 +1469,8 @@ struct FArenaRuntime
         }
         Transition=false;
 #if !UE_BUILD_SHIPPING
+        if(StandMix())return;
+        if(RideFilm){RideMix();return;}
         const bool ImpactMovie=ImpactCheck&&ImpactFilm&&CheckFrame>0&&CheckFrame<=3*ImpactFrames;
         const bool ShieldMovie=ShieldCheck&&ShieldFilm&&CheckFrame>0;
         const bool ShopMovie=ShopTest&&ShopFilm&&CheckFrame>0&&CheckFrame<=840;
@@ -1477,6 +1484,7 @@ struct FArenaRuntime
             for(int Remain=Frames;Remain>0;Remain-=512){
                 const int N=FMath::Min(Remain,512);
                 Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
+                MixVoices(ProbePCM,N);
                 if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie)
                     ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
                 if(Arrival.shot==Sand::StoryEntrance::Shot::Horn){
@@ -1494,9 +1502,14 @@ struct FArenaRuntime
             return;
         }
 #endif
-        while(Wave->GetAvailableAudioByteCount()<12288){
+        if(SilentDevice){
+            MixVoices(nullptr,Verify||InputTest?800:FMath::RoundToInt(FrameStep*48000));
+            return;
+        }
+        while(Wave->GetAvailableAudioByteCount()<Sand::ArenaMix::QueueBytes){
             int16 Samples[1024];
             Mixer.render(Samples,512,Duel.cheer,Title,Duel.phase,Paused,Muted);
+            MixVoices(Samples,512);
             Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples),sizeof(Samples));
         }
     }
@@ -1642,6 +1655,7 @@ void AArenaHUD::BeginPlay()
     if(FFileHelper::LoadFileToArray(Bytes,*Bank)&&Runtime->Mixer.load(Bytes.GetData(),Bytes.Num())){
         UE_LOG(LogTemp,Display,TEXT("ARENA_FOLEY takes=%d hz=%d"),Sand::CloseFoley::Count,Sand::CloseFoley::Rate);
     }else{UE_LOG(LogTemp,Warning,TEXT("No valid Close.fol - using the procedural bed."));}
+    Runtime->LoadTracks();
     CrowdSound->SetSampleRate(Sand::CloseFoley::Rate);
     CrowdSound->NumChannels=2;
     CrowdSound->Duration=INDEFINITELY_LOOPING_DURATION;
@@ -1960,7 +1974,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }else Runtime->Blade.cancel();
     Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
     Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
-    Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title);
+    Runtime->Spectators.step(Game,Runtime->InputTest?1.f/60:Dt,Runtime->Title,
+        !Runtime->Arrival.active()&&!ShowingBoss,&Runtime->Gravel.Floor);
+    Runtime->CrowdStones.Update(Runtime->Spectators,Runtime->Gravel);
+    Runtime->SpectatorSound();
     Runtime->Gallery.React(Runtime->Clock,Runtime->Spectators,Game);
     Runtime->FrontRow.Update(GetWorld(),Game,Runtime->Spectators,Runtime->Clock,Runtime->Title);
     Runtime->Petals.size=0;
@@ -2109,11 +2126,15 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
     }
 #if !UE_BUILD_SHIPPING
-    if(Runtime->Cards||Runtime->ShieldCheck||Runtime->ImpactCheck||Runtime->Technical||Runtime->Tour)
+    if(Runtime->StandCheck||Runtime->Cards||Runtime->ShieldCheck||Runtime->ImpactCheck||Runtime->Technical||Runtime->Tour)
         ViewCamera->GateOffset=FVector2D::ZeroVector;
     if(Runtime->Cards)Runtime->CardView(Rival,Eye,Aim,Lens,Post);
     if(Runtime->ShieldCheck)Runtime->ShieldView(Eye,Aim,Lens,Post);
     if(Runtime->ImpactCheck)Runtime->ImpactView(Eye,Aim,Lens,Post);
+    if(Runtime->StandCheck){
+        Runtime->StandView(Eye,Aim,Lens,Post);
+        Runtime->StandObserve(Runtime->KingSpeaking(),Runtime->CrowdStones.Rendered);
+    }
     if(Runtime->Technical)Runtime->TrialView(Rival,Eye,Aim,Lens,Post);
     if(Runtime->Tour){
         int N=Runtime->CheckFrame;
@@ -2246,6 +2267,24 @@ void AArenaHUD::DrawHUD()
         DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
         return;
     }
+    const auto Spoken=R.Track.voices.caption();
+    const FString SpokenLine=R.CueText(Spoken.text);
+    const FString Speaker=R.CueText(Spoken.speaker);
+    auto Say=[&](const FString& Name,const FString& LineText,float Y){
+        const int Length=LineText.Len();
+        if(!Length)return;
+        const bool Split=Length>38;
+        int Cut=Split?FMath::Min(44,Length/2):Length;
+        if(Split){
+            const int Middle=Cut;
+            while(Cut>Middle-7&&LineText[Cut]!=TCHAR(' '))--Cut;
+            if(Cut<=Middle-7)Cut=Middle;
+        }
+        const float Start=Y-(Split?30.f:0.f);
+        if(!Name.IsEmpty())Text(Name,720,Start-34,16,Gold);
+        Text(LineText.Left(Cut),720,Start,21,Paper);
+        if(Split)Text(LineText.Mid(Cut).TrimStart(),720,Y,21,Paper);
+    };
     if(R.Arrival.active()&&R.Paused){
         Illumination::DrawMenu(*this,Canvas,Pigments,BookCanvasFont,R);
         return;
@@ -2264,10 +2303,11 @@ void AArenaHUD::DrawHUD()
         }
         if(ShotId==Shot::King||ShotId==Shot::Oath){
             const bool King=ShotId==Shot::King;
-            Text(King?TEXT("왕"):TEXT("배민우"),720,663,16,Gold);
-            Text(King?TEXT("내 검투사가 되겠느냐?  정상에 오르면 자유를 주마."):
-                TEXT("계약하겠습니다.  꼭 지켜야 할 약속이 있습니다."),720,699,20,Paper);
-        }
+            const FString Fallback=King?TEXT("내 검투사가 되겠느냐?  정상에 오르면 자유를 주마."):
+                TEXT("계약하겠습니다.  꼭 지켜야 할 약속이 있습니다.");
+            Say(Speaker.IsEmpty()?FString(King?TEXT("왕"):TEXT("배민우")):Speaker,
+                SpokenLine.IsEmpty()?Fallback:SpokenLine,699);
+        }else if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,ShotId==Shot::Prepare?618:695);
         if(ShotId==Shot::Seal&&R.Arrival.stamps)Text(TEXT("왕의 인장이 계약서에 찍혔다."),720,691,17,Paper);
         if(ShotId==Shot::Prepare)Text(TEXT("콜로세움    ·    서문"),720,687,18,Paper);
         if(ShotId==Shot::Rival||ShotId==Shot::Minwoo){
@@ -2295,6 +2335,7 @@ void AArenaHUD::DrawHUD()
     }
     if(!R.Paused&&R.Boss.active()){
         if(R.Boss.time>=R.Boss.plan().announce)Text(FString(R.Boss.title()),720,683,28,Paper);
+        if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,747);
         Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
         return;
     }
@@ -2311,6 +2352,18 @@ void AArenaHUD::DrawHUD()
     if(G.phase==Sand::Reward&&G.wait>.57f){
         DrawRect(C(0,0,0,Sand::Shop::Visit::ease((G.wait-.57f)/.28f)),0,0,W,H);
         return;
+    }
+    if(R.KingSpeaking()||!SpokenLine.IsEmpty()){
+        const bool Royal=R.KingSpeaking();
+        const FString Words=SpokenLine.IsEmpty()?FString(UTF8_TO_TCHAR(R.Track.prompt)):SpokenLine;
+        const FString Who=Royal&&Speaker.IsEmpty()?FString(TEXT("왕")):Speaker;
+        const float Base=R.ShowDebug?644.f:671.f;
+        const float Top=Base-76.f-(Words.Len()>38?30:0);
+        for(int I=0;I<21;++I){
+            const float V=(I+.5f)/21.f;
+            Box(-480,Top+I*6.f,2400.f,6.2f,C(.006f,.004f,.003f,.58f*FMath::Sin(V*PI)));
+        }
+        Say(Who,Words,Base);
     }
     const TCHAR* Ranks[]={TEXT("NOVICIUS"),TEXT("TIRO"),TEXT("GLADIATOR"),TEXT("VETERANUS"),TEXT("PRIMUS PALUS")};
     const TCHAR* Titles[]={TEXT("훈련생"),TEXT("신인 검투사"),TEXT("일반 검투사"),TEXT("유명 검투사"),TEXT("최고 검투사")};
