@@ -3,7 +3,7 @@
 #endif
 #include <cassert>
 #include <cstdio>
-#include "../Source/BBAEBIUS/Prologue.h"
+#include "../Source/BBAEBIUS/FolioControls.h"
 
 using Story=Sand::Prologue;
 using Event=Story::Event;
@@ -48,13 +48,28 @@ static void playback(int hz,int reason){
     assert(!flow.failed&&!flow.ended&&flow.position==0);
 }
 int main(){
-    assert(Story::hit(365,562,1440,810));
-    assert(Story::hit(365*2,562*2,2880,1620));
-    assert(Story::hit(925,750,2800,1080)); // horizontal offset
-    assert(Story::hit(365,697,1440,1080)); // vertical offset
-    assert(!Story::hit(365,562,1440,1080));
+    using namespace Folio;
+    assert(Story::hit(340,436,1440,810));
+    assert(Story::hit(680,872,2880,1620));
+    assert(Story::hit(893,582,2800,1080));
+    assert(Story::hit(340,571,1440,1080));
+    assert(!Story::hit(340,436,1440,1080));
     assert(!Story::hit(0,0,0,0));
-    assert(!Story::hit(167,562,1440,810));
+    assert(!Story::hit(139,436,1440,810));
+    assert(!Story::hit(340,562,1440,810));
+    assert(hit(Page::Front,224,512,1440,810)==Link::Level);
+    assert(hit(Page::Front,974,1456,2880,1620)==Link::Help);
+    assert(hit(Page::Front,1341,753,1440,810)==Link::Exit);
+    assert(hit(Page::Pause,859,621,1440,810)==Link::Home);
+    assert(hit(Page::Confirm,593,465,1440,810)==Link::Resume);
+    assert(hit(Page::Confirm,850,465,1440,810)==Link::Cancel);
+    for(int i=0;i<3;++i){
+        Area a=prize(i);
+        assert(hit(Page::Prize,440+a.x*4/3,a.y*4/3,2800,1080)==awards[i]);
+        assert(hit(Page::Outside,a.x,a.y,1440,810)==Link::NoneHere);
+    }
+    assert(hit(Page::Defeat,720,570,1440,810)==Link::Again);
+    assert(hit(Page::Prize,720,0,0,0)==Link::NoneHere);
     for(int hz=24;hz<=144;hz+=6)
         for(int reason=0;reason<5;reason++)playback(hz,reason);
     puts("Story input, fades, completion, skip, failure, stalls and replay OK (24-144 Hz).");

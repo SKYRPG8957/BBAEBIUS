@@ -4,6 +4,13 @@
 #include "Terraces.h"
 #include "ArenaAudio.h"
 #include "Prologue.h"
+#include "FolioControls.h"
+#include "ImageUtils.h"
+#include "Engine/Texture2D.h"
+#include "Fonts/CompositeFont.h"
+#include "Fonts/SlateFontInfo.h"
+#include "Fonts/FontMeasure.h"
+#include "Framework/Application/SlateApplication.h"
 #include "MediaPlayer.h"
 #include "MediaTexture.h"
 #include "MediaSoundComponent.h"
@@ -113,6 +120,20 @@ struct FArenaRuntime
     bool Title=true, Paused=false, Muted=false, Help=false, Confirm=false;
     Sand::Prologue Story;
     bool OverStory=false;
+    TSharedPtr<const FCompositeFont> BookFace;
+    Folio::Link Hover=Folio::Link::NoneHere;
+    Folio::Page Menu() const {
+        using Page=Folio::Page;
+        if(Confirm)return Page::Confirm;
+        if(Help)return Page::Manual;
+        if(Paused)return Page::Pause;
+        if(Title)return Page::Front;
+        if(Duel.wait<.85f)return Page::Outside;
+        if(Duel.phase==Sand::Reward)return Page::Prize;
+        if(Duel.phase==Sand::Champion)return Page::Crown;
+        if(Duel.phase==Sand::Defeat)return Page::Defeat;
+        return Page::Outside;
+    }
     int BlockedButtons=0;
     void EnterDuel(int Held){
         Title=Paused=false;
@@ -299,10 +320,35 @@ struct FArenaRuntime
 #if !UE_BUILD_SHIPPING
         if(InputTest){Dt=1.f/60;TestController(PC);}
 #endif
-        auto Press=[&](const FKey& Key){return PC->WasInputKeyJustPressed(Key);};
+        using Link=Folio::Link;
+        Hover=Link::NoneHere;
+        if(!Verify&&!InputTest&&!Reel&&Menu()!=Folio::Page::Outside){
+            int32 ViewW=0,ViewH=0;
+            float Mx=0,My=0;
+            PC->GetViewportSize(ViewW,ViewH);
+            if(PC->GetMousePosition(Mx,My))Hover=Folio::hit(Menu(),Mx,My,ViewW,ViewH);
+        }
+        const Link Click=PC->WasInputKeyJustPressed(EKeys::LeftMouseButton)?Hover:Link::NoneHere;
+        auto Press=[&](const FKey& Key){
+            if(PC->WasInputKeyJustPressed(Key))return true;
+            switch(Click){
+                case Link::Level:return Key==EKeys::Tab;
+                case Link::Sound:return Key==EKeys::M;
+                case Link::Help:return Key==EKeys::F1;
+                case Link::Exit:case Link::Cancel:return Key==EKeys::Escape;
+                case Link::Resume:return Key==EKeys::Enter;
+                case Link::Home:return Key==EKeys::T;
+                default:return false;
+            }
+        };
         int Keys=ReadButtons(PC);
         BlockedButtons&=Keys;
+        if(Click!=Link::NoneHere)BlockedButtons|=Sand::Light;
         Keys&=~BlockedButtons;
+        if(Click==Link::Sword)Keys|=Sand::One;
+        if(Click==Link::Armour)Keys|=Sand::Two;
+        if(Click==Link::Helm)Keys|=Sand::Three;
+        if(Click==Link::Again)Keys|=Sand::Restart;
         if(!Video.Set||Press(EKeys::F5)){
             if(Video.Set)Video.Mode=(Video.Mode+1)%4;
             int32 Width,Height; PC->GetViewportSize(Width,Height);
@@ -443,6 +489,13 @@ void AArenaHUD::BeginPlay()
     Super::BeginPlay();
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
+    const FString Pages=FPaths::ProjectContentDir()/TEXT("Manuscript");
+    Pigments=FImageUtils::ImportFileAsTexture2D(Pages/TEXT("Pigments.png"));
+    const FString FontFile=Pages/TEXT("Chronicle.ttf");
+    if(IFileManager::Get().FileExists(*FontFile))
+        Runtime->BookFace=MakeShared<FCompositeFont>(FName(TEXT("Regular")),FontFile,EFontHinting::AutoLight,EFontLoadingPolicy::LazyLoad);
+    if(!Pigments||!Runtime->BookFace)
+        UE_LOG(LogTemp,Warning,TEXT("Manuscript art missing. Check Content/Manuscript staging."));
     Runtime->Duel.field=true;
 #if !UE_BUILD_SHIPPING
     if(Runtime->InputTest||Runtime->Injury)Runtime->Duel.field=false;
@@ -621,10 +674,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Super::Tick(DeltaSeconds);
     if(!Runtime || !PlayerOwner)return;
     auto& Game=Runtime->Duel;
-    bool WasTitle=Runtime->Title;
     if(TickPrologue(DeltaSeconds))return;
     if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
-    if(!WasTitle&&Runtime->Title&&!Runtime->InputTest)TitleCursor(true);
+    const bool MouseMenu=!Runtime->Story.active()&&!Runtime->InputTest&&!Runtime->Verify&&!Runtime->Reel
+        &&Runtime->Menu()!=Folio::Page::Outside;
+    if(MouseMenu!=bool(PlayerOwner->bShowMouseCursor))TitleCursor(MouseMenu);
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
         if(Runtime->Slow>0)MotionRate=.26f;
@@ -756,244 +810,4 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Audio(CrowdSound);
 }
 
-void AArenaHUD::DrawHUD()
-{
-    Super::DrawHUD();
-    if(!Canvas || !Runtime)return;
-    auto& R=*Runtime;
-#if !UE_BUILD_SHIPPING
-    if(R.Tour)return;
-#endif
-    const auto& G=R.Duel;
-    float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
-    if(S<=0)return;
-    float X0=(W-1440*S)*.5f, Y0=(H-810*S)*.5f;
-    using C=FLinearColor;
-    const C Paper(1,.92f,.75f),Gold(.88f,.64f,.32f),Ink(.011f,.009f,.013f,.94f),
-        Ash(.68f,.65f,.61f),Red(.59f,.072f,.048f),Wine(.14f,.016f,.012f,.87f),Blue(.19f,.48f,.49f);
-    auto Text=[&](const FString& T,float X,float Y,float Size,C Color,bool Center=true){
-        auto Font=UEngine::GetLargeFont()->GetLegacySlateFontInfo();
-        Font.Size=FMath::Max(8.f,Size*S);
-        if(Size>=18)Font.TypefaceFontName=FName(TEXT("Bold"));
-        FCanvasTextItem Item(FVector2D(X0+X*S,Y0+Y*S),FText::FromString(T),Font,Color);
-        Item.bCentreX=Center;
-        Item.bCentreY=true;
-        Item.EnableShadow(C(0,0,0,.75f),FVector2D(1,1));
-        Canvas->DrawItem(Item);
-    };
-    auto Box=[&](float X,float Y,float DX,float DY,C Color){
-        DrawRect(Color,X0+X*S,Y0+Y*S,DX*S,DY*S);
-    };
-    auto Line=[&](float A,float B,float U,float V,C Color,float Size=1.5f){
-        DrawLine(X0+A*S,Y0+B*S,X0+U*S,Y0+V*S,Color,Size*S);
-    };
-    auto Seal=[&](float X,float Y,float K){
-        for(float D=-1;D<=1;D+=2){
-            float A=X,B=Y+K*25;
-            for(int I=0;I<10;++I){
-                float T=.22f*(I+1);
-                float U=X+D*K*31*sinf(T),V=Y+K*(30*cosf(T)-5);
-                Line(A,B,U,V,Gold,1.6f*K);
-                Line(U,V,U+D*K*(9*cosf(T)+6*sinf(T)),V+K*(7*cosf(T)-11*sinf(T)),Gold,3.6f*K);
-                A=U;B=V;
-            }
-            Line(X,Y-20*K,X+D*10*K,Y,Gold,3*K);
-            Line(X,Y+13*K,X+D*10*K,Y,Gold,3*K);
-        }
-    };
-    auto Panel=[&](float X,float Y,float DX,float DY){
-        Box(X,Y,DX,DY,Ink);
-        Box(X,Y,DX,2,Gold);Box(X,Y+DY-2,DX,2,Gold);
-    };
-    auto Settings=[&](float X,float Y){
-        Text(FString::Printf(TEXT("M   소리 %s       ◀  감도 %d  ▶       F1   조작법"),R.Muted?TEXT("꺼짐"):TEXT("켜짐"),R.Sens),X,Y,13,Ash);
-    };
-    const TCHAR* Names[]={TEXT("마르쿠스 아틸리우스"),TEXT("켈라두스"),TEXT("우르비쿠스"),TEXT("힐라루스"),TEXT("플람마")};
-    using StoryStage=Sand::Prologue::Stage;
-    if(R.Story.stage==StoryStage::Playing||R.Story.stage==StoryStage::FadeOut){
-        DrawRect(C::Black,0,0,W,H);
-        if(StoryTexture&&R.Story.position>0.){
-            DrawTexture(StoryTexture,X0,Y0,1440*S,810*S,0,0,1,1,C::White,BLEND_Opaque);
-        }
-        if(R.Story.position>.5&&R.Story.position<4.5)
-            Text(TEXT("ENTER   건너뛰기"),1322,774,13,Paper);
-        DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
-        return;
-    }
-    if(R.Story.stage==StoryStage::EnterArena){
-        DrawRect(C::Black,0,0,W,H*.087f);
-        DrawRect(C::Black,0,H*.913f,W,H*.087f);
-        DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
-        return;
-    }
-    if(R.ShowDebug||R.Paused){
-        Text(FString::Printf(TEXT("F5  %s  %.0f%%     F6  %s     %.1f m/s"),*R.Video.Label,R.Video.Percent,
-            G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음"),G.a.speed),720,792,12,Paper);
-    }
-    const TCHAR* Zones[]={TEXT("가슴"),TEXT("방패 팔"),TEXT("다리"),TEXT("머리")};
-    if(!R.Title && (R.Entrance>0 || (G.phase!=Sand::Fight && G.wait<.85f)) && !R.Paused){
-        float Amount=Sand::cap((R.Entrance>0?R.Entrance:.85f-G.wait)*4);
-        DrawRect(C::Black,0,0,W,H*.087f*Amount);
-        DrawRect(C::Black,0,H*(1-.087f*Amount),W,H*.087f*Amount);
-        if(R.Entrance>0){
-            Text(FString::Printf(TEXT("결 투    %02d     /     %s"),G.level,Names[G.style()]),720,739,17,Paper);
-            Text(TEXT("ENTER    건너뛰기"),1290,756,12,Ash);
-        }
-        return;
-    }
-    if(R.Title){
-        for(int I=0;I<96;I++){
-            float A=Sand::cap(1.34f-I*.016f)*.95f;
-            float LeftX=roundf(I*W/96);
-            DrawRect(C(.009f,.006f,.01f,A),LeftX,0,roundf((I+1)*W/96)-LeftX,H);
-        }
-        Seal(365,160,1.18f);
-        Text(TEXT("A C T    I      /      C O L O S S E U M"),365,232,14,Gold);
-        Text(TEXT("B B A E B I U S"),365,302,50,Paper);
-        Line(126,366,604,366,Gold);
-        Text(TEXT("배 민 우 의    콜 로 세 움"),365,405,21,Paper);
-        Text(G.veteran?TEXT("같은 부위를 반복해서 노리면 반격당합니다"):TEXT("다섯 검투사를 꺾고 월계관을 차지하라"),365,465,15,Ash);
-        using StoryButton=Sand::Prologue;
-        Box(StoryButton::X,StoryButton::Y,StoryButton::W,StoryButton::H,
-            R.OverStory?C(.27f,.115f,.037f,.82f):C(.045f,.036f,.029f,.63f));
-        Line(168,529,562,529,Gold,1);Line(168,596,562,596,Gold,1);
-        Text(TEXT("ENTER     스토리 시작"),365,562,20,R.OverStory?Gold:Paper);
-        Text(FString::Printf(TEXT("TAB   %s        /        최고 기록   %02d 연승"),G.veteran?TEXT("상급"):TEXT("일반"),R.Best[G.veteran]),365,639,15,Gold);
-        Settings(365,735);
-        Text(TEXT("ESC    종료"),1330,762,13,Paper);
-        Text(FString::Printf(TEXT("F5   %s     /     F6   날씨"),*R.Video.Label),365,773,11,Ash);
-        if(R.Story.stage==StoryStage::LeaveTitle)
-            DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
-    }else{
-        for(int I=0;I<42;I++){
-            float Top=roundf(Y0+I*4*S);
-            DrawRect(C(.008f,.005f,.01f,.86f*(1-I/42.f)),0,Top,W,roundf(Y0+(I+1)*4*S)-Top);
-        }
-        auto Bars=[&](const Sand::Fighter& F,float X,const FString& Name,bool RightSide){
-            Text(Name,X+222,42,18,Paper);
-            auto Fill=[&](float V,float Y,float DY,C Col){
-                Box(X-2,Y-2,448,DY+4,Ink);
-                Box(X+(RightSide?444*(1-V):0),Y,444*V,DY,Col);
-            };
-            Fill(F.hp/F.maxHp,68,13,Red);
-            Fill(F.guard*.01f,87,7,Gold);
-            Fill(F.breath*.01f,100,5,Blue);
-            FString Status;
-            if(F.crawling())Status+=TEXT("포복  ");
-            else if(F.trauma.falling())Status+=TEXT("넘어짐  ");
-            else if(F.trauma.grip>.53f&&!F.severed)Status+=TEXT("악력 저하  ");
-            else if(F.trauma.dizzy>.53f)Status+=TEXT("휘청임  ");
-            else if(F.trauma.limp>.53f&&!F.prone())Status+=TEXT("절뚝임  ");
-            if(F.bleed)Status+=TEXT("출혈  ");
-            if(F.lung)Status+=TEXT("호흡 곤란  ");
-            if(F.severed)Status+=TEXT("방패 상실  ");
-            if(F.ankle)Status+=TEXT("발목 손상  ");
-            if(F.legLost)Status+=TEXT("균형 상실  ");
-            if(F.broken)Status+=TEXT("가드 붕괴  ");
-            if(F.block)Status+=TEXT("방어  ");
-            if(F.stun)Status+=TEXT("기절  ");
-            if(F.warmth<99)Status+=FString::Printf(TEXT("체온 %.0f%%"),F.warmth);
-            if(!Status.IsEmpty()){
-                Box(X,111,444,29,C(0,0,0,.56f));
-                Text(Status,X+222,125,12,Paper);
-            }
-        };
-        Bars(G.a,65,TEXT("배민우"),false);
-        Bars(G.b,931,Names[G.style()],true);
-        Text(G.endless?TEXT("ENDLESS"):G.veteran?TEXT("VETERAN"):TEXT("D U E L"),720,38,14,Gold);
-        Text(FString::Printf(TEXT("%02d"),G.level),720,79,29,Paper);
-        for(int I=0;I<5;I++)Box(661+I*25,111,18,3,I<=G.style()?Gold:Ink);
-        if(G.phase==Sand::Fight){
-            if(G.distance()>6){
-                FVector2D Screen;
-                if(PlayerOwner->ProjectWorldLocationToScreen(WorldPoint(G.b.p)+FVector(0,0,216),Screen)){
-                    float X=(Screen.X-X0)/S,Y=(Screen.Y-Y0)/S;
-                    for(int D:{-1,1})Line(X+7*D,Y-9,X,Y,Gold,2);
-                    Text(FString::Printf(TEXT("%.0f m"),G.distance()),X,Y-25,13,Paper);
-                }
-            }
-            if(G.horseUnlocked())Text(G.a.mounted?TEXT("H   하마     Ctrl   천천히"):TEXT("H   군마 호출"),180,673,15,Gold);
-            if(G.climate.thunder>0&&G.climate.struck)Text(G.climate.struck==1?TEXT("낙뢰 피격"):TEXT("상대 낙뢰 피격"),720,214,18,Paper);
-            if(G.perfect>0)Text(TEXT("받아치기 성공"),720,175,20,Gold);
-            else if(G.countered>0)Text(TEXT("읽힌 공격   /   Q로 부위 변경"),720,175,18,Paper);
-            else if(G.b.swing>.38f){
-                const TCHAR* Moves[]={TEXT("베기"),TEXT("찌르기"),TEXT("휘두르기"),TEXT("강타"),TEXT("밀기"),TEXT("넘어뜨리기"),TEXT("그물")};
-                Box(584,158,272,43,Wine);
-                Text(FString::Printf(TEXT("%s   /   %s"),Moves[G.b.move],Zones[G.b.target]),720,178,16,Paper);
-                Box(584,199,272*(1-(G.b.swing-.38f)/G.b.wind),4,Gold);
-            }else if(R.Intro>0){
-                Text(G.level==Sand::FinalRound?TEXT("최종 결투"):TEXT("결투 시작"),720,181,22,Paper);
-            }
-            if(G.veteran && G.exposed==G.a.target && G.readCooldown<=0 && !G.b.severed && !G.opening){
-                Box(42,666,294,39,Wine);
-                Text(TEXT("상대가 이 부위를 경계 중"),189,685,14,Paper);
-            }
-            Sand::V Bearing=(G.b.p-G.a.p).unit();
-            if(!G.focused && Sand::dot(G.forward(),Bearing)<.52f){
-                float Side=Sand::dot(G.forward().right(),Bearing)>=0?1.f:-1.f;
-                float X=720+Side*652;
-                Line(X,395,X-Side*16,379,Gold,5);
-                Line(X,395,X-Side*16,411,Gold,5);
-                Box(X-49,427,98,31,Ink);
-                Text(TEXT("F   주시"),X,442,13,Paper);
-            }
-            if(G.a.flash>0)DrawRect(C(.7f,.012f,0,G.a.flash*.59f),0,0,W,H);
-            Box(42,708,294,65,Ink);
-            Box(42,708,4,65,Gold);
-            Text(FString::Printf(TEXT("Q    %s"),Zones[G.a.target]),64,729,16,Paper,false);
-            Text(FString::Printf(TEXT("F    %s"),G.focused?TEXT("적 주시 중"):TEXT("자유 시점")),64,754,13,Ash,false);
-            Text(FString::Printf(TEXT("%.1f m"),(G.a.p-G.b.p).len()),272,741,15,Gold);
-            Box(521,735,398,40,Ink);
-            if(G.a.charging>0){
-                Box(521,735,398*G.a.charging,40,Wine);
-                Text(FString::Printf(TEXT("힘 모으기    %.0f%%"),G.a.charging*100),720,754,15,Paper);
-            }else Text(TEXT("좌클릭  베기     우클릭  찌르기     Space  방어"),720,754,13,Paper);
-            Box(1120,735,280,40,Ink);Text(TEXT("F1  조작법      P  일시정지"),1260,754,13,Ash);
-        }else if(G.wait>.85f){
-            DrawRect(C(0,0,0,.35f),0,0,W,H);
-            bool Won=G.phase==Sand::Reward, Crown=G.phase==Sand::Champion;
-            Panel(198,220,1044,394);
-            Seal(720,277,.85f);
-            auto Outcome=(Won||Crown?G.b:G.a).trauma.ending;
-            Text(Outcome==Sand::Condition::Immediate?TEXT("치명타"):Outcome==Sand::Condition::Delayed?
-                TEXT("출혈로 쓰러짐"):TEXT("전투 불능"),720,373,13,Gold);
-            Text(Won?TEXT("승리   /   장비 선택"):Crown?TEXT("콜로세움의 챔피언"):TEXT("패배"),720,344,30,Paper);
-            Text(FString::Printf(TEXT("%d 연승      %02d분 %02d초      명중 %d      받아치기 %d"),G.wins(),int(G.elapsed)/60,int(G.elapsed)%60,G.hits,G.parries),720,403,16,Gold);
-            if(Won){
-                const TCHAR* Items[]={TEXT("검 연마"),TEXT("흉갑 보강"),TEXT("투구 강화")};
-                const TCHAR* Perks[]={TEXT("공격력 +19%"),G.upgrades[1]>=6?TEXT("최대 체력 +12"):G.upgrades[1]==5?TEXT("피해 감소 +8%"):TEXT("피해 감소 +10%"),TEXT("최대 체력 +22")};
-                for(int I=0;I<3;I++){
-                    int X=400+I*320;
-                    Box(X-148,452,296,102,C(.07f,.041f,.029f));
-                    Text(FString::Printf(TEXT("%d    %s   +%d"),I+1,Items[I],G.upgrades[I]),X,482,17,Paper);
-                    Text(Perks[I],X,522,14,Gold);
-                }
-                Text(TEXT("숫자 키로 한 가지를 고르면 부상이 회복되고 다음 결투가 시작됩니다"),720,582,13,Ash);
-            }else{
-                Text(Crown?TEXT("다섯 번째 문이 열렸다. 관중이 배민우의 이름을 외친다."):TEXT("상대의 공격 표시가 차오르는 순간 방패를 들어 빈틈을 만드세요."),720,465,16,Paper);
-                Text(Crown?TEXT("ENTER   무한 도전          R   새 도전"):TEXT("R    처음부터 다시 도전"),720,546,21,Gold);
-            }
-        }
-    }
-    if(R.Paused||R.Help||R.Confirm){
-        DrawRect(C(.002f,.002f,.002f,.68f),0,0,W,H);
-        if(R.Confirm){
-            Panel(340,279,760,240);
-            Text(R.Title?TEXT("게임을 종료할까요?"):TEXT("이번 도전을 끝내고 돌아갈까요?"),720,352,23,Paper);
-            Text(TEXT("ENTER    확인          ESC    취소"),720,447,16,Gold);
-        }else{
-            Panel(294,112,852,586);
-            Text(R.Help?TEXT("결투 조작법"):TEXT("일시정지"),720,170,26,Paper);
-            const TCHAR* Keys[]={TEXT("W A S D   /   마우스"),TEXT("F   /   Q"),TEXT("좌클릭 J   /   우클릭 K"),TEXT("Space"),TEXT("Shift   /   E"),TEXT("붉은색   /   금색   /   하늘색")};
-            const TCHAR* Tips[]={TEXT("이동   /   시점 회전"),TEXT("적 주시 전환   /   공격 부위 변경"),TEXT("베기   /   찌르기    ·    길게 눌러 충전"),TEXT("방어    ·    맞기 직전에 눌러 받아치기"),TEXT("방향 회피   /   방패 밀기"),TEXT("체력   /   가드   /   호흡")};
-            for(int I=0;I<6;I++){
-                Text(Keys[I],355,243+49*I,15,Gold,false);
-                Text(Tips[I],680,243+49*I,15,Paper,false);
-            }
-            Settings(720,568);
-            Text(TEXT("H   4전부터 승하마     Ctrl   걷기     F3   정보     F5   그래픽     F6   날씨"),720,601,12,Ash);
-            if(R.Help)Text(TEXT("War Horse   /   vinish.dev   ·   CC BY 4.0   ·   Adapted coat, mane and riding"),720,703,12,Ash);
-            Text(R.Help?TEXT("ENTER   닫기"):TEXT("ENTER   계속하기          T   첫 화면"),720,637,18,Paper);
-        }
-    }
-}
+#include "Manuscript.inl"

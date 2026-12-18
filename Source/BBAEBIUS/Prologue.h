@@ -9,7 +9,7 @@ struct Prologue {
     float age=0, idleTime=0;
     double position=0;
     bool ended=false, failed=false;
-    static constexpr float X=168, Y=530, W=394, H=66;
+    static constexpr float X=140, Y=403, W=400, H=67;
     static bool hit(float x,float y,float width,float height){
         float s=width/1440.f<height/810.f?width/1440.f:height/810.f;
         if(s<=0)return false;
