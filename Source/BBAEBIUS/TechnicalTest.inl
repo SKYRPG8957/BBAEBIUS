@@ -1,8 +1,47 @@
+// This fixture also runs in the standalone regression. It stages only the
+// starting positions, ordinary button presses and enemy windups.
+struct FRideScenario {
+    static constexpr int Last=840;
+    static bool Start(int N){return N==1||N==121||N==283||N==721;}
+    static int Keys(Sand::Game& G,int N){
+        using namespace Sand;
+        if(Start(N)){
+            G.field=G.playerView=true;G.extendedStory=false;
+            G.series=N==721?Series::Story:Series::Classic;
+            G.level=N==721?7:4;G.climate.forced=Climate::Clear;
+            G.round();G.prev=0;G.yaw=G.horseYaw=0;
+            G.a.p={N==1?-4.f:N==121?-13.f:0.f,0};G.a.face={1,0};G.parked=G.a.p;
+            G.b.p={N==721?9.f:N==283?1.94f:0.f,0};G.b.face={-1,0};
+            G.think=G.b.root=95;
+            if(N==721){
+                for(auto& Pair:G.lanes){
+                    Pair.ally.root=Pair.rival.root=95;
+                    Pair.allyThink=Pair.rivalThink=95;
+                }
+                G.lanes[0].rival.p={2.13f,.17f};
+            }
+        }
+        if(N>=16&&N<=76)return Sand::Forward|Sand::Creep;
+        if(N>=135&&N<=194)return Sand::Forward;
+        if(N==295||N==393||N==491||N==642){
+            G.b.target=Chest;G.b.start(Thrust,.48f,true);
+        }
+        if(N==618||N==636)return Sand::Ride;
+        if(N>=748&&N<=758)return Sand::Light;
+        if(N==790){
+            auto& Extra=G.lanes[0].rival;
+            Extra.target=Chest;Extra.start(Thrust,.47f,true);
+        }
+        return 0;
+    }
+};
+#ifndef BBAEBIUS_RIDE_SCENARIO_ONLY
 // Development-only repeatable shots in the actual playing field. The fixture
 // fixes initial positions and the wind-up, never the outcome or crowd response.
 bool Survey=FParse::Param(FCommandLine::Get(),TEXT("ArenaSurvey"));
 bool Pebbles=FParse::Param(FCommandLine::Get(),TEXT("ArenaPebbles"));
-bool Technical=Survey||Pebbles||FParse::Param(FCommandLine::Get(),TEXT("ArenaTechnicalTest"));
+bool RideCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaRideCheck"));
+bool Technical=RideCheck||Survey||Pebbles||FParse::Param(FCommandLine::Get(),TEXT("ArenaTechnicalTest"));
 bool Film=FParse::Param(FCommandLine::Get(),TEXT("ArenaTechFilm"));
 struct FTrial {
     float Bend=0,Other=0,Lean=0,Recovered=0,Speed=0,Drop=1000;
@@ -28,7 +67,111 @@ struct FTrial {
 } Trial;
 static constexpr int LastTrial=1950;
 
+
+// Run the unmodified Game::tick and real character updates at 60 Hz. Keep
+// frame capture opt-in and local to this development run.
+bool RidePOV=FParse::Param(FCommandLine::Get(),TEXT("ArenaRidePOV"));
+FString RideDir;
+float RidePeakCm=0,RideSpeed=0;
+int RideCaptured=0;
+static bool RideStill(int N){
+    for(int Shot:{41,57,84,160,184,193,199,207,218,230,266,328,338,437,521,528,
+                  534,541,551,568,602,649,680,707,744,771,784,823,832})
+        if(N==Shot)return true;
+    return false;
+}
+void RideView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
+    const int N=CheckFrame;
+    const auto& G=Duel;
+    const auto& A=G.a;
+    const auto& B=G.b;
+    const bool Team=N>=721;
+    const auto& Target=Team?G.lanes[0].rival:B;
+    const FVector P=WorldPoint(A.p),Q=WorldPoint(Target.p);
+    if(N==1){
+        RideDir=FPaths::ProjectSavedDir()/TEXT("RideCheck")/FGuid::NewGuid().ToString();
+        Trial.Expect(IFileManager::Get().MakeDirectory(*RideDir,true),TEXT("ride_directory"));
+        UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_BEGIN dir=%s film=%d pov=%d"),*RideDir,int(Film),int(RidePOV));
+    }
+    if(!RidePOV){
+        // A near-profile view retains the hooves, rider and point of impact.
+        // Keep both silhouettes inside the gate during the approach.
+        const double Pull=FMath::Max(0.,(Q-P).Size()-340.);
+        const FVector Centre=(P+Q)*.5;
+        Aim=Centre+FVector(0,0,N>=528&&N<721?93.:125.);
+        Eye=Centre+FVector(-131.,570.+Pull,155.+Pull*.11);
+        Lens=58.f;
+        Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
+        Post.DepthOfFieldFstop=11.f;
+    }
+    if(N<283)RideSpeed=FMath::Max(RideSpeed,A.speed);
+    if(N==112){
+        Trial.Expect(Steed.Horse&&Steed.Horse->IsVisible()&&Hero.Saddle>50,TEXT("ride_seated"));
+        Trial.Expect(RideSpeed>3&&RideSpeed<4&&!G.hurtRival&&!B.trauma.sequence,TEXT("ride_walk_contact"));
+        RideSpeed=0;
+    }
+    if(N>=121&&N<283&&Opponent.Skin)
+        RidePeakCm=FMath::Max(RidePeakCm,float(Opponent.Skin->GetComponentLocation().Z-Q.Z));
+    if(N==276){
+        Trial.Expect(RideSpeed>14&&G.hurtRival==1&&B.trauma.sequence==1,TEXT("ride_one_charge"));
+        Trial.Expect(RidePeakCm>22&&RidePeakCm<70&&B.p.len()>1.55f,TEXT("ride_visible_launch"));
+    }
+    if(N==369||N==454)
+        Trial.Expect(A.mounted&&A.hp==A.maxHp&&!G.hurtHero&&G.mount.hits==(N==369?1:2),TEXT("ride_mount_absorbs"));
+    if(N==553)
+        Trial.Expect(!A.mounted&&G.mount.fled&&G.mount.hits==3&&!G.hurtHero&&A.hp==A.maxHp&&
+                     A.trauma.sequence==1&&Hero.Saddle<2,TEXT("ride_third_ejects"));
+    if(N==639)
+        Trial.Expect(A.freeToAct()&&!A.mounted&&!G.horseUnlocked()&&Steed.Horse&&Steed.Horse->IsVisible()&&
+                     (G.parked-A.p).len()>8,TEXT("ride_flees_once"));
+    if(N==709)
+        Trial.Expect(G.hurtHero==1&&A.hp<A.maxHp&&G.mount.hits==3,TEXT("ride_on_foot_damage"));
+    if(N==836)
+        Trial.Expect(!G.focused&&B.slot==0&&B.hp==B.maxHp&&Target.hp<Target.maxHp&&
+                     G.mount.hits==1&&A.hp==A.maxHp,TEXT("ride_unlocked_lane"));
+    if(RideStill(N)){
+        UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE frame=%d speed=%.2f hero=%.2f rival=%.2f horse_hits=%d mounted=%d saddle_cm=%.2f lift_cm=%.2f gap_m=%.2f"),
+            N,G.horseSpeed(),A.hp,Target.hp,G.mount.hits,int(A.mounted),Hero.Saddle,100.f*Target.launchHeight(),A.mounted?0.f:(G.parked-A.p).len());
+        if(!Film){
+            FScreenshotRequest::RequestScreenshot(RideDir/FString::Printf(TEXT("Ride%04d.png"),N),false,false);
+            ++RideCaptured;
+        }
+    }
+    if(Film&&N<=FRideScenario::Last){
+        if(N%2==1){
+            FScreenshotRequest::RequestScreenshot(RideDir/FString::Printf(TEXT("%05d.png"),N/2),false,false);
+            ++RideCaptured;
+        }
+        Recorded.atmosphere(Spectators.waveBoo,Spectators.waveCheer,G.climate.rain,G.climate.thunder,G.audibleHorse());
+        Recorded.gravel(Gravel.Loud,Gravel.Rumble);
+        Recorded.trigger(G.sounds,G.impact,Transition);
+        int16 Samples[400];
+        Recorded.render(Samples,400,G.cheer,false,G.phase,false,false);
+        Soundtrack.Append(reinterpret_cast<uint8*>(Samples),sizeof(Samples));
+        if(N==FRideScenario::Last)
+            Trial.Expect(FFileHelper::SaveArrayToFile(Soundtrack,*(RideDir/TEXT("Soundtrack.pcm"))),TEXT("ride_audio"));
+    }
+    if(N==FRideScenario::Last+6){
+        int Present=0;
+        for(int I=1;I<=FRideScenario::Last;++I){
+            if(Film?(I%2!=1):!RideStill(I))continue;
+            const FString File=Film?FString::Printf(TEXT("%05d.png"),I/2):FString::Printf(TEXT("Ride%04d.png"),I);
+            if(IFileManager::Get().FileSize(*(RideDir/File))>0)++Present;
+        }
+        Trial.Expect(Present>0&&Present==RideCaptured,TEXT("ride_frames"));
+        UE_LOG(LogTemp,Display,TEXT("ARENA_RIDE_END failures=%d frames=%d peak_cm=%.2f dir=%s"),
+               Trial.Failed,Present,RidePeakCm,*RideDir);
+        FPlatformMisc::RequestExitWithStatus(false,Trial.Failed?1:0);
+    }
+}
+
 int TrialKeys(){
+    if(RideCheck){
+        Title=false;Entrance=Intro=0;
+        const int N=++CheckFrame;
+        if(FRideScenario::Start(N))Director.Fresh=true;
+        return FRideScenario::Keys(Duel,N);
+    }
     using namespace Sand;
     if(Pebbles&&!CheckFrame)CheckFrame=1650;
     const int N=++CheckFrame;
@@ -123,6 +266,7 @@ int TrialKeys(){
 }
 
 void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post){
+    if(RideCheck){RideView(Opponent,Eye,Aim,Lens,Post);return;}
     const int N=CheckFrame;
     auto& G=Duel;
     const FVector P=WorldPoint(G.a.p),Q=WorldPoint(G.b.p);
@@ -265,3 +409,4 @@ void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,
         FPlatformMisc::RequestExitWithStatus(false,Trial.Failed?1:0);
     }
 }
+#endif // BBAEBIUS_RIDE_SCENARIO_ONLY
