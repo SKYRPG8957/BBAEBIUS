@@ -2276,7 +2276,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
         const auto Mark=Runtime->Trace.record(Game,Game.boutId,Hit.serial,Before,After,Local,
             Sand::Move(Hit.action),Hit.depth,Hit.load,Hit.protection);
-        Runtime->Cuirass.Strike(Game,Actor,After,Mark);
+        Runtime->Cuirass.Strike(Game,Actor,After,Mark,(&After==&Game.a)?&Rival:&Hero);
 #if !UE_BUILD_SHIPPING
         if(Runtime->DirectionTest||Runtime->ImpactCheck)
             UE_LOG(LogTemp,Display,TEXT("ARENA_MARK hero=%d serial=%u bone=%d shield=%d type=%d exposed=%d"),
