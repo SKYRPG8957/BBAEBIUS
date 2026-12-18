@@ -345,7 +345,12 @@ struct FPerformer {
         // Leave the mounted root in place for the first frame of ragdoll.
         // A forced dismount must not teleport a dying rider to the ground.
         const bool OffHorse=F.hp<=0&&Pose->Seat>.5f;
-        if(!OffHorse)Skin->SetWorldLocationAndRotation(WorldPoint(F.p)+FVector(0,0,Saddle),Face);
+        if(!OffHorse){
+            // Lift only the visual root. The fall and its horizontal
+            // displacement already come from the combat substeps.
+            const float Height=Saddle+100.f*F.launchHeight();
+            Skin->SetWorldLocationAndRotation(WorldPoint(F.p)+FVector(0,0,Height),Face);
+        }
         Pose->Crawl=F.trauma.low;
         Pose->Tilt=F.prone()?0:F.trauma.orientation==2?3.14159f:F.trauma.orientation==3?1.5708f:F.trauma.orientation==4?-1.5708f:0;
         Pose->Labor=F.trauma.fatigue+.65f*(1-F.breath*.01f);
