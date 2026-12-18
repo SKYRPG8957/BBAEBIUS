@@ -560,6 +560,22 @@ struct LooseSleeve {
         v.n=((v.n-axial-across)*(1/scale)+(axial-axis*(slope*dot(projected,u)))*(1/(b*b))+projected).unit();
         return v;
     }
+    // The broad side is posteromedial in this upper-arm bind frame.
+    // Take in the slack on the opposite side instead of inflating a
+    // cylinder to the largest biceps radius, including inside the cuff.
+    static Vertex tailor(Vertex v,V arm){
+        const float z=dot(v.p,arm);
+        const V radial=v.p-arm*z;
+        if(radial.len()<.0001f)return v;
+        const V u=radial.unit(),full{-.91f,.415f,0};
+        const float across=dot(full,u),t=cap((across-.72f)/.245f);
+        const float scale=.914f+.065f*t*t*(3-2*t);
+        const V grad=(full-arm*dot(arm,full)-u*across)*(.065f*6*t*(1-t)/.245f);
+        const V axial=arm*dot(v.n,arm);
+        v.p=arm*z+radial*scale;
+        v.n=(axial+(v.n-axial-grad*(dot(v.n,u)/scale))*(1/scale)).unit();
+        return v;
+    }
     // On the short manica a raised elbow can leave the whole inside
     // hem above the cut. Let that side slide down the arm under tension.
     // Keep the trim on the same surface and shear its normals with it.
@@ -666,7 +682,7 @@ struct LooseSleeve {
             for(int k=0;k<3;++k){
                 v[k]=original.data[i+k];
                 if(!rigid&&shortCuff)v[k]=unfold(v[k],arm,normal);
-                if(!rigid)v[k]=drape(v[k],arm,v[k].color!=cut.cloth);
+                if(!rigid)v[k]=tailor(drape(v[k],arm,v[k].color!=cut.cloth),arm);
             }
             for(int k=0;k<3;++k){
                 const Vertex a=v[k],b=v[(k+1)%3];
