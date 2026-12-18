@@ -138,6 +138,9 @@ struct AttackMotion {
         bool valid()const{return to>from;}
     };
     static constexpr float ContactAt=.38f;
+    // Even the last interpolated contact at +122 ms can use a sample
+    // 125 ms later. Leave one more millisecond before adjusting the exit.
+    static constexpr float ReturnSpan=.132f;
     Line line=Line::None;
     int clip=-1;
     float phase=0,take=0,weight=0,lead=0,follow=0;
@@ -230,6 +233,18 @@ struct AttackMotion {
         yaw=idleYaw+(yaw-idleYaw)*fade;
         pitch=idlePitch+(pitch-idlePitch)*fade;
         m.axis=(forward*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch);
+        // Work on the outgoing pose only, after the authored blade arc.
+        // A held direction has no running swing and owns its own clock.
+        if(!crawl&&!f.mounted&&!f.hop&&f.swing>0&&f.swing<ReturnSpan){
+            const float u=f.swing/ReturnSpan;
+            const float curve=sq(u*(1-u));
+            // A tired arm trails the shoulder. Both clips rejoin their
+            // original time and slope at either end of the return.
+            const float play=t+ReturnSpan*curve*(.5f-3*tired);
+            m.phase=clockAt(play,f.wind,anchor);
+            m.take=clockAt(play,f.wind,thrust||m.line==Line::Shield?2.f/11:.5f);
+            if(fade>0)m.weight+=m.weight*(5*u*curve*(.72f-u))/fade;
+        }
         return m;
     }
 private:
@@ -256,6 +271,7 @@ struct PerformanceCue {
     AttackMotion::Line attack=AttackMotion::Line::None;
     float glance=0,kick=0;
     bool lostShieldArm=false,crawlStrike=false;
+    float poseScale=1;
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}
@@ -281,6 +297,9 @@ struct PerformanceCue {
             return arm?alpha*armCapture(id):alpha;
         }
         if(attack!=AttackMotion::Line::None){
+            // Recover this take's visual proportion without passing the
+            // same residual blend to an unrelated first stride.
+            if(poseScale>1)alpha=cap(fminf(alpha,weight)*poseScale);
             // Keep the pelvis, support, gaze and opposite arm in the low pose.
             if(crawlStrike&&(id<5||id>8))return 0;
             // Leave the gaze with BodyReaction and the wrist with the base
@@ -342,6 +361,16 @@ struct PerformanceCue {
             if(swing.clip<0||(f.prone()&&swing.line==AttackMotion::Line::Shield))return {};
             PerformanceCue cue{swing.clip,swing.phase,swing.weight};
             cue.crawlStrike=f.prone();
+            if(!cue.crawlStrike&&f.swing>0&&f.swing<AttackMotion::ReturnSpan){
+                // FMeasuredPose blends the previous rotation into a new
+                // clip above .02. Release that history by the last 30 Hz
+                // sample, while influence() still eases the hand to rest.
+                constexpr float last=.034f;
+                const float u=cap((f.swing-last)/(AttackMotion::ReturnSpan-last));
+                const float retain=.20f+.80f*u*u*(3-2*u);
+                cue.weight*=retain;
+                cue.poseScale=1/retain;
+            }
             cue.attack=swing.line;cue.kick=cap(pulse);
             cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
             cue.lostShieldArm=f.severed;
