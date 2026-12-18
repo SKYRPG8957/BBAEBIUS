@@ -14,6 +14,7 @@
 #include "Sandal.inl"
 #include "GroundPose.inl"
 #include "LandingPose.h"
+#include "CourtPerformance.h"
 #include "PerformancePose.inl"
 
 #endif
@@ -170,6 +171,53 @@ struct SaddleAction {
         twist=side*.5f*(fold[0]+fold[1]);
     }
     bool landing()const{return ejected||lifted;}
+    // The recorded get-up uses a bare palm under the pelvis. Move the grip
+    // of the held round shield, not the mesh. All positions are model cm.
+    struct Lift {V bend{},wrist{};};
+    bool shield(const BodyReaction& body,float capture,V shoulder,V elbow,V wrist,V grip,
+                V pelvis,V chest,V knee,V boot,Lift& result)const{
+        const auto& left=body.support.usable[0];
+        if(!landing()||!body.active||!body.low||!body.shieldArm||!left.palm||!left.knee||
+           !left.sole||body.leftHeight!=28.f||body.settled>0||!(capture>.05f))return false;
+        const V out=V{.49f,-1,0}.unit(),across=out.right(); // Armory's unbraced normal
+        const V lifted=grip+Up*fmaxf(0,42-grip.z);
+        float push=0;
+        auto clear=[&](V site,float margin){
+            const auto delta=lifted-site;
+            // 35 cm rim. Ease out the constraint as the rim passes a joint.
+            const float radius=std::hypot(delta.z,dot(delta,across));
+            push=fmaxf(push,(margin-dot(delta,out))*ease((35+margin+14-radius)/21));
+        };
+        clear(pelvis,24);clear(chest,26);clear(shoulder,8);clear(knee,19);clear(boot,15);
+        const V shift=(lifted-grip+out*push)*ease((capture-.05f)/.60f);
+        if(!(shift.len()>.01f))return false;
+        const float range=(elbow-shoulder).len()+(wrist-elbow).len()-.3f;
+        if(!(range>2&&range<170))return false;
+        const V desired=wrist+shift;
+        V target=desired;
+        // Project the requested wrist into the two-link reach without
+        // sacrificing ground or knee clearance on an extended arm.
+        for(int i=0;i<4;++i){
+            const V delta=target-shoulder;
+            if(delta.len()<=range)break;
+            target=shoulder+delta.unit()*range;
+            if(i<3){
+                target=target+out*fmaxf(0,dot(desired-target,out));
+                target.z=fmaxf(target.z,fminf(desired.z,40-grip.z+wrist.z));
+            }
+        }
+        // Transport the captured elbow pole with the shortest wrist arc.
+        // Projecting the old pole onto the new bend plane flips the elbow
+        // during the cross-body roll in the side landing take.
+        const V old=(wrist-shoulder).unit(),aim=(target-shoulder).unit();
+        const V axis=cross(old,aim);
+        const float denominator=1+dot(old,aim);
+        if(!(denominator>.001f&&old.len()>.9f&&aim.len()>.9f))return false;
+        const V before=elbow-shoulder;
+        const V bend=before+cross(axis,before)+cross(axis,cross(axis,before))*(1/denominator);
+        result={shoulder+bend,target};
+        return true;
+    }
     // Sole coordinates in cm. The tread is linear across each row, so
     // its two outer vertices suffice even when the boot rolls on its side.
     static float bootLift(float bottom,float rise,float bank,float normal,float outside){
@@ -709,6 +757,27 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bones[End]=Foot.GetRelativeTransform(Knee);
         }
     }
+    void LandShield(FCompactPose& Bones)const{
+        if(!Saddle.landing()||Bones.GetNumBones()!=65||Seat>0||Brace>.001f||SealHand>0)return;
+        auto Local=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
+        const FTransform Hip=Local(1)*Local(0),Chest=Local(2)*Hip,Parent=Local(12)*Chest;
+        const FTransform Knee=Local(17)*Local(16)*Hip,Boot=Local(18)*Knee;
+        FTransform Upper=Local(13)*Parent,Lower=Local(14)*Upper,Hand=Local(15)*Lower;
+        const auto Palm=Sand::CourtAct::palm(true)*100;
+        const auto Grip=Hand.TransformPosition(FVector(Palm.x,Palm.y,Palm.z));
+        Sand::SaddleAction::Lift Fit;
+        if(!Saddle.shield(Body,Measured.Recovery(),Point(Upper.GetLocation()),Point(Lower.GetLocation()),
+            Point(Hand.GetLocation()),Point(Grip),Point(Hip.GetLocation()),Point(Chest.GetLocation()),
+            Point(Knee.GetLocation()),Point(Boot.GetLocation()),Fit))return;
+        const auto Angle=Hand.GetRotation();
+        const FVector Bend(Fit.bend.x,Fit.bend.y,Fit.bend.z),Goal(Fit.wrist.x,Fit.wrist.y,Fit.wrist.z);
+        AnimationCore::SolveTwoBoneIK(Upper,Lower,Hand,Bend,Goal,false,1.,1.);
+        Hand.SetRotation(Angle);
+        Local(13)=Upper.GetRelativeTransform(Parent);
+        Local(14)=Lower.GetRelativeTransform(Upper);
+        Local(15)=Hand.GetRelativeTransform(Lower);
+    }
     virtual bool Evaluate(FPoseContext& Out) override{
         if(Branch!=INDEX_NONE){
             Out.ResetToRefPose();
@@ -984,6 +1053,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         WarpStride(Out.Pose);
         if(Footwork)Footwork->Apply(Out.Pose);
         LandBoots(Out.Pose);
+        LandShield(Out.Pose);
         if(SealHand>0&&Out.Pose.GetNumBones()==65){
             // ClaspR closes around local +X. Constrain the centre of that
             // grasp to the stamp, then express its rotation in forearm space.
