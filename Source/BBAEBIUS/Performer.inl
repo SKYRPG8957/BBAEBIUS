@@ -74,6 +74,276 @@ struct CastNeck {
     }
 };
 
+// Patterns for the Littoral41 rig. Measurements are local metres. Only
+// attached clothing changes size. The rig, reach and physics asset do not.
+struct RivalDress {
+    static constexpr int Champion=32;
+    static bool applies(int style,int gear,bool extra,bool ally){
+        return style>=0&&style<10&&!(gear&8)&&!extra&&!ally;
+    }
+    School school;
+    bool champion;
+    float depth,chest,waist,hem;
+    int left,right; // overlapping shoulder plates
+    Tint cloth,edge,plate;
+    static RivalDress cut(School school,int gear){
+        if(gear&Champion)return {school,true,1.14f,1.16f,1.09f,1.13f,4,4,0x64203d,Gold,0x4c6657};
+        switch(school){
+        case School::Murmillo:    return {school,false,1.09f,1.12f,1.05f,1.05f,2,3,0x77292a,Brass,Iron};
+        case School::Thraex:      return {school,false,1.02f,1.01f,.96f,.89f,0,2,0x533c2a,Silver,0x556274};
+        case School::Hoplomachus: return {school,false,1.04f,1.035f,.985f,.96f,1,1,0x293d42,Brass,0x4c6657};
+        case School::Retiarius:   return {school,false,.99f,.96f,.947f,.83f,1,0,0x873e23,Brass,0x9d6737};
+        case School::Secutor:     return {school,false,1.115f,1.06f,1.095f,1.01f,2,2,0x45222f,Gold,Brass};
+        case School::Slinger:     return {school,false,1.01f,.98f,.965f,.90f,0,0,0x605031,Brass,Iron};
+        default:                  return {school,false,1.04f,1.04f,1,1,0,1,0x572424,Brass,Iron};
+        }
+    }
+    static float ease(float v){v=cap(v);return v*v*(3-2*v);}
+    // Smooth normals at the cut edges, independent of tessellation. Sweep
+    // from the top of the lining to its hem. Reverse the winding on
+    // the return lip of a rolled edge.
+    template<class Surface>
+    static void panel(Mesh& m,int cols,int rows,Surface sample,Tint colour,bool reverse=false){
+        std::vector<Vertex> prev(cols+1);
+        for(int j=0;j<=rows;++j){
+            Vertex a{},b{};
+            for(int i=0;i<=cols;++i){
+                const float u=float(i)/cols,v=float(j)/rows,duStep=.33f/cols,dvStep=.33f/rows;
+                const V du=sample(u+duStep,v)-sample(u-duStep,v);
+                const V dv=sample(u,v+dvStep)-sample(u,v-dvStep);
+                const V n=cross(dv*1000,du*(reverse?-1000.f:1000.f)).unit();
+                Vertex p{sample(u,v),n,colour};
+                if(i&&j){
+                    auto emit=[&](Vertex x){m.put(x.p,x.n,x.color);};
+                    const Vertex x=reverse?prev[i]:b,y=reverse?b:prev[i];
+                    emit(a);emit(x);emit(p);emit(a);emit(p);emit(y);
+                }
+                a=prev[i];prev[i]=b=p;
+            }
+        }
+    }
+    // Mesh::tri has a floor for almost-degenerate triangle normals. A
+    // punched rivet head is intentionally narrower than that floor.
+    void rivet(Mesh& m,V p,V n)const{
+        const int first=m.size;
+        m.rod(p-n*.0015f,p+n*.004f,.0054f,.0033f,edge,8);
+        for(int i=first;i<m.size;++i)m.data[i].n=m.data[i].n.unit();
+    }
+    template<class Surface>
+    static void crown(Mesh& m,Surface top,Tint tint){
+        const V centre=(top(0,0)+top(.5f,0))*.5f;
+        for(int i=0;i<40;++i){
+            m.put(centre,Up,tint);
+            m.put(top(i/40.f,0),Up,tint);
+            m.put(top((i+1)/40.f,0),Up,tint);
+        }
+    }
+    // A low V at the breast rises over the trapezius at the back.
+    // Subtle tension folds spread towards the two shoulder seams.
+    V yoke(float a,float t)const{
+        const float c=cosf(a),s=sinf(a),front=fmaxf(c,0.f),back=fmaxf(-c,0.f);
+        const float ridge=.004f*sinf(18*a+3*t+.42f*sinf(7*a))+.002f*sinf(33*a-1.2f*t);
+        const float pleat=ridge*(.25f+.75f*t);
+        const float notch=.046f*powf(front,6.f)+.027f*front;
+        const float fall=sinf(t*Tau*.25f),slope=1-cosf(t*Tau*.25f);
+        const float x=.084f+.067f*fall+.026f*fabsf(s)*fall+pleat;
+        const float y=.087f+(.174f+.018f*(chest-1))*fall+pleat;
+        const float z=.077f-notch+.004f*back-
+            (.160f-.041f*front-.055f*s*s)*slope-(.011f+.013f*back)*fall+pleat;
+        return {c*x+back*(.014f*fall-.007f),s*y,z};
+    }
+    // The inner facing rides the neck. The outer collar below rides the
+    // breastplate. They overlap under the rolling edge, including when a
+    // stride raises the throat relative to the shoulder line.
+    void facing(Mesh& m)const{
+        panel(m,48,7,[&](float u,float t){
+            const float a=Tau*u,c=cosf(a),s=sinf(a);
+            const float front=fmaxf(c,0.f);
+            const float f=.0018f*sinf(9*a+2*t)*sinf(t*Tau*.5f);
+            const float z=.055f-.033f*sq(front)-.096f*t+.003f*sinf(a*3);
+            const float r=.057f+.068f*t+f;
+            return V{.003f+c*r,s*(r+.008f),z};
+        },cloth);
+    }
+    void mantle(Mesh& m)const{
+        panel(m,72,13,[&](float u,float v){return yoke(Tau*u,v);},cloth);
+        // Turn the inner edge into the throat so looking down the opening
+        // never reveals a paper-thin front or an exposed flat metal cap.
+        panel(m,72,3,[&](float u,float t){
+            const V p=yoke(Tau*u,0);
+            return p*(1-.31f*t)-Up*(.043f*t);
+        },0x382121,true);
+        for(int line=0;line<2;++line){
+            panel(m,72,4,[&](float u,float v){
+                const float a=Tau*u,t=line?.115f+v*.023f:v*.069f;
+                return yoke(a,t)+(dir(a)*.47f+Up)*(.0006f+.0027f*sinf(Tau*.5f*v));
+            },line?(champion?Gold:0x997148):0x492b20);
+        }
+        // A sewn leather reinforcement runs across each shoulder. Its
+        // curved edge follows the cloth instead of spanning open air.
+        for(float sign:{-1.f,1.f}){
+            auto tab=[&](float u,float v){
+                const float a=Tau*(.25f*sign+.175f*(2*u-1));
+                const float t=.306f+.222f*v+.124f*(1-fabsf(sinf(a)));
+                return yoke(a,t)+(dir(a)*.55f+Up)*(.004f+.003f*sinf(v*Tau*.5f));
+            };
+            panel(m,28,5,tab,Leather);
+            for(float v:{.06f,.87f})panel(m,28,2,[&](float u,float h){
+                return tab(u,v+.066f*h)+Up*.001f;
+            },champion?Gold:0xb0804f);
+            for(float u:{.135f,.23f,.77f,.865f}){
+                V p=tab(u,.5f),n=(dir(Tau*(.25f*sign+.175f*(2*u-1)))+Up).unit();
+                rivet(m,p,n);
+            }
+        }
+    }
+    // Outer sleeve in upperarm space. The cap remains seated when that
+    // arm is lifted above horizontal, or detached by Separate().
+    float radius(int layers)const{
+        return .125f+.006f*layers+(champion?.008f:school==School::Murmillo?.008f:0);
+    }
+    V dome(float sign,float a,float angle,float width)const{
+        const float c=cosf(a),s=sinf(a),o=s*sign;
+        const float r=width*sinf(angle);
+        const float top=cosf(angle);
+        return {c*r+.007f*top,
+            s*r+sign*(.008f-.019f*top),
+            top*(width+.014f)-.002f+.014f*o*sinf(angle)};
+    }
+    void shoulder(Mesh& m,float sign)const{
+        const int layers=sign<0?left:right;
+        const float width=radius(layers);
+        const bool high=sign<0&&school==School::Retiarius&&!champion;
+        const bool shortSleeve=!champion&&(school==School::Thraex||school==School::Retiarius);
+        const float length=sign>0?(shortSleeve?1.83f:2.01f):shortSleeve?1.92f:layers==0?2.36f:2.27f;
+        auto sleeve=[&](float u,float t){
+            const float a=Tau*u;
+            const float p=.067f+(length-.067f)*t;
+            const float folds=sinf(p)*(.0021f*sinf(12*a+t*4)+.0013f*sinf(16*a-3*t));
+            V pos=dome(sign,a,p,.113f+folds+.012f*ease((t-.73f)*4));
+            if(t>.64f)pos.z-=.012f*ease((t-.64f)*3);
+            // The manica is centred along the 3.7 / 8.2 / 29.7 cm
+            // upper-arm axis. Keep a full cuff around its 12.1 cm rim.
+            if(sign>0){
+                V cuff=dir(a)*(.132f+folds)+V{pos.z*.125f,-pos.z*.276f,pos.z};
+                pos=mix(pos,cuff,ease((t-.39f)*3.6f));
+            }
+            return pos;
+        };
+        crown(m,sleeve,cloth);
+        panel(m,40,16,sleeve,cloth);
+        for(int k=0;k<2;++k)panel(m,40,3,[&](float u,float v){
+            return sleeve(u,(k?.965f:.906f)+.035f*v)+dir(Tau*u)*(.001f+.003f*sinf(v*Tau*.5f));
+        },k?0x45221b:0xbb8c54);
+        if(!layers)return;
+        // Shingled scales. Shorten the inner edge by the armpit. A
+        // flared, asymmetric galerus protects the net fighter's left side.
+        for(int k=0;k<layers;++k){
+            const float low=k?.76f+.30f*(k-1):.047f;
+            const float span=k?.44f:layers==1?1.38f:.88f;
+            auto scale=[&](float u,float t,float offset){
+                const float a=Tau*u,lateral=sign*sinf(a);
+                const float outer=ease((lateral+.4f)/1.2f);
+                const float p=(low+span*t)*(.82f+.29f*outer);
+                V q=dome(sign,a,p,width+(layers-k)*.003f+.004f*t*t+offset);
+                const float roll=school==School::Murmillo?.015f:school==School::Secutor?.006f:0;
+                q.y+=sign*roll*outer*sinf(p);
+                if(high){
+                    const float lift=outer*ease((p-.36f)*1.7f);
+                    q.z+=.112f*lift;
+                    q.y+=.028f*lift*sign;
+                }
+                return q;
+            };
+            if(!k)crown(m,[&](float u,float t){return scale(u,t,0);},plate);
+            panel(m,40,k?5:10,[&](float u,float t){return scale(u,t,0);},plate);
+            panel(m,40,1,[&](float u,float v){return scale(u,1,-.009f*v);},0x39241d);
+            panel(m,40,4,[&](float u,float v){
+                return scale(u,1-(1-v)*(k?.115f:.065f),.001f+.0025f*sinf(v*Tau*.5f));
+            },edge);
+            for(int i=0;i<12;i++){
+                const float u=(i+.5f)/12;
+                if(sign*sinf(Tau*u)<-.64f)continue;
+                const float t=k?.63f:.82f;
+                const V p=scale(u,t,0),n=(p-V{0,.004f*sign,0}).unit();
+                rivet(m,p,n);
+            }
+        }
+    }
+    // A folded sash is seated under the belt and extends under the
+    // cuirass. A torso recoil can otherwise expose the dark interior of
+    // the shell for several frames while the hips stay planted.
+    void sash(Mesh& m)const{
+        panel(m,56,12,[&](float u,float t){
+            const float a=Tau*u,c=cosf(a),s=sinf(a);
+            const float fold=.0037f*sinf(22*t+2*s+.75f*cosf(3*a));
+            const float r=.171f+.016f*t+fold;
+            return V{.034f+c*r,s*(.225f+.036f*t+fold),.209f-.168f*t};
+        },cloth);
+    }
+    // Overlaid phalera at CampaignBelt's actual buckle (3.4 cm forward,
+    // 3.5 cm above pelvis, 20.2 cm belt depth). Nothing hangs from the
+    // pelvis across a moving leg. Its width follows the cut of the belt.
+    void buckle(Mesh& m)const{
+        const int lobes=champion?12:school==School::Thraex?4:school==School::Murmillo?8:
+            school==School::Retiarius?3:school==School::Secutor?6:5;
+        const float w=champion?.084f:school==School::Retiarius?.049f:.060f;
+        const float h=champion?.061f:school==School::Secutor?.043f:school==School::Hoplomachus?.047f:.037f;
+        auto stamp=[&](float u,float r,float lift){
+            const float a=Tau*u;
+            const float flute=cosf(lobes*(a-Tau*.25f));
+            const float relief=.007f*sq(1-r)+.003f*r*(1-r)*flute;
+            const float radius=r*(1+.115f*r*flute);
+            return V{.262f+relief+lift-.008f*r*r,w*radius*cosf(a),.035f+h*radius*sinf(a)};
+        };
+        panel(m,48,6,[&](float u,float v){return stamp(u,.09f+.91f*v,0);},champion?0x4c6657:plate);
+        panel(m,48,2,[&](float u,float v){return stamp(u,1,-.024f*v);},Leather);
+        for(float r:{.37f,.87f})panel(m,48,4,[&](float u,float t){
+            return stamp(u,r+.114f*t,.0005f+.0035f*sinf(t*Tau*.5f));
+        },edge);
+        for(int k=0;k<lobes;++k){
+            const float u=.25f+float(k)/lobes;
+            rivet(m,stamp(u,.675f,0),{1,0,0});
+        }
+        const int first=m.size;
+        m.rod({.265f,0,.035f},{.276f,0,.035f},.013f,.009f,edge,16);
+        for(int i=first;i<m.size;++i)m.data[i].n=m.data[i].n.unit();
+    }
+    // The quilted lining follows the occiput and turns along the jaw.
+    // The front is open from the temples down. Keep the portrait and its
+    // throat seam visible while closing the space inside each cheek piece.
+    void coif(Mesh& m)const{
+        auto hood=[&](float u,float v,float lift=0.f){
+            const float e=(2*u-1),a=Tau*.5f+e*(1.99f-.22f*v+.08f*sinf(v*4));
+            const float s=sinf(a),c=cosf(a),q=1-e*e;
+            const float fall=.148f+.039f*q+(champion?.016f:0);
+            const float z=.124f-fall*v+.009f*sq(v)*cosf(12*a);
+            const float fold=.0014f*cosf(14*u*Tau+v)+lift;
+            const float radius=.096f+.003f*sinf(v*4)-.015f*ease((v-.61f)*2.6f);
+            return V{c*(radius+.016f+fold)-.004f,s*(radius+fold),z};
+        };
+        panel(m,56,14,[&](float u,float v){return hood(u,v);},cloth);
+        panel(m,56,3,[&](float u,float v){return hood(u,.943f+.057f*v,.001f+.002f*sinf(v*Tau*.5f));},Leather);
+        for(float edgeU:{0.f,.973f})panel(m,4,16,[&](float u,float v){
+            return hood(edgeU+.027f*u,v,.001f+.002f*sinf(u*Tau*.5f));
+        },0x744328);
+        // Draw the rear panels together at the nape. The laces follow the
+        // same surface as the lining, including the pleats under the rim.
+        for(float side:{-1.f,1.f}){
+            panel(m,4,12,[&](float u,float t){
+                const float centre=.5f+side*(.047f-.012f*t);
+                return hood(centre+.034f*(u-.5f),.041f+.829f*t,.002f+.002f*sinf(Tau*.5f*u));
+            },Leather);
+            const int rows=champion?5:4;
+            for(int i=0;i<rows;++i)panel(m,8,3,[&](float u,float t){
+                const float v=.12f+.56f*(i+t*.146f+.87f*u)/rows;
+                const float x=(u-.5f)*side*(.107f-v*.025f);
+                return hood(.5f+x,v,.004f+.0016f*sinf(t*Tau*.5f)+.0012f*side*sinf(u*Tau*.5f));
+            },champion?Gold:0xc19058,side<0);
+        }
+    }
+};
+
 // Armory.inl::Separate stores left arm, head and left leg in their Zone
 // slots, and the right thigh or ankle in slot 4. A right forearm hit
 // cannot borrow the shield arm's cut, even when that cut already exists.
@@ -104,6 +374,8 @@ struct ImpactSite {
 #include "Impact.inl"
 
 static UMaterialInterface* ArenaFinish(const TCHAR* Name);
+
+static UProceduralMeshComponent* ForgePiece(USkeletalMeshComponent* Parent,FName Socket,const Sand::Mesh& Source);
 
 template<class T> static T* Island(const FString& Name){
     FString Base,Leaf;
@@ -321,9 +593,56 @@ struct FPerformer {
                 Dye(TEXT("Sash"),Linen,Style<0?FLinearColor(.38f,.075f,.028f):FLinearColor(.21f,.085f,.035f));
             }
         }
-        if(Style<10)Equip();
+        if(Style<10){Equip();DressRival();}
         // The king has his own tunic opening and speech fit in FCourtPerformance.
         if(CastHead&&!Extra&&!(Equipment&8))CombatNeck=FCombatThroat::Attach(Skin,CastHead);
+    }
+    // Equip has already fitted weapons, the portrait and harness. Restrict
+    // this pass to garment sockets. Retire the CP03 collar only when
+    // its socket and all six capped strips match the issued component.
+    void DressRival(){
+        using namespace Sand;
+        if(!RivalDress::applies(Style,Equipment,Extra,Ally)||!CastHead)return;
+        auto* Model=Skin->GetSkeletalMeshAsset();
+        const int32 Weave=Skin->GetMaterialIndex(TEXT("Weave"));
+        if(Weave==INDEX_NONE||Model->GetRefSkeleton().GetNum()!=65)return;
+        const RivalDress Cut=RivalDress::cut(Kit,Equipment);
+        for(auto Child:Skin->GetAttachChildren()){
+            auto* Part=Cast<UProceduralMeshComponent>(Child);
+            if(!Part)continue;
+            const FName Bone=Part->GetAttachSocketName();
+            if(Bone==TEXT("neck_01")){
+                const auto* Section=Part->GetProcMeshSection(0);
+                if(Section&&Section->ProcVertexBuffer.Num()==6*32*12)Part->ClearMeshSection(0);
+            }else if(Bone==TEXT("spine_01")){
+                const bool Light=Kit==School::Retiarius||Kit==School::Slinger;
+                const float Rise=Light?.034f:.098f;
+                Part->SetRelativeScale3D({Cut.depth,Cut.chest,1+Rise});
+                Part->SetRelativeLocation(FVector(0,0,12.35*Rise));
+            }else if(Bone==TEXT("pelvis")){
+                Part->SetRelativeScale3D({Cut.waist,Cut.waist,1});
+            }else if(Bone==TEXT("thigh_l")||Bone==TEXT("thigh_r")){
+                Part->SetRelativeScale3D({Cut.waist,1,Cut.hem});
+            }
+        }
+        // Weave is the sleeveless vest only. Face includes the trapezius,
+        // and Skin includes the chest beneath the vest. Keep both.
+        for(int32 L=0;L<Model->GetLODNum();++L)Skin->ShowMaterialSection(Weave,Weave,false,L);
+        Sand::Mesh Cloth;
+        Cut.facing(Cloth);
+        ForgePiece(Skin,TEXT("neck_01"),Cloth);
+        Cloth.size=0;Cut.mantle(Cloth);
+        // Keep the cloth edge and the metal opening in one moving frame.
+        // The original neck still twists freely inside the padded opening.
+        ForgePiece(Skin,TEXT("spine_01"),Cloth)->SetRelativeLocation(FVector(0,0,35.6));
+        for(bool Right:{false,true}){
+            Cloth.size=0;Cut.shoulder(Cloth,Right?1.f:-1.f);
+            ForgePiece(Skin,Right?TEXT("upperarm_r"):TEXT("upperarm_l"),Cloth);
+        }
+        Cloth.size=0;Cut.sash(Cloth);Cut.buckle(Cloth);
+        ForgePiece(Skin,TEXT("pelvis"),Cloth)->SetRelativeScale3D({Cut.waist,Cut.waist,1});
+        Cloth.size=0;Cut.coif(Cloth);
+        ForgePiece(Skin,TEXT("head"),Cloth)->SetAbsolute(false,false,true);
     }
     void Equip();
     void Separate(FName Bone,Sand::V Push);
