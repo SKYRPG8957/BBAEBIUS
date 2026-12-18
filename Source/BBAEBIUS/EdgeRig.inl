@@ -5,6 +5,7 @@
 #include "BodyReaction.h"
 
 namespace Sand {
+#include "GearStress.h"
 // One game-thread history per stable attacker/victim pair. A change of
 // viewpoint invalidates the kinematics, never the consumed contact.
 class MeasuredStrike {
@@ -14,6 +15,10 @@ public:
         AttackMotion motion{};
         unsigned weaponId=0,bodyId=0,shieldId=0;
         float remaining=0,ground=0; // swing countdown in seconds, floor Z in world metres
+        // The grip is the attached component pivot, not the wrist socket.
+        GearStress::Frame grip{},shield{};
+        GearStress::Weapon weapon=GearStress::Weapon::Other;
+        School guardKit=School::Open;
     };
     // Match CourtAct::grip's 3 mm tolerance after socket transformation.
     // Allow another 0.1 mm for two float world-space conversions.
@@ -26,7 +31,16 @@ public:
                owner.throwing==Throw::None&&owner.move!=Bash&&owner.move!=Net;
     }
     void reset(){*this=MeasuredStrike{};}
-    void cut(){have=false;}
+    void cut(){have=false;pending={};}
+    // Consume only after the gameplay side accepted this pair and pose.
+    // Logical inventory IDs are independent of transient component IDs.
+    GearStress::Input takeGear(std::uint64_t tick,unsigned primary,unsigned secondary,
+                               GearStress::Material material=GearStress::Material::Wood){
+        if(tick!=step||!have||!pending.touch.valid()||!primary||!secondary)return {};
+        auto result=pending;pending={};
+        result.weaponId=primary;result.shieldId=secondary;result.material=material;
+        return result;
+    }
     bool grounded()const{return stopped;}
 
     // Supply the entire attack, including preparation, after both rigs were
@@ -35,6 +49,7 @@ public:
         hit={};
         if(seen&&(action.bout<last.bout||(action.bout==last.bout&&
             (tick<=step||action.swing<last.swing))))return false;
+        pending={};
         const bool next=!seen||action.bout!=last.bout||action.swing!=last.swing;
         if(next)stopped=false;
         const bool adjacent=have&&!next&&tick==step+1&&action.owner==last.owner&&action.victim==last.victim;
@@ -51,12 +66,14 @@ public:
             if(span.valid()&&dt*(span.to-span.from)>=.000001f)
                 found=trace(action,now,span,dt,hit);
         }
+        if(found&&hit.touch.shield)pending=gearAt(prior,now,hit);
         prior=now;
         return found;
     }
 private:
     using Region=FallingBlade::Region;
     StrikePath path;
+    GearStress::Input pending{};
     Pose prior{};
     StrikePath::Action last{};
     std::uint64_t step=0;
@@ -113,6 +130,46 @@ private:
         }
         bool floor(float lo,float hi)const{return floor(lo,hi,gap(lo),gap(hi));}
     };
+
+    // Relative rotation of two measured right-handed frames. Interpolating
+    // all axes by the same shortest arc preserves their roll and orthogonality.
+    static bool orientation(const GearStress::Frame& a,const GearStress::Frame& b,
+                            float t,GearStress::Frame& out){
+        if(!a.valid()||!b.valid()||!finite(a.origin)||!finite(b.origin))return false;
+        const V twist=cross(a.x,b.x)+cross(a.y,b.y)+cross(a.z,b.z);
+        const float sine=twist.len(),cosine=dot(a.x,b.x)+dot(a.y,b.y)+dot(a.z,b.z)-1;
+        const float turn=atan2f(sine,cosine);
+        if(turn>2.94f)return false; // same ambiguous half-turn bound as C03
+        out=a;out.origin=mix(a.origin,b.origin,t);
+        if(sine<.000001f)return true;
+        const V axis=twist*(1/sine);
+        const float c=cosf(turn*t),s=sinf(turn*t);
+        auto rotate=[&](V v){return v*c+cross(axis,v)*s+axis*(dot(axis,v)*(1-c));};
+        out.x=rotate(a.x);out.y=rotate(a.y);out.z=rotate(a.z);
+        return out.valid();
+    }
+
+    static GearStress::Input gearAt(const Pose& a,const Pose& b,const StrikePath::Hit& h){
+        if(a.weapon!=b.weapon||b.weapon==GearStress::Weapon::Other||
+           a.guardKit!=b.guardKit||h.piece<0||h.piece>b.frame.rig.extras||
+           !h.touch.valid())return {};
+        const float u=h.touch.time; // already expanded from C04 to the entire pose tick
+        GearStress::Frame grip,shield;
+        if(!orientation(a.grip,b.grip,u,grip)||!orientation(a.shield,b.shield,u,shield))return {};
+        const float r=(a.grip.origin-a.frame.hand).len(),s=(b.grip.origin-b.frame.hand).len();
+        if(r>.18f||s>.18f)return {};
+        if(r>.0001f||s>.0001f){
+            Arc palm;
+            if(!palm.init(a,b,a.grip.origin,b.grip.origin,0))return {};
+            grip.origin=palm.at(u);
+        }
+        // The selected segment can be a curved sword's distal blade or a
+        // trident prong. Follow its wrist arc instead of a shortened chord.
+        Arc tip;
+        if(!tip.init(a,b,a.frame.rig.edge(h.piece).b,b.frame.rig.edge(h.piece).b,0))return {};
+        return GearStress::measured(h,shield,grip.origin,tip.at(u),grip.y,b.weapon,
+                                    b.guardKit,b.weaponId,b.shieldId);
+    }
 
     bool trace(const StrikePath::Action& action,const Pose& now,AttackMotion::Window span,
                float dt,StrikePath::Hit& hit){
@@ -178,6 +235,11 @@ struct FFallingWeapon {
     Sand::FallingBlade Sweep;
     Sand::MeasuredStrike Live;
     static Sand::V Point(FVector P){return {float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};}
+    static Sand::GearStress::Frame Attachment(const UProceduralMeshComponent* Mesh){
+        auto Axis=[](FVector D){return Sand::V{float(D.X),float(D.Y),float(D.Z)};};
+        return {Point(Mesh->GetComponentLocation()),Axis(Mesh->GetForwardVector()),
+                Axis(Mesh->GetRightVector()),Axis(Mesh->GetUpVector())};
+    }
     static Sand::Segment Transform(const FTransform& Pose,Sand::Segment Part){
         return {Point(Pose.TransformPosition(WorldPoint(Part.a))),
                 Point(Pose.TransformPosition(WorldPoint(Part.b))),Part.radius};
@@ -271,7 +333,13 @@ struct FFallingWeapon {
         Sample.weaponId=Cast.Sword->GetUniqueID();
         Sample.bodyId=Other.Skin->GetUniqueID();
         const bool Held=Sand::usesShield(Other.Kit)&&!Victim.severed&&!G.shieldFor(Victim).active;
-        if(Held&&Other.Shield)Sample.shieldId=Other.Shield->GetUniqueID();
+        if(Held&&Other.Shield){
+            Sample.shieldId=Other.Shield->GetUniqueID();
+            Sample.weapon=Sand::GearStress::weaponFor(Cast.Kit,Sand::BladeMount::mace(Cast.Equipment,Cast.Style));
+            Sample.grip=Attachment(Cast.Sword);
+            Sample.shield=Attachment(Other.Shield);
+            Sample.guardKit=Other.Kit;
+        }
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true);
         Action.guarding=Held&&G.fallGuard(Victim);
         Action.parry=Action.guarding&&Victim.parry>0;
