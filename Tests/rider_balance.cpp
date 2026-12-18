@@ -5,8 +5,9 @@
 #include "../Source/BBAEBIUS/Duel.h"
 #include <cassert>
 #include <cstdio>
+#include <cstdint>
+#include <cstring>
 #include <initializer_list>
-#include <limits>
 
 using namespace Sand;
 
@@ -20,7 +21,7 @@ struct Change {
 	void measure(RiderTarget a, RiderTarget b) {
 		float shift = length(a.forward - b.forward, a.right - b.right, a.up - b.up);
 		float tilt = length(a.pitch - b.pitch, a.bank - b.bank);
-		assert(std::isfinite(shift) && std::isfinite(tilt));
+		assert(riderFinite(shift) && riderFinite(tilt));
 		cm = std::fmax(cm, shift);
 		rad = std::fmax(rad, tilt);
 	}
@@ -91,14 +92,142 @@ static void interruptions() {
 	auto moving = step(rider, .04f);
 	assert(moving.back.right > 0);
 	nearPose(step(rider, 0), moving);
-	nearPose(rider.update(true, .01f, 14, 2, 3, std::numeric_limits<float>::quiet_NaN()), moving);
 	auto expected = rider;
+	// Inject the binary32 samples directly, even under -ffast-math.
+	for (std::uint32_t bits : {0x7fc00000u, 0x7f800000u, 0xff800000u}) {
+		for (int i = 0; i < 5; ++i) {
+			float v[] = {.01f, 14, 2, 3, .7f};
+			std::memcpy(&v[i], &bits, sizeof(bits));
+			nearPose(rider.update(true, v[0], v[1], v[2], v[3], v[4]), moving);
+		}
+		SaddleMotion bad;
+		std::memcpy(&bad.rightStirrup.up, &bits, sizeof(bits));
+		assert(!bad.valid());
+		RiderPose tracked;
+		tracked.contactWeight = 1;
+		RiderOffset goal{1, 2, 3};
+		assert(!tracked.ankleGoal(true, bad.rightStirrup, {}, 38, 38, goal));
+		assert(!tracked.ankleGoal(true, {}, bad.rightStirrup, 38, 38, goal));
+		assert(!tracked.ankleGoal(true, {}, {}, bad.rightStirrup.up, 38, goal));
+		assert(goal.squaredDistance({1, 2, 3}) == 0);
+	}
 	nearPose(step(rider, 1), step(expected, .05f));
 	nearPose(rider.update(false, 0, 14, 2, 3, .7f), {});
 	RiderBalance fresh;
 	nearPose(step(rider, .02f), step(fresh, .02f));
 	rider.reset();
 	nearPose(step(rider, 0), {});
+}
+
+static void contactGeometry() {
+	// Vertical motion already passed through Stable.inl must not be applied twice.
+	auto spine = [](RiderOffset) { return RiderOffset{0, 0, 5}; };
+	auto chest = [](RiderOffset) { return RiderOffset{0, 0, 10}; };
+	const auto level = SaddleMotion::warHorse(7.6f, spine, chest);
+	RiderBalance rider;
+	auto rest = rider.update(true, .02f, 0, 0, 0, 0, &level);
+	nearPose(rest, {});
+	assert(rest.contactWeight == 1);
+	auto missing = [](RiderOffset p) { return p; }; // absolute bind positions, not deltas
+	const auto backOnly = SaddleMotion::warHorse(5, spine, missing);
+	const auto chestOnly = SaddleMotion::warHorse(10, missing, chest);
+	assert(backOnly.valid() && chestOnly.valid());
+	assert(!SaddleMotion::warHorse(0, missing, missing).valid());
+	nearPose(rider.update(true, .02f, 0, 0, 0, 0, &backOnly), rest);
+	nearPose(rider.update(true, .02f, 0, 0, 0, 0, &chestOnly), rest);
+	for (int side : {-1, 1}) {
+		const RiderOffset hip{-.4f, side * 14.3f, 86.6f}, sole{6, 0, -8.2f};
+		RiderOffset goal;
+		assert(rest.ankleGoal(side > 0, hip, sole, 38.09f, 37.65f, goal));
+		assert(goal.squaredDistance({-3.57f, side * 36.91f, 17.46f}) < .000001f);
+		// Shorter limbs must stop within reach even if this leaves a gap.
+		assert(rest.ankleGoal(side > 0, hip, sole, 32, 31, goal));
+		assert(std::fabs(std::sqrt(hip.squaredDistance(goal)) - 62.85f) < .001f);
+		const RiderOffset folded{-3.57f, side * 36.91f, 18};
+		assert(rest.ankleGoal(side > 0, folded, sole, 32, 31, goal));
+		assert(std::fabs(goal.up - 16.9f) < .001f);
+		assert(!rest.ankleGoal(side > 0, hip, sole, 32, 0, goal));
+	}
+
+	// Rotate the whole tack about a point 120 cm above the ground.
+	auto rear = [](RiderOffset p) {
+		const float s = std::sin(-.78f), c = std::cos(-.78f);
+		return RiderOffset{(c-1)*p.forward + s*(p.up-120), 0, (c-1)*(p.up-120) - s*p.forward};
+	};
+	const auto raised = SaddleMotion::warHorse(0, rear, rear);
+	assert(raised.valid() && std::fabs(raised.pitch + .78f) < .0001f);
+	const auto transition = rider.update(true, .01f, 0, 0, 0, 0, &raised);
+	const float fraction = transition.pelvis.forward / raised.seat.forward;
+	assert(fraction > 0 && fraction < 1);
+	assert(std::fabs(transition.leftFoot.up - fraction * raised.leftStirrup.up) < .001f);
+	assert(std::fabs(transition.pelvis.pitch - fraction * raised.pitch) < .0001f);
+	rider.reset();
+	const auto up = rider.update(true, .01f, 0, 0, 0, 0, &raised);
+	assert(std::fabs(up.pelvis.pitch + .78f) < .0001f && up.back.pitch == 0);
+	assert(std::fabs(up.rightFoot.pitch + .39f) < .0001f && up.leftFoot.forward > 20);
+	const auto off = rider.update(false, 0, 0, 0, 0, 0, &raised);
+	RiderOffset unused;
+	assert(off.contactWeight == 0 && !off.ankleGoal(false, {}, {}, 38, 38, unused));
+	nearPose(off, {});
+	nearPose(rider.update(true, .01f, 0, 0, 0, 0, &level), rest);
+}
+
+static void movingContacts(int hz) {
+	const float dt = 1.f / hz;
+	RiderBalance rider;
+	RiderPose p;
+	for (int i = 0; i < 2 * hz; ++i) {
+		// Gallop runs a 0.5 s animation at 1.16x. Roll the stirrups oppositely.
+		const float phase = i * dt * 2.32f;
+		const float bob = 5 * std::sin(Tau * phase);
+		const float lift = 6 * std::cos(Tau * phase);
+		const float roll = .02f * std::sin(Tau * phase);
+		auto move = [&](RiderOffset v) {
+			return RiderOffset{0, (std::cos(roll)-1)*v.right, bob + lift - std::sin(roll)*v.right};
+		};
+		const auto motion = SaddleMotion::warHorse(bob, move, move);
+		p = rider.update(true, dt, Game::Gallop, 1, 0, phase, &motion);
+		assert(std::fabs(p.pelvis.up - lift) < .001f && p.pelvis.right > 0);
+		assert(std::fabs(p.leftFoot.up - lift - 36.91f * std::sin(roll)) < .001f);
+		assert(std::fabs(p.rightFoot.up - lift + 36.91f * std::sin(roll)) < .001f);
+		assert(std::fabs(motion.bank - roll) < .0001f);
+		const float spine = length(p.back.forward - p.pelvis.forward, p.back.right - p.pelvis.right,
+		                           p.back.up + 30 - p.pelvis.up);
+		assert(std::fabs(spine - 30) < .001f);
+	}
+	// A single bad socket must not throw one foot into world space.
+	SaddleMotion invalid;
+	invalid.leftStirrup.up = 1000;
+	const auto last = p;
+	for (int i = 1; i <= 2 * hz; ++i) {
+		p = rider.update(true, dt, 0, 0, 0, 0, &invalid);
+		const float expected = cap(1.f - (i * dt - .05f) * 10);
+		assert(std::fabs(p.contactWeight - expected) < .0001f);
+		if (i * dt <= .05f) {
+			assert(p.leftFoot.up == last.leftFoot.up && p.rightFoot.up == last.rightFoot.up);
+		}
+	}
+	nearPose(p, {});
+	RiderOffset goal;
+	assert(!p.ankleGoal(true, {}, {}, 38, 38, goal));
+	const SaddleMotion restored;
+	for (int i = 1; i <= hz / 10; ++i) {
+		p = rider.update(true, dt, 0, 0, 0, 0, &restored);
+		assert(std::fabs(p.contactWeight - i * dt * 10) < .0001f);
+	}
+	assert(p.contactWeight == 1);
+
+	// Only the part of a frame past the 50 ms hold can move a lost contact.
+	const RiderOffset offset{35, 0, 0};
+	const SaddleMotion shifted{offset, offset, offset};
+	rider.reset();
+	rider.update(true, dt, 0, 0, 0, 0, &shifted);
+	for (int i = 1; i <= hz / 5; ++i) {
+		const float released = std::fmax(0.f, i * dt - .05f);
+		p = rider.update(true, dt, 0, 0, 0, 0);
+		assert(std::fabs(p.pelvis.forward - (35.f - 150.f * released)) < .0001f);
+		if (i * 20 >= 3 * hz) assert(p.contactWeight == 0);
+	}
 }
 
 // Run the same inputs with and without pose evaluation on field.cpp's course.
@@ -126,7 +255,13 @@ struct RideTrial {
 		control.tick(dt, keys);
 		g.tick(dt, keys);
 		const float turn = std::atan2(cross(face, g.a.face).z, dot(face, g.a.face));
-		auto p = rider.update(g.a.mounted, dt, g.a.speed, turn / dt, (g.a.speed - before) / dt, g.time * 2);
+		const float phase = g.time * 2.32f;
+		const float lift = .3f * g.a.speed * std::sin(Tau * phase);
+		const RiderOffset shift{0, 0, lift};
+		const SaddleMotion motion{shift, shift, shift};
+		const bool riding = g.a.mounted && g.a.hp > 0;
+		auto p = rider.update(riding, dt, g.a.speed, turn / dt, (g.a.speed - before) / dt, phase, &motion);
+		assert(p.contactWeight == (riding ? 1.f : 0.f));
 		assert(g.a.p.x == control.a.p.x && g.a.p.y == control.a.p.y && g.a.speed == control.a.speed);
 		assert(g.a.hp == control.a.hp && g.b.hp == control.b.hp);
 		assert(g.a.mounted == control.a.mounted && g.parkedHorse == control.parkedHorse);
@@ -221,7 +356,9 @@ static void crossingAndDuel(int hz) {
 int main() {
 	directionsAndGait();
 	interruptions();
+	contactGeometry();
 	for (int hz : {30, 60, 120}) {
+		movingContacts(hz);
 		reverseAndStop(hz);
 		for (int side : {-1, 1}) turningDismounts(hz, side);
 		std::printf("%d Hz both turns, charging and swinging: Ride, miss and forced dismount OK\n", hz);
