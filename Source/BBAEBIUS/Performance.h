@@ -183,9 +183,9 @@ struct AttackMotion {
            f.school==School::Slinger||action==Net)return m;
         // A settled veteran can still strike with the weapon hand. Never
         // use freeToAct here: an active swing itself makes it false.
+        if(action==Bash&&!f.canBlock())return m;
         const bool crawl=f.prone();
-        if(crawl&&(!f.crawling()||f.knock||f.stun||f.broken||f.mounted||f.move==Trip||
-                   (f.move==Bash&&!f.canBlock())))return m;
+        if(crawl&&(!f.crawling()||f.knock||f.stun||f.broken||f.mounted||f.move==Trip))return m;
         const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
         const bool heavy=f.weapon||(preparing?f.charging:f.force)>.65f;
         const bool lowCut=crawl?(action!=Thrust):(slide||action==Trip);
@@ -385,7 +385,8 @@ struct PerformanceCue {
             cue.attack=swing.line;cue.kick=cap(pulse);
             cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
             cue.lostShieldArm=f.severed;
-            cue.shield=usesShield(f.school)&&!f.severed;
+            // Breakage frees the arm. Only limb loss suppresses its capture.
+            cue.shield=f.hasShield();
             if(f.lastZone!=Head)
                 cue.glance=cap((f.hitAge-.09f)/.19f)*cap((.84f-f.hitAge)/.37f)*(1-cap(f.swing*4));
             return cue;
@@ -398,7 +399,7 @@ struct PerformanceCue {
         cue.running=jog*jog*(3-2*jog);
         cue.mass=f.school==School::Hoplomachus||f.school==School::Retiarius?.94f:f.weapon?.76f:.30f;
         cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
-        cue.shield=usesShield(f.school)&&!f.severed;
+        cue.shield=f.hasShield();
         return cue;
     }
     static PerformanceCue spectator(int index,float beat,float cheer,float jeer){
