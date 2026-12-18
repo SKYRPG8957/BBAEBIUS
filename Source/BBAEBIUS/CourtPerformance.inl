@@ -3,13 +3,59 @@
 #include "CourtPerformance.h"
 #include "CourtDress.h"
 
+namespace Sand::Court {
+// SculptFaces.py projects 478 landmarks plus 29 forehead points and then
+// closes the skull with rings. Their original scalp UVs cross the eyes and
+// mouth in a single triangle at the jaw. Unwrap the lower rings down into
+// the same portrait's neck. Work in the 3 x 2 atlas, not screen space.
+struct RoyalAtlas {
+    static constexpr int Front=478+29;
+    float centre,span,chinV,chinZ,chinX;
+    RoyalAtlas(V left,V right,V chin,V point)
+        :centre(.5f*(left.x+right.x)),span(right.x-left.x),chinV(chin.y),chinZ(point.z),chinX(point.x){}
+    V head(int i,V p,V source)const{
+        if(i<Front||p.z>=.023f)return source;
+        const float side=cap(p.y/.065f,-1.f,1.f);
+        const float projected=chinV+(chinZ-p.z)*(1.5f*span/.1635f);
+        // Distance behind the jaw in the portrait's bind frame. Advancing
+        // V here gives each rear ring a new strip of skin instead of pulling
+        // a single texel from the chin to the ear.
+        const float depth=cap((chinX-10.8f*sq(p.y)-p.x)/.057f);
+        const float under=chinV+1.5f*span*(.083f*depth-.182f*sq(side));
+        const float weight=CourtAct::Portrait::ramp((.023f-p.z)/.039f);
+        const float lower=CourtAct::Portrait::ramp((-.012f-p.z)/.029f);
+        const V skin={centre-.38f*span*side,projected+(under-projected)*lower,0};
+        return mix(source,skin,weight);
+    }
+    static float jawWeight(int row){
+        // First ring inside the jaw, first visible row, then six intervals.
+        const float rows=Throat::Rows*.5f;
+        return .97f*cap((1+rows-row)/rows);
+    }
+    template<class Vec> static Vec shade(Vec jaw,Vec radial,Vec geometric,float w){
+        // When bowing the jaw points down and the throat can face up.
+        // Blending through a radial control keeps the interpolant away
+        // from a zero vector even for almost opposite normals.
+        const float t=1-w;
+        return jaw*(w*w)+radial*(2*w*t)+geometric*(t*t);
+    }
+    V neck(V pinned,V axis,float t)const{
+        // Leave a filtering margin both at the edge of the neck and at the
+        // bottom of the image. The back half returns around the same patch.
+        const V base={centre-.39f*span*axis.y,.990f-.004f*axis.x,0};
+        return mix(pinned,base,t);
+    }
+};
+} // namespace Sand::Court
+
+#ifndef BBAEBIUS_COURT_SKIN_ONLY
 struct FCourtPerformance {
     TWeakObjectPtr<USkeletalMeshComponent> Body;
     TWeakObjectPtr<UProceduralMeshComponent> PortraitMesh;
     TWeakObjectPtr<UProceduralMeshComponent> RoyalHead;
     Sand::Court::Throat Neck;
     TArray<FVector> NeckPoints,NeckNormals;
-    TArray<FVector2D> NeckUV;
+    TArray<FVector2D> HeadUV,NeckUV;
     Sand::CourtAct::Expression Expression;
     TArray<float> JawWeights;
     TArray<FVector> Points,Normals,NormalDelta;
@@ -48,6 +94,32 @@ struct FCourtPerformance {
         return true;
     }
 
+    static Sand::V AtlasPoint(FVector2D UV){
+        return {float(UV.X),float(UV.Y),0};
+    }
+
+    static Sand::Court::RoyalAtlas RoyalChart(const FPortrait& Rest){
+        return {AtlasPoint(Rest.Tex[234]),AtlasPoint(Rest.Tex[454]),
+            AtlasPoint(Rest.Tex[152]),Metres(Rest.Points[152])};
+    }
+
+    // Cache immutable UVs per royal portrait, separate from FPortrait::For.
+    // A combat opponent can share style 5 but not the king's fitted collar.
+    void BindRoyalSkin(FPerformer& Actor,const FPortrait& Rest){
+        const auto Chart=RoyalChart(Rest);
+        HeadUV=Rest.Tex;
+        for(int I=Sand::Court::RoyalAtlas::Front;I<HeadUV.Num();++I){
+            const auto UV=Chart.head(I,Metres(Rest.Points[I]),AtlasPoint(Rest.Tex[I]));
+            HeadUV[I]=FVector2D(UV.x,UV.y);
+        }
+        // The underlying actor also has shoulder vertices in the Face slot.
+        // Keep them filled with the king's body material through every nod.
+        const int32 FaceSlot=Actor.Skin->GetMaterialIndex(TEXT("Face"));
+        const int32 BodySlot=Actor.Skin->GetMaterialIndex(TEXT("Skin"));
+        if(FaceSlot!=INDEX_NONE&&BodySlot!=INDEX_NONE)
+            if(auto* Surface=Actor.Skin->GetMaterial(BodySlot))Actor.Skin->SetMaterial(FaceSlot,Surface);
+    }
+
     void ProjectedJaw(FPerformer& Actor,const Sand::FacePose& Pose){
         auto* Head=Actor.CastHead;
         if(!Head||Actor.Style<0)return;
@@ -68,6 +140,8 @@ struct FCourtPerformance {
                 const auto N=Metres(Rest.Normals[I]*100.);
                 NormalDelta[I]=WorldPoint(Shape.normalDelta(P,N))*.01;
             }
+            HeadUV.Reset();
+            if(Actor.Style==5&&(Actor.Equipment&8))BindRoyalSkin(Actor,Rest);
             LastJaw=-1;
             PortraitMesh=Head;
         }
@@ -80,13 +154,13 @@ struct FCourtPerformance {
         }
         // Reuse the existing material, indices, UVs and component. The crown
         // stays attached to the head and does not inherit a jaw transform.
-        Head->UpdateMeshSection(0,Points,Normals,Rest.Tex,TArray<FColor>(),TArray<FProcMeshTangent>());
+        Head->UpdateMeshSection(0,Points,Normals,HeadUV.IsEmpty()?Rest.Tex:HeadUV,TArray<FColor>(),TArray<FProcMeshTangent>());
     }
 
     void JoinRoyalNeck(FPerformer& Actor){
         using Profile=Sand::Court::Throat;
         auto* Face=Actor.CastHead;
-        if(!Face||PortraitMesh.Get()!=Face||Actor.Style!=5||!(Actor.Equipment&8))return;
+        if(!Face||PortraitMesh.Get()!=Face||Actor.Style!=5||!(Actor.Equipment&8)||HeadUV.IsEmpty())return;
         const auto& Rest=FPortrait::For(Actor.Style);
         const bool Create=RoyalHead.Get()!=Face;
         if(Create){
@@ -98,6 +172,18 @@ struct FCourtPerformance {
             NeckPoints.SetNumUninitialized(Profile::Count);
             NeckNormals.SetNumUninitialized(Profile::Count);
             NeckUV.SetNumUninitialized(Profile::Count);
+            const auto Chart=RoyalChart(Rest);
+            const auto Read=[&](int I){return AtlasPoint(HeadUV[I]);};
+            for(int I=0;I<Profile::Sides;++I){
+                const auto Axis=Sand::dir(Sand::Tau*I/Profile::Sides);
+                // Reuse the exact triangle weights that drive speech. No UV
+                // sliding or texture copies while the jaw opens and closes.
+                const auto Pin=Neck.ring[I].sample(Read);
+                for(int J=0;J<=Profile::Rows;++J){
+                    const auto UV=Chart.neck(Pin,Axis,float(J)/Profile::Rows);
+                    NeckUV[Profile::offset(I,J)]=FVector2D(UV.x,UV.y);
+                }
+            }
         }
         // The hidden skeletal head has zero scale. Work from the actual
         // absolute-scale portrait and transform the collar out of spine space.
@@ -118,16 +204,24 @@ struct FCourtPerformance {
                 const float T=float(J)/Profile::Rows;
                 const int K=Profile::offset(I,J);
                 NeckPoints[K]=WorldPoint(Profile::section(Jaw,Opening,Axis,Angle,T));
-                // Sample a narrow patch on the shadowed cheek. The larger
-                // forehead strip carries a bright line at the hair boundary.
-                if(Create)NeckUV[K]=Rest.Tex[123]+FVector2D(.007*Axis.y,.010*(T-.5));
             }
         }
-        for(int I=0;I<Profile::Sides;++I)for(int J=0;J<=Profile::Rows;++J){
-            const auto Along=NeckPoints[Profile::offset(I+1,J)]-NeckPoints[Profile::offset(I-1,J)];
-            const auto Up=NeckPoints[Profile::offset(I,FMath::Max(0,J-1))]-
-                NeckPoints[Profile::offset(I,FMath::Min(Profile::Rows,J+1))];
-            NeckNormals[Profile::offset(I,J)]=(Along^Up).GetSafeNormal();
+        for(int I=0;I<Profile::Sides;++I){
+            const auto& Pin=Neck.ring[I];
+            // Carry the animated jaw normal across the small overlap, then
+            // ease out toward the tendons. Keep the collar purely geometric.
+            const FVector JawNormal=(Normals[Pin.a]*(1-Pin.u-Pin.v)+
+                Normals[Pin.b]*Pin.u+Normals[Pin.c]*Pin.v).GetSafeNormal();
+            const FVector Radial=WorldPoint(Sand::dir(Sand::Tau*I/Profile::Sides))*.01;
+            for(int J=0;J<=Profile::Rows;++J){
+                const auto Along=NeckPoints[Profile::offset(I+1,J)]-NeckPoints[Profile::offset(I-1,J)];
+                const auto Up=NeckPoints[Profile::offset(I,FMath::Max(0,J-1))]-
+                    NeckPoints[Profile::offset(I,FMath::Min(Profile::Rows,J+1))];
+                const FVector Normal=(Along^Up).GetSafeNormal();
+                using Atlas=Sand::Court::RoyalAtlas;
+                const float W=Atlas::jawWeight(J);
+                NeckNormals[Profile::offset(I,J)]=W>0?Atlas::shade(JawNormal,Radial,Normal,W).GetSafeNormal():Normal;
+            }
         }
         if(Create){
             TArray<int32> Triangles;
@@ -185,3 +279,4 @@ struct FCourtPerformance {
         }
     }
 };
+#endif // BBAEBIUS_COURT_SKIN_ONLY
