@@ -26,7 +26,8 @@ struct Visit {
     int rackId=-1;
     float rackPan=0,rackX=peg(-1);
     bool atRack()const{
-        return position.y<-.94f&&position.x>-3.82f&&dir(yaw).y<-.43f;
+        return position.y<-.94f&&position.x>-3.82f&&dir(yaw).y<-.43f&&
+            (sold||!atCounter());
     }
     bool stored(int id)const{return Armorer::item(id)&&(rackMask&(1u<<id));}
     void stock(const Armorer& purse){

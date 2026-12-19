@@ -15,6 +15,14 @@ int main(){
             v.begin(g,0);v.enterRoom(g);v.openCatalog(g);wait();
         };
         win();
+        // At the edge of the counter the same E key must not also open the rack.
+        v.position={-2.105f,-.9567f,0};v.yaw=-.47f;
+        assert(v.atCounter()&&!v.atRack());
+        tick(Shove);assert(!v.rack&&v.stage==Visit::Approach);
+        v.begin(g,0);v.enterRoom(g);v.openCatalog(g);
+        v.position={-2.105f,-.9567f,0};v.yaw=-.47f;
+        tick(Aim);assert(v.rack);
+        v.begin(g,0);v.enterRoom(g);v.openCatalog(g);wait();
         tick(Aim);wait();assert(v.rack&&v.rackId==-1&&v.rackMask==0);
         tick(Shove);tick(Right);tick(0,-1);
         assert(!v.sold&&p.weapon==-1&&p.gold==100&&v.rackId==-1);
