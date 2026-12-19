@@ -898,6 +898,11 @@ struct Game {
     int watchedSlot=0;
     V escapeLine{};
     void resetNerve(){
+        // A 5v5 focus swap copies the outgoing rival, including their pose.
+        if(card.teams()&&watchedSlot!=b.slot)for(auto& lane:lanes)
+            if(lane.rival.slot==watchedSlot&&lane.rival.posture.pose.cower>0)
+                lane.rival.posture.pose.fold(0,0);
+        b.posture.pose.fold(0,0);
         const int tier=card.ranked()?b.rank:style()+1;
         nerve.reset(tier,unsigned(level*5)+boutId+unsigned(b.slot)*7u);
         if(longStory()&&(level==4||level==9||level==11))nerve.temper=DuelNerve::Temper::Hot;
@@ -928,7 +933,7 @@ struct Game {
            b.school==School::Slinger||b.headLost||b.legLost||b.prone()){
             if(nerve.move!=M::Watch)resetNerve();
             seenSelf=b.touchSerial;seenOther=a.touchSerial;
-            b.posture.pose.duck=0;b.face=toward;return;
+            b.posture.pose.fold(0,0);b.face=toward;return;
         }
         DuelNerve::View v;
         v.range=range;v.health=b.hp/b.maxHp;v.guard=b.guard*.01f;
@@ -972,7 +977,7 @@ struct Game {
             const float angle=cap(turn,-dt*8.4f,dt*8.4f);
             b.face=(b.face*cosf(angle)+b.face.right()*sinf(angle)).unit();
         }else b.face=toward;
-        b.posture.pose.duck=nerve.sink();
+        b.posture.pose.fold(nerve.sink(),nerve.age);
     }
     bool nerveDecision(float dist){
         using M=DuelNerve::Move;
