@@ -14,7 +14,8 @@ struct SceneVoices : ArenaBus {
     using Reaction=Spectacle::Reaction;
     unsigned lastEvent=0;
     bool fled=false,spent[2]{},sold=false;
-    int lastShop=-1;
+    int lastShop=-1,shownItem=-1;
+    bool askPending=false,pitchPending=false;
     unsigned said=0,swings[2]{};
     float nextVoice=0;
     bool rolling=false,bolt=false;
@@ -165,7 +166,7 @@ struct SceneVoices : ArenaBus {
         const bool change=!initialized||bout!=g.boutId||space!=s;
         if(change){
             fled=g.mount.fled;spent[0]=spent[1]=sold=false;
-            lastShop=-1;merchantVisits=0;visitNext=0;
+            lastShop=shownItem=-1;askPending=pitchPending=false;merchantVisits=0;visitNext=0;
             stageBoss=Lines::boss(g);
             if(s==Space::Boss&&stageBoss){
                 const unsigned bit=1u<<stageBoss;
@@ -187,7 +188,12 @@ struct SceneVoices : ArenaBus {
         if(!paused&&s==Space::Title&&!welcomed&&voices.count()){
             line("title.welcome");welcomed=true;
         }
-        if(!paused&&s==Space::Gate&&change)line("intro.gate");
+        if(!paused&&s==Space::Gate&&step<0){
+            step=(!g.playerView||g.entry.moving)?1:0;
+            if(!g.playerView||g.entry.moving||!line("gate.call"))line("intro.gate");
+        }else if(!paused&&s==Space::Gate&&step==0&&g.entry.moving){
+            step=1;if(!voices.active())line("intro.gate");
+        }
         if(!paused&&change&&s==Space::Fight&&g.series==Series::Story&&g.level==1&&
            !retry&&!g.roundTime&&!g.a.swing&&!g.b.swing&&!g.entry.enabled)
             line("story.start");
@@ -237,16 +243,20 @@ struct SceneVoices : ArenaBus {
         }
         if(!role||!line(role))line("boss.announce");
     }
-    void merchant(const ShopVisit& v){
+    void merchant(const ShopVisit& v,const Armorer* purse=nullptr){
         if(space!=Space::Lodge||input.paused)return;
         const bool changed=lastShop!=int(v.stage);
         lastShop=int(v.stage);
+        if(purse&&v.stage==ShopVisit::Explore&&changed&&v.guide().target==ShopVisit::Guide::Arrive)
+            line("shop.arrive",true);
         if(v.stage==ShopVisit::Approach&&changed){
+            askPending=pitchPending=purse!=nullptr;shownItem=v.display;
             ++merchantVisits;
             const auto greeting=merchantVisits>1?"shop.written":lastMatch==1?"shop.origin":"shop.greet";
             if(!line(greeting,true))line("shop.greet",true);
             visitNext=v.age+4.2f;
         }
+        if(v.stage==ShopVisit::Withdraw&&v.sold&&voices.caption().event.substr(0,10)=="shop.sale.")return;
         if(v.stage==ShopVisit::Withdraw||v.stage==ShopVisit::Depart){
             voices.stop();return;
         }
@@ -256,8 +266,41 @@ struct SceneVoices : ArenaBus {
             }
             return;
         }
-        if(v.cue==ShopVisit::Coins&&!sold){line("shop.sale",true);sold=true;}
-        if(v.cue==ShopVisit::Refuse&&v.stage==ShopVisit::Inspect)line("shop.insufficient",true);
+        const bool valid=purse&&Armorer::item(v.display);
+        if(v.cue==ShopVisit::Coins&&!sold){
+            static constexpr const char* sale[]={"shop.sale.0","shop.sale.1","shop.sale.2","","shop.sale.4","shop.sale.5"};
+            voices.stop();sold=true;
+            if(!valid||!line(sale[v.display],true))line("shop.sale",true);
+            return;
+        }
+        if(purse&&v.stage==ShopVisit::Exchange){
+            voices.stop();pitchPending=true;askPending=false;return;
+        }
+        if(v.cue==ShopVisit::Refuse&&v.stage==ShopVisit::Inspect){
+            voices.stop();askPending=pitchPending=false;
+            const int need=purse&&valid?purse->price(v.display)-purse->gold:0;
+            const char* key=nullptr;
+            switch(need){
+                case 1:key="shop.short.1";break;
+                case 2:key="shop.short.2";break;
+                case 5:key="shop.short.5";break;
+                case 11:key="shop.short.11";break;
+                case 12:key="shop.short.12";break;
+                case 22:key="shop.short.22";break;
+                case 32:key="shop.short.32";break;
+                case 35:key="shop.short.35";break;
+                case 45:key="shop.short.45";break;
+            }
+            if(!key||!line(key,true))line("shop.insufficient",true);
+            return;
+        }
+        if(purse&&v.stage==ShopVisit::Inspect&&v.display!=shownItem){shownItem=v.display;pitchPending=true;}
+        if(voices.active())return;
+        if(askPending&&(v.stage==ShopVisit::Approach||v.stage==ShopVisit::Inspect)){askPending=false;if(line("shop.ask"))return;}
+        if(valid&&pitchPending&&v.stage==ShopVisit::Inspect){
+            static constexpr const char* pitch[]={"shop.pitch.0","shop.pitch.1","shop.pitch.2","","shop.pitch.4","shop.pitch.5"};
+            pitchPending=false;if(line(pitch[v.display]))return;
+        }
         if(voices.active()||v.age<visitNext)return;
         if(v.stage==ShopVisit::Inspect&&v.elapsed>1.05f){
             const bool sword=v.display==Armorer::Sword,plate=v.display==Armorer::Cuirass;
