@@ -39,6 +39,76 @@ void valid(const Mesh& m){
         }
     }
 }
+// A straight yoke and a pipe folded back through itself both satisfy the
+// original skin and winding tests. Measure the cloth in the actor's frame.
+struct FitProbe {
+    float slope=1,fall=1,travel=1,fold=1,cover=1,spoon=1;
+    int views=0,bites=0;
+    void sample(const Film& f,const Cut& cut,const Wool& wool,const Mesh& mesh,const Grasp& hand){
+        const auto& r=cut.body;
+        Cut::Panel panel;
+        cut.drape(panel,at(f));
+        for(int side=0;side<2;++side){
+            const int sign=side?1:-1;
+            slope=fminf(slope,dot(panel.at(sign*Cut::Width/4,4).p-panel.at(0,4).p,r.up));
+            for(int i=0;i<=5;++i)
+                fall=fminf(fall,dot(panel.at(sign*i,3).p-panel.at(sign*i,5).p,r.up));
+            const auto& a=r.arms[side];
+            const V u=(a.elbow-a.shoulder).unit(),v=(a.wrist-a.elbow).unit();
+            const auto& sleeve=wool.sleeves[side];
+            float ridge=0,outer=-1;
+            const int capStart=mesh.size-2*Wool::Sides*5*6;
+            for(int i=0;i<Wool::Sides;++i){
+                // The cap shares the moving root, including its lighting normal.
+                const auto& seam=mesh.data[capStart+(side*Wool::Sides+i)*30];
+                assert((seam.p-sleeve.at(i,0).p).len()<1.e-5f);
+                assert(dot(seam.n,sleeve.at(i,0).normal)>.995f);
+                const int root=Cut::Width*Cut::Rows+side*Wool::Length*Wool::Sides+i;
+                assert(seam.color==mesh.data[root*6+5].color);
+                // A bend must not squeeze the woven band to a point on
+                // one side of the cuff or stretch it over the forearm.
+                for(int j=Wool::Length-3;j<Wool::Length;++j){
+                    const float step=dot(sleeve.at(i,j+1).p-sleeve.at(i,j).p,v);
+                    assert(step>.018f&&step<.024f);
+                }
+                outer=fmaxf(outer,dot(sleeve.at(i,10).p-a.elbow,(u-v).unit()));
+                for(int j=0;j<Wool::Length;++j){
+                    const auto& p=sleeve.at(i,j);
+                    const V next=sleeve.at(i,j+1).p;
+                    const V along=mix(u,v,cap((j-6.5f)/6.f)).unit();
+                    travel=fminf(travel,dot(next-p.p,along));
+                    if(j>1&&j<=6)
+                        ridge=fmaxf(ridge,dot(p.p*2-next-sleeve.at(i,j-1).p,p.normal));
+                }
+            }
+            assert(outer>.02f);
+            fold=fminf(fold,ridge);
+        }
+        if(f.shot()!=Film::Supper&&f.shot()!=Film::Plea)return;
+        Game game;
+        const V sternum=mix(r.arms[0].shoulder,r.arms[1].shoulder,.5f)-r.up*.086f;
+        const V lip=r.head+V{-.105f,0,-.02f};
+        for(bool side:{false,true}){
+            const auto eye=inspect(f,game,r.head,side).eye;
+            ++views;
+            for(V q:{sternum,r.arms[0].shoulder,r.arms[1].shoulder,cut.knees[0],cut.knees[1]})
+                cover=fminf(cover,(eye-q).len()-first(mesh,eye,q).t);
+            if(f.time>=10.81&&f.time<=11.15){
+                ++bites;
+                for(V q:{lip,hand.tool.grip,hand.wrist+hand.palm()*.8f})
+                    spoon=fminf(spoon,first(mesh,eye,q).t-(eye-q).len());
+            }
+        }
+    }
+    void check()const{
+        std::printf("yoke %.2f mm, chest fall %.2f mm, sleeve advance %.2f mm, ridge %.2f mm, "
+                    "coverage %.2f mm (%d views), spoon sight %.2f mm (%d bites)\n",
+                    slope*1000,fall*1000,travel*1000,fold*1000,cover*1000,views,spoon*1000,bites);
+        assert(slope>.034f&&fall>.058f&&travel>.001f&&fold>.006f);
+        assert(views>170&&bites>=8&&cover>.02f&&spoon>.01f);
+    }
+};
+
 // The non-hand vertices of each skin copy must stay inside its own
 // cuff, independently of the other hand and its attachment chain.
 void wrists(){
@@ -50,6 +120,7 @@ void wrists(){
     }
     auto wool=std::make_unique<Wool>();
     Mesh m;
+    FitProbe fit;
     float bend=0,reach=0,contact=1;
     for(int tick=0;tick<=120;++tick){
         Film f;f.won=f.live=true;f.time=9.65+tick*.0825;
@@ -74,6 +145,25 @@ void wrists(){
         reach=fmaxf(reach,(l.end-hand.wrist).len());
         m.size=0;cut.wear(m,*wool,pose);
         valid(m);
+        fit.sample(f,cut,*wool,m,s);
+        if(tick%15==0){
+            // Rebuild after a different pose. Sharing the panel with the
+            // support hand must match an independent seek to this time.
+            Cut::Panel panel;
+            cut.drape(panel,pose);
+            const auto replay=cut.support(f,panel,.31f,.316f);
+            assert((hand.wrist-replay.wrist).len()<1.e-6f);
+            Mesh other;
+            sleeves(other,*wool,Wool::Rig{});
+            other.size=0;
+            cut.wear(other,*wool,panel);
+            assert(m.size==other.size&&m.size<20000);
+            for(int i=0;i<m.size;++i){
+                assert((m.data[i].p-other.data[i].p).len()<1.e-6f);
+                assert((m.data[i].n-other.data[i].n).len()<1.e-6f);
+                assert(m.data[i].color==other.data[i].color);
+            }
+        }
         if(f.time<=12.8||(f.time>=13.62&&f.time<=18.23)){
             Game g;
             const auto eye=inspect(f,g,rig.head,false).eye;
@@ -103,6 +193,7 @@ void wrists(){
     std::printf("left wrist %.2f deg, residual %.4f mm, palm to cloth sight margin %.2f mm\n",
         bend,1000*reach,1000*contact);
     assert(bend<30&&reach<.0001f&&contact>.001f);
+    fit.check();
 }
 }
 int main(){
