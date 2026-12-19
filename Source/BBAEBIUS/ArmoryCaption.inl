@@ -54,6 +54,27 @@ if(R.InArmory()){
 #endif
         return false;
     };
+    using Stock=Sand::Armorer;
+    const TCHAR* Goods[Stock::Count]={TEXT("글라디우스"),TEXT("군용 철퇴"),TEXT("흉갑"),
+        TEXT(""),TEXT("장방패"),TEXT("장창")};
+    if(Visit.stage==State::Explore&&Visit.rack){
+        Text(TEXT("무 기 고"),720,71,25,Candle);
+        const int Pick=Visit.rackId;
+        if(Visit.stored(Pick)){
+            int Index=0,Total=0;
+            for(int Id:State::slots)if(Visit.stored(Id)){
+                ++Total;if(Id==Pick)Index=Total;
+            }
+            const bool Wearing=!Stock::primary(Pick)||Pick==Wallet.weapon;
+            Text(FString::Printf(TEXT("%s     ·     %d단계"),Goods[Pick],Wallet.tier(Pick)),720,646,25,Paper);
+            Text(Wearing?TEXT("장착 중"):TEXT("E    장착"),720,692,19,Candle);
+            if(Total>1)Text(FString::Printf(TEXT("A   ‹    %d / %d    ›   D"),Index,Total),720,749,16,Paper);
+        }else{
+            Text(TEXT("상인에게 산 장비를 여기에 보관합니다."),720,689,20,Paper);
+        }
+        Text(TEXT("S    돌아가기"),1304,749,16,Paper);
+        return;
+    }
     const float CoinX=1440.f-50;
     FString Cash=FString::Printf(TEXT("%d 금화"),Wallet.gold);
     // Keep the balance on the shadow side of the till.
@@ -63,6 +84,8 @@ if(R.InArmory()){
         Text(FString::Printf(TEXT("승리 보상   +%d"),Wallet.earned),CoinX-68,96,14,C(.97f,.84f,.59f,T));
     }
     if(Visit.stage==State::Explore){
+        if(Visit.rackPan>0)return;
+        Text(Visit.atRack()?TEXT("E    무기고"):TEXT("Q    무기고"),119,70,19,Candle);
         const auto Guide=Visit.guide();
         // Give the nearby shopkeeper priority over distant door guidance.
         if(Visit.atCounter()&&!Visit.sold){
@@ -90,10 +113,7 @@ if(R.InArmory()){
     }else if(Visit.stage==State::Approach){
         if(!MerchantLine(709,true))Text(TEXT("뭘 찾나?"),720,700,22,Paper);
     }else if(Trading){
-        using Stock=Sand::Armorer;
         if(!Stock::item(Item))return;
-        const TCHAR* Goods[Stock::Count]={TEXT("글라디우스"),TEXT("군용 철퇴"),TEXT("흉갑"),
-            TEXT(""),TEXT("장방패"),TEXT("장창")};
         const TCHAR* Pitch[Stock::Count]={TEXT("베고 찌르기엔 이게 제격이지."),TEXT("방패 너머까지 충격이 전해질 걸세."),
             TEXT("가슴을 지키려면 이걸 걸치게."),TEXT(""),TEXT("검을 들면 막기가 편해지고, 어느 무기든 방어력이 오르지."),
             TEXT("한 걸음 밖에서 먼저 찌르게. 실물은 견본보다 길어.")};
