@@ -346,6 +346,56 @@ struct RivalDress {
     }
 };
 
+// Harness::cuirass leaves a real opening in the plate. The detached
+// sleeve carries the original cut plane. The remaining socket must sit
+// outside the collapsed upper arm and follow the plate on spine_01.
+struct ArmOpening {
+    struct Frame { V point,normal,tangent; };
+    V rim[4]{}; // back, front, underarm, top in the forged section
+    bool filled=false;
+    static bool accepts(int slot,bool separated,bool extra,bool plated,int bones,int lod){
+        return slot==Arm&&separated&&!extra&&plated&&bones==65&&lod==0;
+    }
+    void sample(V p){
+        // Search the two meridians through the centre of the unscaled
+        // left aperture. Ignore the opposite side and the chest relief.
+        if(!(p.y<-.145f&&p.y>-.34f&&p.z>.06f&&p.z<.37f&&fabsf(p.x)<.15f))return;
+        constexpr V centre{.016f,0,.212f};
+        const V d=p-centre;
+        const bool side=fabsf(d.x)>fabsf(d.z);
+        if(d.x*d.x+d.z*d.z<.056f*.056f)filled=true;
+        if(fabsf(side?d.z:d.x)>.010f)return;
+        const int i=side?(d.x>0?1:0):(d.z>0?3:2);
+        const V old=rim[i]-centre;
+        if(!rim[i].y||fabsf(side?d.x:d.z)<fabsf(side?old.x:old.z))rim[i]=p;
+    }
+    bool fit(V scale,V offset,V shoulder,V outward,V along,Frame& frame)const{
+        const float r=WoundSurface::radius(Arm);
+        if(filled||!(scale.x>.8f&&scale.y>.8f&&scale.z>.8f&&scale.x<1.3f&&scale.y<1.3f&&scale.z<1.3f&&
+            offset.len()<.06f&&shoulder.y<-.20f&&shoulder.y>-.275f&&std::isfinite(shoulder.len())&&
+            fabsf(outward.len()-1)<.001f&&fabsf(along.len()-1)<.001f&&fabsf(dot(outward,along))<.001f))return false;
+        V p[4];
+        for(int i=0;i<4;++i){
+            if(!(rim[i].y<-.145f))return false;
+            p[i]=offset+V{rim[i].x*scale.x,rim[i].y*scale.y,rim[i].z*scale.z};
+        }
+        const float x=(p[0].x+p[1].x)*.5f,z=(p[2].z+p[3].z)*.5f;
+        const float side=(p[2].y+p[3].y)*.5f;
+        if(!(p[1].x-p[0].x>2.6f*r&&p[3].z-p[2].z>2.6f*r&&
+            fabsf(x-shoulder.x)<r&&fabsf(z-shoulder.z)<2*r&&fabsf(side-shoulder.y)<1.5f*r))return false;
+        // Bias the centre toward the bind joint without clipping the top
+        // lip. Keep the recessed face clear of the shoulder and seat the
+        // existing 1.06r backing in the torso even on the widest harness.
+        const V centre{x+cap(shoulder.x-x,-.2f*r,.2f*r),
+            cap(side,shoulder.y-.44f*r,shoulder.y-.24f*r),z+cap(shoulder.z-z,-.3f*r,.3f*r)};
+        const V normal=(V{0,-1,0}*.76f+outward*.24f).unit();
+        V tangent=along-normal*dot(normal,along);
+        if(tangent.len()<.1f)tangent=cross(Up,normal);
+        frame={centre,normal,tangent.unit()};
+        return true;
+    }
+};
+
 // Detached surfaces are rigid in the piece's own frame. Only their
 // colour ages. Rebuild on a visible change in wetness, not every tick.
 struct LooseCut {
@@ -599,6 +649,47 @@ struct FPerformer {
         }
     };
     FSource Wounds[Sand::ImpactSite::Count]{};
+    // Called once, after Separate has bound the loose sleeve and before
+    // HideBoneByName collapses the upper arm. VisitCuts and ImpactLocation
+    // read the same surviving frame. Part, PartNormal and PartAlong stay put.
+    void FitArmOpening(){
+        auto& Cut=Wounds[Sand::Arm];
+        const bool Plate=Style<0?(Equipment&2)!=0:Kit!=Sand::School::Retiarius&&Kit!=Sand::School::Slinger;
+        if(!Sand::ArmOpening::accepts(Sand::Arm,Arm,Extra,Plate,Skin->GetNumBones(),Skin->GetPredictedLODLevel())||
+           !Cut.Loose.IsValid()||Cut.Parent!=TEXT("clavicle_l"))return;
+        const FName Spine(TEXT("spine_01"));
+        const int32 Root=Skin->GetBoneIndex(Spine),Upper=Skin->GetBoneIndex(TEXT("upperarm_l"));
+        const auto* Model=Skin->GetSkeletalMeshAsset();
+        if(!Model||Root==INDEX_NONE||Upper==INDEX_NONE)return;
+        const FTransform BindRoot(Model->GetComposedRefPoseMatrix(Root));
+        const FTransform BindArm(Model->GetComposedRefPoseMatrix(Upper));
+        const auto Joint=BindRoot.InverseTransformPosition(BindArm.GetLocation());
+        const auto From=Skin->GetSocketTransform(Cut.Parent),To=Skin->GetSocketTransform(Spine);
+        auto Vector=[](FVector A){return Sand::V{float(A.X),float(A.Y),float(A.Z)};};
+        auto Axis=[&](FVector A){return Vector(To.InverseTransformVectorNoScale(From.TransformVectorNoScale(A)));};
+        for(auto Child:Skin->GetAttachChildren()){
+            auto* Part=Cast<UProceduralMeshComponent>(Child);
+            if(!Part||!Part->IsVisible()||Part->GetAttachSocketName()!=Spine)continue;
+            const auto& Local=Part->GetRelativeTransform();
+            if(Local.GetLocation().Size()>6||!Local.GetRotation().Equals(FQuat::Identity,.0001))continue;
+            const auto* Section=Part->GetProcMeshSection(0);
+            if(!Section||!Section->bSectionVisible||Section->bEnableCollision)continue;
+            const int32 Count=Section->ProcVertexBuffer.Num();
+            if(Count<=0||Count>160000||Count%3)continue;
+            Sand::ArmOpening Hole;
+            for(const auto& Vertex:Section->ProcVertexBuffer)Hole.sample(Vector(Vertex.Position)*.01f);
+            Sand::ArmOpening::Frame Seat;
+            if(!Hole.fit(Vector(Local.GetScale3D()),Vector(Local.GetLocation())*.01f,Vector(Joint)*.01f,
+                         Axis(Cut.Normal),Axis(Cut.Along),Seat))continue;
+            Cut.Parent=Spine;Cut.Offset=WorldPoint(Seat.point);
+            Cut.Normal=WorldPoint(Seat.normal)*.01;Cut.Along=WorldPoint(Seat.tangent)*.01;
+#if !UE_BUILD_SHIPPING
+            UE_LOG(LogTemp,Display,TEXT("ARM_OPENING style=%d slot=%d parent=spine_01 centre_cm=%s normal=%s"),
+                Style,int(Sand::Arm),*Cut.Offset.ToString(),*Cut.Normal.ToString());
+#endif
+            return;
+        }
+    }
     template<class Emit>
     void VisitCuts(float Dt,Emit&& Write){
         if(!Skin||!Skin->IsVisible()){
@@ -819,7 +910,12 @@ struct FPerformer {
         Pose->Drive=Seated?Balance:Sand::RideDrive{};
         Pose->Lean=Sand::cap(F.speed/15);
         auto Lose=[&](bool New,bool& Old,FName Bone){
-            if(New&&!Old){Old=true;Separate(Bone,F.push);Skin->HideBoneByName(Bone,PBO_None);}
+            if(New&&!Old){
+                Old=true;
+                Separate(Bone,F.push);
+                if(Bone==TEXT("upperarm_l"))FitArmOpening();
+                Skin->HideBoneByName(Bone,PBO_None);
+            }
         };
         Lose(F.ankle,Foot,F.rightFoot?"foot_r":"foot_l");
         Lose(F.severed,Arm,"upperarm_l");Lose(F.legLost,Leg,"thigh_l");
