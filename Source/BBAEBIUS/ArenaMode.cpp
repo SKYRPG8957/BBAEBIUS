@@ -2887,8 +2887,16 @@ void AArenaHUD::DrawHUD()
         return;
     }
     const auto Spoken=R.Track.voices.caption();
-    const FString SpokenLine=R.CueText(Spoken.text);
-    const FString Speaker=R.CueText(Spoken.speaker);
+    // The recording IDs are stable, including banks made before the rename.
+    auto DisplayLine=[&](std::string_view Raw){
+        FString Line=R.CueText(Raw);
+        Line.ReplaceInline(TEXT("배민우"),TEXT("배비우스"));
+        Line.ReplaceInline(TEXT("민우야"),TEXT("배비우스야"));
+        if(Line==TEXT("민우"))Line=TEXT("배비우스");
+        return Line;
+    };
+    const FString SpokenLine=DisplayLine(Spoken.text);
+    const FString Speaker=DisplayLine(Spoken.speaker);
     auto Say=[&](const FString& Name,const FString& LineText,float Y){
         const int Length=LineText.Len();
         if(!Length)return;
@@ -2924,7 +2932,7 @@ void AArenaHUD::DrawHUD()
             const bool King=ShotId==Shot::King;
             const FString Fallback=King?TEXT("내 검투사가 되겠느냐?  정상에 오르면 자유를 주마."):
                 TEXT("계약하겠습니다.  꼭 지켜야 할 약속이 있습니다.");
-            Say(Speaker.IsEmpty()?FString(King?TEXT("왕"):TEXT("배민우")):Speaker,
+            Say(Speaker.IsEmpty()?FString(King?TEXT("왕"):TEXT("배비우스")):Speaker,
                 SpokenLine.IsEmpty()?Fallback:SpokenLine,699);
         }else if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,ShotId==Shot::Prepare?618:695);
         if(ShotId==Shot::Seal&&R.Arrival.stamps)Text(TEXT("왕의 인장이 계약서에 찍혔다."),720,691,17,Paper);
@@ -2938,7 +2946,7 @@ void AArenaHUD::DrawHUD()
             }
             Text(Other?TEXT("M V R M I L L O"):TEXT("N O V I C I V S"),X,457,16,Gold);
             Line(X-92,479,X+92,479,Gold);
-            Text(Other?Names[G.style()]:TEXT("배민우"),X,515,31,Paper);
+            Text(Other?Names[G.style()]:TEXT("배비우스"),X,515,31,Paper);
             Text(Other?TEXT("무르밀로"):TEXT("훈련생"),X,557,17,Paper);
         }
         if(Time<3.5f||ShotId==Shot::Prepare)
@@ -3026,7 +3034,7 @@ void AArenaHUD::DrawHUD()
                 Box(519,633,402,71,C(.013f,.009f,.006f,.77f));
                 Box(594,633,252,1.3f,Gold);
                 Text(TEXT("서 쪽   문"),720,652,12,Gold);
-                Text(TEXT("민우, 네 차례다. 문 앞으로."),720,679,17,Paper);
+                Text(TEXT("배비우스, 네 차례다. 문 앞으로."),720,679,17,Paper);
             }
             if(!G.entry.holding()&&G.distance()>7){
                 FVector2D Mark;
@@ -3118,7 +3126,7 @@ void AArenaHUD::DrawHUD()
                 Text(Status,X+222,125,12,Paper);
             }
         };
-        Bars(G.a,65,TEXT("배민우"),false);
+        Bars(G.a,65,TEXT("배비우스"),false);
         Bars(G.b,931,RivalTitle,true);
         Text(Story?Ranks[G.style()]:G.endless?TEXT("ENDLESS"):G.veteran?TEXT("VETERAN"):TEXT("D U E L"),720,38,14,Gold);
         Text(Story?FString::Printf(TEXT("%d-%d"),Card.stage,Card.bout):FString::Printf(TEXT("%02d"),G.level),720,79,29,Paper);
