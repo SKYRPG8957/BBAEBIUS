@@ -8,6 +8,7 @@ namespace Sand {
 // No gameplay RNG, callbacks into combat, per-frame emit loops or camera lock.
 struct ImpactFlow {
     static constexpr int Actors=10, Capacity=224, MaxMarks=96, Streams=4;
+    static constexpr float MarkOffset=.004f; // Stored landing height above the collision plane.
     struct Arc {
         V origin{},speed{};
         float age=0,floor=0,land=0,width=0,tail=0;
@@ -17,7 +18,9 @@ struct ImpactFlow {
     };
     struct Spot {
         V point{},along{};
-        float age=0,width=0,wet=0;
+        float age=0,width=0,wet=0,skim=0;
+        unsigned grain=0;
+        V bed{}; // Local sand gradients dz/dx, dz/dy and centre displacement in m.
     };
     // Store short, independent emission samples. A live bridge forms only
     // between adjacent high-pressure samples in the same pulse. Past drops
@@ -189,17 +192,55 @@ struct ImpactFlow {
         arcs[(emitted++)%Capacity]={start,velocity,-delay,floor,land,width,tail,unsigned(hue),id};
         return true;
     }
+    // Static part of M_Harena's world-position offset in Scripts/BuildHarena.py.
+    // The material uses world cm. ImpactFlow receives no live footprint map.
+    static float sandHeight(float x,float y,float wet){
+        auto frac=[](float t){return t-floorf(t);};
+        auto hash=[&](float u,float v){
+            const float a=frac(u*.1031f),b=frac(v*.1030f),c=frac(u*.0973f);
+            const float d=a*(b+33.33f)+b*(c+33.33f)+c*(a+33.33f);
+            return frac(((a+d)+(b+d))*(c+d));
+        };
+        auto noise=[&](float u,float v){
+            const float i=floorf(u),j=floorf(v);
+            u-=i;v-=j;u=u*u*(3-2*u);v=v*v*(3-2*v);
+            const float a=hash(i,j),b=hash(i,j+1);
+            return (a+(hash(i+1,j)-a)*u)*(1-v)+(b+(hash(i+1,j+1)-b)*u)*v;
+        };
+        x*=100;y*=100;
+        const float u=.635f*x+.7725f*y,v=.635f*y-.7725f*x;
+        const float h=.49f*noise(.0141f*x,.0141f*y)+.28f*noise(.043f*u,.043f*v)
+                     +.23f*noise(.132f*x,.132f*y)-.47f;
+        const float ripple=sinf(.31f*u+1.41f*sinf(.032f*v)+5*noise(.012f*x,.012f*y));
+        return .01f*(h*(1.42f-.46f*wet)+.104f*ripple*(1-wet));
+    }
+    static V sandBed(V p,float wet,float radius){
+        // Sample once on landing. A finite difference over the pool keeps
+        // individual grains from tilting the entire mark as it dries.
+        const float d=cap(1.3f*radius,.025f,.07f);
+        auto height=[&](float x,float y){return sandHeight(p.x+x,p.y+y,wet);};
+        const float l=height(-d,0),r=height(d,0),b=height(0,-d),t=height(0,d);
+        return {(r-l)/(2*d),(t-b)/(2*d),.25f*height(0,0)+.1875f*(l+r+b+t)};
+    }
     void advance(Arc& a,float dt,float water){
         if(a.width<=0)return;
         a.age+=dt;
         if(a.age<a.land)return;
         if(a.width>=.0048f){
             V end=a.point(a.land);
-            end.z=a.floor+.004f;
+            end.z=a.floor+MarkOffset;
             V smear={a.speed.x,a.speed.y,0};
-            if(smear.len()<.01f)smear={1,0,0};
-            marks[landed++%MaxMarks]={end,smear.unit(),a.age-a.land,
-                a.width*(2.06f+.36f*cap(a.speed.len(),0,5))*(1+.36f*water),water};
+            const float run=smear.len();
+            const float skim=run/fmaxf(.01f,sqrtf(sq(run)+sq(a.speed.z-9.81f*a.land)));
+            if(run<.01f)smear={1,0,0};
+            // World-space grain uses the existing drop colour. No extra RNG draws.
+            auto cell=[](float v){return unsigned(int(cap(v,-10000,10000)*1000));};
+            unsigned grain=cell(end.x)*0x9e3779b1u ^ cell(end.y)*0x85ebca77u ^ a.tint;
+            grain=(grain^(grain>>16))*0x7feb352du;
+            grain^=grain>>15;
+            const float radius=a.width*(2.06f+.36f*cap(a.speed.len(),0,5))*(1+.36f*water);
+            marks[landed++%MaxMarks]={end,smear.unit(),a.age-a.land,radius,water,skim,grain,
+                a.floor==0?sandBed(end,water,radius):V{}};
         }
         a.width=0;
     }
@@ -410,18 +451,85 @@ struct ImpactFlow {
             }
         }
     }
-    void draw(Mesh& mesh)const{
-        for(const auto& m:marks)if(m.width>0){
-            const float r=m.width*cap(.32f+m.age*9)*cap((11-4*m.wet-m.age)*1.7f);
-            const V along=m.along*(r*1.45f),across=m.along.right()*r;
-            V last=m.point+along;
-            for(int i=1;i<=9;++i){
-                const float a=i*Tau/9;
-                const V tip=m.point+(along*cosf(a)+across*sinf(a))*(1+.15f*sinf(4*a));
-                mesh.tri(m.point,last,tip,m.age<.71f?0x860818:0x570e11);
-                last=tip;
+    static bool fitPlank(Vertex (&rim)[11],V p){
+        // Match FRaisedBridge in ArenaStage.inl, including the 6.8 mm seams.
+        // Fit only the part of the footprint supported by the landing plank.
+        constexpr float X=DeckX+.38f,Y=DeckY+.38f,pitch=2*X/52;
+        if(fabsf(p.x)>=X || fabsf(p.y)>=Y)return false;
+        const float start=floorf(p.x/pitch)*pitch;
+        V lo=rim[0].p,hi=lo;
+        for(const auto& v:rim){
+            lo.x=fminf(lo.x,v.p.x);hi.x=fmaxf(hi.x,v.p.x);
+            lo.y=fminf(lo.y,v.p.y);hi.y=fmaxf(hi.y,v.p.y);
+        }
+        const float left=fmaxf(lo.x,start+.0034f),right=fminf(hi.x,start+pitch-.0034f);
+        const float bottom=fmaxf(lo.y,-Y),top=fminf(hi.y,Y);
+        if(right-left<.0001f || top-bottom<.0001f)return false;
+        if(left==lo.x && right==hi.x && bottom==lo.y && top==hi.y)return true;
+        const float sx=(right-left)/(hi.x-lo.x),sy=(top-bottom)/(hi.y-lo.y);
+        for(auto& v:rim){
+            v.p.x=left+(v.p.x-lo.x)*sx;
+            v.p.y=bottom+(v.p.y-lo.y)*sy;
+        }
+        return true;
+    }
+    static void stain(Mesh& mesh,const Spot& m){
+        const float fade=cap((11-4*m.wet-m.age)*1.7f);
+        const float r=m.width*cap(.32f+m.age*9)*fade;
+        // During the last fraction of the fade, rim points can round onto
+        // one another at the far side of the arena (float world coordinates).
+        if(r<.0002f)return;
+        const bool deck=m.point.z==DeckZ+MarkOffset;
+        auto sample=[&](int shift){return float((m.grain>>shift)&255u)/255.f;};
+        const float lean=2*sample(0)-1,spread=sample(8),pool=sample(16);
+        const float slip=m.skim*(.86f+.14f*m.wet);
+        const float length=1.10f+.36f*slip+.10f*spread;
+        const float breadth=1.13f-.16f*slip+.08f*(pool-.5f);
+        const float reach=slip*(.24f+.33f*spread+(deck?.09f:0.f));
+        // Keep the recorded ballistic landing intact. Only the visible
+        // footprint follows the local tangent of the displaced surface.
+        V center=m.point-Up*MarkOffset;
+        center.z+=m.bed.z+(deck?.00022f:.00079f)+.00018f*sample(24);
+        const V along=(m.skim<.08f?dir(Tau*spread):m.along)*r,across=along.right();
+        const float fresh=cap(1-m.age/(1.05f+.72f*m.wet+(deck?.3f:0.f)));
+        const Tint dye=(unsigned(87+47*fresh)<<16)|(unsigned(14-6*fresh)<<8)|unsigned(17+7*fresh);
+        const float tone=(.9f+.17f*pool)*(.76f+.24f*fade);
+
+        // Five pairs of rim samples and one leading tip. Triangulating across
+        // the pool buys two more outline samples within the old nine triangles.
+        constexpr float x[]={.84125f,.41542f,-.14231f,-.65486f,-.95949f};
+        constexpr float y[]={.54064f,.90963f,.98982f,.75575f,.28173f};
+        Vertex rim[11];
+        rim[0]={center+along*(length+reach)+across*(.13f*lean),Up,shade(dye,tone*.86f)};
+        const int fork=int((m.grain>>24)%3)+1;
+        for(int i=0;i<5;++i){
+            const float u=x[i],front=fmaxf(0,u);
+            const float width=y[i]*breadth*(1-.14f*slip*u);
+            const V mid=center+along*(length*u+reach*front*front)+across*(.10f*lean*u);
+            for(int side=0;side<2;++side){
+                const float sign=side?-1.f:1.f;
+                const float lip=(i==fork && sign*lean>0)?(.07f+.09f*spread)*(1-.4f*m.wet):0;
+                const V p=mid+across*(sign*(width+lip)+lean*.055f*y[i]);
+                rim[1+2*i+side]={p,Up,shade(dye,tone*(1-.11f*u-.6f*lip+.035f*sign*lean))};
             }
         }
+        if(deck && !fitPlank(rim,center))return;
+        if(!deck){
+            const V normal=V{-m.bed.x,-m.bed.y,1}.unit();
+            for(auto& v:rim){
+                v.p.z+=m.bed.x*(v.p.x-center.x)+m.bed.y*(v.p.y-center.y);
+                v.n=normal;
+            }
+        }
+        auto put=[&](int i){mesh.put(rim[i].p,rim[i].n,rim[i].color);};
+        put(0);put(1);put(2);
+        for(int i=1;i<9;i+=2){
+            put(i);put(i+2);put(i+1);
+            put(i+1);put(i+2);put(i+3);
+        }
+    }
+    void draw(Mesh& mesh)const{
+        for(const auto& m:marks)if(m.width>0)stain(mesh,m);
         for(const auto& body:roster)if(body.seen)
             for(const auto& s:body.streams)if(s.life>0)s.thread.draw(mesh,s.prev,s.age);
         for(const auto& a:arcs)if(a.width>0&&a.age>=0)bead(mesh,a);
