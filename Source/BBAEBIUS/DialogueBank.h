@@ -83,9 +83,15 @@ public:
     void stop() noexcept {
         current={};pcm=nullptr;cursor=duration=spoken=priorityNow=0;
     }
-    void resetScene() noexcept {
-        stop();clock=0;order=0;
-        for(std::size_t i=0;i<used;++i){rows[i].ready=0;rows[i].last=0;}
+    // Keep the least recently used take order across bouts in a session.
+    // Never carry a playback position or cooldown into a different scene.
+    void resetScene(bool keepOrder=false) noexcept {
+        stop();clock=0;
+        if(!keepOrder)order=0;
+        for(std::size_t i=0;i<used;++i){
+            rows[i].ready=0;
+            if(!keepOrder)rows[i].last=0;
+        }
     }
     void clear() noexcept {
         used=0;storage=nullptr;reason="";resetScene();

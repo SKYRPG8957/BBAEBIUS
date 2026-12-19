@@ -114,6 +114,10 @@ static void selection(){
         b.mix(nullptr,76800);
         assert(!b.active());
     }
+    b.resetScene(true);assert(!b.active()&&b.play("call")&&b.caption().id==888);
+    b.resetScene(true);assert(b.play("call")&&b.caption().id==16);
+    assert(b.play("interrupt"));
+    b.resetScene(true);assert(b.play("interrupt"));
     b.resetScene();
     assert(b.play("call")&&b.caption().id==16);
     b.resetScene();assert(b.play("interrupt"));
