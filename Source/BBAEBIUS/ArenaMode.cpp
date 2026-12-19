@@ -17,6 +17,7 @@
 #include "ArenaMix.h"
 #include "SceneVoices.h"
 #include "DuelVitals.h"
+#include "LookTurn.h"
 #include "StandSound.h"
 #include "Prologue.h"
 #include "FolioControls.h"
@@ -1626,9 +1627,10 @@ struct FArenaRuntime
                 if(CheckFrame==287){MouseX=15;MouseY=-23;}
             }
             if(ViewTest){
-                if(CheckFrame==94)MouseX=1.21f/(.003f);
+                // ViewTest follows a fixed camera arc. Log a separate real sample below.
+                if(CheckFrame==94)MouseX=1.21f/.0045f;
                 if(CheckFrame==128)MouseY=-.44f/(.003f);
-                if(CheckFrame==155)MouseX=-1.21f/(.003f);
+                if(CheckFrame==155)MouseX=-1.21f/.0045f;
             }
 #endif
         }
@@ -1638,7 +1640,14 @@ struct FArenaRuntime
         const bool Selecting=Blade.input(Duel,Keys,Dt,Look.yaw,-Look.pitch,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
             if(Selecting||FMath::Abs(MouseX)+FMath::Abs(MouseY)>.1f)Director.Manual=.17f;
-            if(!Selecting)Duel.rotateView(Look.yaw,Look.pitch);
+            if(!Selecting){
+                const float Yaw=Sand::lookTurn(Look.yaw);
+#if !UE_BUILD_SHIPPING
+                if(ViewTest&&(CheckFrame==94||CheckFrame==128||CheckFrame==155))
+                    UE_LOG(LogTemp,Display,TEXT("ARENA_TURN frame=%d raw=%.6f turn=%.6f pitch=%.6f"),CheckFrame,Look.yaw,Yaw,Look.pitch);
+#endif
+                Duel.rotateView(Yaw,Look.pitch);
+            }
         }
         const int Before=Duel.phase;
         const int PressedHere=Keys;
