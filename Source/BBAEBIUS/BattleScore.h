@@ -9,7 +9,8 @@ namespace Sand {
 // The cue owns no files, heap storage, combat RNG, ducking or device clock.
 struct BattleScore {
     static constexpr int Rate=48000, Eighth=15000, Step=Eighth/2;
-    enum class Scene { Silent, Duel, Boss, Endless, Victory, Defeat, Memory, Ending };
+    enum class Scene { Silent, Duel, Boss, Endless, Victory, Defeat, Memory, Ending,
+                       TitlePage, Court, Procession, Armory, Challenge, Summit, Lament };
     struct Input {
         Scene scene=Scene::Silent;
         float distance=12,advantage=0;
@@ -333,6 +334,85 @@ struct BattleScore {
             if(endless&&period%3==2&&!answer)strike(Harp,row.a+12,9,7,.067f,.52f);
         }
     }
+    // West Gate. Six eighth notes to a bar at 96 bpm. The same falling
+    // fourth changes hands between cello, viola and harp across locations.
+    // Positions and holds below are in sixteenths, on the sample clock.
+    static bool interlude(Scene scene){
+        return scene>=Scene::TitlePage&&scene<=Scene::Lament;
+    }
+    void interludeBar(Scene scene){
+        struct Phrase {int bass,third,fifth,a,b,c;};
+        static constexpr Phrase page[]={
+            {38,53,57,69,65,62},{34,50,53,65,62,60},{41,57,60,60,65,69},{36,52,55,67,64,60},
+            {31,46,50,62,58,55},{38,53,57,57,62,65},{33,49,52,64,61,57},{33,49,52,61,64,69},
+            {38,53,57,74,69,65},{41,57,60,69,72,69},{36,52,55,67,64,62},{34,50,53,65,62,58},
+            {31,46,50,62,65,67},{33,49,52,69,64,61},{38,53,57,62,57,53},{38,53,57,57,62,0}};
+        static constexpr int lodge[]={1,2,4,5,1,3,5,7,1,11,12,5,4,6,14,15};
+        static constexpr int walk[]={4,5,7,6,4,1,6,7,8,10,11,9,4,6,14,7};
+        const bool hearth=scene==Scene::Armory;
+        const bool oath=scene==Scene::Court;
+        const bool challenge=scene==Scene::Challenge;
+        const bool step=scene==Scene::Procession||challenge;
+        const bool end=scene==Scene::Summit||scene==Scene::Lament;
+        const int i=int(bar%16);
+        if(end&&(scene==Scene::Lament?bar>=4:bar>=11))return;
+        // Let the last whisper, the gag and the horn keep their own air.
+        if(scene==Scene::Summit&&(i==6||i==7||i==8))return;
+        const int index=hearth?lodge[i]:step?walk[i]:scene==Scene::Lament?14-(i==1?3:0):
+                        scene==Scene::Summit&&i>=9?i+5:i;
+        const auto& r=page[index];
+        const float level=end?.52f:oath?.46f:hearth?.70f:challenge?.92f:step?.66f:1.f;
+        const bool answer=(bar/16)%2!=0;
+        auto play=[&](Part instrument,int key,int onset,int hold,float gain,float pan){
+            if(key>0)strike(instrument,key,onset,hold,gain*level,pan);
+        };
+        const bool rest=i%4==3;
+        if(!hearth||!(i&1))play(Bass,r.bass,0,rest?7:11,.129f,-.13f);
+        if(step){
+            play(Kettle,r.bass+12,0,4,challenge?.204f:.137f,.07f);
+            play(ShortBow,r.bass+12,0,3,.153f,-.33f);
+            play(ShortBow,r.fifth,6,2,.108f,-.18f);
+            if(!rest)play(ShortBow,r.third,9,2,.082f,.14f);
+            if(challenge){
+                play(Tenor,42,5,3,.109f,.39f);
+                play(Hide,39,8,3,.135f,-.36f);
+                play(Viola,r.a,1,7,.142f,.25f);
+            }
+            play(Cello,r.fifth,2,rest?4:9,.147f,-.26f);
+            if(!rest)play(Viola,r.b,8,4,.093f,.39f);
+            return;
+        }
+        if(hearth){
+            play(Harp,r.third,0,6,.149f,.25f);
+            play(Harp,r.fifth,3,5,.096f,-.28f);
+            if(!rest)play(Harp,r.b,7,6,.119f,.45f);
+            if((i&1)==0)play(Cello,r.a-12,2,11,.111f,-.35f);
+            if(i%4==1)play(Viola,r.c,6,7,.081f,.32f);
+            return;
+        }
+        if(oath||end){
+            play(Cello,r.third,1,rest?6:12,.146f,-.29f);
+            if(!rest)play(Viola,r.fifth,4,9,.091f,.34f);
+            if((i&1)==0)play(Harp,r.a,6,8,.094f,.49f);
+            if(oath&&i==4)play(Harp,50,3,7,.107f,-.31f);
+            return;
+        }
+        if(i==0||i==8)play(Kettle,45,0,5,.117f,.05f);
+        const bool high=((i/4)&1)==int(answer);
+        play(high?Cello:Viola,high?r.third:r.fifth,1,rest?7:12,.105f,high?-.35f:.28f);
+        auto melody=[&](int key,int at,int duration,float gain){
+            if(key)play(high?Viola:Cello,key-(high?0:12),at,duration,gain,high?.27f:-.25f);
+        };
+        melody(r.a,0,rest?6:4,.174f);
+        if(!rest||i==7)melody(r.b,5,2,.142f);
+        if(!rest)melody(r.c,8,5,.159f);
+        if(!rest||i==15)play(Harp,r.fifth+12,2,7,.091f,.53f);
+        if(i%4==2)play(Harp,r.third+12,7,6,.075f,-.46f);
+        if(i>=8&&i<=13){
+            play(ShortBow,r.bass+12,0,2,.095f,-.39f);
+            play(ShortBow,r.bass+7,6,2,.082f,-.35f);
+        }
+    }
     void cadence(Scene target){
         // Release ringing notes. A queued attack must never follow the KO.
         for(auto& v:voices)if(v.total){
@@ -363,16 +443,23 @@ struct BattleScore {
             std::fill_n(dry,std::size_t(frames)*2,std::int16_t(0));return;
         }
         if(in.paused){std::fill_n(dry,std::size_t(frames)*2,std::int16_t(0));return;}
-        const bool live=playing(in.scene);
-        if(live&&!playing(active))reset(seed);
-        if(!live&&in.scene!=active)cadence(in.scene);
+        const bool suite=interlude(in.scene),live=playing(in.scene)||suite;
+        if(suite&&active!=in.scene)cadence(in.scene);
+        else if(!suite&&live&&!playing(active)){
+            if(interlude(active))cadence(in.scene);
+            else reset(seed);
+            pressure=lead=0;themeStart=0;
+        }else if(!live&&in.scene!=active)cadence(in.scene);
         for(int i=0;i<frames;++i){
-            if(live&&cursor==0)measure(in);
+            if(live&&cursor==0){
+                if(suite)interludeBar(in.scene);
+                else measure(in);
+            }
             float left=0,right=0;
             if(!finished){
                 for(auto& v:voices)if(v.total)v.mix(left,right);
                 ++cursor;
-                if(live&&cursor==length(bar)){cursor=0;++bar;}
+                if(live&&cursor==(suite?12*Step:length(bar))){cursor=0;++bar;}
                 if(!live&&cursor>=4*Rate)finished=true;
             }
             *dry++=in.muted?0:std::int16_t(32767*bound(left,-.96f,.96f));
