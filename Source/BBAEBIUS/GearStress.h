@@ -114,9 +114,17 @@ struct GearStress {
         // The grip supports the centre. The wooden face and its outer
         // reinforcement have different local fatigue and visible response.
         const float support=.42f+.58f*cap(edge);
-        const float dose=load*support*(1-.37f*metal)*(mace?.41f:.235f);
-        const float local=guard.board.deposit(h.point,dose);
         const bool heavy=!i.parry&&load>=.28f;
+        float boardLoad=load;
+        if(mace&&heavy){
+            // Blend toward 1-(1-load)^3 for square blows. This raises board
+            // fatigue at gameplay speeds without raising the single-hit cap
+            // or feeding the amplification back into weapon fatigue.
+            const float focus=cap((direct-.65f)/.30f)*cap((load-.28f)/.20f);
+            boardLoad+=focus*load*(1.f-load)*(2.f-load);
+        }
+        const float dose=boardLoad*support*(1-.37f*metal)*(mace?.41f:.235f);
+        const float local=guard.board.deposit(h.point,dose);
         const float wear=local+guard.board.joints;
         guard.shieldWear=fmaxf(guard.shieldWear,fminf(wear,heavy?1.f:.99f));
         r.dent=cap(load*support*(.52f+.26f*metal+.22f*local));
