@@ -71,6 +71,17 @@ struct SceneVoices : ArenaBus {
             swings[0]=g.a.swingSerial;swings[1]=g.b.swingSerial;
         }
         context(g,s,paused,muted,musicGain,speechGain);
+        // Use the same bank as live combat. Room changes swap the score,
+        // without taking ownership of speech, crowd, horn or hit effects.
+        switch(s){
+        case Space::Title:input.scene=Cue::TitlePage;break;
+        case Space::Contract:input.scene=Cue::Court;break;
+        case Space::Arrival:case Space::Gate:input.scene=Cue::Procession;break;
+        case Space::Boss:input.scene=Cue::Challenge;break;
+        case Space::Lodge:input.scene=Cue::Armory;break;
+        case Space::Epilogue:input.scene=g.phase==Champion?Cue::Summit:Cue::Lament;break;
+        default:break;
+        }
     }
     bool choice(std::string_view key,std::string_view fallback){
         return line(key)||line(fallback);
