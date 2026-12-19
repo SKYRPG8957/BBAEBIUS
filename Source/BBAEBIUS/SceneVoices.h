@@ -31,6 +31,9 @@ struct SceneVoices : ArenaBus {
     float jeeredUntil=0;
     float visitNext=0,netFreeUntil=0;
     unsigned triedBoss=0;
+    unsigned visits[NoonLength+1]{};
+    int gateLevel=1;
+    bool mountedIntro=false;
     static bool able(const Fighter& f){return f.hp>0&&!f.headLost&&!f.trauma.falling()&&!f.prone();}
     bool first(int bit,bool condition,const char* key){
         const auto mask=1ull<<bit;
@@ -167,11 +170,13 @@ struct SceneVoices : ArenaBus {
         if(change){
             fled=g.mount.fled;spent[0]=spent[1]=sold=false;
             lastShop=shownItem=-1;askPending=pitchPending=false;merchantVisits=0;visitNext=0;
-            stageBoss=Lines::boss(g);
+            stageBoss=Lines::boss(g);gateLevel=g.level;mountedIntro=g.card.teams();
+            rematch=false;
             if(s==Space::Boss&&stageBoss){
                 const unsigned bit=1u<<stageBoss;
                 rematch=(triedBoss&bit)!=0;
                 triedBoss|=bit;
+                ++visits[stageBoss];
             }
             if(s==Space::Fight){
                 retry=lastCampaign==int(g.series)&&lastMatch==g.level;
@@ -218,7 +223,14 @@ struct SceneVoices : ArenaBus {
         switch(which){
             case Shot::King:cue="intro.king";break;
             case Shot::Oath:cue="intro.oath";break;
-            case Shot::Prepare:cue="intro.prepare";break;
+            case Shot::Prepare:
+                cue=gateLevel<=1||gateLevel%5==3?"intro.prepare":
+                    gateLevel%2?"intro.gate":"gate.call";break;
+            case Shot::Horn:
+                // The gate cue can have a longer subtitle than its 48 kHz take.
+                // The horn is mixed separately. Let the caption finish.
+                if(step==int(Shot::Prepare)){step=int(which);return;}
+                break;
             case Shot::Rival:cue="intro.rival";break;
             case Shot::Minwoo:cue="intro.minwoo";break;
             case Shot::Centre:cue="round.center";break;
@@ -229,7 +241,19 @@ struct SceneVoices : ArenaBus {
     void introduce(int level){
         if(space!=Space::Boss||step==level||input.paused)return;
         step=level;
-        if(rematch&&line(Lines::herald(level)))return;
+        if(!stageBoss){
+            if(mountedIntro&&line("rival.rider"))return;
+            choice("rival.dare","intro.rival");return;
+        }
+        // Alternate the herald's call with different takes by this
+        // character. Never let an endless wave index select a named boss.
+        if(rematch&&visits[stageBoss]%3==2&&line(Lines::herald(stageBoss)))return;
+        if(rematch&&visits[stageBoss]%3==0){
+            const char* extra=stageBoss==2?"mentor.open":stageBoss==4?"show.open":
+                stageBoss==6?"scout.far":stageBoss==8?"boss.13":stageBoss==11?"hammer.open":
+                stageBoss==13?"boss.08":stageBoss==16?"boss.06":"final.open";
+            if(line(extra))return;
+        }
         const char* role=nullptr;
         switch(level){
             case 2:role="boss.02";break;
@@ -244,6 +268,7 @@ struct SceneVoices : ArenaBus {
         if(!role||!line(role))line("boss.announce");
     }
     void merchant(const ShopVisit& v,const Armorer* purse=nullptr){
+        if(v.rack||v.rackPan>0)return;
         if(space!=Space::Lodge||input.paused)return;
         const bool changed=lastShop!=int(v.stage);
         lastShop=int(v.stage);
