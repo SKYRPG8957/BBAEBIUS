@@ -45,7 +45,52 @@ struct USoundWaveProcedural {
     bool quiet(){for(auto s:data)if(s)return false;return true;}
 };
 #include "../Source/BBAEBIUS/StoryEpilogueAudio.inl"
+
+// One queued block crosses from effects into a spoken line. Changing the
+// dialogue level must not change those preceding samples or the film clock.
+static void level(bool won){
+    FStoryEpilogueAudio out;
+    assert(out.Load(L"bank")==2);
+    Sand::Game g;g.selectSeries(Sand::Series::Story);g.wait=1;g.level=18;
+    g.phase=won?Sand::Champion:Sand::Defeat;
+    Sand::StoryEpilogue film;assert(film.begin(g,false));
+    Sand::SceneVoices bus;
+    USoundWaveProcedural wave;
+    auto pump=[&](int gain){
+        bus.begin(g,Sand::SceneVoices::Space::Epilogue,false,false,0,gain);
+        assert(out.Pump(&wave,film,false,false,bus));
+    };
+    film.time=film.lineAt()-.04;
+    const int start=int(film.lineAt()*48000+.5)-int(film.time*48000);
+    pump(100);
+    const auto reference=wave.data;
+    const int cursor=out.Cursor;
+    int spoken=0,fx=0;
+    for(int i=0;i<int(reference.size());++i){
+        if(i<2*start)fx+=reference[i]!=0;
+        else spoken+=reference[i]!=0;
+    }
+    assert(spoken>5000&&(won||fx>500));
+    for(int gain:{50,0,100}){
+        const int previous=wave.resets;
+        pump(gain);
+        assert(out.Cursor==cursor&&wave.resets==previous+1&&wave.data.size()==reference.size());
+        for(int i=0;i<int(reference.size());++i){
+            const auto expected=i<2*start?reference[i]:int16(reference[i]*(gain*.01f));
+            assert(wave.data[i]==expected);
+        }
+        pump(gain);assert(wave.resets==previous+1);
+    }
+    out.Stop(&wave);film.time=film.lineAt()+.25;
+    pump(0);assert(wave.quiet()&&film.subtitle()!=nullptr);
+    pump(100);assert(!wave.quiet()&&film.subtitle()!=nullptr);
+    // A non-speech sound after or before the line must remain audible.
+    out.Stop(&wave);film.time=won?17.52:.18;
+    pump(100);const auto effects=wave.data;assert(!wave.quiet());
+    out.Stop(&wave);pump(0);assert(wave.data==effects);
+}
 int main(){
+    level(false);level(true);
     FStoryEpilogueAudio out;
     Sand::SceneVoices bus;
     assert(out.Load(L"odd")==0&&out.Load(L"long")==0);
