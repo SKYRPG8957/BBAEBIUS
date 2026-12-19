@@ -17,6 +17,12 @@ struct StoryEntrance {
     GateEntrance walkIn;
     int calls=0,stops=0,stamps=0;
     bool horn=false,seal=false,skipped=false;
+    // Later dawns start at the same west gate. A rider meets the horse
+    // outside, after the cut. Do not change the card or issue combat inputs.
+    bool returning=false,mountAtCut=false;
+    V heading{};
+    unsigned shown=0;
+    static constexpr float Across=Walk+1.44f;
     float age()const{return float(time);}
     bool active()const{return shot!=Shot::Play;}
     bool court()const{return shot==Shot::King||shot==Shot::Oath||shot==Shot::Seal;}
@@ -28,7 +34,7 @@ struct StoryEntrance {
     float blackout()const{
         if(!active())return 0;
         const float t=age();
-        return fmaxf(1-ease(fabsf(t-Chamber)/.44f),1-ease(fabsf(t-Opponent)/.38f));
+        return fmaxf(1-ease(fabsf(t-Chamber)/.44f),1-ease(fabsf(t-(returning?Across:Opponent))/.38f));
     }
     bool begin(Game& game){
         if(active()||game.series!=Series::Story||game.level!=1||game.phase!=Fight||
@@ -42,7 +48,20 @@ struct StoryEntrance {
         game.clearAudioEvents();
         return true;
     }
+    bool revisit(Game& g){
+        if(active()||!g.longStory()||g.level<=1||g.level>NoonLength||
+           g.phase!=Fight||g.roundTime>0||!g.field||!g.playerView||
+           g.boutId==shown||g.a.hp<=0||g.b.hp<=0)return false;
+        *this=StoryEntrance{};
+        returning=true;shown=g.boutId;
+        homeA=g.a.p;homeB=g.b.p;heading=g.a.face;mountAtCut=g.a.mounted;
+        g.a.mounted=false;g.a.face={1,0,0};g.a.p={ArenaStory::Entry::Start,0,0};
+        g.entry.reset(true);g.clearAudioEvents();
+        time=Chamber;shot=Shot::Prepare;
+        return true;
+    }
     void finish(Game& game){
+        if(returning){game.a.face=heading;game.a.mounted=mountAtCut;}
         game.a.p=homeA;game.b.p=homeB;
         game.a.speed=game.b.speed=game.a.step=game.b.step=0;
         game.a.stride=game.b.stride={};
@@ -88,6 +107,7 @@ struct StoryEntrance {
             g.entry.tick(g.a.p.x,float(to-from));
             stops=g.entry.impacts;
         }
+        if(returning&&time>=Across){finish(g);return;}
         if(time<Opponent){
             shot=t<Call?Shot::Prepare:t<Walk?Shot::Horn:Shot::Through;
             const float x=ArenaStory::Entry::Start+11.2f*ease((t-Walk)/(Opponent-Walk));
