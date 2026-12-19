@@ -1236,6 +1236,29 @@ struct Game {
     }
     // Use the same ring, post centres, bridge rails and fighter clearance as
     // ordinary travel. The stride is independent of camera and render rate.
+    static void recoverPassage(V& pos){
+        // Resolve a stale overlap before a sweep. Crossing a negative-time
+        // face cannot stop an action that starts a few mm inside that face.
+        using Gate=ArenaStory::Entry;
+        constexpr float lane=Gate::Clearance-.40f,wall=Gate::Width+.98f;
+        const float y=fabsf(pos.y);
+        if(pos.x>=Gate::Exit||y<=lane||y>=wall)return;
+        if(Gate::Exit-pos.x<fminf(y-lane,wall-y))pos.x=Gate::Exit;
+        else pos.y=(pos.y<0?-1.f:1.f)*(y-lane<=wall-y?lane:wall);
+    }
+    void separateAtGate(V wasA,V wasB){
+        // Project each separation onto the free half-space. Transfer the
+        // blocked component to the other fighter instead of forcing the
+        // pinned fighter into the masonry. Keep tangential motion intact.
+        V intendedA=a.p,intendedB=b.p;
+        auto clip=[&](V old,V& p){entry.collide(old.x,old.y,p.x,p.y);};
+        clip(wasA,a.p);clip(wasB,b.p);
+        const V blockedA=a.p-intendedA,blockedB=b.p-intendedB;
+        if(blockedA.x||blockedA.y||blockedB.x||blockedB.y){
+            a.p=a.p+blockedB;b.p=b.p+blockedA;
+            clip(wasA,a.p);clip(wasB,b.p);
+        }
+    }
     static void sweepPassage(CombatStep::Sweep& s){
         // Once the grille has lifted, a returning fighter can jump or slide
         // through the doorway. Check the crossed faces, not just the endpoint.
@@ -1423,7 +1446,10 @@ struct Game {
             keys&=~(Light|Heavy|Shove);
             pendingAttack=a.held=0;bufferTime=a.charging=0;
         }
-        if(entry.enabled)entry.tick(a.p.x,dt);
+        if(entry.enabled){
+            recoverPassage(a.p);recoverPassage(b.p);
+            entry.tick(a.p.x,dt);
+        }
         if(!entry.holding()){roundTime+=dt;elapsed+=dt;}
         perfect=fmaxf(0,perfect-dt);
         readCooldown=fmaxf(0,readCooldown-dt);
@@ -1625,12 +1651,15 @@ struct Game {
                 V separation=b.p-a.p;
                 const float overlap=1.04f-separation.len();
                 if(overlap>0){
+                    const V wasA=a.p,wasB=b.p;
                     V correction=separation.unit()*(overlap*.5f);
                     a.p=a.p-correction;b.p=b.p+correction;
+                    if(entry.enabled)separateAtGate(wasA,wasB);
                 }
             }
             Fighter* pair[]={&a,&b};for(Fighter* f : pair){
                 limitArena(*f);
+                if(entry.enabled)recoverPassage(f->p);
                 dripFrom(*f,dt);
                 if(f->lung && int(time*2)!=int((time-dt)*2))sounds|=Gasp;
             }
