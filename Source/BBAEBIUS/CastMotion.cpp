@@ -739,6 +739,19 @@ struct GripFit {
 };
 // The game thread owns the attached components. Only this small value crosses
 // into Evaluate. The contact frame and the shield normal stay with Weapons.
+struct MaceReach {
+    float lift=0,twist=0,lean=0;
+    V wrist{},axis{};
+    static MaceReach sample(const PerformanceCue& cue){
+        if(cue.attack!=AttackMotion::Line::Down||cue.crawlStrike||
+           !(cue.maceDraw>0&&cue.maceDraw<=1&&cue.maceAxis.len()>.99f&&cue.maceAxis.len()<1.01f))return {};
+        const float u=cue.maceDraw;
+        // Wind from the chest. Lead with the elbow, drawing the wrist
+        // inward only near the crown so the head passes outside the ear.
+        return {u,.49f*u,-.134f*u,
+                {24-23*u,51-13*u,157+19*u-4*cap(cue.weak)},cue.maceAxis.unit()};
+    }
+};
 struct GripAim {
     V offset{},axis{};
     float weight=0;
@@ -948,6 +961,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::CrawlArm LowArm;
     Sand::HurtBlend Hurt;
     Sand::GripAim WeaponHand,ShieldHand;
+    Sand::MaceReach Haul;
     // Multiple evaluations in one update read the same prior rotation.
     // A missing grip or hitch breaks the history. 30 rad/s allows just
     // over the measured 26 deg guard transition in one 60 Hz frame.
@@ -980,7 +994,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
         const auto PriorShield=ShieldHand;
-        WeaponHand={};ShieldHand={};
+        WeaponHand={};ShieldHand={};Haul={};
         WeaponHistory.Begin(Dt);ShieldHistory.Begin(Dt);
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
@@ -1085,6 +1099,12 @@ struct FCastProxy final : FAnimInstanceProxy {
             if(ElbowOnly)ShieldHand.offset=Point(Item->GetRelativeLocation());
             else (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
                 Left,Cue,State->Current,State->Previous,State->Mix,State->Stride);
+            if(!Left&&WeaponHand.cutting&&Cue.maceAxis.len()>.99f){
+                // This frame's authored direction prevents a one-tick wrist
+                // lag. Never read or write the scene from the pose worker.
+                WeaponHand.axis=Cue.maceAxis;
+                Haul=Sand::MaceReach::sample(Cue);
+            }
             if(Left&&ShieldHand.offset.len()>7){
                 const auto Face=Skin->GetComponentTransform().InverseTransformVectorNoScale(Item->GetUpVector());
                 ShieldHand.normal=Point(Face);
@@ -1118,7 +1138,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     // Two-link correction on the Portrait24 rig. Work in model space and retain
     // the authored wrist, finger and shoulder motion outside the guard window.
     static void Reach(FPoseContext& Out,int Root,FVector Goal,float Weight,float Side,
-                      const Sand::CrawlArm* Stroke=nullptr){
+                      const Sand::CrawlArm* Stroke=nullptr,bool Overhand=false){
         if(Weight<=.001f || Out.Pose.GetNumBones()!=65)return;
         auto Local=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
         FTransform Parent=Local(Root-1)*Local(2)*Local(1)*Local(0);
@@ -1140,6 +1160,12 @@ struct FCastProxy final : FAnimInstanceProxy {
             FVector Along=(Target-Shoulder).GetSafeNormal();
             double X=(D*D+A*A-B*B)/(2*D);
             FVector Pole=FVector::VectorPlaneProject(FVector(-.25,Side*.74,-1),Along).GetSafeNormal();
+            if(Overhand){
+                const FVector Start=FVector::VectorPlaneProject(Elbow-Shoulder,Along).GetSafeNormal();
+                const FVector Ahead=FVector::VectorPlaneProject(FVector(.86,.62,-.27),Along).GetSafeNormal();
+                const FVector ElbowPlane=FMath::Lerp(Start,Ahead,double(Weight));
+                if(!ElbowPlane.IsNearlyZero())Pole=ElbowPlane.GetSafeNormal();
+            }
             Bend=Shoulder+Along*X+Pole*FMath::Sqrt(FMath::Max(0.,A*A-X*X));
             End=Shoulder+Along*D;
         }
@@ -1152,6 +1178,28 @@ struct FCastProxy final : FAnimInstanceProxy {
         FVector Previous=(Local(Root+2)*Lower).GetLocation();
         Align(Lower,Previous-Lower.GetLocation(),End-Lower.GetLocation());
         Local(Root+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
+    }
+    void RaiseMace(FPoseContext& Out)const{
+        if(!(Haul.lift>.001f)||Out.Pose.GetNumBones()!=65)return;
+        auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
+        const auto Parent=Bone(1)*Bone(0);
+        const auto Twist=FQuat(FVector::UpVector,Haul.twist)*FQuat(FVector::RightVector,Haul.lean);
+        auto& Chest=Bone(2);
+        const auto Basis=Parent.GetRotation();
+        Chest.SetRotation((Basis.Inverse()*Twist*Basis*Chest.GetRotation()).GetNormalized());
+        // Keep sight of the rival while the right shoulder winds back.
+        const auto Root=(Chest*Parent).GetRotation();
+        auto& Neck=Bone(3);
+        const auto Look=FQuat::Slerp(FQuat::Identity,Twist.Inverse(),.76);
+        Neck.SetRotation((Root.Inverse()*Look*Root*Neck.GetRotation()).GetNormalized());
+        const auto& P=Haul.wrist;
+        Reach(Out,6,FVector(P.x,P.y,P.z),Haul.lift,1,nullptr,true);
+        const FTransform Lower=Bone(7)*Bone(6)*Bone(5)*Chest*Parent;
+        const auto Hand=(Bone(8)*Lower).GetRotation();
+        const auto& Aim=Haul.axis;
+        const auto Swing=FQuat::FindBetweenNormals(Hand.GetForwardVector(),FVector(Aim.x,Aim.y,Aim.z));
+        const auto Alignment=FQuat::Slerp(FQuat::Identity,Swing,double(Haul.lift));
+        Bone(8).SetRotation((Lower.GetRotation().Inverse()*Alignment*Hand).GetNormalized());
     }
     static void SeatGrip(FPoseContext& Out,int Root,const Sand::GripAim& Aim,FGripHistory& History,
                          const Sand::GripAim* Blade=nullptr){
@@ -1795,6 +1843,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bone(8).SetRotation(FQuat::Slerp(Bone(8).GetRotation(),Arm.GetRotation().Inverse()*Grip,
                 double(SealHand)).GetNormalized());
         }
+        RaiseMace(Out);
         SeatGrip(Out,6,WeaponHand,WeaponHistory);
         SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
         return true;
