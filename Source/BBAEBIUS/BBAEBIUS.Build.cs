@@ -15,7 +15,7 @@ public class BBAEBIUS : ModuleRules
             RuntimeDependencies.Add("$(TargetOutputDir)/Close.fol",
                 System.IO.Path.Combine(ModuleDirectory, "..", "Studio", "Foley", "Close.fol"),
                 StagedFileType.NonUFS);
-        PrivateDependencyModuleNames.AddRange(new[] { "MediaAssets", "AudioMixer", "Slate" });
+        PrivateDependencyModuleNames.AddRange(new[] { "MediaAssets", "AudioMixer", "Slate", "Sockets", "ApplicationCore" });
         PrivateDependencyModuleNames.AddRange(new[] { "MeshDescription", "StaticMeshDescription" });
         // Runtime external morph resources. All access stays in implementation files.
         PrivateDependencyModuleNames.AddRange(new[] { "RenderCore", "RHI" });
