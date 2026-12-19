@@ -83,6 +83,8 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
     const TCHAR* WeatherText=G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음");
     if(R.Title&&!R.Help&&!R.Confirm&&!R.Paused){
         // A gradual shadow keeps the running portrait in frame on every aspect ratio.
+        if(R.PortraitFade<1.f)
+            HUD.DrawRect(C(.004f,.003f,.002f,1.f-FMath::SmoothStep(0.f,1.f,R.PortraitFade)),0,0,W,H);
         Wash(false,178+Y0/S,.72f);
         const float FadeEnd=FMath::Min(W,X0+964*S);
         for(int I=0;I<160;++I){
@@ -122,7 +124,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         const TCHAR* Modes[]={TEXT("스토리 시작"),TEXT("무한 도전"),TEXT("고전 결투")};
         for(int I=0;I<3;++I){
             const auto& A=Folio::modes[I];
-            const bool Hot=R.Hover==Folio::choices[I]||(!R.Lounge.Over&&R.Hover==Link::NoneHere&&I==Selected);
+            const bool Hot=R.Hover==Folio::choices[I]||(!R.Lounge.Over&&!R.Practice.Hover&&R.Hover==Link::NoneHere&&I==Selected);
             if(Hot){
                 Rule(A.y,176,103);
                 Paint(Art::Pin,A.x-114,A.y-9,18,18);
@@ -131,11 +133,14 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Lit(Modes[I],A.x,A.y-1,Hot?23:20,Hot?Gold:Smoke,192);
         }
         const auto& Private=FPrivateLobby::TitleButton;
-        if(R.Lounge.Over){
-            Rule(Private.y,176,103);
-            for(int D:{-1,1})Paint(Art::Pin,Private.x+D*105-9,Private.y-9,18,18);
+        const auto& School=FTrainingSession::Button;
+        Paint(Art::Pin,330,625,18,18);
+        if(R.Lounge.Over||R.Practice.Hover){
+            const auto& Active=R.Lounge.Over?Private:School;
+            for(int D:{-1,1})Paint(Art::Pin,Active.x+D*76-7,Active.y-7,14,14);
         }
-        Lit(TEXT("사설 대전"),Private.x,Private.y-1,R.Lounge.Over?23:20,R.Lounge.Over?Gold:Smoke,192);
+        Lit(TEXT("훈련장"),School.x,School.y-1,R.Practice.Hover?22:19,R.Practice.Hover?Gold:Smoke,145);
+        Lit(TEXT("사설 대전"),Private.x,Private.y-1,R.Lounge.Over?22:19,R.Lounge.Over?Gold:Smoke,145);
         Lit(TEXT("환경 설정"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
         if(G.veteran)Lit(TEXT("상급"),Mid,378,14,GoldLeaf);
         Lit(TEXT("종료"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);
@@ -321,13 +326,13 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Row(A,6,TEXT("H  /  G"),TEXT("승하마  /  단체전 상대 전환"));
             Row(B,0,TEXT("좌클릭  /  J"),G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
             Row(B,1,TEXT("우클릭  /  K"),G.purse.mace?TEXT("강타"):TEXT("찌르기"));
-            Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기  ·  방향 바꾸기"));
+            Row(B,2,TEXT("공격 길게 누르기"),TEXT("끌어 베기  ·  놓아서 타격"));
             Row(B,3,TEXT("F"),TEXT("방어  ·  타격 직전 받아치기"));
             Row(B,4,TEXT("E"),TEXT("방패 밀기  /  상점 상호작용"));
             Row(B,5,TEXT("Tab"),TEXT("전투 정보"));
             Row(B,6,TEXT("Esc  /  P"),TEXT("일시 정지"));
             Rule(126,605,1170);
-            Lit(TEXT("달리다 Ctrl로 슬라이딩  ·  낮은 자세에서 공격하면 하단 베기  ·  공격 방향은 마우스로 선택 (3인칭은 휠 누른 채)"),128,632,16,Milk,1150,-1);
+            Lit(TEXT("좌클릭을 누른 채 끄는 방향으로 베기  ·  위에서 아래로 내려치기  ·  앉거나 슬라이딩 중 하단 베기"),128,632,16,Milk,1150,-1);
             Choice(Task::Return,TEXT("돌아가기"),126,666,285,17);
             Lit(TEXT("War Horse  /  vinish.dev  ·  CC BY 4.0  ·  Adapted coat, mane and riding"),1295,705,12,Dim,805,1);
 #if ARENA_DLSS
@@ -351,7 +356,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Inscribe(Label,X,415,15,Brown,158);
             Inscribe(Value,X,452,19,Ink,164);
         };
-        Stat(449,TEXT("연승"),FString::FromInt(G.wins()));
+        Stat(449,TEXT("연승"),FString::Printf(TEXT("%llu"),G.totalWins()));
         Stat(629,TEXT("전투 시간"),FString::Printf(TEXT("%02d분 %02d초"),int(G.elapsed)/60,int(G.elapsed)%60));
         Stat(811,TEXT("명중"),FString::FromInt(G.hits));
         Stat(991,TEXT("받아치기"),FString::FromInt(G.parries));

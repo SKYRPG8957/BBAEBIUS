@@ -77,6 +77,7 @@ struct ImpactRoute {
         }
     };
     static Surface surface(const Fighter& victim,const Fighter::Touch& t,const Panel& p){
+        if(t.straw)return Surface::Wood;
         if(t.guarded){
             if(p.fitted)return p.surface;
             if(p.surface==Surface::Metal||p.rim>.67f)return Surface::Metal;

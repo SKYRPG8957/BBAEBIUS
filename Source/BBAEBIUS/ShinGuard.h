@@ -8,14 +8,17 @@ namespace Sand {
 class ShinGuard {
 public:
 	struct Fit { V ankle; std::array<V,2> locks; V knee; int triangles; };
-	static Fit build(Mesh& m,bool right,unsigned style) {
+	static Fit build(Mesh& m,bool right,unsigned style,bool broken=false) {
 		const int start=m.size;
 		const float side=right?1.f:-1.f;
 		style%=5;
 		constexpr Tint metals[]={0xaf7236,0x7a858b,0x654335,0x4e5865,0xb79760};
 		constexpr Tint straps[]={0x623322,0x663320,0x762d22,0x3c2220,0x44302a};
 		const Tint metal=metals[style],hide=straps[style],trim=style==2?Silver:0xdca14b;
-		Fit fit{{-.034f,0,-.375f},{},{.079f,0,0},0};
+		// The flexed patella projects past the calf socket in the guard
+		// and inspection poses. Carry the cup and its relief together,
+		// leaving the back edge inside the upper lip of the greave.
+		Fit fit{{-.034f,0,-.375f},{},{.095f,0,.002f},0};
 		auto skin=[&](float t,float angle,float layer) {
 			const float belly=sinf(t*Tau*.5f);
 			const float radius=.058f+.019f*t+.012f*belly;
@@ -56,6 +59,12 @@ public:
 				rod(m,rivet,rivet+dir(sign*1.14f)*.004f,.005f,.0036f,trim);
 			}
 			rod(m,p-x,p+x*.58f,.0016f,.0016f,trim);
+		}
+		// The knee cup and its radiant fittings are one riveted assembly.
+		// Both straps and the lined shin shell survive its loss.
+		if(broken){
+			fit.triangles=(m.size-start)/3;
+			return fit;
 		}
 		// A separate domed knee cup leaves the popliteal side open.
 		const V x={1,0,0},y={0,1,0};

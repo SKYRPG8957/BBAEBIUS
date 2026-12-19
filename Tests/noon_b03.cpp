@@ -58,7 +58,7 @@ static Game enter(bool first) {
 // Model the proposed ArenaMode call site. DirectionLive sees the original deltas.
 static bool sample(Game& g, DirectionLive& blade, CameraTuning::Delta look,
                    int keys, float dt, bool faster) {
-    if (blade.input(g, keys, dt, look.yaw, -look.pitch, true)) return true;
+    if (blade.input(g, keys, dt, look.yaw/.003f, -look.pitch/.003f, true)) return true;
     g.rotateView(faster ? lookTurn(look.yaw) : look.yaw, look.pitch);
     return false;
 }
@@ -101,7 +101,7 @@ static void compare(int hz, bool first) {
         assert(sample(g,blade,tune.look(5,0,key==Focus),key,dt,true));
         assert(g.requestedCut == BladeLine::Free);
         assert(sample(g,blade,tune.look(5,0,key==Focus),key,dt,true));
-        assert(g.requestedCut == BladeLine::FromRight);
+        assert(g.requestedCut == (key==Focus?BladeLine::FromRight:BladeLine::FromLeft));
         assert(g.yaw == 0.f && g.elevation == 0.f);
     }
 

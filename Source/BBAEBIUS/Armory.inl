@@ -11,18 +11,14 @@ namespace Sand {
 struct BladeMount {
     V origin{},x{},z{};
     bool ready=false;
-    static bool mace(int gear,int style){return (gear&16)||style==1||style==4;}
+    static bool mace(int gear,int style){return ArenaKit::mace(gear,style);}
     static void inlay(Mesh& m,School kit,int gear,int style){
         // The shop keeps the upgrade bit on the selected weapon. A spear
         // already has its own gilt ferrules. The straight blade detailing
         // must not add a second crossguard or float beside another shape.
         if(!(gear&1)||!(kit==School::Murmillo||kit==School::Secutor||
            (kit==School::Open&&!mace(gear,style))))return;
-        for(float sign:{-1.f,1.f}){
-            V x={sign*.009f,0,0};
-            m.rod(Up*.153f+x,Up*.77f+x,.003f,.001f,Gilt,8);
-            m.rod(Up*.11f,Up*.07f+V{0,sign*.133f,0},.017f,.006f,Gilt,12);
-        }
+        ArenaForge::straight(m,true);
     }
     static AttackMotion motion(const Fighter& f,int style,const PerformanceCue& cue){
         // C02 slide cuts use Low. A stationary Trip and prone cuts share
@@ -1014,6 +1010,7 @@ struct ArenaCaliga {
 
 #ifndef BBAEBIUS_CALIGA_GEOMETRY_ONLY
 #include "Harness.h"
+#include "ArenaWear.h"
 
 namespace Sand {
 // Fitted around the portrait, in millimetres relative to the head socket.
@@ -1417,16 +1414,50 @@ struct ArenaHelm {
         const V n=rest.n*(1-k*slip)+up*(k*slip*dot(rest.n,move));
         return {p,n.unit(),t.unit()};
     }
-    static int make(Mesh& mesh,School school,int style,int gear,bool ally,int* start=nullptr){
+    // The local skinned face has a lower head socket than the cast portraits.
+    // Centre the two apertures on its eye line, with extra room across the
+    // temples. Extend the cheek plates down to the jaw below the nose.
+    static void fitLocal(Mesh& mesh,int first){
+        for(int i=first;i<mesh.size;++i){
+            auto& v=mesh.data[i];
+            const V p=v.p;
+            const float below=fminf(0.f,p.z-.024f);
+            const float dz=below<0?1.32f:1.f;
+            // Flare behind the ears and roll the back skirt down into
+            // the nape. Fade out before the eyes and crown, so the same
+            // face opening remains clear when the head tips forward.
+            const float ear=cap((.069f-p.x)/.102f),low=cap((.083f-p.z)/.051f);
+            const float w=ease(ear)*ease(low);
+            const float dx=-6*ear*(1-ear)*ease(low)/.102f;
+            const float dh=-6*low*(1-low)*ease(ear)/.051f;
+            const V flare={-.024f,.225f*p.y,-.019f};
+            v.p=V{p.x*1.11f,p.y*1.09f,.067f+p.z+.32f*below}+flare*w;
+            const V x=V{1.11f,0,0}+flare*dx;
+            const V y={0,1.09f+.225f*w,0},z=V{0,0,dz}+flare*dh;
+            v.n=(cross(y,z)*v.n.x+cross(z,x)*v.n.y+cross(x,y)*v.n.z).unit();
+        }
+    }
+    static int make(Mesh& mesh,School school,int style,int gear,bool ally,int* start=nullptr,int stage=0){
+        const int first=mesh.size;
+        const bool issued=ArenaKit::active(gear);
+        const auto dye=ArenaForge::colors(gear);
+        if(issued)school=dye.helmet;
         const bool chief=(gear&32)!=0&&!ally;
         const bool light=school==School::Retiarius||school==School::Slinger;
         const Tint cloth=ally?0x1e5961:school==School::Slinger?0x613523:Wine;
         const Tint base=light?0x523127:chief?0x4c6657:school==School::Hoplomachus?0x4c6657:
             school==School::Thraex?0x9d6737:style==4?Brass:Iron;
         ArenaHelm h{mesh,school,chief,base,chief?Gold:school==School::Thraex?Silver:Gilt,cloth};
-        h.bowl();h.shelf();h.cheeks();h.mask();
+        if(issued){h.shell=dye.plate;h.rim=dye.trim;h.fibre=dye.cloth;}
+        h.bowl();
+        if(stage<3){h.shelf();h.cheeks();h.mask();}
+        ArenaWear::scar(mesh,ArenaWear::Crown,stage);
         const int count=mesh.size;
-        h.crest();
+        if(stage<3){
+            h.crest();
+            if(issued&&ArenaKit::type(gear)==5)h.plume(1);
+        }
+        if(issued&&style<0)fitLocal(mesh,first);
         if(start)*start=h.fringe;
         return count;
     }
@@ -1519,12 +1550,14 @@ struct FHelmFringe {
     }
 };
 
-static void FillForgedSection(UProceduralMeshComponent* Item,FName Socket,const Sand::Mesh& Source,int32 HelmVertices){
+static void FillForgedSection(UProceduralMeshComponent* Item,FName Socket,const Sand::Mesh& Source,int32 HelmVertices,int32 Section=0){
     TArray<FVector> P,N;
     TArray<FColor> Colors;
     TArray<FVector2D> UV;
     TArray<FProcMeshTangent> Tangents;
     TArray<int32> Index;
+    P.Reserve(Source.size);N.Reserve(Source.size);Colors.Reserve(Source.size);
+    UV.Reserve(Source.size);Tangents.Reserve(Source.size);Index.Reserve(Source.size);
     const bool Shin=Socket==TEXT("calf_l")||Socket==TEXT("calf_r");
     for(int I=0;I<Source.size;I++){
         const auto& Vert=Source.data[I];
@@ -1552,7 +1585,7 @@ static void FillForgedSection(UProceduralMeshComponent* Item,FName Socket,const 
         Colors.Add(Linear.ToFColor(false));
         Index.Add(I%3==0?I:I%3==1?I+1:I-1);
     }
-    Item->CreateMeshSection(0,P,Index,N,UV,Colors,Tangents,false);
+    Item->CreateMeshSection(Section,P,Index,N,UV,Colors,Tangents,false);
 }
 static UProceduralMeshComponent* ForgePart(USceneComponent* Parent,FName Socket,const Sand::Mesh& Source,int32 HelmVertices=0){
     auto* Item=NewObject<UProceduralMeshComponent>(Parent->GetOwner());
@@ -1568,6 +1601,24 @@ static UProceduralMeshComponent* ForgePiece(USkeletalMeshComponent* Parent,FName
 }
 static UProceduralMeshComponent* ForumPiece(USceneComponent* Parent,const Sand::Mesh& Source){
     return ForgePart(Parent,NAME_None,Source);
+}
+static UProceduralMeshComponent* ForgeFieldPlate(USkeletalMeshComponent* Parent,const Sand::Mesh& M,
+                                                      int Style,int Equipment,bool HeavyShell){
+    using Layers=Sand::FieldCuirass;
+    const FName Socket(TEXT("spine_01"));
+    Layers Shell;
+    if(!Shell.prepare(M,Style,Equipment,HeavyShell))return ForgePiece(Parent,Socket,M);
+    auto* Item=NewObject<UProceduralMeshComponent>(Parent->GetOwner());
+    Item->SetupAttachment(Parent,Socket);
+    Item->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    auto* Finish=ArenaFinish(TEXT("M_Patina"));
+    for(int I=0;I<Layers::Count;++I){
+        FillForgedSection(Item,Socket,Shell.parts[I],0,I);
+        Item->SetMaterial(I,Finish);
+        Item->SetMeshSectionVisible(I,Layers::visible(I,0));
+    }
+    Item->RegisterComponent();
+    return Item;
 }
 // One instance per arena. Call after Rival.Weapons, before the net wrapper.
 struct FSlingFlight {
@@ -1601,7 +1652,8 @@ void FPerformer::Equip(){
         CastHead=FPortrait::For(Style).Spawn(Skin);
         return;
     }
-    Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style));
+    const bool Issued=Sand::ArenaKit::active(Equipment);
+    Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style),Equipment);
     Sand::Mesh Line;
     if(Kit==Sand::School::Slinger)Sand::SlingCast::split(M,Line);
     Sand::BladeMount::inlay(M,Kit,Equipment,Style);
@@ -1619,14 +1671,18 @@ void FPerformer::Equip(){
         Cord->SetAbsolute(false,true,false);
     }else if(!Extra&&Kit!=Sand::School::Slinger)Sword->ComponentTags.Add(TEXT("ArenaWeaponGrip"));
     M.size=0;
-    Sand::secondaryGear(M,Kit,Style,Extra);
+    if(Issued)Sand::ArenaForge::board(M,Kit,Equipment,Ally);
+    else Sand::secondaryGear(M,Kit,Style,Extra);
     if(Ally){
         for(int I=0;I<M.size;++I){
             auto& Color=M.data[I].color;
             if(Color==Sand::Wine||Color==0x16434b)Color=0x175365;
         }
     }
-    if(Sand::usesShield(Kit))GroundShield.Fit(M,Kit,Style,Extra);
+    // Reserve a distinct hull-cache key for each fitted board. A portrait
+    // is no longer a sufficient identifier when players can change kit.
+    const int BoardShape=Issued?8192+Sand::ArenaKit::type(Equipment):Style;
+    if(Sand::usesShield(Kit))GroundShield.Fit(M,Kit,BoardShape,Extra);
     Shield=ForgePiece(Skin,"hand_l",M);
     // Both the tower and round meshes have their transverse grip at zero.
     // Set the palm before the first Hold, even when FitHand is unavailable.
@@ -1635,23 +1691,26 @@ void FPerformer::Equip(){
     Shield->SetRelativeLocation(HandGrip?WorldPoint(Sand::CourtAct::palm(true)):FVector(4,0,-5));
     if(HandGrip)ShieldView.Capture(M,Shield,Kit);
     if(Equipment&4){
+        // The campaign helmet upgrade now includes an actual bowl and
+        // articulated cheek guards. Keep the player's own head and sockets.
         M.size=0;
-        using namespace Sand;
-        V C={0,0,.083f};
-        M.rod(C,C+Up*.024f,.156f,.155f,Leather,56,{1,0,0},.88f);
-        for(float H:{.0f,.021f})M.rod(C+Up*H,C+Up*(H+.004f),.158f,.158f,Gilt,56,{1,0,0},.88f);
-        Helm=ForgePiece(Skin,"head",M);
+        const int32 Shell=Sand::ArenaHelm::make(M,Kit,Style,Equipment,Ally,&FringeStart);
+        Helm=ForgePart(Skin,"head",M,Shell);
+        Worn[Sand::ArenaWear::Crown]=Helm;
     }
-    if(Style>=0 && !Extra){
-        Skin->HideBoneByName("head",PBO_None);
-        CastHead=FPortrait::For(Style).Spawn(Skin);
+    if((Style>=0||(Issued&&!Sand::ArenaKit::protagonist(Equipment)))&&!Extra){
+        if(Style>=0){
+            Skin->HideBoneByName("head",PBO_None);
+            CastHead=FPortrait::For(Style).Spawn(Skin);
+        }
         M.size=0;
         using namespace Sand;
-        int32 Fringe=-1;
-        const int32 HelmVertices=ArenaHelm::make(M,Kit,Style,Equipment,Ally,&Fringe);
-        Helm=ForgePart(Skin,"head",M,HelmVertices);
+        if(!(Equipment&4)){
+            const int32 HelmVertices=ArenaHelm::make(M,Kit,Style,Equipment,Ally,&FringeStart);
+            Helm=ForgePart(Skin,"head",M,HelmVertices);
+            Worn[ArenaWear::Crown]=Helm;
+        }
         Helm->SetAbsolute(false,false,true);
-        FHelmFringe::Bind(Helm,Skin,Fringe);
     }else if(Style>=0){
         M.size=0;Sand::helmet(M,Style);
         Helm=ForgePiece(Skin,"head",M);
@@ -1678,8 +1737,10 @@ void FPerformer::Equip(){
     }
     const bool HeavyShell=Style>=0?(Kit!=Sand::School::Retiarius&&Kit!=Sand::School::Slinger):(Equipment&2)!=0;
     if(!Extra){
-        M.size=0;Sand::Harness::cuirass(M,HeavyShell,Style);
-        ForgePiece(Skin,"spine_01",M);
+        using Wear=Sand::ArenaWear;
+        M.size=0;Wear::chest(M,Style,Equipment,HeavyShell,0);
+        Worn[Wear::Breast]=FieldPlate?ForgeFieldPlate(Skin,M,Style,Equipment,HeavyShell):
+            ForgePiece(Skin,"spine_01",M);
         if(!HeavyShell){
             M.size=0;Sand::Harness::crossbelt(M);
             ForgePiece(Skin,"spine_01",M);
@@ -1690,19 +1751,19 @@ void FPerformer::Equip(){
         ForgePiece(Skin,"thigh_l",LeftSkirt);
         ForgePiece(Skin,"thigh_r",RightSkirt);
         for(bool Right:{false,true}){
-            M.size=0;Sand::Harness::greave(M,Right,Style,HeavyShell);
-            ForgePiece(Skin,Right?"calf_r":"calf_l",M);
+            M.size=0;Wear::greave(M,Style,Equipment,HeavyShell,Right,0);
+            Worn[Right?Wear::RightLeg:Wear::LeftLeg]=ForgePiece(Skin,Right?"calf_r":"calf_l",M);
         }
         Sand::Mesh Lower;
         M.size=0;
-        if(Sand::Harness::swordArm(M,Lower)){
+        if(Wear::swordArm(M,Lower,Equipment,0)){
             ForgePiece(Skin,"upperarm_r",M);
-            ForgePiece(Skin,"lowerarm_r",Lower);
+            Worn[Wear::RightArm]=ForgePiece(Skin,"lowerarm_r",Lower);
         }
-        M.size=0;Sand::Harness::shieldArm(M,HeavyShell);
-        ForgePiece(Skin,"lowerarm_l",M);
+        M.size=0;Wear::offHand(M,Equipment,HeavyShell,0);
+        Worn[Wear::LeftArm]=ForgePiece(Skin,"lowerarm_l",M);
     }
-    if(Kit!=Sand::School::Open){
+    if(!Issued&&Kit!=Sand::School::Open){
         M.size=0;
         // Contrasting upper-arm bands keep allies identifiable after target changes.
         for(float H:{-.072f,-.046f}){
@@ -1738,6 +1799,55 @@ void FPerformer::Equip(){
                 M.rod(P,P+Up*.064f,.106f,.082f,K%2?Iron:Gilt,32);
             }
             ForgePiece(Skin,J?"upperarm_r":"upperarm_l",M);
+        }
+    }
+}
+// Never rebuild the actor or the animation instance on a damage transition.
+// Regenerate from the original pattern, not a previously dented surface.
+void FPerformer::RefreshArmor(const Sand::Fighter& F){
+    using Wear=Sand::ArenaWear;
+    for(int I=0;I<Wear::Count;++I){
+        const int Stage=Wear::level(F,I);
+        if(WornStage[I]==Stage)continue;
+        WornStage[I]=Stage;
+#if !UE_BUILD_SHIPPING
+        const double T0=FPlatformTime::Seconds();
+#endif
+        auto* Part=Worn[I].Get();
+        if(!Part||Part->GetAttachParent()!=Skin)continue;
+        if(FieldPlate&&I==Wear::Breast&&Part->GetNumSections()==Sand::FieldCuirass::Count){
+            for(int Layer=0;Layer<Sand::FieldCuirass::Count;++Layer)
+                Part->SetMeshSectionVisible(Layer,Sand::FieldCuirass::visible(Layer,Stage));
+            continue;
+        }
+        const bool HeavyShell=Style>=0?(Kit!=Sand::School::Retiarius&&Kit!=Sand::School::Slinger):(Equipment&2)!=0;
+        Sand::Mesh Next;
+        int32 Shell=0;
+        switch(I){
+        case Wear::Crown:
+            Shell=Sand::ArenaHelm::make(Next,Kit,Style,Equipment,Ally,&FringeStart,Stage);
+            break;
+        case Wear::Breast:Wear::chest(Next,Style,Equipment,HeavyShell,Stage);break;
+        case Wear::LeftArm:Wear::offHand(Next,Equipment,HeavyShell,Stage);break;
+        case Wear::RightArm:{
+            Sand::Mesh Upper;
+            Wear::swordArm(Upper,Next,Equipment,Stage);
+            break;
+        }
+        case Wear::LeftLeg:case Wear::RightLeg:Wear::greave(Next,Style,Equipment,HeavyShell,I==Wear::RightLeg,Stage);break;
+        }
+        if(Next.size){
+            // CuirassContact section 1 contains refined triangles from the
+            // previous shell. Their vertex IDs do not belong to this one.
+            if(I==Wear::Breast&&Part->GetNumSections()>1)Part->ClearMeshSection(1);
+#if !UE_BUILD_SHIPPING
+            const double T1=FPlatformTime::Seconds();
+#endif
+            FillForgedSection(Part,Part->GetAttachSocketName(),Next,Shell);
+#if !UE_BUILD_SHIPPING
+            static const bool Measure=FParse::Param(FCommandLine::Get(),TEXT("RoomMeasure"));
+            if(Measure)UE_LOG(LogTemp,Display,TEXT("ARENA_WEAR part=%d stage=%d n=%d generate=%.2f publish=%.2f"),I,Stage,Next.size,(T1-T0)*1000.,(FPlatformTime::Seconds()-T1)*1000.);
+#endif
         }
     }
 }
@@ -1783,7 +1893,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     if(!Extra&&!(Equipment&8)){
         if(Sand::usesShield(Kit)){
             if(F.gear.shieldBroken&&Shield->GetAttachParent()==Skin)FollowParent(Shield);
-            ShieldView.Step(GroundShield,F,Drop,F.gear);
+            ShieldView.Step(GroundShield,F,Drop,F.gear,Sand::ArenaKit::active(Equipment));
         }
         WeaponView.Step(F.gear,F,Fallen);
     }
@@ -2018,12 +2128,16 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     Piece->SetVisibility(true);
     TArray<USceneComponent*> Items;
     Skin->GetChildrenComponents(false,Items);
+    // Wear changes the number of vertices preceding the flexible plume.
+    // Bind the final split only when the head is about to leave its socket.
+    if(Crown&&Helm)FHelmFringe::Bind(Helm,Skin,FringeStart);
     for(auto* Item:Items){
         FName Socket=Item->GetAttachSocketName();
         if(Socket.IsNone()||Item==Sword||Item==Shield)continue;
         if(Socket==Bone || Skin->BoneIsChildOf(Socket,Bone)){
             Item->AttachToComponent(Piece,FAttachmentTransformRules::KeepRelativeTransform,Socket);
-            if(LeftArm&&Socket==Bone&&CastHead&&Sand::RivalDress::applies(Style,Equipment,Extra,Ally)&&
+            if(LeftArm&&Socket==Bone&&(Sand::ArenaKit::active(Equipment)||
+               (CastHead&&Sand::RivalDress::applies(Style,Equipment,Extra,Ally)))&&
                Skin->GetNumBones()==65&&Skin->GetMaterialIndex(TEXT("Weave"))!=INDEX_NONE){
                 auto* Panel=Cast<UProceduralMeshComponent>(Item);
                 const auto* Section=Panel&&Panel->GetNumSections()==1?Panel->GetProcMeshSection(0):nullptr;

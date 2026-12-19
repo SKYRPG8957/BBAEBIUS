@@ -109,6 +109,7 @@ private:
     Sand::School Kit=Sand::School::Open;
     unsigned Bout=0,ShieldId=0,Serial=0;
     unsigned ExpectedBout=0,ExpectedId=0,RetiredBout=0,RetiredId=0;
+    int GuardStage=0;
     float Clearance=0,Quiet[3]{};
     double Floor=0;
     int Staged=0,Published=0;
@@ -287,7 +288,8 @@ public:
         if(!Pending)Start();
         return true;
     }
-    void Step(FShieldBody& Ground,const Sand::Fighter& F,const Sand::Relic& Drop,const G& Gear){
+    void Step(FShieldBody& Ground,const Sand::Fighter& F,const Sand::Relic& Drop,const G& Gear,
+              bool Posture=false){
         ClearOwner(Ground);
         auto* Original=Source.Get();
         if(!Original||!Original->GetOwner()||!Original->GetWorld()){
@@ -297,11 +299,31 @@ public:
         if(!Rest)return;
         if(ShieldId&&(Gear.bout!=Bout||Gear.shieldId!=ShieldId||F.school!=Kit||
            ((Latest.shieldBroke||Missing)&&!Gear.shieldBroken)))Reset(Ground);
+        const bool Same=ExpectedBout==Gear.bout&&ExpectedId==Gear.shieldId;
         ExpectedBout=Gear.bout;ExpectedId=Gear.shieldId;
         if(F.school!=Kit||!Gear.shieldId)return;
         if(!Claimed&&!Missing)Remember(Original);
         if(!Gear.shieldBroken||RetiredBout!=Gear.bout||RetiredId!=Gear.shieldId)
             RetiredBout=RetiredId=0;
+        // The host's posture model has no blade sweep. Show its two fatigue
+        // thresholds and the final split through the same staged hand-off.
+        // A late observer starts at the current stage, never relaunching it.
+        const int Level=Gear.shieldBroken?3:Gear.shieldWear>=.70f?2:Gear.shieldWear>=.35f?1:0;
+        if(Posture&&Same&&Level>GuardStage&&!Latest.shieldBroke&&!RetiredId&&!Missing){
+            const auto& Touch=F.touch(F.touchSerial);
+            // Snapshots carry one touch. A later wound in the same sample
+            // can replace the guard. Keep the irreversible state transition
+            // but never credit the wound with a measured block.
+            const bool Guarded=F.touchSerial&&Touch.serial==F.touchSerial&&Touch.guarded&&!Touch.parried;
+            const int Sector=Guarded?Sand::Fighter::armorIndex(Touch.zone,Touch.right):1;
+            Damage.equip(Gear.bout,Gear.shieldId,Kit);
+            if(Damage.stance(Gear.bout,Gear.shieldId,Serial+1,Sector,Gear.shieldWear,Gear.shieldBroken,Latest)){
+                Bout=Gear.bout;ShieldId=Gear.shieldId;++Serial;Clearance=0;
+                if(Gear.shieldBroken)Cancel();
+                if(!Pending)Start();
+            }
+        }
+        GuardStage=Level;
         // A newly fitted rig may inherit broken gear without its old impact.
         // Do not invent a second launch or allow a visible new shield.
         if(Gear.shieldBroken&&!Latest.shieldBroke&&!RetiredId){
@@ -367,7 +389,7 @@ public:
             }
         }
         if(ShieldId){RetiredBout=Bout;RetiredId=ShieldId;}
-        ExpectedBout=ExpectedId=0;
+        ExpectedBout=ExpectedId=0;GuardStage=0;
         ClearClaim|=Claimed||Missing;Claimed=Missing=false;
         Staged=Published=0;Bout=ShieldId=Serial=0;
         Latest={};Damage=Shape{};

@@ -18,7 +18,7 @@ int main(){
                          Setup{1.95f,.02f,16,1},Setup{1.64f,.14f,11,5}}){
             Scenario s;
             Game game;s.Begin(game,sword,2,first,&preset);
-            DirectionLive input;CameraTuning tune;
+            DirectionLive input;
             const auto rival=game.b.p,player=game.a.p;
             unsigned serial=0;
             int held=0;
@@ -27,8 +27,7 @@ int main(){
                 int keys=s.Keys(game);
                 if(keys&Light)++held;
                 assert((player-game.a.p).len()<.0001f&&(rival-game.b.p).len()<.0001f);
-                const auto mouse=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
-                input.input(game,keys,dt,mouse.yaw,-mouse.pitch,true);
+                input.input(game,keys,dt,s.mouse.x*34,s.mouse.y*34,true);
                 game.tick(dt,keys);
                 assert(std::abs(game.yaw-preset.yaw)<.0001f);
                 if(serial!=game.a.swingSerial){

@@ -7,7 +7,8 @@ class FSocket;
 class ISocketSubsystem;
 
 // The HUD owns the room lifetime. The renderer only observes a view of the
-// authoritative arena. No online service or second process is required.
+// authoritative arena. Internet mode wraps loopback sockets in a direct
+// datagram connection. LAN mode has no helper or external service.
 class FPrivateLink final {
 public:
     using Protocol=Sand::Custom::Session;
@@ -18,6 +19,7 @@ public:
         bool Playing=false;
     };
     Protocol Match{};
+    Sand::Custom::Alias Alias{};
     TArray<Listing> Rooms;
     TArray<uint32> Addresses;
     int Port=Sand::Custom::Wire::Port;

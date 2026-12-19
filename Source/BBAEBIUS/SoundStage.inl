@@ -97,7 +97,7 @@ void SceneSound(){
             CheckFrame,Activity.playing,Started[0],Started[1],Started[2],Started[3],Started[4],Started[5],Started[6]);
     }
 #endif
-    if(Paused||MatchCast)return;
+    if(Paused||MatchCast||Practice.Course.active)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
     else if(Boss.active()){
         if(Boss.call){

@@ -6,21 +6,21 @@ import re
 EXPECTED = {
     54: (0, 2), 65: (0, 1), 79: (0, 1),
     139: (1, 5), 147: (1, 2), 161: (1, 2),
-    230: (1, 4), 245: (1, 4), 296: (1, 3), 311: (1, 3),
+    230: (1, 8), 245: (1, 8), 296: (1, 7), 311: (1, 7),
     363: (1, 6), 379: (1, 6),
 }
 
 def adapter():
     src = (Path(__file__).resolve().parents[1]/"Source/BBAEBIUS/ArenaMode.cpp").read_text(encoding="utf-8")
-    order = ["PC->GetInputMouseDelta", "Blade.input(Duel", "if(!Selecting)Duel.rotateView", "Duel.tick(Dt,Keys)",
-             "Hero.Weapons(Game.a", "Runtime->Blade.sample(Game", "Runtime->EdgeA.Check(Game"]
+    order = ["PC->GetInputMouseDelta", "Blade.input(Duel", "Duel.rotateView(Yaw,Look.pitch)", "Duel.tick(Dt,Keys)",
+             "Hero.Weapons(ShownHero", "Runtime->Blade.sample(Game", "Runtime->EdgeA.Check(Game"]
     positions = [src.index(t) for t in order]
     assert positions == sorted(positions), "evaluation order"
     assert "Q로 부위 변경" not in src and 'TEXT("Q    %s")' not in src
     assert 'Read(EKeys::Q,Aim)' in src  # shop command
     assert 'TEXT("ArenaDirectionTest")' in src and 'Direction%03d.png' in src
     calls = re.findall(r"if\((N==\d+(?:\|\|N==\d+)?)\)Expect\(L::(\w+),(true|false)\);", src)
-    names = ["Free", "High", "FromRight", "LowRight", "LowLeft", "FromLeft", "Point"]
+    names = ["Free", "High", "FromRight", "LowRight", "LowLeft", "FromLeft", "Point", "ChopLeft", "ChopRight"]
     frames = {int(t): (int(first=="true"), names.index(line)) for seq, line, first in calls for t in re.findall(r"\d+", seq)}
     assert frames == EXPECTED
     print("UE direction adapter source order and 12 capture checkpoints checked")

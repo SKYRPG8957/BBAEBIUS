@@ -48,6 +48,27 @@ public:
     bool rebuild(const Mesh& rest,Mesh& out,float clearance)const{
         return build(rest,out,clearance,false);
     }
+    // A posture block supplies a guard sector and accumulated fatigue only.
+    // Decorate the board at that sector without manufacturing a measured
+    // contact, strike speed, energy or a second damage event.
+    bool stance(unsigned bout,unsigned item,unsigned serial,int sector,float wear,bool lost,
+                GearStress::Result& visual){
+        if(!item||dents.bout!=bout||dents.item!=item||serial<=latest||broken||
+           !usesShield(kit)||sector<0||sector>=6||!(wear>0&&wear<=1))return false;
+        const V axis[]={{1,0},{.59f,.81f},{0,-1},{0,1},{-.80f,-.60f},{-.80f,.60f}};
+        const float radius=halfX();
+        const float side=tower()?halfY():radius;
+        const V d=axis[sector];
+        visual={};
+        visual.local.point={d.x*radius*.72f,d.y*side*.72f,.105f};
+        visual.local.relative=Up*(-1.f); // release direction in the hand frame
+        visual.crack=lost?1.f:wear;
+        visual.shieldBroke=lost;
+        tear(visual.local,visual.crack);
+        if(lost){broken=true;impact=visual;}
+        latest=serial;
+        return true;
+    }
     bool split(const Mesh& rest,Pieces& out,float clearance)const{
         for(auto& part:out.piece)if(&part.mesh==&rest)return false;
         out.clear();
@@ -227,7 +248,7 @@ private:
     bool plank(Tint c)const{
         if(tower())return c==Wine||c==0x16434b||c==0x175365;
         return c==0x661a16||c==0x153635||c==0x513516||c==0x421832||c==0x181a20||
-               c==0x132738||c==0x4c1610||c==0x1b2828||c==0x473922||c==0x3a1929||c==0x172b36;
+               c==0x132738||c==0x71160e||c==0x4c1610||c==0x1b2828||c==0x473922||c==0x3a1929||c==0x172b36;
     }
     struct Tear {
         V center{},grain{};

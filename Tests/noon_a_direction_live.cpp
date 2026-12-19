@@ -85,7 +85,7 @@ int main(){
     }
     Scene q;auto& g=q.game;
     int keys=Focus|Aim|TurnRight;
-    assert(q.view.input(g,keys,.01f,.08f,0,true)&&!keys);
+    assert(q.view.input(g,keys,.01f,26.f,0,true)&&!keys);
     assert(g.requestedCut==BladeLine::FromRight);
     keys=0;
     assert(!q.view.input(g,keys,.01f,0,0,true)&&!keys&&g.requestedCut==BladeLine::Free);
@@ -93,9 +93,9 @@ int main(){
     assert(q.view.input(g,keys,.01f,0,0,true)&&keys==0);
     assert(!q.view.input(g,keys,.01f,0,0,true)&&keys==Focus);
     g.firstView=true;keys=Light;
-    assert(q.view.input(g,keys,.01f,-.08f,0,true));
-    g.tick(.01f,keys);assert(g.a.cut==BladeLine::FromLeft);
-    assert(q.view.input(g,keys,.01f,.059f,.1f,true));
+    assert(q.view.input(g,keys,.01f,-26.f,0,true));
+    g.tick(.01f,keys);assert(g.a.cut==BladeLine::FromRight);
+    assert(q.view.input(g,keys,.01f,26.f,-30.f,true));
     g.tick(.01f,keys);assert(g.a.cut==BladeLine::High);
     g.phase=Reward;keys=Aim;
     assert(!q.view.input(g,keys,.01f,.08f,0,true)&&keys==Aim);

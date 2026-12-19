@@ -51,13 +51,13 @@ struct HitMotion {
            f.trauma.falling()||f.prone()||f.hop||f.mounted||f.dodge||f.knock||
            f.recoil||!(age>=0&&age<4.f)||zone<Torso||zone>Skull)return out;
         const bool armHit=zone==Upper,legHit=zone==Lower;
-        // CP03 passes -1 to receive on the old unmeasured path. For a limb,
-        // its stored injury is on the shield side unless the left leg is gone.
+        // Measured and host-estimated right hits both use the weapon side.
+        // A contact without a side uses the left until only the right remains.
         const int index=(f.lastSide==1||(legHit&&f.legLost))?1:0;
         if(mark.zone>=0&&(mark.zone!=zone||mark.side!=index||!(mark.depth>0&&mark.depth<=1)||
             !std::isfinite(mark.x)||!std::isfinite(mark.y)))return out;
         const float load=armHit&&index?f.rightArmInjury:
-                         legHit&&f.legLost?f.remainingLegInjury:f.injury[zone];
+                         legHit&&index?f.remainingLegInjury:f.injury[zone];
         // A measured follow-up may be a graze on a badly hurt arm. Never
         // replace its depth with the accumulated injury when a mark exists.
         const float depth=mark.zone>=0?mark.depth:load;

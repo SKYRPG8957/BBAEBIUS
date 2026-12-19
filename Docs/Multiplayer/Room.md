@@ -12,6 +12,8 @@
 | 명령 | 권한과 값 | 적용 결과 |
 | --- | --- | --- |
 | Team | 본인, 0 또는 1 | 정원 안에서 이동하고 모두의 준비를 해제한다. |
+| Character | 본인, 0부터 6 | 기본은 민우(6)다. 검투사를 바꾸면 본인의 준비를 해제한다. |
+| Variant | 본인, 0·1 | 무기 외형을 고른다. |
 | Weapon | 본인, 검 0·철퇴 1·창 2 | 허용된 무기로 바꾸면 본인의 준비를 해제한다. |
 | Ready | 참가자, 0 또는 1 | 취소 또는 준비를 명시하므로 같은 요청을 반복해도 뒤집히지 않는다. |
 | Weather | 방장, 맑음 0·폭우 1·눈 2 | 변경 시 모두 다시 준비한다. |
@@ -33,11 +35,11 @@
 
 ## 독립 검사
 
-저장소 루트에서 `Saved/Perf/MP52`를 만든 뒤 실행한다.
+저장소 루트에서 `Saved/Perf/MP53`를 만든 뒤 실행한다.
 
 ```sh
-c++ -std=c++17 -O2 -Wall -Wextra -Werror -UNDEBUG Tests/private_room.cpp -o Saved/Perf/MP52/private_room
-./Saved/Perf/MP52/private_room
+c++ -std=c++17 -O2 -Wall -Wextra -Werror -UNDEBUG Tests/private_room.cpp -o Saved/Perf/MP53/private_room
+./Saved/Perf/MP53/private_room
 ```
 
 CP07F에서 Zig C++17로 팀별 정원 1~10명, 10대10·10대1, 여섯 가지 무기 금지 순서, 24~360Hz의 11개 시간 간격, 방장 권한, 이탈·재경기·무승부를 검사했다. 고정 시드로 10만 단계의 참가·설정·준비·시작·이탈을 섞어 정원과 좌석, 거절된 명령의 상태 보존을 확인했다. 실제 20대의 연결, 지연, 패킷 손실, 화면 표시와 UE 성능은 별도 실기 검증이 필요하다.

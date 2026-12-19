@@ -213,7 +213,9 @@ static void invalid(){
     deny(r,0,Action::Weather,3,Error::Invalid);
     deny(r,0,Action::Team,2,Error::Invalid);
     deny(r,1,Action::Ready,2,Error::Invalid);
-    for(unsigned k=unsigned(Action::Cancel)+1;k<=255;++k)
+    deny(r,1,Action::Character,ChampionCount,Error::Invalid);
+    deny(r,1,Action::Variant,VariantCount,Error::Invalid);
+    for(unsigned k=unsigned(Action::Variant)+1;k<=255;++k)
         deny(r,0,static_cast<Action>(k),0,Error::Invalid);
     for(Action a:{Action::Limit,Action::Kick,Action::Weather,Action::Ban,Action::Start,Action::Return})
         deny(r,1,a,0,Error::Denied);

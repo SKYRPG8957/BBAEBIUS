@@ -14,7 +14,7 @@ enum class Fault:unsigned char {
 namespace Wire {
 using Byte=unsigned char;
 using Bytes=std::vector<Byte>;
-constexpr int Version=2, Port=27816, Discovery=27817, Header=6, MaxBody=16384, MaxBacklog=65536;
+constexpr int Version=3, Port=27816, Discovery=27817, Header=6, MaxBody=16384, MaxBacklog=65536;
 constexpr int Buttons=Sand::Forward|Back|Left|Right|Light|Heavy|Guard|Dodge|Shove|Creep|Crouch|Jump|TurnLeft|TurnRight;
 enum class Op:Byte {Hello=1,Action,Input,Pulse,Room,Frame,Notice,Reject};
 inline void put16(Byte* p,unsigned n){p[0]=Byte(n);p[1]=Byte(n>>8);}
@@ -100,7 +100,17 @@ struct Stream {
     }
 };
 
-constexpr int RoomBytes=16+MaxPlayers, InputBytes=14;
+constexpr int NameBytes=Alias::Limit*2, IdentityBytes=NameBytes+1;
+constexpr int RoomBytes=16+MaxPlayers*(1+IdentityBytes), InputBytes=14;
+inline void writeName(Byte* p,const Alias& name){
+    for(int i=0;i<Alias::Limit;++i)put16(p+2*i,name.units[i]);
+}
+inline bool readName(const Byte* p,Alias& name){
+    Alias temp;
+    for(int i=0;i<Alias::Limit;++i)temp.units[i]=std::uint16_t(u16(p+2*i));
+    if(!temp.valid())return false;
+    name=temp;return true;
+}
 inline unsigned mask(const Room& room){
     unsigned result=0;
     for(int i=0;i<MaxPlayers;++i)if(room.seats[i].present)result|=1u<<i;
@@ -113,6 +123,9 @@ inline void writeRoom(Byte* p,const Room& r,int slot,unsigned revision){
     put32(p+12,revision);
     for(int i=0;i<MaxPlayers;++i){
         const Seat& s=r.seats[i];
+        Byte* profile=p+16+MaxPlayers+IdentityBytes*i;
+        profile[0]=s.present?Byte(s.hero|(s.variant<<3)):0;
+        writeName(profile+1,s.present?s.alias:Alias{});
         p[16+i]=s.present?Byte(1|(s.team<<1)|(s.weapon<<2)|(s.ready?16:0)):0;
     }
 }
@@ -126,9 +139,16 @@ inline bool readRoom(const Byte* p,int n,Room& dest,int& slot,unsigned& revision
        (r.stage!=Stage::Countdown&&r.countdown>0))return false;
     for(int i=0;i<MaxPlayers;++i){
         Byte b=p[16+i];
-        if(!b)continue;
+        const Byte* profile=p+16+MaxPlayers+IdentityBytes*i;
+        const int hero=profile[0]&7,variant=profile[0]>>3;
+        Alias alias;
+        if(!validLoadout(hero,variant)||!readName(profile+1,alias))return false;
+        if(!b){
+            if(profile[0]||alias.units[0])return false;
+            continue;
+        }
         if(!(b&1)||b>31||!r.allowed((b>>2)&3))return false;
-        r.seats[i]={true,bool(b&16),(b>>1)&1,(b>>2)&3};
+        r.seats[i]={true,bool(b&16),(b>>1)&1,(b>>2)&3,hero,variant,alias};
     }
     if(!r.seats[0].present||!r.seats[p[0]].present||r.count(0)>r.limit||r.count(1)>r.limit)return false;
     dest=r;slot=p[0];revision=u32(p+12);
@@ -140,7 +160,7 @@ inline Input clean(Input in){
     if(in.firstPerson)in.freeLook=false;
     in.yaw=std::isfinite(in.yaw)?std::remainder(in.yaw,Tau):0;
     in.elevation=std::isfinite(in.elevation)?cap(in.elevation,-1.5f,1.5f):0;
-    if(unsigned(in.line)>unsigned(BladeLine::Point))in.line=BladeLine::Free;
+    if(unsigned(in.line)>unsigned(BladeLine::Last))in.line=BladeLine::Free;
     return in;
 }
 inline void writeInput(Byte* p,const Input& in,unsigned round){
@@ -152,7 +172,7 @@ inline void writeInput(Byte* p,const Input& in,unsigned round){
 }
 inline bool readInput(const Byte* p,int n,Input& in){
     if(n!=InputBytes||(u32(p+4)&~unsigned(Buttons))||u16(p+8)>62832||u16(p+10)>30000||
-       p[12]>Byte(BladeLine::Point)||p[13]>7||(p[13]&3)==3)return false;
+       p[12]>Byte(BladeLine::Last)||p[13]>7||(p[13]&3)==3)return false;
     in.keys=int(u32(p+4));in.yaw=float(u16(p+8))*.0001f-Tau*.5f;
     in.elevation=float(u16(p+10))*.0001f-1.5f;
     in.line=BladeLine(p[12]);in.freeLook=bool(p[13]&1);

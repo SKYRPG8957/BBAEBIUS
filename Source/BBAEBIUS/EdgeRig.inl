@@ -258,6 +258,7 @@ private:
 } // namespace Sand
 
 #ifndef BBAEBIUS_EDGE_TEST
+#include "Pell.h"
 // The old falling-weapon sampler and ordinary C03 attacks never share a latch.
 struct FFallingWeapon {
     Sand::FallingBlade Sweep;
@@ -284,12 +285,13 @@ struct FFallingWeapon {
     }
     static void Collect(Sand::FallingBlade::Frame& Frame,FPerformer& Attacker,
                         FPerformer& Target,const Sand::Fighter& Source,const Sand::Fighter& Victim,
-                        bool ShieldHeld,bool Equipped=false){
+                        bool ShieldHeld,bool Equipped=false,const Sand::V* Post=nullptr){
         const bool Mace=Equipped?Sand::BladeMount::mace(Attacker.Equipment,Attacker.Style):Source.weapon!=0;
         Sand::MeasuredStrike::handShape(Frame,Attacker.Kit,Mace,Source.gear.weaponBroken);
         const auto& Weapon=Attacker.Sword->GetComponentTransform();
         Frame.blade=Transform(Weapon,Frame.blade);
         for(int I=0;I<Frame.extras;++I)Frame.extra[I]=Transform(Weapon,Frame.extra[I]);
+        if(Post){Sand::Pell::collect(Frame,*Post);return;}
         // Nine overlapping strips approximate the shield held by hand_l.
         // Distinct negative IDs let the sweep match each moving strip.
         if(ShieldHeld&&ShieldVisible(Target,Victim)){
@@ -341,11 +343,12 @@ struct FFallingWeapon {
             Action.active=false;
             return Live.sample(Action,Tick,Sample,Dt,Hit);
         };
+        const bool AtPost=G.trainingPell && &Victim==&G.b;
         if(!Action.active||!G.field||G.phase!=Sand::Fight||!Sand::MeasuredStrike::swinging(Owner,Victim)||
            Cast.Fallen||Cast.Kit!=Owner.school||Other.Kit!=Victim.school||
            (Cast.Equipment&8)||(Other.Equipment&8)||!Cast.Skin||!Cast.Pose||!Other.Skin||
            !Cast.Sword||!Cast.Sword->IsVisible()||Cast.Sword->GetAttachParent()!=Cast.Skin||
-           Cast.Skin->GetOwner()->IsHidden()||Other.Skin->GetOwner()->IsHidden()||
+           Cast.Skin->GetOwner()->IsHidden()||(!AtPost&&Other.Skin->GetOwner()->IsHidden())||
            Cast.Sword->GetAttachSocketName()!=TEXT("hand_r")||!Cast.Skin->DoesSocketExist(TEXT("hand_r"))||
            Cast.Skin->IsBoneHiddenByName(TEXT("upperarm_r"))||
            Cast.Skin->IsBoneHiddenByName(TEXT("lowerarm_r"))||
@@ -371,7 +374,7 @@ struct FFallingWeapon {
         Sample.frame.rig.level=G.level;
         Sample.weaponId=EdgeMesh->GetUniqueID();
         Sample.bodyId=Other.Skin->GetUniqueID();
-        const bool Held=ShieldVisible(Other,Victim)&&!G.shieldFor(Victim).active;
+        const bool Held=!AtPost&&ShieldVisible(Other,Victim)&&!G.shieldFor(Victim).active;
         if(Held&&Other.Shield){
             Sample.shieldId=Other.Shield->GetUniqueID();
             Sample.weapon=Sand::GearStress::weaponFor(Cast.Kit,Sand::BladeMount::mace(Cast.Equipment,Cast.Style));
@@ -379,7 +382,7 @@ struct FFallingWeapon {
             Sample.shield=Attachment(Other.Shield);
             Sample.guardKit=Other.Kit;
         }
-        Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true);
+        Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true,AtPost?&Victim.p:nullptr);
         Action.guarding=Held&&G.fallGuard(Victim);
         Action.parry=Action.guarding&&Victim.parry>0;
         Action.slide=Owner.sliding();

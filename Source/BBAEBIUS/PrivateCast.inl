@@ -69,11 +69,16 @@ struct FPrivateCast {
     Sand::DirectionInput::Result Cursor{};
     unsigned Round=0;
     int Blocked=0;
-    static int Style(int I){
-        constexpr int Outfits[]={2,0,5,3};
-        return Outfits[I%4];
+    using Participant=Sand::Custom::Seat;
+    static_assert(Sand::ArenaKit::Count==Sand::Custom::ChampionCount);
+    static_assert(Sand::ArenaKit::Variants==Sand::Custom::VariantCount);
+    static_assert(Sand::ArenaKit::Minwoo==Sand::Custom::Minwoo);
+    // Negative styles retain the original facial mesh and materials. Remote
+    // Minwoo uses its skinned hair cards instead of another full hair groom.
+    static int Style(const Participant& S,bool Local=false){
+        return S.hero==Sand::Custom::Minwoo?(Local?-1:-2):S.hero;
     }
-    static int Gear(const Sand::Fighter& F){return F.weapon?16:0;}
+    static int Gear(const Participant& S){return Sand::ArenaKit::pack(S.hero,S.weapon,S.variant);}
     int Built=0,Scan=0;
     bool Notified=false;
     TUniquePtr<Sand::Custom::Battle> Lineup;
@@ -123,7 +128,7 @@ struct FPrivateCast {
             Model.weapon=int(Seat.weapon==1);
             Model.p={0,0,-20.f};
             auto& Rig=Seats[I].Actor;
-            Rig.Update(World,Model,Style(I),R.Clock,1.f/60,false,Gear(Model),{},FieldBody.Get());
+            Rig.Update(World,Model,Style(Seat),R.Clock,1.f/60,false,Gear(Seat),{},FieldBody.Get(),true);
             Rig.Skin->GetOwner()->SetActorHiddenInGame(true);
             Rig.Skin->SetComponentTickEnabled(false);
             ++Built;--Budget;
@@ -182,14 +187,15 @@ struct FPrivateCast {
         float X=0,Y=0;PC->GetInputMouseDelta(X,Y);
         const auto Look=R.Tune.look(X,Y,(Keys&Sand::Focus)!=0);
         const bool Preparing=G.a.held||((Keys&(Sand::Light|Sand::Heavy))&&G.a.cool<=.16f&&!(Keys&Sand::Guard));
-        Cursor=Mouse.step(Dt,Look.yaw,-Look.pitch,G.firstView,(Keys&Sand::Focus)!=0,Preparing);
+        const float Ratio=(Keys&Sand::Focus)?R.Tune.tracking*.01f:1.f;
+        Cursor=Mouse.drag(Dt,X*Ratio,Y*Ratio,G.firstView,(Keys&Sand::Focus)!=0,Preparing);
         if(Cursor.capture||FMath::Abs(X)+FMath::Abs(Y)>.1f)R.Director.Manual=.17f;
         if(!Cursor.capture){
             const float Turn=float(!!(Keys&Sand::TurnRight)-!!(Keys&Sand::TurnLeft));
             G.rotateView(Sand::lookTurn(Look.yaw)+Turn*Dt*2.5f,Look.pitch);
             if(Cursor.recenter&&Other<Count)G.trackEnemy();
         }
-        return {Sand::bodyActive(G.a)?Keys:0,G.yaw,G.elevation,Cursor.line,G.freeLook,G.firstView,false};
+        return {Sand::bodyActive(G.a)?Keys:0,G.yaw,G.elevation,Preparing?Cursor.line:Sand::BladeLine::Free,G.freeLook,G.firstView,false};
     }
     template<class RuntimeType> void Present(RuntimeType& R,float Dt){
         auto& M=R.Lounge.Link->Match;
@@ -224,6 +230,7 @@ struct FPrivateCast {
             const auto& Current=B.fighters[I];
             const Sand::V Old=Seat.Pose.p;
             Seat.Pose=Current;
+            Seat.Pose.bareHead=M.room.seats[I].hero==Sand::Custom::Minwoo;
             Seat.Pose.slot=I!=Self&&M.room.seats[I].team==Faction?5:0;
             if(!M.hosting&&Seat.Initialized&&Current.hp>0&&(Current.p-Old).len()<1.75f){
                 const float Weight=1.f-FMath::Exp(-(I==Self?62.f:30.f)*Dt);
@@ -305,16 +312,35 @@ struct FPrivateCast {
     template<class RuntimeType> void Others(RuntimeType& R,UWorld* World,float Dt){
         const auto& M=R.Lounge.Link->Match;
         const auto& G=R.Duel;
+#if !UE_BUILD_SHIPPING
+        const double BeginActors=FPlatformTime::Seconds();
+#endif
         for(int I=0;I<Count;++I){
             if(I==M.local||I==Other||!M.room.seats[I].present)continue;
             auto& View=Seats[I];
             auto& Man=View.Actor;
             const auto& F=View.Pose;
-            Man.Update(World,F,Style(I),R.Clock,Dt,false,Gear(F));
+#if !UE_BUILD_SHIPPING
+            const double T0=FPlatformTime::Seconds();
+#endif
+            Man.Update(World,F,Style(M.room.seats[I]),R.Clock,Dt,false,Gear(M.room.seats[I]),{},FieldBody.Get(),true);
+#if !UE_BUILD_SHIPPING
+            const double T1=FPlatformTime::Seconds();
+#endif
             if((G.a.p-F.p).len()<12.f)
                 View.Ground.Update(Man,F,R.Hero,G.a,R.Terrain,G,Dt,false);
             else if(Man.Pose)Man.Pose->Ground={};
             Man.Weapons(F,G.a,View.Drop);
+#if !UE_BUILD_SHIPPING
+            if(R.RoomTest.Measure&&(FPlatformTime::Seconds()-T0)>.006)
+                UE_LOG(LogTemp,Display,TEXT("ARENA_RIG seat=%d update=%.2f hands=%.2f"),I,(T1-T0)*1000.,(FPlatformTime::Seconds()-T1)*1000.);
+#endif
         }
+#if !UE_BUILD_SHIPPING
+        if(R.RoomTest.Measure){
+            const double Cost=(FPlatformTime::Seconds()-BeginActors)*1000.;
+            if(Cost>12)UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM ensemble_ms=%.1f"),Cost);
+        }
+#endif
     }
 };

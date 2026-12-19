@@ -16,7 +16,7 @@ struct Encounter {
     bool teams()const{return venue==Venue::Teams;}
     bool bridge()const{return venue==Venue::Bridge;}
     bool ranked()const{return school!=School::Open;}
-    bool mounted()const{return teams()||prestige>=5;}
+    bool mounted()const{return !bridge()&&(teams()||prestige>=5);}
     bool closer()const{return rank==5;}
     // Late opponents improve continuously without accelerating beyond a readable windup.
     float mastery()const{return std::log1p(.12f*prestige);}

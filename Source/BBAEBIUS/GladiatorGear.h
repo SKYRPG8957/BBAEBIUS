@@ -3,6 +3,7 @@
 #include "Arms.h"
 #include "CaptureNet.h"
 #include "Scutum.h"
+#include "ArenaForge.h"
 namespace Sand {
 
 inline void polearm(Mesh& m,bool trident){
@@ -87,12 +88,12 @@ inline void towerShield(Mesh& m,bool heavy){
     m.rod(Up*.133f,Up*.154f,.14f,.138f,Brass,36);
     m.rod(Up*.154f,Up*.212f,.112f,.042f,Steel,36);
 }
-inline void primaryGear(Mesh& m,School school,bool mace){
+inline void primaryGear(Mesh& m,School school,bool mace,int gear=0){
     switch(school){
         case School::Thraex:sica(m);break;
-        case School::Hoplomachus:case School::Retiarius:polearm(m,school==School::Retiarius);break;
+        case School::Retiarius:polearm(m,true);break;
         case School::Slinger:sling(m);break;
-        default:blade(m,mace&&school==School::Open);break;
+        default:ArenaForge::primary(m,school,mace,gear);break;
     }
 }
 inline void secondaryGear(Mesh& m,School school,int style,bool distant=false){

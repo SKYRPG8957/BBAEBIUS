@@ -17,7 +17,7 @@ struct DirectionLive {
     void cancel(){
         mouse.reset();cursor={};++poseTick; // break C09 sample adjacency
     }
-    bool input(Game& g,int& keys,float dt,float yaw,float up,bool live){
+    bool input(Game& g,int& keys,float dt,float dx,float dy,bool live){
         if(bout!=g.boutId){
             cancel();bout=g.boutId;
             for(auto& event:response)event={};
@@ -30,7 +30,7 @@ struct DirectionLive {
         if(g.entry.holding()||!g.a.hp||!g.b.hp){cancel();return false;}
         for(auto& event:response)event.age+=dt;
         const bool preparing=g.a.held||((keys&(Light|Heavy))&&g.a.cool<=.16f&&!(keys&Guard));
-        cursor=mouse.step(dt,yaw,up,g.firstView,(keys&Focus)!=0,preparing);
+        cursor=mouse.drag(dt,dx,dy,g.firstView,(keys&Focus)!=0,preparing);
         keys&=~Focus;
         if(cursor.recenter)keys|=Focus;
         if(cursor.capture)keys&=~(TurnLeft|TurnRight);

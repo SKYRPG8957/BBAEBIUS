@@ -73,15 +73,18 @@ static void populate(Frame& a){
     a.f[16].receive(Slash,Arm,1,1,false,1);
     a.f[17].throwing=Throw::Stone;
     a.f[18].lastZone=Head;a.f[18].headLost=true;a.f[18].finish(Condition::Immediate);
+    a.f[15].cut=BladeLine::ChopLeft;a.f[16].cut=BladeLine::Last;
     a.f[19].gear.weaponId=0xf2345678u;a.f[19].swingSerial=0xffffffffu;
+    const unsigned char limits[]={47,48,143,144,254,255};
+    for(int j=0;j<6;++j)a.f[19].armorDamage[j]=limits[j];
 }
 static void roundTrip(){
     Frame a,b;
     populate(a);
     unsigned char packet[bound]{};
     int n=a.put(packet);
-    assert(n==42+20*231);
-    assert(packet[0]=='B'&&packet[1]=='P'&&packet[2]=='S'&&packet[3]=='1');
+    assert(n==42+20*237);
+    assert(packet[0]=='B'&&packet[1]=='P'&&packet[2]=='S'&&packet[3]=='2');
     assert(packet[4]==255&&packet[5]==255&&packet[6]==15&&packet[7]==0);
     assert(b.get(packet,n));
     assert(nearValue(b.seconds,a.seconds,.001f)&&b.c.freshBolt&&b.c.struck==a.c.struck);
@@ -95,6 +98,10 @@ static void roundTrip(){
         assert(nearValue(f.p.x,h.p.x)&&nearValue(f.p.z,h.p.z)&&nearValue(f.speed,h.speed));
         assert((f.face-h.face).len()<.007f&&(f.stride-h.stride).len()<.007f);
         assert(f.step==h.step&&f.touchSerial==h.touchSerial);
+        for(int j=0;j<6;++j){
+            assert(f.armorDamage[j]==h.armorDamage[j]);
+            assert(packet[42+237*i+231+j]==h.armorDamage[j]);
+        }
         assert(b.sounds[i]==a.sounds[i]&&b.by[i]==a.by[i]);
     }
     const auto& t=b.f[0].touch(2);
@@ -117,15 +124,20 @@ static void roundTrip(){
     assert(b.f[13].legLost&&b.f[13].hop>0);
     assert(b.f[14].mounted&&b.f[14].saddleAim.high&&nearValue(b.f[14].saddleAim.lateral,-.7f));
     assert(b.f[15].posture.pose.cower>.85f&&b.f[16].rightArmInjury>0);
+    assert(b.f[15].cut==BladeLine::ChopLeft&&b.f[16].cut==BladeLine::Last);
     assert(b.f[17].throwing==Throw::Stone&&b.f[18].headLost&&b.f[18].hp==0);
     assert(b.f[19].gear.weaponId==0xf2345678u&&b.f[19].swingSerial==0xffffffffu);
+    const auto& plate=b.f[19];
+    assert(plate.armorStage(Head)==0&&plate.armorStage(Chest)==1);
+    assert(plate.armorStage(Arm)==1&&plate.armorStage(Arm,true)==2);
+    assert(!plate.armorBroken(Leg)&&plate.armorBroken(Leg,true));
     unsigned char copy[bound]{};
     assert(b.put(copy)==n&&std::memcmp(packet,copy,n)==0);
     const unsigned sparse=(1u<<19)|1;
     int two=a.put(packet,n,sparse),one=a.put(copy,n,1);
     int stride=two-one,header=one-stride;
     assert(stride>0&&stride<=240&&n==header+20*stride);
-    std::printf("snapshot v1: header=%d seat=%d total=%d sparse=%d\n",header,stride,n,two);
+    std::printf("snapshot v2: header=%d seat=%d total=%d sparse=%d\n",header,stride,n,two);
     assert(b.get(packet,two,sparse));
     assert(b.f[19].slot==19&&b.f[19].swingSerial==0xffffffffu);
     assert(!b.f[8].ankle&&!b.f[11].touchSerial&&b.by[9]==-1&&b.sounds[10]==0);
@@ -147,13 +159,16 @@ static void malformed(){
     assert(a.put(packet)==n);
     const int end=n-stride;
     for(int off:{0,6,11,12,13,14,17,end,end+1,end+2,end+3,end+4,end+5,end+6,end+7,
-                 end+8,end+9,end+10,end+11,end+12,end+13,end+14,end+17,n-7}){
+                 end+8,end+9,end+10,end+11,end+12,end+13,end+14,end+17,n-6-7}){
         const unsigned char saved=packet[off];
         packet[off]=255;
         assert(!b.get(packet,n));
         assert(std::memcmp(before,&b,sizeof b)==0);
         packet[off]=saved;
     }
+    packet[3]='1';
+    assert(!b.get(packet,n)&&std::memcmp(before,&b,sizeof b)==0);
+    packet[3]='2';
     packet[n-1]=0x53;
     assert(a.put(packet,n-1)==0&&packet[n-1]==0x53);
     assert(a.put(packet,n)==n&&b.get(packet,n));
@@ -172,6 +187,7 @@ static void malformed(){
     bad([](Frame& c){c.f[0].lastZone=4;});
     bad([](Frame& c){c.f[0].held=1;});
     bad([](Frame& c){c.f[0].move=7;});
+    bad([](Frame& c){c.f[0].cut=BladeLine(int(BladeLine::Last)+1);});
     bad([](Frame& c){c.f[0].school=School(7);});
     bad([](Frame& c){c.f[1].wind=0;});
     bad([](Frame& c){c.f[0].touches[2].measured.time=1.3f;});
@@ -255,6 +271,7 @@ static void liveBattle(int weather,int rate){
             assert(b.canBlock()==a.canBlock()&&(b.hp>0)==(a.hp>0));
             assert(b.touchSerial==a.touchSerial&&b.swingSerial==a.swingSerial);
             assert(client.by[i]==host.lastHitBy[i]&&client.sounds[i]==host.sounds[i]);
+            for(int part=0;part<6;++part)assert(a.armorDamage[part]==b.armorDamage[part]);
             if(b.touchSerial){
                 const auto& t=b.touch(b.touchSerial);
                 assert(t.serial==b.touchSerial&&!t.measured.valid());

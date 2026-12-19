@@ -68,6 +68,7 @@ struct Fighter {
         unsigned serial=0;
         int zone=Chest, action=Slash;
         bool right=false,foot=false,detached=false,guarded=false,parried=false,finalBlow=false;
+        bool straw=false;
         float depth=0,load=0,protection=0;
         V incoming{};
         Contact measured{};
@@ -88,6 +89,42 @@ struct Fighter {
     // The gear ledger travels with this body across focus swaps. IDs remain
     // valid after a break so visual fragments retain their original owner.
     GearStress gear{};
+    // The host and the renderer use exactly the same integer thresholds.
+    // Head, torso, left/right arm, left/right greave; no shared side wear.
+    unsigned char armorDamage[6]{};
+    bool bareHead=false; // A participant with no helmet cannot fracture one.
+    static int armorIndex(int zone,bool right){
+        return zone==Head?0:zone==Chest?1:zone==Arm?2+int(right):zone==Leg?4+int(right):-1;
+    }
+    float armorWear(int zone,bool right=false)const{
+        const int i=armorIndex(zone,right);
+        return i<0?0.f:float(armorDamage[i])/255.f;
+    }
+    int armorStage(int zone,bool right=false)const{
+        const int i=armorIndex(zone,right);
+        const int wear=i<0?0:armorDamage[i];
+        return wear==255?3:wear>=144?2:wear>=48?1:0;
+    }
+    bool armorBroken(int zone,bool right=false)const{return armorStage(zone,right)==3;}
+    static float plateSupport(int stage){
+        return stage==0?1.f:stage==1?.82f:stage==2?.48f:0.f;
+    }
+    // A stage is visible to the *next* hit. Even a plate that opens on
+    // impact has resisted this strike. The six counters never wrap or heal.
+    void stressPlate(int action,int zone,bool right,float load,float charge,float square){
+        const int i=armorIndex(zone,right);
+        if((zone==Head&&bareHead)||i<0||armorDamage[i]==255||load<=.26f)return;
+        const float weight=action==Smash?.81f:action==Swing?.65f:action==Thrust?.63f:
+                           action==Slash?.56f:action==Bash?.20f:0.f;
+        if(!weight)return;
+        const float shell=zone==Chest?.86f:zone==Head?.95f:1.05f;
+        const float dose=weight*shell*cap((load-.26f)/.74f)*(.3f+.7f*square)*
+                         (1-.30f*cap(armor))*(1+.15f*armorWear(zone,right));
+        const int maximum=charge<.20f||square<.45f?143:255;
+        if(armorDamage[i]>=maximum)return;
+        const int wear=armorDamage[i]+int(255.f*fminf(.74f,dose)+.5f);
+        armorDamage[i]=static_cast<unsigned char>(wear<maximum?wear:maximum);
+    }
     WeaponRemnant::Kind issuedPrimary=WeaponRemnant::Kind::None;
     School issuedBoard=School::Open;
     bool shieldIntact()const{
@@ -208,7 +245,7 @@ struct Fighter {
     // target change or a mount transition occurs mid-animation.
     BladeLine cut=BladeLine::Free;
     float chamber=0;
-    unsigned swingSerial=0;
+    unsigned swingSerial=0,resolvedSwing=0;
     bool edgeDriven=false,edgeClosed=false;
     void interrupt(){
         cut=BladeLine::Free;chamber=0;edgeClosed=true;
@@ -305,7 +342,7 @@ struct Fighter {
     static constexpr float MaceLift=.235f,MaceFall=.290f;
     float maceHeld=0;
     void start(int action,float charge,bool npc,BladeLine line=BladeLine::Free){
-        if(action==Bash&&!canBlock())return;
+        if(hp<=0||headLost||trauma.ending!=Condition::Active||(action==Bash&&!canBlock()))return;
         ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
         if(cut==BladeLine::Free)chamber=0;
@@ -332,8 +369,13 @@ struct Fighter {
     }
     bool guarding(bool frontal)const{return frontal&&block&&canBlock()&&!broken;}
     // Fictional, normalized gameplay depth. Not a medical model.
-    float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false){
-        if(dodge>.08f || hp<=0)return -1;
+    float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false,
+                  float square=1.f){
+        if(dodge>.08f||hp<=0||headLost||trauma.ending!=Condition::Active||
+           zone<Chest||zone>Head||action<Slash||action>Net)return -1;
+        // Explicit contacts cannot migrate to another limb after a loss.
+        if(side>=0&&((zone==Arm&&side==0&&severed)||(zone==Leg&&
+            (bothLegsLost||(side==0&&legLost)||(foot&&ankle&&rightFoot==(side==1))))))return -1;
         if(evade.duration)stopEvade();
         if(zone==Arm && severed && side!=1)zone=Chest;
         if(zone==Leg && bothLegsLost)zone=Chest;
@@ -350,16 +392,23 @@ struct Fighter {
             if(!guard){broken=1.5f;block=false;}
             return 0;
         }
-        float depth=cap((.34f+charge*.66f)*strength*(1-armor),.08f,1);
-        float damage=rule.hp*(1+charge*.85f)*strength*(1-armor)*(zone==Head?1.38f:1);
+        square=cap(square);
+        const float support=zone==Head&&bareHead?0.f:plateSupport(armorStage(zone,right));
+        const float protection=cap(armor)*support;
+        // Stock gear is already priced into Rules. An opening also matters
+        // without a purchased armour upgrade. Glancing strokes part less.
+        const float through=(1-protection)*(1+.14f*(1-support))*(.60f+.40f*square);
+        const float depth=cap(incomingLoad*through,.08f,1);
+        const float damage=rule.hp*(1+charge*.85f)*strength*through*(zone==Head?1.38f:1);
         hp=fmaxf(0,hp-damage);
         if(action==Net){root=rule.duration;return depth;}
         auto& hit=note(zone,action,right,foot,incomingLoad);
-        hit.depth=depth;
+        hit.depth=depth;hit.protection=protection;
+        stressPlate(action,zone,right,incomingLoad,charge,square);
         const bool armBefore=severed,legBefore=legLost,secondBefore=bothLegsLost;
-        if(zone==Leg && legLost)remainingLegInjury+=depth;
-        else if(zone==Arm&&side==1)rightArmInjury+=depth;
-        else injury[zone]+=depth;
+        float& localInjury=zone==Leg&&right?remainingLegInjury:
+                           zone==Arm&&right?rightArmInjury:injury[zone];
+        localInjury+=depth;
         lastZone=zone;lastSide=right?1:side;hitAge=0;
         // A wound on the weapon side affects the wind-up, not the other
         // hand's shield. Keep the ordinary health and bleed ledger unchanged.
@@ -399,7 +448,7 @@ struct Fighter {
         trauma.record(kind,zone);
         // Distinct reaction paths require repeated observations. All magnitudes
         // below are fictional balance values, independent of clinical frequencies.
-        float load=cap(depth*(1+.18f*injury[zone]+.05f*speed)+.17f*trauma.shock);
+        float load=cap(depth*(1+.18f*localInjury+.05f*speed)+.17f*trauma.shock);
         if(trauma.evidence&1u)trauma.strain=cap(trauma.strain+load*.58f);
         if(trauma.evidence&4u){
             trauma.shock=cap(trauma.shock+load*.38f);
@@ -408,27 +457,33 @@ struct Fighter {
         }
         if((trauma.evidence&8u)&&action==Trip&&load>.53f)topple(load);
         if((trauma.evidence&2u)&&action==Smash&&load>.88f&&!prone())topple(load);
-        if(action==Slash && depth>.70f && zone==Head && injury[Head]>=2.25f){
+        // A deep square cut can sever with enough local damage. A moderate
+        // cut needs an existing opening. Neither a tap nor a deflection can
+        // finish a limb, even if earlier wounds filled the injury counter.
+        const bool cutting=action==Slash&&charge>=.28f&&square>=.45f;
+        const bool throughGap=charge>=.34f&&depth>=.50f&&support<=.48f;
+        const bool limbCut=cutting&&(depth>.70f||throughGap);
+        if(cutting && (depth>.70f||(throughGap&&support==0)) && zone==Head && injury[Head]>=2.25f){
             headLost=true;finish(Condition::Immediate);
         }
-        if(!foot && !ankle && action==Slash && depth>.70f && zone==Leg && legLost && remainingLegInjury>=1.55f){
+        if(!foot && !ankle && limbCut && zone==Leg && legLost && remainingLegInjury>=1.55f){
             bothLegsLost=true;hop=0;bleed=fmaxf(8,bleed);
             trauma.record(InjuryKind::Amputation,Leg);topple(1);
-        }else if(!foot && side!=1 && !ankle && action==Slash && depth>.70f && zone==Leg && injury[Leg]>=1.55f && !legLost){
+        }else if(!foot && side!=1 && !ankle && limbCut && zone==Leg && injury[Leg]>=1.55f && !legLost){
             legLost=true;hop=2.25f;stopEvade();trauma.record(InjuryKind::Amputation,Leg);
             bleed=fmaxf(bleed,5.f);
         }
-        if(side!=1 && zone==Arm && action==Slash && depth>.70f && injury[Arm]>=1.55f && !severed){
+        if(side!=1 && zone==Arm && limbCut && injury[Arm]>=1.55f && !severed){
             severed=true;bleed=8;block=false;armPain=shieldDelay=0;trauma.record(InjuryKind::Amputation,Arm);
         }else if(action==Slash && depth>.56f)bleed=fminf(11,bleed+.65f);
-        if(action==Slash&&depth>.56f){
+        if(action==Slash&&(depth>.56f||headLost||armBefore!=severed||legBefore!=legLost||secondBefore!=bothLegsLost)){
             bleedingZone=zone;bleedRight=right;
             wounds=afterSlash(wounds,depth,bleed);
         }
         // Both the fall sweep and ordinary strikes come through here, after guard.
         if(hp>0&&zone==Head&&(action==Smash||action==Swing||action==Bash)){
             const float forceIn=cap((.34f+charge*.66f)*strength)*(action==Bash?.65f:1.f);
-            const float shell=(school==School::Secutor||school==School::Murmillo)?1.f:0.f;
+            const float shell=(school==School::Secutor||school==School::Murmillo)?support:0.f;
             const double delay=4.+(HeadImpactClock::MaxDelay-4.)*double(1.f-forceIn);
             headClock.hit(headClock.bout,++bluntContact,forceIn,shell,delay);
         }
@@ -574,10 +629,11 @@ struct Game {
                b.guard>=15 && exposed==a.target && a.move!=Bash &&
                a.swing>.38f && a.swing<.51f && (a.p-b.p).len()<=a.reach()+.14f;
     }
-    int wins()const{return level-1+(phase==Champion||phase==Reward);}
+    int wins()const{return totalWins()>2147483647u?2147483647:int(totalWins());}
     int style()const{return longStory()?storyStyle(level):card.ranked()?card.stage-1:(level-1)%FinalRound;}
     void restart(){
         level=1;endless=series==Series::Infinite;elapsed=0;hits=parries=0;
+        trials={};circuitBase=0;
         purse={};
         for(auto& n:upgrades)n=0;
         round();
@@ -910,6 +966,7 @@ struct Game {
     // Temper belongs to the visible duellist. Keep observation independent
     // of the player's camera, keys and combat random stream.
     DuelNerve nerve;
+    bool trainingPell=false; // Only the disposable lesson may replace a combatant.
     bool scriptedOpponent=false; // Rehearsals with timed attacks own the rival decision track.
     unsigned seenSelf=0,seenOther=0;
     int watchedSlot=0;
@@ -921,7 +978,8 @@ struct Game {
                 lane.rival.posture.pose.fold(0,0);
         b.posture.pose.fold(0,0);
         const int tier=card.ranked()?b.rank:style()+1;
-        nerve.reset(tier,unsigned(level*5)+boutId+unsigned(b.slot)*7u);
+        nerve.reset(tier,unsigned(level)*5u+boutId+unsigned(b.slot)*7u);
+        practice.reset(equipmentKey(b),equipmentKey(a),rng.seed^unsigned(level)*197u^boutId);
         if(longStory()&&(level==4||level==9||level==11))nerve.temper=DuelNerve::Temper::Hot;
         seenSelf=b.touchSerial;seenOther=a.touchSerial;watchedSlot=b.slot;
         escapeLine={};
@@ -999,9 +1057,14 @@ struct Game {
     bool nerveDecision(float dist){
         using M=DuelNerve::Move;
         if(nerve.withholding()){
-            const bool guarded=nerve.move==M::GiveGround||(nerve.move==M::Turn&&nerve.age>.30f);
+            // A Secutor backing away behind an intact shield still faces
+            // the attacker. Turning back after a sprint starts unguarded.
+            const bool raised=coveredRetreat();
+            const bool guarded=nerve.move==M::GiveGround||
+                (nerve.move==M::Turn&&(nerve.age>.30f||raised));
             b.block=guarded&&b.guard>14&&b.canBlock()&&b.freeToAct();
-            b.parry=0;think=fmaxf(think,.09f);return true;
+            if(!raised||!b.block)b.parry=0;
+            think=fmaxf(think,.09f);return true;
         }
         if(!nerve.pushing())return false;
         if(!b.freeToAct()||b.locked||b.root||b.trauma.falling())return true;
@@ -1045,8 +1108,11 @@ struct Game {
     }
     Game(){round();}
     void round(){
-        ++boutId;hurtHero=hurtRival=roundParries=0;lastContact={};
+        if(++boutId==0){boutId=1;purse.paidBout=purse.boughtBout=0;}
+        hurtHero=hurtRival=roundParries=0;lastContact={};
+        if(series==Series::Infinite)endless=true;
         card=longStory()?storyFixture(level):fixture(series,level);
+        beginTrial();
         entry.reset(series==Series::Classic&&requestEntry&&playerView&&field&&level==1&&!endless);
         a=Fighter{}; b=Fighter{};
         requestedCut=bufferedCut=BladeLine::Free;
@@ -1055,7 +1121,7 @@ struct Game {
         footTurn={};travel={};dashBuild=engage=roundTime=mountDelay=0;
         mount={};parkedHorse=false;a.mounted=horseUnlocked();
         if(field){
-            climate.season(level);drift={};
+            seasonTrial();drift={};
             constexpr float bearings[]={0,-.97f,.68f,2.08f,-.31f};
             yaw=bearings[style()];
             a.face=dir(yaw);b.face=a.face*(-1);
@@ -1070,9 +1136,10 @@ struct Game {
             a.skill=.71f;b.skill=opponents[style()].skill;
         }
         a.weapon=purse.mace?1:0;
-        a.power=1+.19f*upgrades[0];a.armor=cap(.1f*upgrades[1],0,.58f);
+        a.power=weaponMultiplier(upgrades[0]);a.armor=cap(.1f*upgrades[1],0,.58f);
         a.maxHp=a.hp=100+upgrades[2]*22.f;
-        if(upgrades[1]>6){a.hp+=12.f*(upgrades[1]-6);a.maxHp=a.hp;}
+        a.hp+=armorReserve(upgrades[1]);a.maxHp=a.hp;
+        trainForTrial();
         b.maxHp=b.hp=92+12.f*(level-1);b.power=1+.08f*(level-1);
         b.weapon=(style()==1||style()==4);
         if(style()==4)b.maxHp=b.hp+=18;
@@ -1086,7 +1153,7 @@ struct Game {
         for(auto& item:debris)item={};
         prepareCard();
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
-        scriptedOpponent=false;resetNerve();
+        scriptedOpponent=trainingPell=false;resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
         if(card.teams())for(auto& lane:lanes){
             equipGear(lane.ally,2+unsigned(lane.ally.slot));
@@ -1103,12 +1170,14 @@ struct Game {
         }
     }
     void footHit(Fighter& source,Fighter& victim,bool right){
-        if(victim.hp<=0||victim.ankle||victim.legLost||victim.dodge>.08f)return;
+        if(source.hp<=0||source.headLost||victim.hp<=0||victim.ankle||victim.legLost||victim.dodge>.08f)return;
         const V incoming=(victim.p-source.p).unit();
         if(mountHit(victim,incoming,false,Slash))return;
         victim.push=incoming;
-        victim.receive(Slash,Leg,source.power,.27f,false);
-        victim.loseFoot(right);contact(victim);
+        const float depth=victim.receive(Slash,Leg,source.power,source.force,false,int(right),true);
+        if(depth<0)return;
+        if(source.force>=.28f&&depth>.68f)victim.loseFoot(right);
+        contact(victim);
         sounds|=Gasp|Hit;shake=.16f;
         burst(victim.p+Up*.12f,1,12);
     }
@@ -1149,6 +1218,17 @@ struct Game {
         // Only the swept rim may block. Striking an exposed ankle bypasses
         // a raised shield. Never turn a missing region into a chest hit.
         f.target=edge.zone;
+        if(trainingPell && &t==&b){
+            // Retain the sweep and its timing, without running injury,
+            // dismemberment, blood, scored kills or human voice reactions.
+            auto& contact=t.note(edge.zone,f.contactMove(),edge.right,false,contactWeight(edge));
+            contact.measured=edge;contact.straw=true;contact.protection=0;
+            contact.depth=cap(.17f+.53f*edge.closing/fmaxf(.01f,edge.velocity)+.22f*f.force);
+            t.lastZone=edge.zone;t.hp=fmaxf(1.f,t.hp-contact.depth*12.f);
+            f.resolvedSwing=f.swingSerial;++hits;exposed=edge.zone;
+            contacts|=2;strikeSpeed[1]=edge.velocity;shake=.08f+.05f*contact.depth;
+            return true;
+        }
         resolveMelee(f,t,line.unit(),edge.zone,edge.shield,&edge);
         return true;
     }
@@ -1180,10 +1260,29 @@ struct Game {
             bool frontal=dot(t.face,toward)<-.25f;
             int zone=((f.target==Arm&&t.severed)||(f.target==Leg&&t.bothLegsLost))?Chest:f.target;
             if(t.dodge>.08f){observeMelee(f,t,-1.f,true);return;}
+            if(trainingPell && &f==&b){
+                // The padded crossbar swings once through the same block
+                // and evasion windows as a bash. A miss never wounds a pupil.
+                auto& tap=t.note(Chest,Bash,false,false,.5f);
+                tap.guarded=t.guarding(frontal);tap.straw=true;
+                f.resolvedSwing=f.swingSerial;contacts|=1;strikeSpeed[0]=4.8f;
+                if(tap.guarded)blocks|=1;
+                shake=tap.guarded?.07f:.13f;
+                return;
+            }
             resolveMelee(f,t,toward,zone,frontal,nullptr);
         }
     }
     void resolveMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
+        if(f.hp<=0||f.headLost||f.trauma.ending!=Condition::Active)return;
+        resolveCommittedMelee(f,t,toward,zone,frontal,edge);
+    }
+    // The host validates all attackers together at contact time. An earlier
+    // seat may land a simultaneous lethal attack before this one is applied.
+    void resolveCommittedMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
+            if(&f==&t||t.hp<=0||t.headLost||t.trauma.ending!=Condition::Active||
+               (f.swingSerial&&f.resolvedSwing==f.swingSerial))return;
+            f.resolvedSwing=f.swingSerial;
             const bool timed=t.parry>0&&t.guarding(frontal);
             const int action=f.contactMove();
             const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
@@ -1192,11 +1291,24 @@ struct Game {
             if(mountHit(t,toward,frontal,action))return;
             t.push=toward;
             t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,action==Smash||action==Swing);
-            float d=t.receive(action,zone,mountedPower(f,toward),f.force,frontal,side,edge&&edge->foot);
-            if(edge&&d>=0&&t.touchSerial)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
+            const bool measured=edge&&edge->valid();
+            const float square=measured?cap(edge->closing/fmaxf(.01f,edge->velocity)):
+                cap(dot(f.face,toward))*(.72f+.28f*fabsf(dot(t.face,toward)));
+            const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):1.f);
+            const unsigned prior=t.touchSerial;
+            const float d=t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
+            if(edge&&t.touchSerial!=prior)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
+            // The UE sweep passes the actual shield frame to GearStress::strike
+            // separately. Only a block without a sweep uses the stance model.
+            if(!measured&&!timed&&d==0&&action!=Net&&action!=Trip&&action!=Bash){
+                const auto tool=GearStress::weaponFor(f.school,f.weapon!=0);
+                const int sector=Fighter::armorIndex(zone,side==1);
+                if(f.gear.stanceBlock(t.gear,f.swingSerial,tool,sector,f.force,strength,square))
+                    t.applyGearDamage();
+            }
             observeMelee(f,t,d,timed);
             if(d>0&&f.finisher&&t.hp>0&&!t.trauma.falling())t.topple(.96f);
-            if(field && zone==Leg && action==Slash && d>.68f && !t.legLost && !t.ankle &&
+            if(field && zone==Leg && action==Slash && f.force>=.28f && square>=.45f && d>.68f && !t.legLost && !t.ankle &&
                 (edge?edge->foot:f.ankle||f.force>.92f))t.loseFoot(edge?edge->right:dot(t.face.right(),toward)<0);
             if(d<0)return;
             detach(t,toward*((.7f+.7f*f.force)*t.trauma.kick));
@@ -1225,8 +1337,10 @@ struct Game {
             if(edge)hit=edge->point;
             if(d>0)contact(t);
             const bool now=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
+            const float localInjury=zone==Leg&&rightLeg?t.remainingLegInjury:
+                                    zone==Arm&&side==1?t.rightArmInjury:t.injury[zone];
             lastContact=impactLook(action,zone,d,(!separated&&now)||
-                (zone==Leg&&rightLeg&&t.bothLegsLost),t.injury[zone]);
+                (zone==Leg&&rightLeg&&t.bothLegsLost),localInjury);
             // Keep the classic seed sequence independent of visual density.
             const int first=count;
             burst(hit,d==0?2:lastContact.drops?1:0,27);
@@ -1449,7 +1563,7 @@ struct Game {
                 if(tap&TurnLeft)purse.selected=(purse.selected+3)%4;
                 if(tap&TurnRight)purse.selected=(purse.selected+1)%4;
                 if((tap&ContinueRun)&&purse.buy(boutId,upgrades)){
-                    level++;round();prev=keys;
+                    nextBout();prev=keys;
                 }
             }else if((phase==Defeat||phase==Champion) && (tap&Restart)){
                 restart();
@@ -1504,7 +1618,9 @@ struct Game {
             }
             V line=b.p-a.p;
             float dist=line.len();
+            const V facingBefore=b.face;
             readNerve(dt,line.unit()*(-1),dist);
+            turnRival(facingBefore,dt);
             if(tap&Focus){
                 if(playerView){trackEnemy();focused=false;}
                 else focused=!focused;
@@ -1591,8 +1707,8 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.block=false;
-            const bool deliberate=scriptedOpponent||nerveDecision(dist);
-            if(!deliberate&&!card.ranked() && reading() && !opening){
+            const bool deliberate=scriptedOpponent||rivalReply(dt,dist)||nerveDecision(dist)||rivalTurn(dist);
+            if(!deliberate&&!liveDuel()&&!card.ranked() && reading() && !opening){
                 b.block=true;b.parry=.16f;think=.29f;readCooldown=2.35f;
             }
             if(field&&dist>5&&!card.ranked()){b.block=false;think=.31f;}
@@ -1647,7 +1763,7 @@ struct Game {
                 if(dist>6)Enemy=roundTime<1.15f?1.05f:(style()==3?5.62f:4.39f);
                 if(card.ranked())Enemy=pace(b,dist);
                 float Flank=orbit*(style()==3?1.05f:.52f)*(1-Rush)+sinf(roundTime*1.37f)*.57f*Rush;
-                V Want=nerveVelocity(b.face*Enemy+b.face.right()*Flank,dist);
+                V Want=nerveVelocity(rivalTravel(b.face*Enemy+b.face.right()*Flank,dist),dist);
                 V Delta=Want-drift;
                 drift=drift+Delta.unit()*fminf(Delta.len(),dt*19*climate.traction());
                 if(entry.holding())drift={};
@@ -1690,7 +1806,7 @@ struct Game {
         }
         if(!b.hp)pickRival(false);
         if(!a.hp||!b.hp){
-            if(a.hp>0)purse.settle(boutId,level,card.teams());
+            if(a.hp>0)settleVictory();
             phase=a.hp?(finale()?Champion:Reward):Defeat;wait=0;cheer=3;sounds|=Roar;
             missile={};
             if(card.teams())for(auto& lane:lanes){lane.ally.interrupt();lane.rival.interrupt();}
@@ -1706,7 +1822,7 @@ struct Game {
             purse.selected=3;
             if(!purse.buy(boutId,upgrades))return false;
         }
-        ++level;round();prev=0;
+        nextBout();prev=0;
         return true;
     }
     void tick(float dt,int keys){

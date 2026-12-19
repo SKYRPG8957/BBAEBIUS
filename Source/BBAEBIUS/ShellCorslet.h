@@ -108,7 +108,29 @@ inline V sample(float i,float j,int style){
 }
 
 struct Node {V outer,inner,normal;};
-inline void shell(Mesh& m,int style){
+// The inner lining is behind the same full-resolution relief and folded
+// edges in the private room. Join its 2 x 2 cells and stitch to the fine
+// grid around each armhole, the neck and the waist without a T-junction.
+inline bool lined(int i,int j){
+    return fabric(i,j)&&fabric(i+1,j)&&fabric(i,j+1)&&fabric(i+1,j+1);
+}
+inline void liningTile(Mesh& m,const Node grid[][Around],int i,int j){
+    auto p=[&](int x,int y){return grid[j+y][wrap(i+x)].inner;};
+    const V corner[]={p(0,0),p(0,2),p(2,2),p(2,0)};
+    const bool pair[]={lined(i-2,j),lined(i,j+2),lined(i+2,j),lined(i,j-2)};
+    constexpr Tint lining=0x39211c;
+    if(pair[0]&&pair[1]&&pair[2]&&pair[3]){
+        quad(m,corner[0],corner[1],corner[2],corner[3],lining);
+        return;
+    }
+    const V centre=p(1,1),mid[]={p(0,1),p(1,2),p(2,1),p(1,0)};
+    for(int k=0;k<4;++k){
+        const V a=corner[k],b=corner[(k+1)%4];
+        if(pair[k])tri(m,a,b,centre,lining);
+        else {tri(m,a,mid[k],centre,lining);tri(m,mid[k],b,centre,lining);}
+    }
+}
+inline void shell(Mesh& m,int style,bool field=false){
     Finish f=Finishes[style];
     Node grid[Top+1][Around]{};
     for(int j=0;j<=Top;++j)for(int i=0;i<Around;++i){
@@ -123,6 +145,7 @@ inline void shell(Mesh& m,int style){
             Node& a=grid[j][i];Node& b=grid[j][wrap(i+1)];
             Node& c=grid[j+1][wrap(i+1)];Node& d=grid[j+1][i];
             Tint color=j==0||j==Top-1?f.rim:j==1||j==Top-2?f.inlay:f.plate;
+            const bool tile=field&&lined(i&~1,j&~1);
             auto skin=[&](Node& p,Node& q,Node& r){
                 if(!pass){
                     V n=cross(q.outer-p.outer,r.outer-p.outer);
@@ -142,10 +165,11 @@ inline void shell(Mesh& m,int style){
                     if(fabsf(pt->outer.y)<1.e-6f)n.y=0;
                     m.put(pt->outer,n.unit(),color);
                 }
-                tri(m,r.inner,q.inner,p.inner,0x39211c);
+                if(!tile)tri(m,r.inner,q.inner,p.inner,0x39211c);
             };
             skin(a,b,c);skin(a,c,d);
             if(pass){
+                if(tile&&!(i&1)&&!(j&1))liningTile(m,grid,i,j);
                 auto hem=[&](Node& p,Node& q){
                     quad(m,q.outer,p.outer,p.inner,q.inner,f.rim);
                     if(j>1&&j<Top-1)post(m,p.outer,q.outer,.0044f,.0044f,f.rim,7);
@@ -410,10 +434,10 @@ inline void borders(Mesh& m,int style){
 } // namespace Cuirass
 
 // spine_01 in metres. Minwoo = -1, the five opponents = 0..4.
-inline bool shellCorslet(Mesh& m,int style){
+inline bool shellCorslet(Mesh& m,int style,bool field=false){
     if(style< -1||style>4)return false;
     int index=style<0?5:style;
-    Cuirass::shell(m,index);
+    Cuirass::shell(m,index,field);
     Cuirass::harness(m,index);
     Cuirass::borders(m,index);
     Cuirass::Die die{m,index,Cuirass::Finishes[index]};

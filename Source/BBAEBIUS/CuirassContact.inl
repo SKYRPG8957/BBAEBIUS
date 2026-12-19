@@ -495,6 +495,7 @@ struct FCuirassContact {
         Sand::Mesh Rest,Bent;
         TArray<Sand::Tint> Pigment;
         bool Printed=false;
+        int32 ShellStage=-1;
         Sand::CuirassSurface Surface;
         Sand::WoundMark Raw[Sand::WoundResponse::Capacity]{};
         Sand::WoundMark Seen[Sand::WoundResponse::Capacity]{};
@@ -503,7 +504,7 @@ struct FCuirassContact {
             if((Printed||Surface.damage.count)&&!Finish.Publish(Part.Get(),Rest,Rest,nullptr,Surface.damage))
                 FCuirassContact::Upload(Part.Get(),Rest);
             Finish.Clear();
-            Rest.size=Bent.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;
+            Rest.size=Bent.size=0;Pigment.Reset();Printed=false;Part.Reset();Skin.Reset();Count=0;ShellStage=-1;
             Surface.damage=Sand::ArmorResponse{};
         }
         void Remember(const Sand::WoundMark& Original,const Sand::WoundMark& Corrected){
@@ -560,8 +561,8 @@ struct FCuirassContact {
             Spear={LocalPoint(Rig.blade.a),LocalPoint(Rig.blade.b),Rig.blade.radius};
         }
         if(!Sand::CuirassSurface::project(Track.Rest,Local,Spear))return false;
-        const bool Plated=Actor.Style>=0?
-            (Actor.Kit!=Sand::School::Retiarius&&Actor.Kit!=Sand::School::Slinger):(Actor.Equipment&2)!=0;
+        const bool Plated=Track.ShellStage<3&&(Actor.Style>=0?
+            (Actor.Kit!=Sand::School::Retiarius&&Actor.Kit!=Sand::School::Slinger):(Actor.Equipment&2)!=0);
         Local.layer=Plated?Sand::WoundLayer::Plate:Sand::WoundLayer::Leather;
         auto& Bent=Track.Bent;
         if(!Track.Surface.dent(Track.Rest,Bent,Local,true)&&Bent.size!=Track.Rest.size&&
@@ -594,6 +595,16 @@ struct FCuirassContact {
         }
         auto Mark=Raw.resolved(Victim);
         if(Mark.zone==Sand::Chest){
+            // The component survives a plate failure. The new section,
+            // its indices and the material under the blow can all differ.
+            const int32 ShellStage=Actor.WornStage[Sand::ArenaWear::Breast];
+            if(Track.ShellStage!=ShellStage){
+                Track.ShellStage=ShellStage;
+                Track.Part.Reset();Track.Printed=false;
+                Track.Finish.Clear();
+                Track.Surface.damage=Sand::ArmorResponse{};
+                Track.Surface.damage.equip(Game.boutId,unsigned(Index+1),Sand::ArmorPart::Cuirass);
+            }
             if(!Track.Part.IsValid()){
                 if(auto* Part=Find(Actor)){
                     Track.Finish.Clear();

@@ -14,15 +14,14 @@ int main(){
     for(int plan=6;plan<12;++plan)for(bool sword:{false,true})for(bool first:{false,true}){
         FFractureScenario s;
         Game game;s.Begin(game,sword,plan,first);
-        DirectionLive input;CameraTuning tune;
+        DirectionLive input;
         const auto rival=game.b.p;
         unsigned serial=0,visited=0;
         while(!s.Complete()&&s.age<s.MaxTicks){
             const auto player=game.a.p;
             int keys=s.Keys(game);
             assert((player-game.a.p).len()==0&&(rival-game.b.p).len()<.0001f);
-            const auto mouse=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
-            input.input(game,keys,dt,mouse.yaw,-mouse.pitch,true);
+            input.input(game,keys,dt,s.mouse.x*34,s.mouse.y*34,true);
             game.tick(dt,keys);
             if(serial!=game.a.swingSerial){
                 ++attacks;serial=game.a.swingSerial;

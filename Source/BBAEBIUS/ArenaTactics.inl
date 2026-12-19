@@ -60,6 +60,7 @@ void resetStudy(){
 // Called once at the strike threshold, including misses. A dodge is only
 // credited when it avoided an otherwise in-range, correctly aimed blow.
 void observeMelee(const Fighter& source,const Fighter& victim,float depth,bool special=false){
+    watchExchange(source,victim,depth,special);
     if(!studying())return;
     const bool hero=&source==&a && &victim==&b;
     if(!hero&&!(&source==&b && &victim==&a))return;
@@ -88,8 +89,11 @@ void selectSeries(Series kind){
 }
 // The ten-bout fixture is retained for existing saves and replay tests.
 bool extendedStory=false;
+#include "EndlessTrials.inl"
+#include "RivalPractice.inl"
 bool longStory()const{return extendedStory&&series==Series::Story;}
 bool finale()const{
+    if(series==Series::Infinite)return false;
     if(longStory())return !endless&&storyFinale(level);
     return !endless&&level==(series==Series::Story?StoryLength:FinalRound);
 }

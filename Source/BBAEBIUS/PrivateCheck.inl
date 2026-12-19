@@ -7,6 +7,12 @@ struct FPrivateCheck {
     using Fault=Sand::Custom::Fault;
     FString Mode;
     TUniquePtr<FPrivateLink> Peer;
+    TUniquePtr<FPrivateLobby> Invitee;
+    bool DirectTest=false,Profiled=false;
+    int Gallery=-1;
+    const bool FrontPass=FParse::Param(FCommandLine::Get(),TEXT("RoomFrontQA"));
+    const bool PortraitPass=FParse::Param(FCommandLine::Get(),TEXT("RoomPortraitQA"));
+    const bool InternetTest=FParse::Param(FCommandLine::Get(),TEXT("RoomOnlineQA"));
     int Counter=0,Port=27816,Code=0,Round=0,Done=0;
     bool Twin=false,HostView=false,Full=false,Matched=false,Fought=false,Won=false,Returned=false,Ready=false;
     bool PeerReady=false,StartSent=false,GotHit=false,HadContact=false,LanJoined=false,Bad=false,Visited=false;
@@ -21,7 +27,8 @@ struct FPrivateCheck {
     FPrivateCheck(){
         FParse::Value(FCommandLine::Get(),TEXT("ArenaRoomTest="),Mode);
         Twin=Mode==TEXT("TwinHost")||Mode==TEXT("TwinGuest");
-        if(!Twin&&Mode!=TEXT("Pair")&&Mode!=TEXT("Guest")&&Mode!=TEXT("Full")&&Mode!=TEXT("Door")){Mode.Reset();return;}
+        DirectTest=Mode==TEXT("Direct");
+        if(!Twin&&!DirectTest&&Mode!=TEXT("Pair")&&Mode!=TEXT("Guest")&&Mode!=TEXT("Full")&&Mode!=TEXT("Door")){Mode.Reset();return;}
         Full=Mode==TEXT("Full");HostView=Mode!=TEXT("Guest")&&Mode!=TEXT("TwinGuest");
         FParse::Value(FCommandLine::Get(),TEXT("RoomPort="),Port);
         FParse::Value(FCommandLine::Get(),TEXT("RoomTestCode="),Code);
@@ -30,11 +37,12 @@ struct FPrivateCheck {
     bool Enabled()const{return !Mode.IsEmpty();}
     void Capture(const TCHAR* Name){
         if(Measure||!FApp::CanEverRender())return;
-        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("MP52-%s-%s.png"),*Mode,Name),false,false);
+        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("MP53-%s-%s.png"),*Mode,Name),false,false);
     }
     void Finish(bool Ok){
         if(Bad)return;
         Bad=true;
+        if(Ok&&PortraitPass)Ok=DirectTest&&Profiled&&FRoomPortraits::Bake();
         if(Measure&&Intervals.Num()){
             Intervals.Sort();
             double Total=0;
@@ -52,20 +60,38 @@ struct FPrivateCheck {
         ++Counter;
         if(Counter==1)Since=FPlatformTime::Seconds();
         if(FPlatformTime::Seconds()-Since>185){Finish(false);return;}
-        if(Counter==12)Capture(TEXT("Title"));
-        if(Counter==18){
-            L.Enter();
+        if(FrontPass&&Counter<250){
+            if(Counter==8||Counter==45||Counter==105||Counter==240)
+                Capture(*FString::Printf(TEXT("Title%03d"),Counter));
+            return;
+        }
+        const int At=FrontPass?Counter-249:Counter;
+        if(At==12)Capture(TEXT("Title"));
+        if(At==18){
+            L.Enter();L.Internet=false;
             LType::Typing Test;
             const FString Sample=TEXT("127.0.0.1:27816\t7734.19\b2");
             for(int I=Sample.Len()-1;I>=0;--I)Test.Add(LType::Stroke{uint32(I),Sample[I]});
             L.Type(Test);
             if(L.Address!=TEXT("127.0.0.1:27816")||L.Pin!=TEXT("773412")){Finish(false);return;}
             L.Address.Reset();L.Pin.Reset();L.EditCode=L.SelectAll=false;
+            L.Internet=HostView||DirectTest;
+            L.NameInput.assign({{0xbc30,0xbe44,0xc6b0,0xc2a4}});
+            if(HostView){
+                LType::Typing Digits;
+                for(int I=7;I>=1;--I)Digits.Add(LType::Stroke{uint32(I),TCHAR('0'+I)});
+                L.Type(Digits);
+                if(L.JoinCode!=TEXT("123456")){Finish(false);return;}
+                L.JoinCode.Reset();
+            }
         }
-        if(Counter==23)Capture(TEXT("Entry"));
-        if(Counter!=29)return;
+        if(At==23)Capture(TEXT("Entry"));
+        if(At!=29)return;
         if(Mode==TEXT("Door")){L.Leave();Finish(true);return;}
-        if(HostView)L.Listen(Port,Code,true);
+        if(DirectTest){
+            L.HostDirect(!InternetTest);
+            if(!L.Direct){Finish(false);return;}
+        }else if(HostView)L.Listen(Port,Code,true);
         if(Twin){
             if(HostView){
                 if(!L.Link->Match.hosting){Finish(false);return;}
@@ -76,7 +102,7 @@ struct FPrivateCheck {
             UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM listening mode=%s managed=0"),*Mode);
             return;
         }
-        if(!Full){
+        if(!Full&&!DirectTest){
             Peer=MakeUnique<FPrivateLink>();
             if(HostView){
                 Sand::Custom::Wire::Invite Addr{0x7f000001u,unsigned(Port),unsigned(Code)};
@@ -140,6 +166,24 @@ struct FPrivateCheck {
     }
     void Step(LType& L,Sand::Custom::Input& Controls,float Elapsed){
         if(!Opened||Bad||Done)return;
+        if(DirectTest&&!Peer&&!Fought){
+            if(!Invitee){
+                if(L.Screen!=LType::Page::Joined||L.Ticket.IsEmpty())return;
+                if(InternetTest&&(L.Ticket.Len()!=6||!L.Ticket.IsNumeric())){Finish(false);return;}
+                Invitee=MakeUnique<LType>();
+                Invitee->Enter();
+                Invitee->JoinCode=L.Ticket;
+                Invitee->NameInput.assign({{0xc544,0xd2f8,0xb9ac,0xc6b0,0xc2a4}});
+                Invitee->JoinDirect(!InternetTest);
+            }
+            if(Invitee->Screen==LType::Page::Entry){
+                UE_LOG(LogTemp,Error,TEXT("ARENA_ROOM invitee error %s"),*Invitee->Message);Finish(false);return;
+            }
+            Invitee->Pump(Elapsed,{});
+            if(!Invitee->Link->Match.joined())return;
+            Peer=MoveTemp(Invitee->Link);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM paired through direct QUIC internet=%d"),int(InternetTest));
+        }
         if(Peer){
             Peer->Tick(Elapsed,Run(Peer->Match));
             if(Peer->Match.joined()&&Peer->Match.room.stage==State::Loading&&!PeerReady){
@@ -175,9 +219,33 @@ struct FPrivateCheck {
             auto& Guest=HostView?Peer->Match:Local;
             if(Guest.joined()&&Guest.room.weather==1&&Guest.room.bans==2){
                 auto& Client=HostView?*Peer:*L.Link;
-                Client.Command(Action::Weapon,2);Client.Command(Action::Ready,1);
+                Client.Command(Action::Weapon,2);
+                if(DirectTest){Client.Command(Action::Character,2);Client.Command(Action::Variant,1);}
+                Client.Command(Action::Ready,1);
                 Ready=true;
             }
+        }
+        if(DirectTest&&!Profiled&&Room.count(1)==1&&Room.seats[1].ready){
+            if(Room.seats[1].hero!=2||Room.seats[1].variant!=1||!Room.seats[1].alias.units[0]){
+                Finish(false);return;
+            }
+            ++Gallery;
+            if(!Gallery)L.Handle(LType::Choose);
+            if(Gallery<Sand::Custom::ChampionCount*12){
+                const int Model=(Gallery/12+Sand::Custom::Minwoo)%Sand::Custom::ChampionCount;
+                if(!(Gallery%12)){
+                    L.Handle(LType::Role,Model);L.Handle(LType::Kit,Model%2?2:0);L.Handle(LType::Skin,Model%2);
+                }
+                if(Gallery%12==10)Capture(*FString::Printf(TEXT("Champion%d"),Model));
+                return;
+            }
+            if(Gallery<Sand::Custom::ChampionCount*12+15){
+                L.Handle(LType::PageGear);
+                if(Gallery==Sand::Custom::ChampionCount*12+11)Capture(TEXT("Weapons"));
+                return;
+            }
+            L.Handle(LType::Role,Sand::Custom::Minwoo);L.Handle(LType::Kit,0);L.Handle(LType::Skin,0);
+            L.Handle(LType::CloseChoice);Profiled=true;Ready=false;return;
         }
         if(!StartSent&&Room.count(1)==(Full?10:1)&&Room.count(0)==(Full?10:1)&&Room.canStart()==Sand::Custom::Error::Ok){
             if(!Matched){
@@ -213,7 +281,11 @@ struct FPrivateCheck {
             const auto& B=M.battle;
             if(Measure&&M.room.stage==State::Playing&&B.time>.5f){
                 const double Now=FPlatformTime::Seconds();
-                if(LastDisplay>0)Intervals.Add(float((Now-LastDisplay)*1000.));
+                if(LastDisplay>0){
+                    const float Ms=float((Now-LastDisplay)*1000.);
+                    Intervals.Add(Ms);
+                    if(Ms>80)UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM stall_ms=%.1f battle=%.3f"),Ms,B.time);
+                }
                 LastDisplay=Now;
             }else LastDisplay=0;
             if(LastRound!=M.room.round){
@@ -258,7 +330,7 @@ struct FPrivateCheck {
             }
             if(!Returned){Capture(TEXT("Return"));Returned=true;Results=FPlatformTime::Seconds();}
             if(FPlatformTime::Seconds()-Results>(Twin&&HostView?2.4:1.5)){
-                L.Leave();Peer.Reset();Done=1;
+                L.Leave();Peer.Reset();Invitee.Reset();Done=1;
             }
         }
     }

@@ -82,6 +82,7 @@ if(R.InArmory()){
     if(Visit.age<3.8f&&!Visit.seen){
         const float T=1-Sand::Shop::Visit::ease((Visit.age-2.8f)/1.f);
         Text(FString::Printf(TEXT("승리 보상   +%d"),Wallet.earned),CoinX-68,96,14,C(.97f,.84f,.59f,T));
+        if(G.trialBonus>0)Text(FString::Printf(TEXT("추가 상금   +%d"),G.trialBonus),CoinX-68,120,14,C(.97f,.84f,.59f,T));
     }
     if(Visit.stage==State::Explore){
         if(Visit.rackPan>0)return;

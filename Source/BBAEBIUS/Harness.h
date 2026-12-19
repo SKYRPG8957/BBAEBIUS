@@ -112,9 +112,9 @@ inline void section(Vertex& v,float x,float y,float z,float sx,float sy,float sz
 
 // Q1. Keep the ankle reference fixed. The back straps need extra space over
 // the gastrocnemius, while the patella and toe-side cutout stay forward.
-inline void greave(Mesh& m,bool right,int style,bool heavy){
+inline void greave(Mesh& m,bool right,int style,bool heavy,bool broken=false){
     const int first=m.size;
-    const auto fit=ShinGuard::build(m,right,style<0?(heavy?4:0):unsigned(style));
+    const auto fit=ShinGuard::build(m,right,style<0?(heavy?4:0):unsigned(style),broken);
     const float slope=fit.ankle.x/fit.ankle.z;
     for(int i=first;i<m.size;++i){
         auto& v=m.data[i];
@@ -162,9 +162,9 @@ inline void boot(Mesh& m,bool left){
 
 // Q2. Build the two pieces once in bind space. Pivoting them separately
 // keeps the elbow at the real joint when a strike, guard or ragdoll plays.
-inline bool swordArm(Mesh& upper,Mesh& lower){
+inline bool swordArm(Mesh& upper,Mesh& lower,bool broken=false){
     const int a=upper.size,b=lower.size;
-    if(!swordSleeve(upper,lower,{},UpperArm,Forearm,{1,0,0},false,0))return false;
+    if(!swordSleeve(upper,lower,{},UpperArm,Forearm,{1,0,0},false,0,broken))return false;
     // Keep both ends of the open elbow seam coincident. Away from that
     // seam only the radius changes, leaving the cuff at the wrist socket.
     auto tailor=[](Mesh& part,int first,V bone,V elbow,float endScale){
@@ -276,9 +276,9 @@ inline void leather(Mesh& m,bool rival){
 
 // S1. The waist of the team shell sits farther back and higher than
 // Minwoo's sash. Taper this adjustment away toward the shoulder openings.
-inline void cuirass(Mesh& m,bool plated,int style){
+inline void cuirass(Mesh& m,bool plated,int style,bool field=false){
     const int first=m.size;
-    if(!plated||!shellCorslet(m,style)){
+    if(!plated||!shellCorslet(m,style,field)){
         leather(m,style>=0);
         easeShoulders(m,first);
         return;

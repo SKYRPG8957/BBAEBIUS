@@ -71,6 +71,25 @@ struct GearStress {
         return i;
     }
 
+    // The host's posture simulation has no shield-local sweep. Charge and
+    // facing load one guard sector, never inventing a measured point, speed
+    // or bending force. Shared joints also feel strikes in other sectors.
+    bool stanceBlock(GearStress& guard,unsigned serial,Weapon weapon,int sector,
+                     float charge,float strength,float square){
+        if(&guard==this||!bout||bout!=guard.bout||!owner||!guard.owner||owner==guard.owner||
+           !serial||!weaponId||!guard.shieldId||weaponBroken||guard.shieldBroken||
+           (weapon!=Weapon::Mace&&weapon!=Weapon::Sword&&weapon!=Weapon::Pole)||
+           sector<0||sector>=6||!(charge>=.2f&&strength>0&&square>=.45f)||
+           !firstContact(serial,guard.owner))return false;
+        const float weight=weapon==Weapon::Mace?.43f:weapon==Weapon::Pole?.20f:.17f;
+        const float dose=cap(weight*(.25f+.75f*cap(charge*1.2f))*cap(strength,0,1.3f)*cap(square),0,.38f);
+        auto& guardBoard=guard.board;
+        const float local=guardBoard.fatigue(guardBoard.sectors[sector],dose);
+        guard.shieldWear=fmaxf(guard.shieldWear,cap(local+guardBoard.joints));
+        if(guard.shieldWear>=1.f)guard.shieldBroken=true;
+        return true;
+    }
+
     // Call once for the actual block before dispatching the next swing. The
     // threshold-crossing impact is still guarded. No frame clock, RNG or HP.
     Result strike(GearStress& guard,const Input& i){
@@ -91,7 +110,7 @@ struct GearStress {
         const float speed=h.relative.len(),closing=-dot(h.relative,n);
         const float edge=extent(i.kit,h.point);
         if(!(speed>.0001f&&closing>0&&edge<=1.18f&&fabsf(h.point.z)<.36f)||
-           (h.point-i.hand).len()>length+.20f||!firstContact(i))return {};
+           (h.point-i.hand).len()>length+.20f||!firstContact(i.swing,i.victim))return {};
 
         Result r;
         r.accepted=true;r.local=h;r.local.normal=n;
@@ -124,7 +143,10 @@ struct GearStress {
             boardLoad+=focus*load*(1.f-load)*(2.f-load);
         }
         const float dose=boardLoad*support*(1-.37f*metal)*(mace?.41f:.235f);
-        const float local=guard.board.deposit(h.point,dose);
+        // A broad, square mace impact can reopen adjacent cracks even if
+        // the moving rim shifts by a few centimetres between swings.
+        const float spread=mace&&heavy?.064f+.052f*cap((direct-.75f)/.20f):.064f;
+        const float local=guard.board.deposit(h.point,dose,spread);
         const float wear=local+guard.board.joints;
         guard.shieldWear=fmaxf(guard.shieldWear,fminf(wear,heavy?1.f:.99f));
         r.dent=cap(load*support*(.52f+.26f*metal+.22f*local));
@@ -171,32 +193,35 @@ private:
     // StrikePath permits one hit per victim, including multi-target swings.
     unsigned lastSwing=0,targets[16]{};
     int count=0;
-    bool firstContact(const Input& i){
-        if(i.swing<lastSwing)return false;
-        if(i.swing>lastSwing){count=0;lastSwing=i.swing;}
-        for(int n=0;n<count;++n)if(targets[n]==i.victim)return false;
+    bool firstContact(unsigned swing,unsigned victim){
+        if(swing<lastSwing)return false;
+        if(swing>lastSwing){count=0;lastSwing=swing;}
+        for(int n=0;n<count;++n)if(targets[n]==victim)return false;
         if(count==16)return false;
-        targets[count++]=i.victim;return true;
+        targets[count++]=victim;return true;
     }
     struct Board {
         struct Spot {float x=0,y=0,wear=0;};
         Spot sites[16]{};
-        float joints=0;
-        float deposit(V p,float dose){
+        float joints=0,sectors[6]{};
+        float fatigue(float& local,float dose){
+            local=cap(local+dose*(1+.40f*local));
+            joints=cap(joints+.19f*dose);
+            return local;
+        }
+        float deposit(V p,float dose,float spread){
             // Keep a bounded set of local marks. A dispersed barrage can
             // still fatigue the common joints if a weak mark is displaced.
             Spot* spot=nullptr;
             Spot* weakest=&sites[0];
-            float nearest=sq(.064f);
+            float nearest=sq(spread);
             for(auto& s:sites){
                 const float d=sq(p.x-s.x)+sq(p.y-s.y);
                 if(s.wear>0&&d<nearest){spot=&s;nearest=d;}
                 if(s.wear<weakest->wear)weakest=&s;
             }
             if(!spot){spot=weakest;*spot={p.x,p.y,0};}
-            spot->wear=cap(spot->wear+dose*(1+.40f*spot->wear));
-            joints=cap(joints+.19f*dose);
-            return spot->wear;
+            return fatigue(spot->wear,dose);
         }
     } board;
 };

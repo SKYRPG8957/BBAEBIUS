@@ -1,17 +1,20 @@
 #pragma once
 #include <cmath>
+#include "PrivateIdentity.h"
 
 namespace Sand::Custom {
 inline constexpr int MaxPlayers=20, TeamSize=10, WeaponCount=3;
 static_assert(MaxPlayers==2*TeamSize);
 
 enum class Stage:unsigned char {Lobby,Countdown,Playing,Results,Loading};
-enum class Action:unsigned char {Team,Weapon,Ready,Weather,Ban,Start,Return,Kick,Limit,Prepared,Cancel};
+enum class Action:unsigned char {Team,Weapon,Ready,Weather,Ban,Start,Return,Kick,Limit,Prepared,Cancel,Character,Variant};
 enum class Error:unsigned char {Ok,Full,Busy,Denied,Invalid,TeamFull,Banned,LastWeapon,NotReady,EmptyTeam,Unbalanced};
 
 struct Seat {
     bool present=false,ready=false;
     int team=0,weapon=0;
+    int hero=0,variant=0;
+    Alias alias{};
 };
 
 // The host owns this state. The transport supplies an authenticated seat, never
@@ -26,7 +29,7 @@ struct Room {
 
     void open(bool synchronize=false){
         *this=Room{};waitForPlayers=synchronize;
-        seats[0].present=true;
+        seats[0].present=true;seats[0].hero=Minwoo;
     }
     int count(int team)const{
         if(team!=0&&team!=1)return 0;
@@ -45,7 +48,7 @@ struct Room {
         const int weapon=firstWeapon(bans);
         if(weapon<0)return Error::LastWeapon;
         for(int i=1;i<MaxPlayers;++i)if(!seats[i].present){
-            seats[i]={true,false,a<=b?0:1,weapon};
+            seats[i]={true,false,a<=b?0:1,weapon,Minwoo};
             slot=i;
             return Error::Ok;
         }
@@ -59,14 +62,14 @@ struct Room {
         for(int i=0;i<MaxPlayers;++i){
             const auto& s=seats[i];
             if(!s.present)continue;
-            if(s.team!=0&&s.team!=1)return Error::Invalid;
+            if((s.team!=0&&s.team!=1)||!validLoadout(s.hero,s.variant)||!s.alias.valid())return Error::Invalid;
             if(!allowed(s.weapon))return Error::Banned;
             if(i&&!s.ready)return Error::NotReady;
         }
         return Error::Ok;
     }
     Error apply(int actor,Action what,int value=0){
-        if(!occupied(actor)||static_cast<unsigned>(what)>static_cast<unsigned>(Action::Cancel))
+        if(!occupied(actor)||static_cast<unsigned>(what)>static_cast<unsigned>(Action::Variant))
             return Error::Invalid;
         if(what==Action::Prepared){
             if(stage!=Stage::Loading)return Error::Busy;
@@ -77,7 +80,8 @@ struct Room {
             stage=Stage::Countdown;countdown=3;
             return Error::Ok;
         }
-        if(actor!=0&&what!=Action::Team&&what!=Action::Weapon&&what!=Action::Ready)
+        if(actor!=0&&what!=Action::Team&&what!=Action::Weapon&&what!=Action::Ready&&
+           what!=Action::Character&&what!=Action::Variant)
             return Error::Denied;
         if(what==Action::Cancel){
             if(stage!=Stage::Loading&&stage!=Stage::Countdown)return Error::Busy;
@@ -104,6 +108,14 @@ struct Room {
             if(value<0||value>=WeaponCount)return Error::Invalid;
             if(!allowed(value))return Error::Banned;
             if(s.weapon!=value){s.weapon=value;s.ready=false;}
+            break;
+        case Action::Character:
+            if(!validLoadout(value,s.variant))return Error::Invalid;
+            if(s.hero!=value){s.hero=value;s.ready=false;}
+            break;
+        case Action::Variant:
+            if(!validLoadout(s.hero,value))return Error::Invalid;
+            if(s.variant!=value){s.variant=value;s.ready=false;}
             break;
         case Action::Ready:
             if(!actor)return Error::Denied;

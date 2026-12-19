@@ -1,4 +1,5 @@
 #include "CourtDress.h"
+#include "ArenaForge.h"
 #include "WoundSurface.h"
 #include <type_traits>
 
@@ -94,6 +95,15 @@ struct RivalDress {
     int left,right; // overlapping shoulder plates
     Tint cloth,edge,plate;
     static RivalDress cut(School school,int gear){
+        if(ArenaKit::active(gear)){
+            const auto dye=ArenaForge::colors(gear);
+            RivalDress dress=cut(dye.helmet,0);
+            dress.cloth=dye.cloth;dress.edge=dye.trim;dress.plate=dye.plate;
+            const int type=ArenaKit::type(gear);
+            if(type==4){dress.depth=1.07f;dress.chest=1.08f;dress.left=3;dress.right=1;}
+            if(type==5){dress.depth=1.02f;dress.chest=1.01f;dress.hem=.91f;dress.left=1;dress.right=0;}
+            return dress;
+        }
         if(gear&Champion)return {school,true,1.14f,1.16f,1.09f,1.13f,4,4,0x64203d,Gold,0x4c6657};
         switch(school){
         case School::Murmillo:    return {school,false,1.09f,1.12f,1.05f,1.05f,2,3,0x77292a,Brass,Iron};
@@ -445,6 +455,8 @@ struct ImpactSite {
 #include "GroomAsset.h"
 #include "GroomComponent.h"
 #include "Impact.inl"
+#include "ArenaWear.h"
+#include "FieldCuirass.h"
 
 static UMaterialInterface* ArenaFinish(const TCHAR* Name);
 
@@ -677,7 +689,11 @@ struct FPerformer {
             if(!Part||!Part->IsVisible()||Part->GetAttachSocketName()!=Spine)continue;
             const auto& Local=Part->GetRelativeTransform();
             if(Local.GetLocation().Size()>6||!Local.GetRotation().Equals(FQuat::Identity,.0001))continue;
-            const auto* Section=Part->GetProcMeshSection(0);
+            // A broken field cuirass keeps the torn lining in the last
+            // section. Fit the stump to the currently visible surface.
+            const bool Lining=FieldPlate&&Part==Worn[Sand::ArenaWear::Breast].Get()&&
+                Part->GetNumSections()==Sand::FieldCuirass::Count&&WornStage[Sand::ArenaWear::Breast]==3;
+            const auto* Section=Part->GetProcMeshSection(Lining?Sand::FieldCuirass::Broken:0);
             if(!Section||!Section->bSectionVisible||Section->bEnableCollision)continue;
             const int32 Count=Section->ProcVertexBuffer.Num();
             if(Count<=0||Count>160000||Count%3)continue;
@@ -766,7 +782,9 @@ struct FPerformer {
             FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
             Pose->Takes.Add(Island<UAnimSequence>(Root+TEXT("A_Minwoo_")+Name));
         }
-        if(Style<0){
+        // A full helmet already supplies the crown. Avoid rendering a groom
+        // through its shell, also in first person and on a detached head.
+        if(Style==-1&&(!Sand::ArenaKit::active(Equipment)||Sand::ArenaKit::protagonist(Equipment))&&!(Equipment&4)){
             Hair=NewObject<UGroomComponent>(Owner);
             Hair->SetupAttachment(Skin,TEXT("head"));
             const FMatrix Ref=Model->GetComposedRefPoseMatrix(Skin->GetBoneIndex(TEXT("head")));
@@ -787,7 +805,7 @@ struct FPerformer {
             Hair->AddTickPrerequisiteComponent(Skin);
         }
         int Cards=Skin->GetMaterialIndex(TEXT("Locks"));
-        if(Cards>=0)for(int L=0;L<Model->GetLODNum();L++)Skin->ShowMaterialSection(Cards,Cards,false,L);
+        if(Cards>=0&&!(Style==-2&&Sand::ArenaKit::protagonist(Equipment)))for(int L=0;L<Model->GetLODNum();L++)Skin->ShowMaterialSection(Cards,Cards,false,L);
         static bool First=true;
         if(First){
             First=false;
@@ -833,7 +851,8 @@ struct FPerformer {
     // its socket and all six capped strips match the issued component.
     void DressRival(){
         using namespace Sand;
-        if(!RivalDress::applies(Style,Equipment,Extra,Ally)||!CastHead)return;
+        const bool Issued=ArenaKit::active(Equipment)&&!Extra;
+        if(!Issued&&(!RivalDress::applies(Style,Equipment,Extra,Ally)||!CastHead))return;
         auto* Model=Skin->GetSkeletalMeshAsset();
         const int32 Weave=Skin->GetMaterialIndex(TEXT("Weave"));
         if(Weave==INDEX_NONE||Model->GetRefSkeleton().GetNum()!=65)return;
@@ -872,27 +891,42 @@ struct FPerformer {
         }
         Cloth.size=0;Cut.sash(Cloth);Cut.buckle(Cloth);
         ForgePiece(Skin,TEXT("pelvis"),Cloth)->SetRelativeScale3D({Cut.waist,Cut.waist,1});
+        // The local head remains skinned. Its helmet is hidden in the eye
+        // camera, so a separate head-bound coif must not enter that camera.
+        if(!CastHead)return;
         Cloth.size=0;Cut.coif(Cloth);
         ForgePiece(Skin,TEXT("head"),Cloth)->SetAbsolute(false,false,true);
     }
     void Equip();
+    // Only component handles and stage counters survive the equipment pass.
+    // A severed limb is no longer a permissible target for a mesh refresh.
+    TWeakObjectPtr<UProceduralMeshComponent> Worn[Sand::ArenaWear::Count];
+    int32 WornStage[Sand::ArenaWear::Count]{};
+    bool FieldPlate=false;
+    int32 FringeStart=-1;
+    void RefreshArmor(const Sand::Fighter& F);
     void Separate(FName Bone,Sand::V Push);
     int Pieces=0;
     void Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& ShieldDrop);
     UProceduralMeshComponent *CastHead=nullptr,*Sword=nullptr,*Shield=nullptr,*Helm=nullptr;
     void Update(UWorld* W,const Sand::Fighter& F,int Costume,float Time,float Dt,bool Title,int Gear,
-                const Sand::RideDrive& Balance={},USkeletalMesh* AlternateBody=nullptr){
-        if(!Skin || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
+                const Sand::RideDrive& Balance={},USkeletalMesh* AlternateBody=nullptr,bool WarmChest=false){
+#if !UE_BUILD_SHIPPING
+        static const bool Reforge=FParse::Param(FCommandLine::Get(),TEXT("RoomReforge"));
+        if(Reforge)WarmChest=false;
+#endif
+        if(!Skin || WarmChest!=FieldPlate || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
             if(Skin){
                 ResetGearView();
                 Skin->GetOwner()->Destroy();
             }
             bool InCrowd=Extra;float Height=Saddle;
             *this=FPerformer();Extra=InCrowd;Saddle=Height;
-            Equipment=Gear;Kit=F.school;Ally=F.slot>=5;
+            Equipment=Gear;Kit=F.school;Ally=F.slot>=5;FieldPlate=WarmChest;
             Init(W,Costume,AlternateBody);
         }
         if(Fallen)return;
+        if(!Extra&&!(Equipment&8))RefreshArmor(F);
         using namespace Sand;
         auto Face=WorldPoint(F.face).Rotation();
         // Leave the mounted root in place for the first frame of ragdoll.

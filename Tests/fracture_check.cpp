@@ -102,13 +102,12 @@ void sweep(bool sword,int hz){
 void noContact(bool sword,int seed,bool first){
     S s;Game g;s.Begin(g,sword,seed,first);
     Rig rig;rig.init(g);
-    DirectionLive blade;CameraTuning tune;
+    DirectionLive blade;
     int launched=0;
     for(int i=0;!s.Complete()&&i<S::MaxTicks+1;++i){
         int keys=s.Keys(g);
         if(keys&(Light|Heavy))assert(bool(keys&Focus)!=first);
-        const auto delta=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
-        blade.input(g,keys,Hz60,delta.yaw,-delta.pitch,true);
+        blade.input(g,keys,Hz60,s.mouse.x*34,s.mouse.y*34,true);
         g.tick(Hz60,keys);
         if(g.a.swingSerial>unsigned(launched)){
             ++launched;
@@ -131,13 +130,12 @@ void calibratedSequence(bool sword,bool first){
     Rig rig;rig.init(g);
     const bool integrated=install(g.b,rig.board,0);
     install(g.a,rig.tool,0);
-    DirectionLive blade;CameraTuning tune;
+    DirectionLive blade;
     unsigned serial=0;
     for(int i=0;!s.Complete()&&i<=S::MaxTicks+S::After;++i){
         int keys=s.Keys(g);
         if(keys&(Light|Heavy))assert(bool(keys&Focus)!=first);
-        const auto delta=tune.look(s.mouse.x*34,s.mouse.y*34,(keys&Focus)!=0);
-        blade.input(g,keys,Hz60,delta.yaw,-delta.pitch,true);
+        blade.input(g,keys,Hz60,s.mouse.x*34,s.mouse.y*34,true);
         g.tick(Hz60,keys);
         if(g.a.swing&&g.a.swing<=.38f&&g.a.swingSerial>serial){
             serial=g.a.swingSerial;

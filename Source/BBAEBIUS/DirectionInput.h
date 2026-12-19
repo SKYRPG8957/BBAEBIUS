@@ -4,13 +4,19 @@
 namespace Sand {
 // The direction names describe where the weapon STARTS, never a body part.
 // A thrust keeps its original attack button and travels through the centre.
-enum class BladeLine : unsigned char { Free, High, FromRight, LowRight, LowLeft, FromLeft, Point };
+enum class BladeLine : unsigned char { Free, High, FromRight, LowRight, LowLeft, FromLeft, Point,
+    ChopLeft, ChopRight, RiseLeft, RiseRight, Lift, Last=Lift };
 
 struct DirectionInput {
     struct Axis { float x=0,y=0; }; // camera plane, positive up
     static constexpr Axis axis(BladeLine line){
         switch(line){
         case BladeLine::High:return {0,1};
+        case BladeLine::ChopLeft:return {-.7071068f,.7071068f};
+        case BladeLine::ChopRight:return {.7071068f,.7071068f};
+        case BladeLine::RiseLeft:return {-.7071068f,-.7071068f};
+        case BladeLine::RiseRight:return {.7071068f,-.7071068f};
+        case BladeLine::Lift:return {0,-1};
         case BladeLine::FromRight:return {.951057f,.309017f};
         case BladeLine::LowRight:return {.587785f,-.809017f};
         case BladeLine::LowLeft:return {-.587785f,-.809017f};
@@ -24,7 +30,59 @@ struct DirectionInput {
         bool recenter=false; // the short, unused middle click on release
         bool show=false;
     };
+    // A drag describes the direction of travel. Cutting lines are named
+    // for the shoulder at the start of that travel. The camera delta has
+    // its own sensitivity; gestures use unscaled mouse counts instead.
+    static constexpr Axis startAxis(BladeLine line){
+        return line==BladeLine::FromRight?Axis{1,0}:line==BladeLine::FromLeft?Axis{-1,0}:axis(line);
+    }
     static constexpr float Hold=.175f;
+    static constexpr BladeLine StrokeLines[]={BladeLine::FromLeft,BladeLine::RiseLeft,BladeLine::Lift,
+        BladeLine::RiseRight,BladeLine::FromRight,BladeLine::ChopRight,BladeLine::High,BladeLine::ChopLeft};
+    static BladeLine stroke(float dx,float dy,BladeLine prior=BladeLine::Free){
+        float length=std::hypot(dx,dy);
+        if(!std::isfinite(length)||length<8.f)return prior;
+        // Positive Y is up in the viewport, irrespective of pitch inversion.
+        BladeLine best=prior;
+        float score=-2;
+        for(BladeLine cut:StrokeLines){
+            const auto start=startAxis(cut);
+            const float s=-(start.x*dx+start.y*dy)/length+(prior==cut?.055f:0);
+            if(s>score){score=s;best=cut;}
+        }
+        return best;
+    }
+    Result drag(float dt,float dx,float dy,bool first,bool middle,bool preparing){
+        if(!(dt>=0)||!std::isfinite(dt)||!std::isfinite(dx)||!std::isfinite(dy)){
+            reset();return {};
+        }
+        const auto preset=middle&&down&&first==eyes?selected:BladeLine::Free;
+        auto hint=step(dt,dx*.003f,dy*.003f,first,middle,preparing);
+        if(!preparing){
+            if(swiping){
+                // A guest may release before the first host snapshot of the
+                // wind-up arrives. Keep that final swipe for its release packet.
+                hint.line=chosen==BladeLine::Free?chamber:chosen;
+                hint.recenter=false;
+                clear();
+            }
+            swiping=false;travel={};chosen=BladeLine::Free;
+            return hint;
+        }
+        if(!swiping){
+            swiping=true;travel={};chosen=BladeLine::Free;
+            // Only a deliberately held wheel can preselect the initial line.
+            chamber=preset;
+        }
+        // Bound the memory of the drag to allow a deliberate reversal.
+        // Small tremors cannot cancel a direction already selected.
+        travel.x+=dx;travel.y+=dy;
+        float distance=std::hypot(travel.x,travel.y);
+        if(!std::isfinite(distance)){reset();return {};}
+        if(distance>42.f){travel.x*=42.f/distance;travel.y*=42.f/distance;}
+        chosen=stroke(travel.x,travel.y,chosen);
+        return {chosen==BladeLine::Free?chamber:chosen,true,false,true};
+    }
     void reset(){*this={};}
 
     // yaw and up are already sensitivity- and inversion-adjusted radians per
@@ -72,6 +130,9 @@ struct DirectionInput {
         return {selected,capture,tap,first||used};
     }
 private:
+    bool swiping=false;
+    Axis travel{};
+    BladeLine chosen=BladeLine::Free,chamber=BladeLine::Free;
     bool eyes=false,down=false,used=false;
     float x=0,y=0,elapsed=0,idle=0;
     BladeLine selected=BladeLine::Free;

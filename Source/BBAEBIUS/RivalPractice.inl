@@ -1,0 +1,255 @@
+// Included inside Sand::Game. A decision consumes a visible action once.
+// The practice partner never receives buttons, the camera or buffered intent.
+struct Practice {
+    Dice random{};
+    unsigned observed=0;
+    int lastMove=-1,lastZone=-1,repeats=0,denied=0;
+    int own=0,other=0;
+    float lastStrike=-9,interval=0,readAt=0,guardTime=0,answerUntil=0;
+    float nextStep=0,nextFeint=0,nextEvade=0,side=1,roll=0;
+    bool replied=false;
+    void reset(int yours,int theirs,unsigned seed){
+        *this={};own=yours;other=theirs;
+        random.seed=seed;side=random.roll()<.5f?-1.f:1.f;
+    }
+    void record(float now,bool incoming,int action,int zone,float depth,bool escaped){
+        if(incoming){
+            const bool again=now-lastStrike<=3.5f&&lastMove==action&&lastZone==zone;
+            const float gap=now-lastStrike;
+            interval=again&&gap>=.38f&&gap<2.6f?(interval?.4f*interval+.6f*gap:gap):0;
+            repeats=again?(repeats<4?repeats+1:4):1;
+            lastStrike=now;lastMove=action;lastZone=zone;
+            if(depth<=0)answerUntil=now+.65f;
+        }else if(depth>0)denied=0;
+        else if(depth==0||escaped)denied=denied<3?denied+1:3;
+    }
+} practice;
+
+bool expectsRepeat()const{
+    if(practice.repeats<2||!practice.interval||a.block||b.guard<20||!b.canBlock())return false;
+    const float until=practice.lastStrike+practice.interval-roundTime;
+    return until>-.12f&&until<.52f;
+}
+bool liveDuel()const{
+    return field&&playerView&&!scriptedOpponent&&phase==Fight&&!card.teams()&&
+        !entry.holding()&&!handOver&&a.hp>0&&b.hp>0&&!b.mounted;
+}
+float ringSkill()const{
+    const int tier=card.ranked()?b.rank:style()+1;
+    const float bonus=series==Series::Classic?.09f:
+        series==Series::Infinite?.16f*cap(card.mastery()*.65f):0.f;
+    const float basics=card.ranked()&&tier<3?.05f*(3-tier):0.f;
+    return cap(.19f+.13f*tier+bonus+basics+(veteran?.10f:0.f)-.17f*b.exhaustion()
+        -.12f*b.trauma.dizzy,.13f,.975f);
+}
+void watchExchange(const Fighter& source,const Fighter& victim,float depth,bool special){
+    if(!liveDuel())return;
+    const bool incoming=&source==&a && &victim==&b;
+    if(!incoming&&!(&source==&b && &victim==&a))return;
+    // A measured blade can land elsewhere than its intended target.
+    const int zone=depth>=0&&victim.touchSerial?victim.touch(victim.touchSerial).zone:source.target;
+    practice.record(roundTime,incoming,source.contactMove(),zone,depth,special);
+}
+void turnRival(V old,float dt){
+    if(!liveDuel()||!b.swing||nerve.withholding()||old.len()<.9f)return;
+    // Once committed, a blade can follow a short step, not a full sidestep.
+    const float change=atan2f(dot(old.right(),b.face),dot(old,b.face));
+    const float bound=(b.swing>.38f?2.18f:1.13f)*dt;
+    const float angle=cap(change,-bound,bound);
+    b.face=(old*cosf(angle)+old.right()*sinf(angle)).unit();
+}
+bool stepAside(bool horse){
+    if(b.breath<22||b.lung||b.root||b.slow||b.locked||b.legLost||b.ankle||b.hop||
+       b.trauma.limp>.55f||roundTime<practice.nextEvade)return false;
+    V side=b.face.right()*practice.side;
+    if(!safeStep(side,1.8f))side=side*(-1);
+    if(!safeStep(side,1.8f))return false;
+    b.block=false;b.parry=0;b.dashDir=side;b.dodge=.29f;b.breath-=14;
+    practice.nextEvade=roundTime+(horse?1.52f:1.18f);
+    practice.answerUntil=roundTime+.89f;
+    think=.19f;
+    return true;
+}
+bool coveredRetreat()const{
+    return liveDuel()&&b.school==School::Secutor&&b.block&&b.canBlock()&&
+        (nerve.move==DuelNerve::Move::GiveGround||nerve.move==DuelNerve::Move::Turn)&&
+        dot(b.face,(a.p-b.p).unit())>.65f;
+}
+bool rivalReply(float dt,float distance){
+    if(!liveDuel())return false;
+    auto& p=practice;
+    if(p.own!=equipmentKey(b)||p.other!=equipmentKey(a))
+        p.reset(equipmentKey(b),equipmentKey(a),p.random.seed);
+    const bool nearby=distance<(b.school==School::Slinger?14.5f:5.f);
+    p.guardTime=a.block&&nearby?fminf(10.f,p.guardTime+dt):0.f;
+    if(roundTime-p.lastStrike>3.5f)p.repeats=0;
+    const float skill=ringSkill();
+    const bool committed=a.swing>.38f&&!a.edgeClosed;
+    // At most one reaction roll per release. Only finished exchanges grant
+    // a faster read. An early tap still beats a slow or tired guard.
+    if(committed&&p.observed!=a.swingSerial){
+        p.observed=a.swingSerial;p.replied=false;p.roll=p.random.roll();
+        const float pattern=p.repeats>=2&&p.lastMove==a.contactMove()?.037f:0.f;
+        p.readAt=roundTime+.19f-.10f*skill-pattern+p.random.roll()*.035f;
+    }
+    const bool shieldStep=coveredRetreat();
+    if((nerve.withholding()&&!shieldStep)||!b.freeToAct()||b.prone()||b.trauma.falling()||think>2.f||
+       opening>0||b.recoil>0||b.charging)return false;
+    if(!shieldStep&&a.mounted&&a.speed>6.5f&&distance<2.5f+.22f*a.speed&&
+       dot(a.stride,b.face)<-.91f&&distance>2.f&&stepAside(true))return true;
+    if(!committed||p.replied||roundTime<p.readAt||distance>a.strikeReach(b)+.32f||
+       dot(a.face,b.face)>-.24f)return false;
+    p.replied=true;
+    const bool learned=p.repeats>=2&&p.lastMove==a.contactMove();
+    const float chance=.20f+.63f*skill+(learned?.16f:0);
+    if(p.roll>fminf(.94f,chance))return false;
+    // Keep the trained shield available for a timed catch. Slip around
+    // a repeated cut instead when the shield arm is nearly spent.
+    const bool slip=(b.school==School::Thraex&&p.roll<.23f)||
+        (learned&&p.roll<.32f&&(b.school!=School::Secutor||b.guard<45));
+    if(!shieldStep&&(!b.canBlock()||b.guard<20||slip)&&stepAside(false))return true;
+    if(!b.canBlock()||b.guard<12)return false;
+    b.block=true;b.guardZone=learned?p.lastZone:Chest;
+    const float remaining=a.swing-.38f;
+    const float catchRate=learned?(shieldStep?1.15f:.76f):.37f;
+    if(remaining<=.14f&&!b.cool&&p.roll<fminf(.78f,skill*catchRate)){
+        b.parry=.145f;b.cool=.33f;
+    }
+    think=fmaxf(think,remaining+.055f);
+    return true;
+}
+bool drawingGuard()const{
+    // Masters first draw the guard out and return, as in the ranked duel.
+    // If several measures pass unanswered, tap the shield instead of
+    // circling forever. A slinger has no draw cycle and probes earlier.
+    return card.ranked()&&b.rank==5&&b.school!=School::Slinger&&a.block&&
+        practice.guardTime<7.f&&!study.feint&&practice.answerUntil<=roundTime;
+}
+bool rivalTurn(float distance){
+    if(!liveDuel()||think>0||!b.freeToAct()||b.prone()||b.trauma.falling())return false;
+    if(drawingGuard())return false;
+    auto& p=practice;
+    const float skill=ringSkill();
+    const bool follow=study.feint;
+    if(follow){study.feint=false;b.charging=0;}
+    if(roundTime>=p.nextStep){
+        p.side=p.random.roll()<.5f?-1.f:1.f;
+        p.nextStep=roundTime+.61f+.57f*p.random.roll();
+    }
+    orbit=p.side;
+    const bool emptyGuard=p.guardTime>.64f+.33f*(1-skill);
+    const bool punish=hasOpening(a)||p.answerUntil>roundTime;
+    const bool spear=b.school==School::Retiarius||b.school==School::Hoplomachus;
+    const float weapon=b.weaponBonus();
+    const float reach=2.35f+weapon+.08f;
+    // Preserve the original net and stone windows, including their tell,
+    // throw-hand checks, flight, dodge and shield interception.
+    if(b.school==School::Slinger&&distance>2.8f){
+        if(a.swing>.38f&&distance<a.reach()+.45f)return true;
+        if(!emptyGuard||distance>=14.5f||b.cool>0||b.throwWait>0||missile.flying()||
+           b.locked||b.root||b.breath<16.f||!bodyAllows(b,Swing))return false;
+        b.target=Chest;
+        b.start(Swing,.42f,true);
+        b.throwing=Throw::Stone;
+        think=b.wind+.12f;
+        return true;
+    }
+    if(b.school==School::Retiarius&&distance>reach&&!emptyGuard)
+        return a.swing>.38f&&distance<a.reach()+.45f;
+    think=.13f+.15f*(1-skill)+.095f*p.random.roll();
+    if(b.locked||b.root||distance>reach+.13f){
+        b.block=false;return true;
+    }
+    const bool brace=b.canBlock()&&b.guard>=18;
+    // Secutors train to keep a shield up through an incoming strike.
+    // Cover an expected beat, not an uncommitted input. If the opponent
+    // pauses or changes rhythm they can catch the reply instead.
+    if(!follow&&brace&&b.school==School::Secutor){
+        if(b.block&&a.swing>.38f&&!a.edgeClosed&&distance<a.strikeReach(b)+.27f){
+            think=a.swing-.38f+.055f;return true;
+        }
+        if(expectsRepeat()&&!a.cool&&b.breath>21.f){
+            b.block=true;b.guardZone=p.lastZone;think=.15f;return true;
+        }
+    }
+    if(b.cool||b.breath<16.f){
+        b.block=brace&&b.guard>36&&distance<2.45f;
+        return true;
+    }
+    const auto hint=studying()?study.reader.suggestFor(roundTime,b,punish):ReadOpponent::Advice{};
+    if(hint.tactic==ReadOpponent::Tactic::SwitchGuard&&brace){
+        b.block=true;b.guardZone=hint.zone;return true;
+    }
+    if(!follow&&!punish&&p.nextFeint<=roundTime&&distance<reach&&
+       (hint.tactic==ReadOpponent::Tactic::Feint||p.denied>=2||
+        (emptyGuard&&p.random.roll()<.45f))){
+        b.block=false;b.move=spear?Thrust:b.weapon?Swing:Slash;
+        b.charging=.41f;b.finisher=false;study.feint=true;
+        think=.23f+.14f*p.random.roll();
+        p.nextFeint=roundTime+2.6f;p.denied=0;
+        return true;
+    }
+    const bool master=card.ranked()&&b.rank==5;
+    // A shield held continuously can be tested with a non-finishing blow.
+    // Only an actual opening permits the master's knockdown.
+    const bool waitForOpening=master&&!punish&&!emptyGuard&&!follow;
+    // A shield fighter under repeated pressure can offer a guarded
+    // opening on the approach and retake the line once the blade passes.
+    if(!follow&&!punish&&!emptyGuard&&brace&&p.lastStrike>0&&
+       roundTime-p.lastStrike<1.55f&&p.random.roll()<.44f){
+        b.block=true;b.guardZone=p.lastZone;return true;
+    }
+    if(waitForOpening||(!punish&&!follow&&!emptyGuard&&p.random.roll()>.44f+.47f*skill)){
+        b.block=brace&&p.random.roll()<.41f+.41f*skill;
+        if(b.block)b.guardZone=p.repeats>=2?p.lastZone:Chest;
+        return true;
+    }
+    const float choice=p.random.roll();
+    const bool close=distance<1.49f;
+    int action=spear||distance>2.05f+weapon?Thrust:b.weapon?(choice<.48f?Swing:Smash):
+        b.school==School::Thraex||choice<.51f?Slash:Thrust;
+    const bool answerPoint=b.school==School::Secutor&&brace&&b.block&&p.repeats>=2&&
+        p.answerUntil>roundTime&&!b.gear.weaponBroken&&distance>1.28f;
+    if(answerPoint)action=Thrust;
+    else if(brace&&close&&(emptyGuard||(choice<.19f&&!master)))action=Bash;
+    else if(!spear&&!master&&distance<1.93f+weapon&&choice>.86f&&!a.legLost&&
+            (b.school!=School::Secutor||(!a.slow&&b.move!=Trip)))action=Trip;
+    if(!bodyAllows(b,action))return true;
+    int zone=action==Trip?Leg:action==Bash?Chest:
+        a.block?(a.guardZone==Leg?Head:Leg):
+        punish&&choice<.62f?Head:choice<.28f?Arm:choice<.58f?Leg:Chest;
+    if((zone==Arm&&a.severed)||(zone==Leg&&a.bothLegsLost))zone=Chest;
+    const float force=cap(.22f+.60f*skill+.20f*p.random.roll()+(punish?.08f:0));
+    const float tired=b.exhaustion();
+    b.target=zone;
+    b.start(action,force,true);
+    b.cut=action==Bash?BladeLine::Free:action==Thrust?BladeLine::Point:
+        zone==Head?BladeLine::High:zone==Leg?(p.side>0?BladeLine::LowLeft:BladeLine::LowRight):
+        p.side>0?BladeLine::FromLeft:BladeLine::FromRight;
+    b.finisher=master&&hasOpening(a);
+    b.wind=.51f-.245f*skill+.072f*force+.16f*b.trauma.grip+.08f*b.trauma.dizzy+
+        .17f*tired+(action==Smash?.075f:0)+(p.random.roll()-.5f)*.086f;
+    // A point already chambered behind the shield needs less preparation.
+    if(answerPoint)b.wind=fmaxf(.27f,b.wind-.065f);
+    if(b.overhandMace(action,b.cut))b.wind=fmaxf(b.wind,Fighter::MaceLift+Fighter::MaceFall);
+    b.swing=b.wind+.38f;
+    b.cool=b.swing+.54f-.29f*skill+.13f*p.random.roll()+.22f*tired;
+    think=b.wind+.12f;
+    return true;
+}
+V rivalTravel(V ordinary,float distance)const{
+    if(!liveDuel()||nerve.move!=DuelNerve::Move::Watch||b.prone()||
+       b.legLost||b.trauma.falling()||distance>5.f||b.school==School::Slinger||
+       think>2.f||b.root||b.stun||b.broken||drawingGuard())return ordinary;
+    const float skill=ringSkill();
+    const bool close=practice.answerUntil>roundTime||practice.guardTime>.75f||hasOpening(a);
+    const bool recovering=b.breath<23||b.guard<16||study.feint;
+    const bool measure=b.school==School::Secutor&&expectsRepeat();
+    const float desired=meleeSpacing(b)+study.tendency+(recovering?.43f:measure?.39f:close?-.17f:.15f);
+    const float pace=2.18f+skill*1.17f;
+    float forward=cap((distance-desired)*5.f,-pace*.69f,pace);
+    const float side=practice.side*(b.school==School::Thraex?1.13f:.68f);
+    if(forward<0&&!safeStep(b.face*(-1),.67f))forward=0;
+    const V flank=b.face.right()*side;
+    return b.face*forward+(safeStep(flank.unit(),.60f)?flank:V{});
+}

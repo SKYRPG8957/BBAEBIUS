@@ -47,6 +47,11 @@ struct Battle {
             f.p={side*6.f,2.4f*lane,0};
             f.face={-side,0,0};
             f.skill=.71f;
+            const auto& role=Champions[s.hero];
+            f.hp=f.maxHp=float(role.health);
+            f.power=role.impact*.01f;
+            f.armor=role.plate*.01f;
+            f.bareHead=s.hero==Minwoo;
             f.weapon=s.weapon==1;
             f.school=s.weapon==2?School::Hoplomachus:School::Open;
             f.issuedPrimary=WeaponRemnant::profile(f.school,f.weapon!=0).kind;
@@ -112,7 +117,7 @@ struct Battle {
             if(plan.victim<0||!active(room,plan.victim))continue;
             auto& victim=fighters[plan.victim];
             game.clearAudioEvents();
-            game.resolveMelee(fighters[i],victim,plan.toward,plan.edge.zone,plan.frontal,&plan.edge);
+            game.resolveCommittedMelee(fighters[i],victim,plan.toward,plan.edge.zone,plan.frontal,&plan.edge);
             if(game.sounds&(Hit|Clash)){
                 sounds[plan.victim]|=game.sounds;
                 lastHitBy[plan.victim]=i;
@@ -138,7 +143,7 @@ private:
     };
 
     static bool eligible(const Room& room,const Seat& s){
-        return s.present&&(s.team==0||s.team==1)&&room.allowed(s.weapon);
+        return s.present&&(s.team==0||s.team==1)&&room.allowed(s.weapon)&&validLoadout(s.hero,s.variant);
     }
     bool active(const Room& room,int i)const{
         return i>=0&&i<MaxPlayers&&room.seats[i].present&&bodyActive(fighters[i]);
@@ -236,7 +241,7 @@ private:
             if(f.freeToAct()&&(aiming||in.firstPerson))f.face=view;
         }
         f.guardZone=f.lowStrike()||in.elevation>.34f?Leg:in.elevation<-.09f?Head:Chest;
-        const BladeLine line=in.line<=BladeLine::Point?in.line:BladeLine::Free;
+        const BladeLine line=in.line<=BladeLine::Last?in.line:BladeLine::Free;
         actions(f,c,keys,tap,view,wish,line,dt);
         if(!moving){
             const bool running=!f.posture.duck&&wish.len()>.1f&&!f.block&&!f.swing&&!f.held&&

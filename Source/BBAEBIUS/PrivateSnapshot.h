@@ -10,8 +10,8 @@ struct Snapshot {
 private:
     static constexpr int Seats=20;
     static constexpr unsigned SeatsMask=(1u<<Seats)-1u;
-    static constexpr unsigned Magic=0x31535042u; // "BPS1" on the wire
-    static constexpr int HeaderBytes=42,SeatBytes=231;
+    static constexpr unsigned Magic=0x32535042u; // "BPS2" on the wire
+    static constexpr int HeaderBytes=42,SeatBytes=237;
     static_assert(HeaderBytes+Seats*SeatBytes<=Capacity);
     static int length(unsigned mask){
         int size=HeaderBytes;
@@ -136,7 +136,7 @@ private:
             index(lastHitBy,-1,Seats-1);
             index(f.slot,0,Seats-1);index(f.rank,0,5);
             choice(f.school,School::Slinger);index(f.weapon,0,1);
-            choice(f.throwing,Throw::Stone);choice(f.cut,BladeLine::Point);
+            choice(f.throwing,Throw::Stone);choice(f.cut,BladeLine::Last);
             index(f.held,0,Heavy);
             require(f.held==0||f.held==Light||f.held==Heavy);
             index(f.move,Slash,Net);
@@ -187,6 +187,9 @@ private:
             for(float* v:{&f.injury[Chest],&f.injury[Arm],&f.injury[Leg],&f.injury[Head],
                           &f.rightArmInjury,&f.remainingLegInjury})fixed(*v,2,128,0,65535);
             latest(f);
+            // Append, preserving every prior offset. A nearly broken plate
+            // must never round up to broken on the remote presentation.
+            for(auto& wear:f.armorDamage)wear=static_cast<unsigned char>(number(wear,1));
         }
     };
 

@@ -18,6 +18,9 @@ if(R.Lounge.Active()){
     const TCHAR* Sky[]={TEXT("맑음"),TEXT("폭우"),TEXT("눈")};
     const TCHAR* Weapon[]={TEXT("검"),TEXT("철퇴"),TEXT("창")};
     const TCHAR* Teams[]={TEXT("청 팀"),TEXT("홍 팀")};
+    const TCHAR* Classes[]={TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("세쿠토르"),TEXT("프로보카토르"),TEXT("에퀴테스"),TEXT("민우")};
+    static_assert(UE_ARRAY_COUNT(Classes)==Sand::Custom::ChampionCount);
+    const TCHAR* Arms[][2]={{TEXT("글라디우스"),TEXT("잎날검")},{TEXT("날개철퇴"),TEXT("별철퇴")},{TEXT("월계창"),TEXT("관통창")}};
     const C Edge=Hue(0xd8a967,.46f),Dark=Hue(0x0c0b0c,.94f),Quiet=Hue(0xf5e4cd,.08f);
     const auto Seal=[&](float X,float Y,float Size,C Col){
         for(int Side:{-1,1}){
@@ -46,12 +49,14 @@ if(R.Lounge.Active()){
             Over?Hue(0x422f1e,.9f):Hue(0x181516,.88f);
         const C FrameColor=Over||Pick||Primary?Brass:Enabled?Edge:Quiet;
         Box(Left,Top,Wide,Tall,Fill);
+        if(Primary&&Wide>200)Ornament(Illumination::Signal,Left-2,Top-1,Wide+4,Tall+2,
+            Over?C(1.7f,1.3f,1.07f):C::White);
         Line(Left,Top,Left+Wide,Top,FrameColor,1);
         Line(Left,Top+Tall,Left+Wide,Top+Tall,FrameColor,1);
         if(Primary||Pick||Over)for(float D:{-1.f,1.f}){
             const float End=X+D*Wide*.5f;
             Line(End,Top,End,Top+Tall,FrameColor,1);
-            if(Primary&&Wide>=220)Seal(End-D*18,Y,4,Brass);
+            if(Primary&&Wide>=220&&!Pigments)Seal(End-D*18,Y,4,Brass);
         }
         Text(Label,X,Y,Size,Over||Pick||Primary?Ivory:Enabled?Shade:Faint);
     };
@@ -65,40 +70,52 @@ if(R.Lounge.Active()){
         const int Total=Room.count(Team);
         const bool Mine=Room.seats[M.local].team==Team;
         const C Tint=TeamColor[Team];
-        Box(X,Top,Wide,423,Dark);
-        Box(X,Top,Wide,55,TeamFill[Team]);
-        Line(X,Top,X+Wide,Top,Tint,2);
-        Text(Teams[Team],X+25,Top+27,21,Tint,false);
-        Text(FString::Printf(TEXT("%d / %d"),Total,Room.limit),X+137,Top+28,16,Ivory);
+        // Size the team history to its seats. Portraits, aliases, class,
+        // equipment and readiness each have their own measured column.
+        const float Panel=67+Room.limit*35.f;
+        Wash(X,Top,Wide,Panel,Hue(0x090908,.83f),Hue(0x090908,.45f),true);
+        Wash(X,Top,Wide,55,TeamFill[Team],TeamFill[Team].CopyWithNewOpacity(.18f));
+        Wash(X,Top,Wide,2,Tint,Tint.CopyWithNewOpacity(.13f));
+        Ornament(Team?Illumination::Sheaf:Illumination::Eagle,X+13,Top+5,39,42);
+        Text(Teams[Team],X+66,Top+27,20,Tint,false);
+        Text(FString::Printf(TEXT("%d / %d"),Total,Room.limit),X+190,Top+28,16,Ivory);
         if(Watch)Text(FString::Printf(TEXT("%d명 생존"),Battle.alive(Room,Team)),X+355,Top+28,15,Tint);
-        else if(Mine)Text(TEXT("내 팀"),X+360,Top+28,16,Shade);
-        else if(Total>=Room.limit)Text(TEXT("정원 마감"),X+355,Top+28,15,Shade);
-        else Button(TEXT("팀 옮기기"),Room.stage==Phase::Lobby?Lobby::TeamChoice:Lobby::Idle,Team,X+355,Top+28,132,32,false,false,15);
+        else if(Mine)Text(TEXT("내 팀"),X+360,Top+28,15,Shade);
+        else if(Total>=Room.limit)Text(TEXT("정원 마감"),X+355,Top+28,14,Shade);
+        else{
+            const bool Hover=Target(Room.stage==Phase::Lobby?Lobby::TeamChoice:Lobby::Idle,Team,X+355,Top+28,132,40);
+            Text(TEXT("팀 옮기기"),X+355,Top+28,15,Hover?Ivory:Brass);
+        }
         int Row=0;
         for(int I=0;I<Sand::Custom::MaxPlayers;++I){
             const auto& Seat=Room.seats[I];
             if(!Seat.present||Seat.team!=Team)continue;
             const float Y=Top+78+Row++*35;
             if(I==M.local){
-                Box(X,Y-16,Wide,32,Tint.CopyWithNewOpacity(.12f));
+                Wash(X,Y-16,Wide,32,Tint.CopyWithNewOpacity(.20f),Tint.CopyWithNewOpacity(.04f));
                 Box(X,Y-16,3,32,Tint);
             }
-            const FString Tag=FString::Printf(TEXT("검투사 %02d%s"),I+1,I==M.local?TEXT("   나"):TEXT(""));
-            Text(Tag,X+24,Y,15,I==M.local?Ivory:Shade,false);
-            Text(Weapon[Seat.weapon],X+214,Y,15,Shade);
+            const FString Tag=Lobby::Player(Room,I);
+            auto* Icon=L.Portraits.Images[Seat.hero].Get();
+            if(Icon&&Icon->GetResource())DrawTexture(Icon,X0+(X+11)*S,Y0+(Y-14)*S,28*S,28*S,0,0,1,1,C::White,BLEND_Opaque);
+            else Text(FString::Printf(TEXT("%02d"),I+1),X+24,Y,12,I==M.local?Brass:Faint);
+            Text(Tag,X+48,Y,14,I==M.local?Ivory:Shade,false,true,129);
+            Text(Classes[Seat.hero],X+233,Y,12,Shade,true,true,100);
+            Text(Weapon[Seat.weapon],X+305,Y,12,Tint,true,true,36);
             if(Watch){
                 const auto& F=Battle.fighters[I];
                 const float Hp=Sand::cap(F.hp/F.maxHp);
-                Box(X+270,Y-3,139,6,Quiet);
-                if(Hp>0)Box(X+270,Y-3,139*Hp,6,Tint);
-                else Text(TEXT("전사"),X+341,Y,14,Faint);
+                if(Hp>0){
+                    Box(X+339,Y-3,88,6,Quiet);
+                    Box(X+339,Y-3,88*Hp,6,Tint);
+                }else Text(TEXT("전사"),X+382,Y,13,Faint);
             }else{
-                Text(Room.stage==Phase::Loading?(Seat.ready?TEXT("입장 가능"):TEXT("불러오는 중")):
-                    I==0?TEXT("방장"):Seat.ready?TEXT("준비 완료"):TEXT("대기"),X+321,Y,14,
-                    I==0?Brass:Seat.ready?Hue(0xa0d9aa):Faint);
+                Text(Room.stage==Phase::Loading?(Seat.ready?TEXT("준비"):TEXT("입장 중")):
+                    I==0?TEXT("방장"):Seat.ready?TEXT("준비 완료"):TEXT("대기"),X+367,Y,13,
+                    I==0?Brass:Seat.ready?Hue(0xa0d9aa):Faint,true,true,78);
                 if(M.hosting&&I&&Room.stage==Phase::Lobby){
-                    const bool Over=Target(Lobby::Kick,I,X+410,Y,45,31);
-                    Text(TEXT("×"),X+410,Y,18,Over?Ivory:Faint);
+                    const bool Over=Target(Lobby::Kick,I,X+423,Y,32,31);
+                    Text(TEXT("×"),X+423,Y,17,Over?Ivory:Faint);
                 }
             }
         }
@@ -127,79 +144,50 @@ if(R.Lounge.Active()){
         if(M.hosting&&(Room.stage==Phase::Loading||Room.stage==Phase::Countdown))
             Button(TEXT("시작 취소"),Lobby::CancelStart,0,1288,743,174,51);
         Button(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,0,151,743,174,51);
+    }else if(L.Selecting&&L.Screen==Page::Joined&&M.joined()&&Room.stage==Phase::Lobby){
+#include "PrivateChoose.inl"
     }else if(!L.InBattle()){
-        DrawRect(Hue(0x070608,.78f),0,0,W,H);
-        Text(TEXT("B B A E B I U S"),76,48,14,Brass,false);
-        Text(TEXT("사설 대전"),74,90,34,Ivory,false);
+        if(L.Screen==Page::Joined){
+            const C ShadeTop=Hue(0x0d0906,.93f),ShadeField=Hue(0x0d0906,.36f);
+            Wash(-X0/S,-Y0/S,W/S,390+Y0/S,ShadeTop,ShadeField,true);
+            Wash(-X0/S,390,W/S,(H-Y0)/S-390,ShadeField,ShadeTop,true);
+            Wash(402,-Y0/S,310,H/S,Hue(0x0b0907,0.f),Hue(0x0b0907,.65f));
+            Wash(712,-Y0/S,310,H/S,Hue(0x0b0907,.65f),Hue(0x0b0907,0.f));
+        }else if(L.Screen!=Page::Entry||!L.Internet){
+            DrawRect(Hue(0x080609,.82f),0,0,W,H);
+            Ornament(Illumination::Sunset,-X0/S,-Y0/S,W/S,295);
+            Ornament(Illumination::Sunset,-X0/S,(H-Y0)/S,W/S,-234);
+        }else if(R.PortraitFade<1.f){
+            DrawRect(Hue(0x090806,1.f-FMath::SmoothStep(0.f,1.f,R.PortraitFade)),0,0,W,H);
+        }
         if(L.Screen==Page::Entry||L.Screen==Page::Connecting){
-            Text(TEXT("1 대 1   —   10 대 10"),1216,83,18,Shade);
-            Gilt(75,136,1290);
-            Text(TEXT("내 PC에서 경기 열기"),109,205,25,Ivory,false);
-            Button(TEXT("방 만들기"),Lobby::MakeRoom,0,378,278,536,63,false,true,21);
-            Text(TEXT("초대장으로 참가"),109,385,23,Ivory,false);
-            Plain(TEXT("초대장 붙여넣기"),Lobby::Paste,562,386,172);
-            const auto Field=[&](bool Secret,const TCHAR* Label,const FString& Value,float Y){
-                const bool Select=Secret==L.EditCode;
-                const bool Over=Target(Secret?Lobby::PinField:Lobby::AddressField,0,378,Y,536,56);
-                Box(110,Y-28,536,56,Dark);
-                Text(Label,132,Y,16,Select?Brass:Shade,false);
-                if(Select&&L.SelectAll&&!Value.IsEmpty())Box(261,Y-19,365,38,Hue(0x765023,.54f));
-                const FString Shown=Value.IsEmpty()?(Secret?TEXT("숫자 6자리"):TEXT("IPv4 주소")):Value;
-                Text(Shown,274,Y,18,Value.IsEmpty()?Faint:Ivory,false);
-                Line(110,Y+28,646,Y+28,Select||Over?Brass:Edge,Select?2:1);
-            };
-            Field(false,TEXT("방장 주소"),L.Address,457);
-            Field(true,TEXT("입장 번호"),L.Pin,528);
-            Button(TEXT("참가하기"),Lobby::Go,0,378,622,536,60,false,false,20);
-            Line(717,191,717,661,Edge,1);
-            Text(TEXT("같은 네트워크의 방"),787,205,25,Ivory,false);
-            Plain(Link.SearchLeft>0?TEXT("검색 중…"):TEXT("방 찾기"),Lobby::FindRooms,1265,204,137);
-            if(!Link.Rooms.Num()){
-                Seal(1057,366,14,Brass);
-                Text(Link.SearchLeft>0?TEXT("열린 방을 찾고 있습니다."):TEXT("‘방 찾기’를 눌러 주변 방을 검색하세요."),1057,425,18,Shade);
-                Text(TEXT("방을 선택한 뒤 입장 번호를 입력하세요."),1057,470,15,Faint);
-            }
-            for(int I=0;I<5;++I){
-                const int Id=5*L.PageIndex+I;
-                if(!Link.Rooms.IsValidIndex(Id))break;
-                const auto& Server=Link.Rooms[Id];
-                const float Y=282+I*69;
-                const FString Where=FPrivateLink::Address(Server.Ip,Server.Port);
-                const bool Hot=Target(Lobby::Listed,Id,1057,Y,540,61);
-                Box(787,Y-30,540,60,Hot||L.Address==Where?Hue(0x4a3421):Dark);
-                Text(Where,807,Y,16,Ivory,false);
-                Text(FString::Printf(TEXT("%d / %d"),Server.Players,Server.Limit*2),1128,Y,16,Shade);
-                Text(Server.Playing?TEXT("경기 중"):Sky[Server.Weather],1259,Y,15,Brass);
-            }
-            if(Link.Rooms.Num()>5){
-                Plain(TEXT("이전"),Lobby::PrevPage,975,629,92);
-                Text(FString::FromInt(L.PageIndex+1),1057,629,16,Ivory);
-                Plain(TEXT("다음"),Lobby::NextPage,1140,629,92);
-            }
-            if(L.Screen==Page::Connecting){
-                L.Areas.Reset();
-                DrawRect(Hue(0x080609,.92f),0,0,W,H);
-                Gilt(478,358,484);
-                Text(TEXT("방장에게 연결 중"),720,415,29,Ivory);
-                Text(TEXT("Esc   취소"),720,471,16,Shade);
-            }
+#include "PrivateDoor.inl"
         }else{
+            Text(TEXT("B B A E B I U S"),76,48,14,Brass,false);
+            Text(TEXT("사설 대전"),74,90,34,Ivory,false);
             const bool Edit=M.hosting&&Room.stage==Phase::Lobby;
             const auto& Me=Room.seats[M.local];
-            if(M.hosting){
+            if(M.hosting&&L.Direct){
+                Text(TEXT("초대 번호"),512,78,17,Shade);
+                const FString Number=L.Ticket.Len()==6?L.Ticket.Left(3)+TEXT("  ")+L.Ticket.Right(3):FString(TEXT("—   —   —"));
+                Text(Number,696,77,29,Brass);
+                Plain(TEXT("번호 복사"),L.Ticket.IsEmpty()?Lobby::Idle:Lobby::Copy,931,78,184);
+                Text(TEXT("친구에게만 공유하세요"),1228,78,14,Shade);
+            }else if(M.hosting){
                 const FString Endpoint=FPrivateLink::Address(Link.Addresses[L.Network],Link.Port);
                 Text(Endpoint,568,77,18,Shade);
                 if(Link.Addresses.Num()>1)Plain(TEXT("주소 변경"),Lobby::Cycle,781,77,125);
                 Text(FString::Printf(TEXT("입장 번호   %06u"),Link.Code),996,77,19,Brass);
                 Button(TEXT("초대장 복사"),Lobby::Copy,0,1257,77,211,45);
-            }else Text(FString::Printf(TEXT("검투사 %02d   ·   참가 중"),M.local+1),1220,80,18,Shade);
+            }else Text(FString::Printf(TEXT("%s    ·    %s"),*Lobby::Player(Room,M.local),
+                L.Direct?TEXT("인터넷  ·  직접 연결"):TEXT("LAN")),1192,80,17,Shade);
             Roster(0,false);Roster(1,false);
             Text(TEXT("경기 규칙"),720,181,23,Ivory);
             Gilt(565,212,310);
             Text(TEXT("팀당 인원"),720,248,16,Shade);
             Button(TEXT("−"),Edit?Lobby::Small:Lobby::Idle,0,609,294,72,40,false,false,21);
             Button(TEXT("+"),Edit?Lobby::Large:Lobby::Idle,0,831,294,72,40,false,false,21);
-            Text(FString::Printf(TEXT("%d 명"),Room.limit),720,294,21,Ivory);
+            Text(FString::Printf(TEXT("%d명"),Room.limit),720,294,21,Ivory);
             Text(TEXT("날씨"),720,359,16,Shade);
             Text(TEXT("금지 무기"),720,465,16,Shade);
             for(int I=0;I<3;++I){
@@ -208,14 +196,18 @@ if(R.Lounge.Active()){
                 Button(Weapon[I],Edit?Lobby::Ban:Lobby::Idle,I,X,512,99,42,false,!Room.allowed(I));
                 if(!Room.allowed(I))Line(X-22,526,X+22,498,TeamColor[1],2);
             }
-            Text(Room.bans?TEXT("빗금 친 무기는 사용할 수 없습니다."):TEXT("모든 무기를 허용합니다."),720,559,14,Shade);
+            if(!Room.bans)Text(TEXT("모든 무기 허용"),720,559,14,Shade);
             Gilt(75,609,1290);
-            Text(TEXT("내 무기"),91,670,19,Ivory,false);
-            for(int I=0;I<3;++I){
-                const float X=280+149*I;
-                Button(Room.allowed(I)?FString(Weapon[I]):FString(Weapon[I])+TEXT("  ·  금지"),
-                    Room.stage==Phase::Lobby&&Room.allowed(I)?Lobby::Kit:Lobby::Idle,I,X,670,137,48,Me.weapon==I);
-            }
+            if(Room.stage==Phase::Lobby){
+                const bool Select=Target(Lobby::Choose,0,338,668,522,98);
+                if(Select)Lance(98,670,493,90,Brass);
+                auto* Icon=L.Portraits.Images[Me.hero].Get();
+                if(Icon&&Icon->GetResource())
+                    DrawTexture(Icon,X0+96*S,Y0+630*S,78*S,78*S,0,0,1,1,C::White,BLEND_Opaque);
+                Text(Classes[Me.hero],202,648,21,Select?Brass:Ivory,false);
+                Text(Arms[Me.weapon][Me.variant],203,690,16,Shade,false);
+                Text(TEXT("검투사와 무기 변경"),538,667,16,Select?Ivory:Brass);
+            }else Text(Classes[Me.hero],171,670,19,Ivory);
             if(Room.stage==Phase::Loading){
                 int Done=0;
                 for(const auto& Member:Room.seats)if(Member.present&&Member.ready)++Done;
@@ -235,7 +227,7 @@ if(R.Lounge.Active()){
                 else if(!M.hosting)Text(TEXT("규칙이나 팀이 바뀌면 다시 준비하세요."),1178,731,14,Shade);
             }
         }
-        Plain(L.Screen==Page::Joined?(M.hosting?TEXT("방 닫기"):TEXT("방 나가기")):TEXT("돌아가기"),Lobby::BackOut,136,758,143);
+        if(L.Screen==Page::Joined)Plain(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,136,764,143);
     }else{
         const auto& Me=Room.seats[M.local];
         const auto& Self=Battle.fighters[M.local];
@@ -243,11 +235,23 @@ if(R.Lounge.Active()){
         if(!Results&&!L.Scoreboard){
             const int Friend=Me.team;
             const int A=Battle.alive(Room,0),B=Battle.alive(Room,1);
-            Box(537,21,366,49,Hue(0x090709,.83f));
-            Line(537,70,708,70,TeamColor[0],2);Line(732,70,903,70,TeamColor[1],2);
-            Text(FString::Printf(TEXT("청 팀    %d"),A),616,46,18,TeamColor[0]);
-            Text(FString::Printf(TEXT("%02d:%02d"),int(Battle.time)/60,int(Battle.time)%60),720,46,15,Ivory);
-            Text(FString::Printf(TEXT("%d    홍 팀"),B),824,46,18,TeamColor[1]);
+            Ornament(Illumination::Sunset,-X0/S,-Y0/S,W/S,151,C(1,1,1,.76f));
+            for(int Side=0;Side<2;++Side){
+                const int D=Side?1:-1;
+                const float Center=720+D*128;
+                const int Living=Side?B:A;
+                const C Tint=TeamColor[Side];
+                Text(Teams[Side],Center+D*28,43,15,Tint);
+                Text(FString::FromInt(Living),Center-D*32,41,25,Ivory);
+                const int N=Room.count(Side);
+                for(int J=0;J<N;++J){
+                    const float X=720+D*(77+J*121.f/N);
+                    Line(X,67,X+D*108.f/N,67,J<Living?Tint:Faint,2.7f);
+                }
+                Ornament(Side?Illumination::Sheaf:Illumination::Eagle,720+D*228-21,19,42,45);
+            }
+            Text(FString::Printf(TEXT("%02d:%02d"),int(Battle.time)/60,int(Battle.time)%60),720,43,16,Ivory);
+            Gilt(677,68,86);
             // Place the nearest labels first. Stack a pair that projects onto
             // the same line and hide distant overflow instead of drawing a pile.
             struct Plate {int Seat;float X,Y,Span,Range;};
@@ -260,8 +264,10 @@ if(R.Lounge.Active()){
                 FVector2D P;
                 if(!PlayerOwner->ProjectWorldLocationToScreen(WorldPoint(Fighter.p)+FVector(0,0,208+100*Fighter.launchHeight()),P))continue;
                 const float X=(P.X-X0)/S,Y=(P.Y-Y0)/S;
-                if(Y<95||Y>728||X<42||X>1398||(X<389&&Y>668))continue;
-                Labels.Add({I,X,Y,FMath::Clamp(80.f-Range*2.8f,32.f,74.f),Range});
+                const bool NameVisible=Range<7.f||(Room.seats[I].team==Friend&&Range<11.f);
+                const float Span=NameVisible?FMath::Max(72.f,18+13.f*Lobby::Player(Room,I).Len()):FMath::Clamp(80.f-Range*2.8f,32.f,66.f);
+                if(Y<109||Y>727||X<Span*.5f+12||X>1428-Span*.5f||(X<476&&Y>644))continue;
+                Labels.Add({I,X,Y,Span,Range});
             }
             Labels.Sort([](const Plate& A,const Plate& B){return A.Range<B.Range;});
             int Used=0;
@@ -271,42 +277,56 @@ if(R.Lounge.Active()){
                 for(int J=0;J<Used;){
                     const auto& Prior=Labels[J++];
                     if(FMath::Abs(Prior.X-Mark.X)>(Prior.Span+Mark.Span)*.5f+6||
-                       FMath::Abs(Prior.Y-Mark.Y)>=25.f)continue;
-                    Mark.Y=Prior.Y-26.f;
+                       FMath::Abs(Prior.Y-Mark.Y)>=31.f)continue;
+                    Mark.Y=Prior.Y-32.f;
                     J=0;
                 }
-                if(Mark.Y<95.f||StartY-Mark.Y>56.f)continue;
+                if(Mark.Y<105.f||StartY-Mark.Y>66.f)continue;
                 Labels[Used++]=Mark;
                 const int I=Mark.Seat;
                 const float X=Mark.X,Y=Mark.Y,Span=Mark.Span;
                 const auto& Fighter=Battle.fighters[I];
                 const C Tint=TeamColor[Room.seats[I].team];
-                if(Room.seats[I].team==Friend||Mark.Range<7.f){
-                    Box(X-13,Y-20,26,18,Hue(0x0a0808,.60f));
-                    Text(FString::Printf(TEXT("%02d"),I+1),X,Y-11,12,Tint);
+                if(Span>=72){
+                    Box(X-Span*.5f,Y-23,Span,22,Hue(0x100c09,.65f));
+                    Text(Lobby::Player(Room,I),X,Y-12,12,Tint);
                 }
-                Box(X-Span*.5f-1,Y-1,Span+2,6,Dark);
-                Box(X-Span*.5f,Y,Span*Sand::cap(Fighter.hp/Fighter.maxHp),4,Tint);
+                Box(X-Span*.5f-1,Y-1,Span+2,5,Dark);
+                Box(X-Span*.5f,Y,Span*Sand::cap(Fighter.hp/Fighter.maxHp),3,Tint);
+                if(I==R.MatchCast->Other)Seal(X-Span*.5f-9,Y+1,3.5f,Brass);
             }
             if(Sand::bodyActive(Self)){
-                Box(51,678,322,86,Hue(0x08080a,.68f));
-                Text(FString::Printf(TEXT("%s    ·    검투사 %02d"),Teams[Friend],M.local+1),66,700,15,TeamColor[Friend],false);
-                Text(Weapon[Me.weapon],337,700,15,Ivory);
-                const auto Meter=[&](float Y,float Height,float Fill,C Tint){
-                    Box(66,Y,292,Height,Quiet);Box(66,Y,292*Sand::cap(Fill),Height,Tint);
-                };
-                Meter(719,9,Self.hp/Self.maxHp,Hue(0xd55640));
-                Meter(735,5,Self.breath/100.f,Hue(0xd5b16d));
-                Meter(747,4,Self.guard/100.f,Hue(0x7da4b3));
-                Seal(720,405,4,Ivory.CopyWithNewOpacity(.75f));
-                if(R.MatchCast->Cursor.show){
-                    for(int I=1;I<=5;++I){
-                        const auto Axis=Sand::DirectionInput::axis(Sand::BladeLine(I));
-                        const bool Selected=R.MatchCast->Cursor.line==Sand::BladeLine(I);
-                        Line(720+Axis.x*31,405-Axis.y*31,720+Axis.x*43,405-Axis.y*43,
-                             Selected?Brass:Shade.CopyWithNewOpacity(.5f),Selected?4.f:2.f);
+                Ornament(Illumination::Sunset,-X0/S,(H-Y0)/S,540,-237,C(1,1,1,.73f));
+                Ornament(Illumination::Mark,42,690,54,69);
+                Text(Lobby::Player(Room,M.local),109,689,16,TeamColor[Friend],false);
+                Text(Classes[Me.hero],312,689,14,Shade);
+                const float HP=Sand::cap(Self.hp/Self.maxHp);
+                const auto Gauge=[&](const Illumination::Stamp& Style,float Y,float Height,float Fill,C Tint){
+                    Box(108,Y,268,Height,Dark);
+                    if(Fill>0){
+                        Box(108,Y,268*Fill,Height,Tint);
+                        Ornament(Style,108,Y,268*Fill,Height);
                     }
-                }
+                    for(float End:{107.f,376.f})Line(End,Y-1,End,Y+Height+1,Brass,1);
+                };
+                Gauge(Illumination::Life,712,10,HP,Hue(0xb4402e));
+                Gauge(Illumination::Guard,731,5,Sand::cap(Self.breath/100),Hue(0xe0b563));
+                Gauge(Illumination::Breath,745,5,Sand::cap(Self.guard/100),Hue(0x7da4b3));
+                Text(FString::FromInt(FMath::CeilToInt(Self.hp)),405,717,16,Ivory);
+                int Notes=0;
+                const auto Damage=[&](const TCHAR* Label,float Wear,bool Broken){
+                    if(!Broken&&Wear<.50f)return;
+                    const float Y=658.f-Notes++*27;
+                    Text(FString(Label)+(Broken?TEXT(" 파손"):TEXT(" 균열")),111,Y,14,Broken?TeamColor[1]:Brass,false);
+                };
+                Damage(TEXT("방패"),Self.gear.shieldWear,Self.gear.shieldBroken);
+                Damage(TEXT("무기"),Self.gear.weaponWear,Self.gear.weaponBroken);
+                if(Me.hero!=Sand::Custom::Minwoo)Damage(TEXT("투구"),Self.armorWear(Sand::Head),Self.armorBroken(Sand::Head));
+                Damage(TEXT("흉갑"),Self.armorWear(Sand::Chest),Self.armorBroken(Sand::Chest));
+                if(R.MatchCast->Cursor.show||Self.held||Self.swing){
+                    const auto Selected=Self.swing?Self.cut:R.MatchCast->Cursor.line;
+                    TravelMark(Selected,720,405,31,Brass);
+                }else Seal(720,405,3,Ivory.CopyWithNewOpacity(.66f));
                 if(R.MatchCast->Strike>0)for(int SX:{-1,1})for(int SY:{-1,1})
                     Line(720+SX*7,405+SY*7,720+SX*16,405+SY*16,Brass.CopyWithNewOpacity(Sand::cap(R.MatchCast->Strike*6)),2);
                 if(R.MatchCast->Deflect>0){
@@ -351,7 +371,7 @@ if(R.Lounge.Active()){
     if(L.Modal>=0){
         DrawRect(Hue(0x050406,.83f),0,0,W,H);
         Gilt(419,275,602);
-        const FString Question=L.Modal?FString::Printf(TEXT("검투사 %02d를 내보낼까요?"),L.Modal+1):
+        const FString Question=L.Modal?FString::Printf(TEXT("%s  (#%02d) 님을 내보낼까요?"),*Lobby::Player(Room,L.Modal),L.Modal+1):
             M.hosting?TEXT("방을 닫을까요?"):TEXT("방을 나갈까요?");
         Text(Question,720,341,28,Ivory);
         if(!L.Modal)Text(M.hosting?TEXT("모든 참가자의 연결이 종료됩니다."):TEXT("경기 중에는 다시 들어올 수 없습니다."),720,403,17,Shade);

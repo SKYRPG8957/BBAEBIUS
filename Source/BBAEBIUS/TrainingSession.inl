@@ -1,0 +1,123 @@
+#include "TrainingPell.inl"
+// The arena remains live during the lesson. Only the practice Game is
+// disposable. Returning restores the selected campaign, wallet and camera.
+struct FTrainingSession {
+    using Lesson=Sand::Training::Lesson;
+    Sand::Training Course;
+    FTrainingPell Post;
+    TUniquePtr<Sand::Game> Original;
+    FFieldCamera View;
+    static constexpr Folio::Area Button{236,634,169,50};
+    bool Hover=false;
+    int LastMiss=0;
+    float Hint=0;
+    bool Complete()const{return Course.active&&Course.step==Lesson::Complete;}
+#if !UE_BUILD_SHIPPING
+    bool Reviewing=FParse::Param(FCommandLine::Get(),TEXT("ArenaPracticeTest"));
+    int Frame=0,Recorded=-1,CompletedFor=0,Seen=0;
+    bool Confirmed=false;
+    void Drive(const Sand::Game& G,int& Keys,float& X,float& Y){
+        Keys=0;X=Y=0;
+        const auto Step=Course.step;
+        const float T=Course.elapsed;
+        if(Recorded!=int(Step)&&T>.37f){
+            Recorded=int(Step);++Seen;
+            UE_LOG(LogTemp,Display,TEXT("PRACTICE lesson=%d misses=%d"),Recorded,Course.misses);
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+                FString::Printf(TEXT("MP53-Practice-%02d.png"),Recorded),false,false);
+        }
+        if(Course.success>0||T<.45f)return;
+        if(Step==Lesson::Walk){Keys=Sand::Forward;return;}
+        if(Step>=Lesson::Right&&Step<=Lesson::Reverse){
+            if(T<.84f&&T>.13f){
+                const auto Start=Sand::DirectionInput::startAxis(Sand::Training::desired(Step));
+                X=-5*Start.x;Y=-5*Start.y;Keys=Sand::Light;
+            }
+        }else if(Step==Lesson::Block)Keys=Sand::Guard;
+        else if(Step==Lesson::Escape&&G.b.swing>.44f&&G.b.swing<=.555f)Keys=Sand::Left|Sand::Dodge;
+        else if(Step==Lesson::Spar&&T<.72f){
+            Keys=Sand::Light;
+            if(Course.misses%4==0)X=-6;
+            if(Course.misses%4==1)X=6;
+            if(Course.misses%4==2)Y=-6;
+        }
+    }
+    bool TestExit(const Sand::Game& G){
+        ++Frame;
+        if(Frame==10)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MP53-Training-Title.png"),false,false);
+        if(Complete()){
+            if(!CompletedFor)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MP53-Practice-Final.png"),false,false);
+            return ++CompletedFor>=35;
+        }
+        if(Frame>2420){
+            UE_LOG(LogTemp,Error,TEXT("PRACTICE timeout step=%d misses=%d elapsed=%.3f hits=%d swing=%f held=%d"),int(Course.step),Course.misses,Course.elapsed,G.hits,G.a.swing,G.a.held);
+            FPlatformMisc::RequestExitWithStatus(false,4);
+        }
+        return false;
+    }
+#else
+    static constexpr bool Reviewing=false;
+#endif
+    template<class T> void Start(T& R,int Held){
+        Original=MakeUnique<Sand::Game>(R.Duel);View=R.Director;
+        R.RetireGear();R.Duel=Sand::Game{};
+        Course.begin(R.Duel);
+        R.Director=FFieldCamera{};
+#if !UE_BUILD_SHIPPING
+        if(Reviewing&&FParse::Param(FCommandLine::Get(),TEXT("PracticeEyes")))
+            R.Director.First=R.Duel.firstView=true;
+#endif
+        R.Title=false;R.Paused=false;R.Help=false;R.Confirm=false;
+        R.Transition=true;R.Entrance=R.ReturnFade=R.Intro=R.Slow=0;
+        R.LastSlot=-1;R.BlockedButtons=Held;R.Blade.cancel();
+        R.EdgeA={};R.EdgeB={};Hover=false;LastMiss=0;Hint=0;
+    }
+    template<class T> void End(T& R,int Held){
+        if(!Original)return;
+        Post.Close();R.RetireGear();R.SkinImpact.Reset();R.Cuirass.Reset();
+        R.Duel=*Original;R.Director=View;R.Director.Fresh=true;
+        R.Title=true;R.Transition=true;R.Paused=R.Help=R.Confirm=false;
+        R.Entrance=R.Intro=R.ReturnFade=R.Slow=0;R.BlockedButtons=Held;
+        R.LastSlot=-1;R.Blade.cancel();R.EdgeA={};R.EdgeB={};
+        R.Footwork[0]=FGroundContact{};R.Footwork[1]=FGroundContact{};
+#if !UE_BUILD_SHIPPING
+        if(Reviewing){
+            const bool Passed=Complete()&&Seen==9&&Confirmed&&R.Duel.series==Original->series&&
+                R.Duel.boutId==Original->boutId&&R.Duel.purse.gold==Original->purse.gold;
+            UE_LOG(LogTemp,Display,TEXT("PRACTICE_END pass=%d lessons=%d contact=%d"),int(Passed),Seen,int(Confirmed));
+            FPlatformMisc::RequestExitWithStatus(false,Passed?0:5);
+        }
+#endif
+        Original.Reset();Course={};
+    }
+    template<class T> void Before(T& R,float Dt,int& Keys,float& X,float& Y){
+#if !UE_BUILD_SHIPPING
+        if(Reviewing)Drive(R.Duel,Keys,X,Y);
+#endif
+        const auto Bout=R.Duel.boutId;
+        Course.before(R.Duel,Keys,Dt);
+        if(Bout!=R.Duel.boutId){
+            R.Blade.cancel();R.EdgeA={};R.EdgeB={};R.Director.Fresh=true;
+            R.Slow=0;R.LastSlot=-1;
+        }
+        if(Course.step!=Lesson::Walk&&!(Keys&(Sand::Light|Sand::Focus))&&!R.Duel.a.held)X=Y=0;
+        if(Course.misses>LastMiss)Hint=1.12f;
+        else Hint=Course.misses?FMath::Max(0.f,Hint-Dt):0.f;
+        LastMiss=Course.misses;
+    }
+    void After(Sand::Game& G,float Dt){
+        Course.after(G,Dt);
+#if !UE_BUILD_SHIPPING
+        if(Reviewing&&G.b.touchSerial&&G.b.touch(G.b.touchSerial).straw&&
+            G.b.touch(G.b.touchSerial).measured.valid()&&G.b.touchSerial!=Post.Contact){
+            UE_LOG(LogTemp,Display,TEXT("PRACTICE target lesson=%d bone=%d zone=%d"),int(Course.step),
+                G.b.touch(G.b.touchSerial).measured.bone,G.b.lastZone);
+        }
+        if(Reviewing&&Course.step==Lesson::Spar&&!Confirmed&&Course.success>0){
+            Confirmed=true;
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MP53-Practice-Contact.png"),false,false);
+            UE_LOG(LogTemp,Display,TEXT("PRACTICE measured_hit zone=%d hits=%d hp=%.1f"),G.b.lastZone,G.hits,G.b.hp);
+        }
+#endif
+    }
+};

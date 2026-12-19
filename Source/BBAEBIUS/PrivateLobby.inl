@@ -8,9 +8,11 @@ struct FPrivateLobby {
     using MatchState=Sand::Custom::Session;
     enum class Page {Closed,Entry,Connecting,Joined};
     enum Button {Idle,BackOut,MakeRoom,FindRooms,AddressField,PinField,Paste,Go,Copy,Cycle,
-        Small,Large,TeamChoice,Kit,WeatherChoice,Ban,Ready,CancelStart,Kick,ConfirmYes,ConfirmNo,Listed,PrevPage,NextPage};
+        Small,Large,TeamChoice,Kit,WeatherChoice,Ban,Ready,CancelStart,Kick,ConfirmYes,ConfirmNo,Listed,PrevPage,NextPage,
+        OnlineTab,LanTab,NameField,Language,Choose,CloseChoice,Role,Skin,PageRole,PageGear};
+    #include "PrivateInvites.inl"
     struct Target {Folio::Area Place;Button Task=Idle;int Value=0;};
-    static constexpr Folio::Area TitleButton{340,634,368,52};
+    static constexpr Folio::Area TitleButton{442,634,174,50};
     Page Screen=Page::Closed;
     TUniquePtr<FPrivateLink> Link;
     TArray<Target> Areas;
@@ -18,6 +20,9 @@ struct FPrivateLobby {
     float MouseX=-1,MouseY=-1,MessageTime=0;
     bool Over=false,EditCode=false,SelectAll=false,Scoreboard=false;
     int Modal=-1,Network=0,PageIndex=0,Loaded=0;
+    bool DressingGear=false,Turning=false,Painted=false;
+    float TurnFrom=0,PoseAngle=0;
+    FRoomPortraits Portraits;
     unsigned LastNotice=0,SelectedGeneration=0;
     double Clock=0;
     bool Active()const{return Screen!=Page::Closed;}
@@ -70,13 +75,16 @@ struct FPrivateLobby {
     }
     void ScreenTo(Page Next){
         Screen=Next;Areas.Reset();Modal=-1;MessageTime=0;LastNotice=0;
+        if(Next==Page::Joined)Portraits.Load();
     }
     void Enter(){
+        EndDirect();JoinCode.Reset();EditingName=false;
         ScreenTo(Page::Entry);Link=MakeUnique<FPrivateLink>();
         Address.Reset();Pin.Reset();PageIndex=Network=0;
         EditCode=SelectAll=false;Clock=FPlatformTime::Seconds();
     }
     void Leave(){
+        NameInput.finish();EndDirect();JoinCode.Reset();
         ScreenTo(Page::Closed);Link.Reset();Pin.Reset();Address.Reset();
         Over=false;Scoreboard=false;
     }
@@ -85,12 +93,14 @@ struct FPrivateLobby {
         Enter();Address=Previous;EditCode=!Address.IsEmpty();
     }
     void Listen(int Port=Sand::Custom::Wire::Port,uint32 Code=0,bool LocalOnly=false){
-        Link=MakeUnique<FPrivateLink>();
+        EndDirect();Internet=false;
+        Link=MakeUnique<FPrivateLink>();UseName();
         const auto Status=Link->Host(Port,Code,LocalOnly);
         if(Status==Fault::None){ScreenTo(Page::Joined);Network=0;}
         else Toast(Explain(Status));
     }
     FString InviteText()const{
+        if(Direct)return Ticket;
         if(!Link||!Link->Addresses.IsValidIndex(Network))return {};
         return FPrivateLink::Address(Link->Addresses[Network],Link->Port)+FString::Printf(TEXT("#%06u"),Link->Code);
     }
@@ -115,7 +125,8 @@ struct FPrivateLobby {
         if(!Sand::Custom::Wire::Invite::parse(TCHAR_TO_UTF8(*Whole),Parsed)){
             Toast(TEXT("IPv4 주소와 여섯 자리 입장 번호를 확인하세요."));return;
         }
-        Link=MakeUnique<FPrivateLink>();
+        EndDirect();Internet=false;
+        Link=MakeUnique<FPrivateLink>();UseName();
         const auto Status=Link->Connect(Parsed);
         if(Status!=Fault::None){Toast(Explain(Status));return;}
         ScreenTo(Page::Connecting);
@@ -132,6 +143,8 @@ struct FPrivateLobby {
             }
             return;
         }
+        if(Task==BackOut&&Selecting){Selecting=false;return;}
+        if(Task==BackOut&&EditingName){UseName();return;}
         if(Task==BackOut){
             if(Screen==Page::Joined)Modal=0;
             else if(Screen==Page::Connecting)Back();
@@ -140,14 +153,17 @@ struct FPrivateLobby {
         }
         if(Screen==Page::Entry){
             switch(Task){
-            case MakeRoom:Listen();return;
+            case OnlineTab:case LanTab:Internet=Task==OnlineTab;UseName();EditCode=false;return;
+            case NameField:EditingName=true;SelectAll=true;return;
+            case Language:EditingName=true;NameInput.toggle();return;
+            case MakeRoom:if(Internet)HostDirect();else Listen();return;
             case FindRooms:
-                PageIndex=0;
+                PageIndex=0;UseName();Internet=false;
                 if(!Link->Search())Toast(TEXT("방 검색을 시작할 수 없습니다. 직접 참가를 이용하세요."));
                 return;
-            case PinField:case AddressField:EditCode=Task==PinField;SelectAll=true;return;
-            case Paste:PasteInvite();return;
-            case Go:Dial();return;
+            case PinField:case AddressField:UseName();EditCode=Task==PinField;SelectAll=true;return;
+            case Paste:UseName();if(Internet)ClipboardKey();else PasteInvite();return;
+            case Go:if(Internet)JoinDirect();else Dial();return;
             case NextPage:if((PageIndex+1)*5<Link->Rooms.Num())++PageIndex;return;
             case PrevPage:PageIndex=FMath::Max(0,PageIndex-1);return;
             case Listed:
@@ -155,6 +171,7 @@ struct FPrivateLobby {
                     const auto& Item=Link->Rooms[Value];
                     if(Item.Playing){Toast(Explain(Fault::Busy));return;}
                     if(Item.Players>=2*Item.Limit){Toast(Explain(Fault::Full));return;}
+                    UseName();Internet=false;
                     Address=FPrivateLink::Address(Item.Ip,Item.Port);
                     EditCode=true;Pin.Reset();SelectAll=false;
                 }
@@ -166,7 +183,15 @@ struct FPrivateLobby {
         auto& M=Link->Match;
         auto& R=M.room;
         switch(Task){
-        case Copy:if(M.hosting){
+        case Choose:
+            if(R.stage==Phase::Lobby){Portraits.Load();Selecting=true;DressingGear=Turning=false;PoseAngle=0;}
+            return;
+        case PageRole:DressingGear=false;return;
+        case PageGear:DressingGear=true;return;
+        case CloseChoice:Selecting=false;return;
+        case Role:Link->Command(Command::Character,Value);return;
+        case Skin:Link->Command(Command::Variant,Value);return;
+        case Copy:if(M.hosting&&!InviteText().IsEmpty()){
             FPlatformApplicationMisc::ClipboardCopy(*InviteText());
             Toast(TEXT("초대장을 복사했습니다. 함께할 사람에게 전달하세요."));
         }return;
@@ -197,6 +222,27 @@ struct FPrivateLobby {
         Events.Sort([](const Stroke& A,const Stroke& B){return A.Index<B.Index;});
         for(const auto& StrokeEvent:Events){
             const TCHAR C=StrokeEvent.Char;
+            if(EditingName){
+                if(C=='\t'||C=='\r'){UseName();continue;}
+                if(C==127||SelectAll)NameInput.clear();
+                else if(C=='\b')NameInput.erase();
+                SelectAll=false;
+                if(C>0&&C<127&&C!='\b')NameInput.type(char(C));
+                continue;
+            }
+            if(Internet){
+                if(C=='\t'){EditingName=true;SelectAll=true;continue;}
+                if(C=='\r'){Handle(Go);return;}
+                if(C=='\b'||C==127){
+                    if(SelectAll||C==127)JoinCode.Reset();
+                    else if(!JoinCode.IsEmpty())JoinCode.LeftChopInline(1);
+                    SelectAll=false;continue;
+                }
+                if(C<'0'||C>'9')continue;
+                if(SelectAll){JoinCode.Reset();SelectAll=false;}
+                if(JoinCode.Len()<6)JoinCode.AppendChar(C);
+                continue;
+            }
             if(C=='\t'){EditCode=!EditCode;SelectAll=true;continue;}
             if(C=='\r'){
                 if(!EditCode&&Pin.IsEmpty()&&!Address.IsEmpty()){EditCode=true;SelectAll=false;continue;}
@@ -218,16 +264,22 @@ struct FPrivateLobby {
         const bool Ctrl=PC->IsInputKeyDown(EKeys::LeftControl)||PC->IsInputKeyDown(EKeys::RightControl);
         Scoreboard=PC->IsInputKeyDown(EKeys::Tab);
         if(Press(EKeys::Escape)){Handle(Modal>=0?ConfirmNo:BackOut);return;}
+        if(Selecting&&Turning){
+            if(!PC->IsInputKeyDown(EKeys::LeftMouseButton)||MouseX<0)Turning=false;
+            else {PoseAngle=FMath::UnwindRadians(PoseAngle-(MouseX-TurnFrom)*.008f);TurnFrom=MouseX;}
+        }
         if(Press(EKeys::LeftMouseButton)&&WantsCursor()){
             const Target Hit=Clicked();
             if(Hit.Task!=Idle)Handle(Hit.Task,Hit.Value);
+            else if(Selecting&&MouseX>496&&MouseX<1210){Turning=true;TurnFrom=MouseX;}
             return;
         }
         if(Modal>=0){if(Press(EKeys::Enter))Handle(ConfirmYes);return;}
         if(Screen==Page::Entry){
-            if(Ctrl&&Press(EKeys::V)){Handle(Paste);return;}
+            if(Ctrl&&Press(EKeys::V)){if(EditingName)PasteName();else Handle(Paste);return;}
             if(Ctrl&&Press(EKeys::A)){SelectAll=true;return;}
-            if(Press(EKeys::H)){Handle(MakeRoom);return;}
+            if(Press(EKeys::F2)){Handle(Language);return;}
+            if((!Internet&&!EditingName&&Press(EKeys::H))||Press(EKeys::F3)){Handle(MakeRoom);return;}
             if(Press(EKeys::F5)){Handle(FindRooms);return;}
             Typing Events;
             const auto Collect=[&](FKey Key,TCHAR Char){
@@ -244,13 +296,42 @@ struct FPrivateLobby {
             for(int I=0;I<10;++I){
                 Collect(Row[I],TCHAR('0'+I));Collect(Pad[I],TCHAR('0'+I));
             }
+            if(EditingName&&!Ctrl){
+                const bool Shift=PC->IsInputKeyDown(EKeys::LeftShift)||PC->IsInputKeyDown(EKeys::RightShift);
+                static const FKey ABCs[]={EKeys::A,EKeys::B,EKeys::C,EKeys::D,EKeys::E,EKeys::F,EKeys::G,
+                    EKeys::H,EKeys::I,EKeys::J,EKeys::K,EKeys::L,EKeys::M,EKeys::N,EKeys::O,EKeys::P,
+                    EKeys::Q,EKeys::R,EKeys::S,EKeys::T,EKeys::U,EKeys::V,EKeys::W,EKeys::X,EKeys::Y,EKeys::Z};
+                for(int I=0;I<26;++I)Collect(ABCs[I],TCHAR((Shift?'A':'a')+I));
+                if(Shift)Collect(EKeys::Hyphen,'_');
+            }
             Collect(EKeys::BackSpace,'\b');Collect(EKeys::Delete,127);
             Collect(EKeys::Decimal,'.');Collect(EKeys::Period,'.');
             Collect(EKeys::Semicolon,':');Collect(EKeys::Colon,':');
             Collect(EKeys::Tab,'\t');Collect(EKeys::Enter,'\r');
             Type(Events);
+        }else if(Screen==Page::Connecting){
+            if(Ctrl&&Press(EKeys::C))Handle(Copy);
         }else if(Screen==Page::Joined){
             auto& M=Link->Match;
+            if(Selecting){
+                if(Press(EKeys::Enter)){Handle(CloseChoice);return;}
+                if(Press(EKeys::Tab)){DressingGear=!DressingGear;return;}
+                const bool Backward=Press(EKeys::Up)||Press(EKeys::Left)||Press(EKeys::MouseScrollUp);
+                const bool Forward=Press(EKeys::Down)||Press(EKeys::Right)||Press(EKeys::MouseScrollDown);
+                const auto& Me=M.room.seats[M.local];
+                if(DressingGear){
+                    if(Press(EKeys::V))Handle(Skin,1-Me.variant);
+                    if(Backward||Forward)for(int I=1;I<=3;++I){
+                        int Next=(Me.weapon+3+(Backward?-I:I))%3;
+                        if(M.room.allowed(Next)){Handle(Kit,Next);break;}
+                    }
+                }else if(Backward||Forward){
+                    const int Count=Sand::Custom::ChampionCount;
+                    Handle(Role,(Me.hero+(Backward?Count-1:1))%Count);
+                }
+                return;
+            }
+            if(M.room.stage==Phase::Lobby&&Press(EKeys::C)&&!Ctrl){Handle(Choose);return;}
             if(M.hosting&&Ctrl&&Press(EKeys::C)&&!InBattle()){Handle(Copy);return;}
             if(Press(EKeys::Enter)&&(M.room.stage==Phase::Lobby||M.room.stage==Phase::Results)){Handle(Ready);return;}
             if(M.room.stage==Phase::Lobby){
@@ -262,6 +343,8 @@ struct FPrivateLobby {
     void Pump(float Dt,const Sand::Custom::Input& Input){
         MessageTime=FMath::Max(0.f,MessageTime-Dt);
         if(!Active()||!Link)return;
+        if(Direct)CheckDirect();
+        if(!Active()||!Link||Awaiting)return;
         Link->Tick(Dt,Input);
         auto& M=Link->Match;
         if(M.failed!=Fault::None){
@@ -269,6 +352,7 @@ struct FPrivateLobby {
             Back();Toast(Explain(Reason));return;
         }
         if(Screen==Page::Connecting&&M.joined())ScreenTo(Page::Joined);
+        if(M.room.stage!=Phase::Lobby)Selecting=false;
         if(Modal>0&&(!M.sameGuest(Modal,SelectedGeneration)||M.room.stage!=Phase::Lobby)){
             Modal=-1;Toast(TEXT("참가자나 경기 상태가 바뀌어 내보내기를 취소했습니다."));
         }

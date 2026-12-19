@@ -121,7 +121,10 @@ struct BodyReaction {
             body.recoil=0;
             sample=HitMotion::from(body,mark);
         }else{
-            if(!reaction.active||mark.side!=reaction.side)return;
+            // A pose replay can carry a measured mark without the live
+            // contact ledger. Use that mark's own side and depth. A live
+            // contact still requires the current, matching body reaction.
+            if(reaction.active?mark.side!=reaction.side:f.touchSerial!=0)return;
             sample=HitMotion::from(f,mark);
         }
         if(sample.active)applyHit(f,sample);
@@ -153,7 +156,7 @@ struct BodyReaction {
         out.turn=(f.lastZone==Arm?.26f:.09f)*impulse*(side>.05f?-1.f:1.f);
         out.head=.18f*deficit+.1f*cold+.29f*stagger*(f.lastZone==Head?1:.47f);
         out.shake=(.016f*cold+.009f*f.trauma.grip)*(sinf(48*seconds)+.38f*sinf(79*seconds));
-        out.limp=cap(f.trauma.limp+.17f*f.injury[Leg]);
+        out.limp=cap(f.trauma.limp+.17f*fmaxf(f.injury[Leg],f.remainingLegInjury));
         if(!f.prone()&&!f.trauma.falling()&&!f.mounted&&!f.dodge&&!f.knock){
             // Brief visual check of the actual impact, then eyes back on
             // the opponent. Don't compete with a roll, a brace or a strike.

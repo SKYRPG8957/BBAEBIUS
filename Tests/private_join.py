@@ -13,13 +13,20 @@ import time
 
 HELLO, ACTION, INPUT, PULSE, ROOM, FRAME, NOTICE, REJECT = range(1, 9)
 LOBBY, COUNTDOWN, PLAYING, RESULTS, LOADING = range(5)
-PREPARED = 9
+PREPARED, CHARACTER, VARIANT = 9, 11, 12
 WEAPON, READY, WEATHER = 1, 2, 3
-DENIED, BANNED = 3, 6
+DENIED, INVALID, BANNED = 3, 4, 6
 WRONG_CODE, FULL = 4, 5
+VERSION = 3
 HEADER = struct.Struct("<2sBBH")
+GREETING = struct.Struct("<I16s")
 SEATS = struct.Struct("<6BIHI20s")
-FRAME_HEADER, FIGHTER_SIZE = 42, 231
+PROFILE = struct.Struct("<B16s")
+ROOM_BYTES = SEATS.size + 20 * PROFILE.size
+FRAME_HEADER, FIGHTER_SIZE = 42, 237
+# Health, impact and base armour, in the same order as PrivateIdentity.h.
+CHAMPIONS = ((100, 100, 0), (91, 110, 0), (95, 105, 0),
+             (108, 93, 0), (94, 96, 12), (102, 98, 0), (100, 104, 0))
 INPUT_PERIOD = 1 / 25
 TIMEOUT = 60
 now = time.monotonic
@@ -31,11 +38,25 @@ def require(ok, message):
 
 
 def packet(op, data=b""):
-    return HEADER.pack(b"BR", 2, op, len(data)) + data
+    return HEADER.pack(b"BR", VERSION, op, len(data)) + data
+
+
+def profile(data, slot, present):
+    packed, encoded = PROFILE.unpack_from(data, SEATS.size + PROFILE.size * slot)
+    name = encoded.decode("utf-16-le").rstrip("\x00")
+    hero, variant = packed & 7, packed >> 3
+    require(hero < len(CHAMPIONS) and variant < 2, "invalid character or skin")
+    require(all((c.isascii() and (c.isalnum() or c == "_")) or "가" <= c <= "힣" for c in name),
+            "invalid name or nonzero padding")
+    require(present or (not packed and not name), "vacant seat retained a profile")
+    return hero, variant, name
 
 
 class Peer:
-    def __init__(self, port):
+    def __init__(self, port, name):
+        self.name = name
+        self.profiles = ()
+        self.expected = None
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=3)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buffer = bytearray()
@@ -97,7 +118,7 @@ class Peer:
         self.buffer.extend(chunk)
         while len(self.buffer) >= HEADER.size:
             magic, version, op, n = HEADER.unpack_from(self.buffer)
-            require(magic == b"BR" and version == 2 and n <= 16384, "invalid header")
+            require(magic == b"BR" and version == VERSION and n <= 16384, "invalid header")
             end = HEADER.size + n
             if len(self.buffer) < end:
                 break
@@ -116,14 +137,18 @@ class Peer:
             require(self.expect_denial and data == bytes([self.expect_denial]), "unexpected action response")
             self.denied, self.expect_denial = self.expect_denial, 0
         elif op == ROOM:
-            require(len(data) == SEATS.size, "invalid room size")
-            slot, stage, sky, limit, winner, bans, number, ms, revision, seats = SEATS.unpack(data)
+            require(len(data) == ROOM_BYTES == 376, "invalid room size")
+            slot, stage, sky, limit, winner, bans, number, ms, revision, seats = SEATS.unpack_from(data)
             require(1 <= slot < 20 and self.slot in (None, slot), "seat changed")
             require(stage <= LOADING and 1 <= limit <= 10 and bans < 7 and sky <= 2, "room rules")
             require(ms <= 3000 and (not ms or stage == COUNTDOWN), "countdown mismatch")
             require((winner != 0) == (stage == RESULTS), "stage/result mismatch")
             require(seats[0] & 1 and seats[slot] & 1, "missing host or guest")
-            for s in seats:
+            self.profiles = tuple(profile(data, i, bool(s)) for i, s in enumerate(seats))
+            require(self.profiles[slot][2] == self.name, "my name changed in transit")
+            for i, s in enumerate(seats):
+                if self.expected is not None and s:
+                    require(self.profiles[i] == self.expected[i], "roster profile changed")
                 weapon = (s >> 2) & 3
                 require(not s or (s & 1 and s <= 31 and weapon < 3 and not bans & (1 << weapon)),
                         "invalid or banned equipment")
@@ -144,7 +169,7 @@ class Peer:
                 self.won = True
         elif op == FRAME:
             require(self.stage in (PLAYING, RESULTS), "out-of-stage frame")
-            require(data[:4] == b"BPS1" and len(data) > FRAME_HEADER, "invalid battle frame")
+            require(data[:4] == b"BPS2" and len(data) > FRAME_HEADER, "invalid battle frame")
             mask, ms = struct.unpack_from("<II", data, 4)
             active = [i for i, flags in enumerate(self.seats) if flags]
             require(mask == sum(1 << i for i in active), "frame and room seat masks differ")
@@ -159,14 +184,20 @@ class Peer:
                     "chosen sword or spear did not reach the fighter")
             if self.finish:
                 require(len(active) == 20, "a participant left before the field verdict")
-                for row, i in enumerate(active):
-                    pos = FRAME_HEADER + FIGHTER_SIZE * row
+            for row, i in enumerate(active):
+                pos = FRAME_HEADER + FIGHTER_SIZE * row
+                require(data[pos + 2] == i, "wrong snapshot seat order")
+                hp, maximum = struct.unpack_from("<HH", data, pos + 42)
+                health, impact, plate = CHAMPIONS[self.profiles[i][0]]
+                require(maximum == health * 64 and hp <= maximum, "incorrect combatant health")
+                armour, power = struct.unpack_from("<BH", data, pos + 53)
+                require(armour == (plate * 255 + 50) // 100 and power == (impact * 256 + 50) // 100,
+                        "character statistics did not reach the fighter")
+                if self.finish:
                     xx, yy = struct.unpack_from("<HH", data, pos + 18)
-                    hp = struct.unpack_from("<H", data, pos + 42)[0]
-                    require(hp <= 100 * 64, "unexpected health in initial kits")
                     self.field[i] = xx, yy, hp
-                if self.stage == RESULTS:
-                    self.result = (ms, tuple(self.field[i][2] for i in active))
+            if self.finish and self.stage == RESULTS:
+                self.result = (ms, tuple(self.field[i][2] for i in active))
             x = struct.unpack_from("<H", data, base + 18)[0]
             swings = struct.unpack_from("<I", data, base + 62)[0]
             if self.spawn_x is None:
@@ -211,16 +242,16 @@ class Clients:
         self.wait(label, lambda: now() >= until)
 
     def connect(self, code, fragmented=False, reject=None, deadline=None):
-        peer = Peer(self.port)
+        peer = Peer(self.port, f"검투사{len(self.peers) + 1:02d}")
         self.peers.append(peer)
-        hello = packet(HELLO, struct.pack("<I", code))
+        hello = packet(HELLO, GREETING.pack(code, peer.name.encode("utf-16-le")))
         if fragmented:
             peer.sock.sendall(hello[:2])
             self.delay(.08, "partial header")
-            peer.sock.sendall(hello[2:8])
+            peer.sock.sendall(hello[2:11])  # split the first Korean UTF-16 code unit
             self.delay(.08, "partial body")
             require(peer.slot is None and peer.reject is None, "accepted incomplete hello")
-            hello = hello[8:]
+            hello = hello[11:]
         peer.sock.sendall(hello)
         self.wait("handshake", lambda: peer.slot is not None or peer.reject is not None, deadline)
         require(peer.reject == reject, "unexpected handshake outcome")
@@ -246,24 +277,36 @@ class Clients:
             peer.finish = finish
         require(sorted(p.slot for p in guests) == list(range(1, 20)), "duplicate seats")
         self.wait("10v10 roster", lambda: all(p.stage == LOBBY and p.configured and all(p.seats)
-                  and p.seats == guests[0].seats for p in guests))
+                  and p.seats == guests[0].seats and p.profiles == guests[0].profiles for p in guests))
         require(sum(bool(s & 2) for s in guests[0].seats) == 10, "expected 10v10")
         actor = guests[0]
-        actor.expect_denial = DENIED
-        actor.action(WEATHER, 2)
-        self.wait("guest weather denial", lambda: actor.denied == DENIED)
-        actor.expect_denial = BANNED
-        actor.action(WEAPON, 1)
-        self.wait("banned mace rejection", lambda: actor.denied == BANNED)
-        # Half the opposing pairs carry spears, half swords.
+        for kind, value, refusal in ((WEATHER, 2, DENIED), (WEAPON, 1, BANNED),
+                                     (CHARACTER, len(CHAMPIONS), INVALID), (VARIANT, 2, INVALID)):
+            actor.denied, actor.expect_denial = 0, refusal
+            actor.action(kind, value)
+            self.wait(f"action {kind} denial", lambda: actor.denied == refusal)
+        # Opposing pairs share a class but wear different skins.
+        expected = list(actor.profiles)
         for peer in guests:
-            if peer.slot % 4 >= 2:
+            i = peer.slot
+            hero, variant = (i // 2) % len(CHAMPIONS), i % 2
+            expected[i] = (hero, variant, peer.name)
+            peer.action(CHARACTER, hero)
+            peer.action(VARIANT, variant)
+            if i % 4 >= 2:
                 peer.action(WEAPON, 2)
-        self.wait("mixed equipment", lambda: all(
+        require(len({name for _, _, name in expected[1:]}) == 19, "duplicate guest names")
+        require(len({(hero, skin) for hero, skin, _ in expected[1:]}) == 2 * len(CHAMPIONS), "missing hero or skin")
+        expected = tuple(expected)
+        self.wait("mixed profiles and equipment", lambda: all(
+            p.profiles == expected and
             all((s >> 2) & 3 == (2 if i % 4 >= 2 else 0) for i, s in enumerate(p.seats))
             for p in guests))
+        for peer in guests:
+            peer.expected = expected
         self.connect(code, reject=FULL)
-        print("PASS split hello, 19 guests, 10v10, mixed weapons, banned mace and weather denied, overflow rejected", flush=True)
+        print("PASS split hello, 19 distinct Korean names, 10v10, seven heroes, both skins, mixed weapons,"
+              " invalid profiles, banned mace, guest weather change and overflow rejected", flush=True)
         self.delay(2, "lobby settle")
         # Observe each ready flag in all clients before sending the next.
         end = now() + TIMEOUT

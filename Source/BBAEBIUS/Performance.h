@@ -246,8 +246,11 @@ struct AttackMotion {
         if(action==Bash){m.line=Line::Shield;m.clip=15;}
         else if(lowCut||f.cut==BladeLine::LowLeft){m.line=Line::Low;m.clip=14;anchor=.48f;}
         else if(action==Thrust){m.line=Line::Point;m.clip=13;anchor=.37f;}
-        else if(f.cut==BladeLine::FromRight){m.line=Line::RightCut;m.clip=10;}
-        else if(f.cut==BladeLine::FromLeft){m.line=Line::LeftCut;m.clip=11;anchor=.515f;}
+        else if(f.cut==BladeLine::RiseRight||f.cut==BladeLine::RiseLeft||f.cut==BladeLine::Lift){
+            m.line=Line::Rise;m.clip=f.cut==BladeLine::RiseLeft?11:12;anchor=.49f;
+        }
+        else if(f.cut==BladeLine::FromRight||f.cut==BladeLine::ChopRight){m.line=Line::RightCut;m.clip=10;}
+        else if(f.cut==BladeLine::FromLeft||f.cut==BladeLine::ChopLeft){m.line=Line::LeftCut;m.clip=11;anchor=.515f;}
         else if(f.cut==BladeLine::LowRight){m.line=Line::Rise;m.clip=12;anchor=.49f;}
         else if(f.cut==BladeLine::High||action==Smash||(heavy&&action!=Swing)){m.line=Line::Down;m.clip=13;anchor=.51f;}
         else if(action==Swing){m.line=Line::Rise;m.clip=12;anchor=.49f;}
@@ -280,11 +283,21 @@ struct AttackMotion {
             case Line::RightCut: yaw=-arc;pitch=.12f*arc;break;
             case Line::LeftCut: yaw=arc;pitch=.055f*arc;break;
             case Line::Rise: yaw=-.71f*arc;pitch=.78f*arc-(f.cut==BladeLine::LowRight?.32f:.045f);break;
-            case Line::Down: pitch=.055f-arc;break;
+            case Line::Down: pitch=(f.cut==BladeLine::High?.17f:.055f)-arc;break;
             case Line::Point: pitch=.13f*arc*arc+kick;break;
             case Line::Low: yaw=arc;pitch=f.cut==BladeLine::LowLeft?-.56f:slide?-.39f:-.68f;break;
             case Line::Shield: yaw=.61f;pitch=.65f;break;
             default:break;
+        }
+        // Drive the same basis through the arm cue, grip and measured edge.
+        // At contact the tip crosses the opponent's centre line while travelling
+        // down the full diagonal, not a horizontal slice with a tilted icon.
+        if(!lowCut&&!thrust&&action!=Bash){
+            if(f.cut==BladeLine::ChopLeft||f.cut==BladeLine::ChopRight){
+                yaw=(f.cut==BladeLine::ChopLeft?.82f:-.82f)*arc;pitch=.052f-.76f*arc;
+            }else if(f.cut==BladeLine::RiseLeft||f.cut==BladeLine::RiseRight){
+                yaw=(f.cut==BladeLine::RiseLeft?.8f:-.8f)*arc;pitch=-.18f+.76f*arc;
+            }else if(f.cut==BladeLine::Lift){yaw=0;pitch=-.23f+arc*.92f;}
         }
         if(crawl&&m.line!=Line::Shield){
             // Sweep across the sand from a low socket. The measured wrist

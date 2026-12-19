@@ -135,7 +135,10 @@ struct FFractureScenario {
             line=(sword?blade:club)[plan-6];
             charge=(sword?edge:light)[plan-6];
         }
-        mouse=DirectionInput::axis(line);
+        if(line==Line::LowRight)line=Line::RiseRight;
+        if(line==Line::LowLeft)line=Line::RiseLeft;
+        mouse=DirectionInput::startAxis(line);
+        mouse.x=-mouse.x;mouse.y=-mouse.y;
         startAt=age;
         if(!breakAt)++attempts;
         return capture|button;

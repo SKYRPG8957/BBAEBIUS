@@ -60,18 +60,19 @@ struct Session {
     bool fighting()const{return joined()&&haveFrame&&(room.stage==Stage::Playing||room.stage==Stage::Results);}
 
     // Only called on a fresh session.
-    void host(unsigned pin,bool synchronize=false){
+    void host(unsigned pin,bool synchronize=false,Alias alias={}){
         hosting=true;local=0;room.open(synchronize);code=pin;
+        if(alias.valid())room.seats[0].alias=alias;
     }
     bool attach(int index){
         if(index<0||index>=MaxLinks||links[index].open||(!hosting&&index!=0))return false;
         links[index]=Pipe{};links[index].open=true;
         return true;
     }
-    void join(unsigned pin){
+    void join(unsigned pin,Alias alias={}){
         attach(0);
-        Byte p[4];Wire::put32(p,pin);
-        links[0].send(Op::Hello,p,4);
+        Byte p[4+Wire::NameBytes];Wire::put32(p,pin);Wire::writeName(p+4,alias);
+        links[0].send(Op::Hello,p,sizeof p);
     }
     void detach(int index,Fault cause=Fault::Closed){
         auto& link=links[index];
@@ -109,7 +110,8 @@ struct Session {
             const Error result=apply(0,what,value);
             return result==Error::Ok?result:alert(result);
         }
-        if(what!=Action::Team&&what!=Action::Weapon&&what!=Action::Ready&&what!=Action::Prepared)return alert(Error::Denied);
+        if(what!=Action::Team&&what!=Action::Weapon&&what!=Action::Ready&&what!=Action::Prepared&&
+           what!=Action::Character&&what!=Action::Variant)return alert(Error::Denied);
         if(value<0||value>255)return alert(Error::Invalid);
         Byte p[6]={Byte(what),Byte(value)};
         Wire::put32(p+2,revision);
@@ -297,11 +299,13 @@ private:
     }
     Fault fromGuest(Pipe& link,Op op,const Byte* p,int n){
         if(link.seat<0){
-            if(op!=Op::Hello||n!=4)return Fault::Malformed;
+            Alias alias;
+            if(op!=Op::Hello||n!=4+Wire::NameBytes||!Wire::readName(p+4,alias))return Fault::Malformed;
             if(Wire::u32(p)!=code)return Fault::WrongCode;
             int slot=-1;
             auto error=room.join(slot);
             if(error!=Error::Ok)return error==Error::Full?Fault::Full:Fault::Busy;
+            room.seats[slot].alias=alias;
             ++generations[slot];link.seat=slot;dirty=true;
             return Fault::None;
         }

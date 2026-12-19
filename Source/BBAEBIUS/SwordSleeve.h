@@ -120,9 +120,11 @@ struct Segment {
             if(j==count-1)pin(mesh,point(start+step,b,-.001f),far,.0035f,.003f,Brass);
         }
     }
-    void build(int count)const{
+    void build(int count,bool broken=false)const{
         lining();
-        for(int j=0;j<count;++j)lame(j,count);
+        // The two end plates remain tied to the leather sleeve. Shed full
+        // intermediate lames, including their pins, never a half seam.
+        for(int j=0;j<count;++j)if(!broken||j<2||j>=count-2)lame(j,count);
     }
 };
 } // namespace Manica
@@ -130,7 +132,7 @@ struct Segment {
 // All positions in one pose space (metres). wristDelta is relative to elbow.
 // Supply the flexion direction in the straight pose to keep the seam clocked.
 inline bool swordSleeve(Mesh& upper,Mesh& lower,V shoulder,V elbow,V wristDelta,
-                        V bendHint,bool left,float wristRoll){
+                        V bendHint,bool left,float wristRoll,bool broken=false){
     V arm=elbow-shoulder;
     float a=arm.len(),b=wristDelta.len();
     if(&upper==&lower||!(a>=.20f&&a<=.45f&&b>=.18f&&b<=.42f)||
@@ -145,7 +147,7 @@ inline bool swordSleeve(Mesh& upper,Mesh& lower,V shoulder,V elbow,V wristDelta,
     float halfTan=(u-v).len()/(u+v).len(),hand=left?-1.f:1.f;
     Manica::Segment{upper,elbow,u,cross(u,hinge),side,bisector,a,-1,halfTan,0,hand}.build(8);
     Manica::Segment{lower,elbow,v,cross(v,hinge),side,bisector,b,1,halfTan,
-                    hand*cap(wristRoll,-1.65f,1.65f),hand}.build(9);
+                    hand*cap(wristRoll,-1.65f,1.65f),hand}.build(9,broken);
     return true;
 }
 } // namespace Sand

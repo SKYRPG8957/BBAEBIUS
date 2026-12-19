@@ -92,6 +92,7 @@ public:
         return 0;
     }
     Problem Start(FPrivateLink& Front,int Port,uint32 Pin,bool LocalOnly,const Sand::Custom::Wire::Invite* Guest){
+        Transport.Alias=Front.Alias;
         const Problem Status=Guest?Transport.Dial(*Guest):Transport.Listen(Port,Pin,LocalOnly);
         if(Status!=Problem::None)return Status;
         Front.Port=Transport.Port;Front.Code=Transport.Code;
@@ -179,7 +180,7 @@ FString FPrivateLink::Address(uint32 Ip,int Number){
 }
 FPrivateLink::Problem FPrivateLink::Listen(int InPort,uint32 InCode,bool LocalOnly){
     using namespace Sand::Custom;
-    if(Listener||Channels[0]||!Sockets||!Wire::validPort(InPort))return Problem::Bind;
+    if(Listener||Channels[0]||!Sockets||(!Wire::validPort(InPort)&&!(LocalOnly&&InPort==0)))return Problem::Bind;
     Loopback=LocalOnly;
     Dispose(Datagram);
     Port=InPort;
@@ -190,8 +191,10 @@ FPrivateLink::Problem FPrivateLink::Listen(int InPort,uint32 InCode,bool LocalOn
         return Problem::Bind;
     }
     Code=InCode>=100000&&InCode<=999999?InCode:100000u+(FGuid::NewGuid().A%900000u);
-    Match.host(Code,true);
-    Datagram=Create(false);
+    Port=Listener->GetPortNo();
+    if(!Wire::validPort(Port)){Dispose(Listener);return Problem::Bind;}
+    Match.host(Code,true,Alias);
+    if(InPort!=0)Datagram=Create(false);
     if(Datagram&&!Datagram->Bind(*RoomSocket::Endpoint(Sockets,BindAddr,Wire::Discovery)))Dispose(Datagram);
     TArray<TSharedPtr<FInternetAddr>> Adapters;
     if(!Loopback&&Sockets->GetLocalAdapterAddresses(Adapters)){
@@ -214,7 +217,7 @@ FPrivateLink::Problem FPrivateLink::Dial(const Sand::Custom::Wire::Invite& Invit
     }
     Channels[0]->SetNoDelay();
     Connecting=true;
-    Match.join(Invite.pin);
+    Match.join(Invite.pin,Alias);
     return Problem::None;
 }
 bool FPrivateLink::Search(bool LocalOnly){
