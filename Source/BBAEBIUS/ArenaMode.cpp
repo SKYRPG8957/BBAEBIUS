@@ -3065,17 +3065,25 @@ void AArenaHUD::DrawHUD()
                 Text(TEXT("서 쪽   문"),720,652,12,Gold);
                 Text(TEXT("배비우스, 네 차례다. 문 앞으로."),720,679,17,Paper);
             }
-            if(!G.entry.holding()&&G.distance()>7){
-                FVector2D Mark;
-                if(PlayerOwner->ProjectWorldLocationToScreen(WorldPoint(G.b.p)+FVector(0,0,211),Mark)){
-                    float X=(Mark.X-X0)/S,Y=(Mark.Y-Y0)/S;
-                    for(int D:{-1,1})Line(X+6*D,Y-6,X,Y,Gold,1.8f);
-                }
-            }
             if(!G.entry.holding()){
                 R.Vitals.read(G);
                 using Paint=Sand::DuelVitals::Paint;
                 const bool ChampionBout=G.longStory()&&Sand::storyBoss(G.level);
+                auto& Plate=R.Vitals.plate;
+                bool Projected=false;
+                if(G.distance()>7){
+                    FVector2D Mark,Feet;
+                    const FVector RivalBase=WorldPoint(G.b.p);
+                    if(PlayerOwner->ProjectWorldLocationToScreen(RivalBase+FVector(0,0,211),Mark)){
+                        const float X=float((Mark.X-X0)/S),Y=float((Mark.Y-Y0)/S);
+                        for(int D:{-1,1})Line(X+6*D,Y-6,X,Y,Gold,1.8f);
+                        if(Y<246.f&&PlayerOwner->ProjectWorldLocationToScreen(RivalBase,Feet)){
+                            Plate.avoid(ChampionBout,X,Y,float((Feet.X-X0)/S),float((Feet.Y-Y0)/S));
+                            Projected=true;
+                        }
+                    }
+                }
+                if(!Projected)Plate={};
                 auto Pigment=[](Paint P){return C(P.r,P.g,P.b,P.a);};
                 R.Vitals.draw(ChampionBout,
                     [&](float X,float Y,float DX,float DY,Paint P){Box(X,Y,DX,DY,Pigment(P));},
@@ -3086,11 +3094,11 @@ void AArenaHUD::DrawHUD()
                 if(ChampionBout)for(const auto& RivalPlan:Sand::BossEntrance::roster){
                     if(RivalPlan.level==G.level){Name=RivalPlan.name;break;}
                 }
-                Text(FString(Name),720,37,ChampionBout?21:18,Paper);
+                Text(FString(Name),Plate.center(),37,ChampionBout?21:18,Paper);
                 const TCHAR* Condition=Rival.broken&&!Rival.lost?TEXT("방패 파손"):
                     G.b.gear.weaponBroken?TEXT("무기 파손"):G.b.broken?TEXT("방어 무너짐"):
                     Rival.shield&&Rival.integrity<.32f?TEXT("방패 균열"):nullptr;
-                if(Condition)Text(Condition,720,96,14,Gold);
+                if(Condition)Text(Condition,Plate.center(),96,14,Gold);
                 FString Signs;
                 if(MountCue)Signs+=MountCue;
                 if(A.bleed)Signs+=TEXT("출혈   ");
