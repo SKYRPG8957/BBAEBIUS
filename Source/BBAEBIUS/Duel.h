@@ -8,6 +8,7 @@
 #include "HeadImpactClock.h"
 #include "DirectionInput.h"
 #include "CombatStep.h"
+#include "DuelNerve.h"
 
 namespace Sand {
 constexpr float Tau = 6.283185307f;
@@ -889,6 +890,136 @@ struct Game {
         f.issuedPrimary=kind;f.issuedBoard=f.school;
         f.applyGearDamage();
     }
+    // Temper belongs to the visible duellist. Keep observation independent
+    // of the player's camera, keys and combat random stream.
+    DuelNerve nerve;
+    unsigned seenSelf=0,seenOther=0;
+    int watchedSlot=0;
+    V escapeLine{};
+    void resetNerve(){
+        const int tier=card.ranked()?b.rank:style()+1;
+        nerve.reset(tier,unsigned(level*5)+boutId+unsigned(b.slot)*7u);
+        if(longStory()&&(level==4||level==9||level==11))nerve.temper=DuelNerve::Temper::Hot;
+        seenSelf=b.touchSerial;seenOther=a.touchSerial;watchedSlot=b.slot;
+        escapeLine={};
+    }
+    bool safeStep(V direction,float length)const{
+        const V end=b.p+direction*length;
+        if(card.bridge())return fabsf(end.x)<DeckX-.17f&&fabsf(end.y)<DeckY-.17f;
+        if(end.len()>radius()-.38f)return false;
+        if(entry.enabled){
+            V probe=end;entry.collide(b.p.x,b.p.y,probe.x,probe.y);
+            if((probe-end).len()>.001f)return false;
+        }
+        if(posts&&end.len()>PoleBand-.5f){
+            for(int i=0;i<PoleCount;++i){
+                V offset=posts[i]-b.p;offset.z=0;
+                V gap=offset-direction*cap(dot(offset,direction),0,length);
+                if(dot(gap,gap)<sq(WalkingPost+.16f))return false;
+            }
+        }
+        return true;
+    }
+    void readNerve(float dt,V toward,float range){
+        using M=DuelNerve::Move;
+        if(watchedSlot!=b.slot)resetNerve();
+        if(!field||!playerView||entry.holding()||handOver||a.mounted||b.mounted||
+           b.school==School::Slinger||b.headLost||b.legLost||b.prone()){
+            if(nerve.move!=M::Watch)resetNerve();
+            seenSelf=b.touchSerial;seenOther=a.touchSerial;
+            b.posture.pose.duck=0;b.face=toward;return;
+        }
+        DuelNerve::View v;
+        v.range=range;v.health=b.hp/b.maxHp;v.guard=b.guard*.01f;
+        v.playerHealth=a.hp/a.maxHp;v.breath=b.breath*.01f;
+        v.disarmed=b.severed||b.gear.weaponBroken||b.gear.shieldBroken;
+        v.ready=b.freeToAct()&&!b.charging&&!b.locked&&!b.recoil;
+        v.mobile=!b.knock&&!b.trauma.falling()&&!b.root&&!b.dodge;
+        v.opening=hasOpening(a);v.menace=a.swing>.38f&&range<a.reach()+.27f;
+        if(seenSelf!=b.touchSerial){
+            const auto& h=b.touch(seenSelf=b.touchSerial);
+            v.hit=h.depth;v.deflected=h.parried;
+            v.guardLoad=h.guarded&&!h.parried?h.load:0;
+        }
+        if(seenOther!=a.touchSerial){
+            const auto& h=a.touch(seenOther=a.touchSerial);
+            v.success=h.depth;v.parried=h.parried;
+        }
+        const V away=toward*(-1);
+        const bool fleeing=nerve.move==M::Flee;
+        v.room=safeStep(fleeing?escapeLine:away,fleeing?.94f:.89f);
+        // A sustained guard already has a feint / draw cycle in RivalStudy.
+        if(a.block&&nerve.temper==DuelNerve::Temper::Patient)nerve.challenge=0;
+        const auto before=nerve.move;
+        nerve.step(dt,v);
+        if(before!=nerve.move){
+            if(nerve.move==M::Flee){
+                // Keep a heading for the run. Recomputing it from the player
+                // every tick makes a fleeing actor orbit a chasing player.
+                V angle=(away+toward.right()*(.36f*nerve.side)).unit();
+                escapeLine=safeStep(angle,1.6f)?angle:away;
+            }
+            if(nerve.withholding()||nerve.pushing()){
+                study.feet.cancel();b.parry=0;
+                if(study.feint){study.feint=false;b.charging=0;}
+            }
+            if(nerve.pushing())think=fminf(think,.09f);
+        }
+        if(nerve.move==M::Flee||nerve.move==M::Turn){
+            const V goal=nerve.move==M::Flee?escapeLine:toward;
+            const float turn=atan2f(dot(b.face.right(),goal),dot(b.face,goal));
+            const float angle=cap(turn,-dt*8.4f,dt*8.4f);
+            b.face=(b.face*cosf(angle)+b.face.right()*sinf(angle)).unit();
+        }else b.face=toward;
+        b.posture.pose.duck=nerve.sink();
+    }
+    bool nerveDecision(float dist){
+        using M=DuelNerve::Move;
+        if(nerve.withholding()){
+            const bool guarded=nerve.move==M::GiveGround||(nerve.move==M::Turn&&nerve.age>.30f);
+            b.block=guarded&&b.guard>14&&b.canBlock()&&b.freeToAct();
+            b.parry=0;think=fmaxf(think,.09f);return true;
+        }
+        if(!nerve.pushing())return false;
+        if(!b.freeToAct()||b.locked||b.root||b.trauma.falling())return true;
+        b.block=false;
+        if(think>0||b.cool>0||b.exhaustion()||b.breath<24.f||
+           (b.rank==5&&!hasOpening(a)))return true;
+        const float extra=b.weaponBonus();
+        const bool thrust=nerve.move==M::Riposte||dist>1.79f+extra||
+            b.school==School::Hoplomachus||b.school==School::Retiarius;
+        if(dist>(thrust?2.33f:2.02f)+extra)return true;
+        const int move=thrust?Thrust:(b.canBlock()&&dist<1.41f&&b.move!=Bash?Bash:
+            b.weapon?(b.move==Swing?Smash:Swing):(b.move==Slash?Thrust:Slash));
+        const auto& rules=rankRules(nerve.rank);
+        const float charge=cap(rules.charge+(nerve.burst==1?.08f:-.07f));
+        b.target=b.rank==5||nerve.burst==1?Head:nerve.burst==2&&!a.legLost?Leg:Chest;
+        b.start(move,charge,true);
+        b.finisher=b.rank==5;
+        if(card.ranked()){
+            b.wind=fmaxf(.24f,rules.windup/(1+.13f*card.mastery()))+.075f*charge+
+                .16f*b.trauma.grip+.08f*b.trauma.dizzy;
+            b.swing=b.wind+.38f;b.cool=b.swing+rules.recovery/(1+.2f*card.mastery());
+        }
+        think=b.wind+.12f;nerve.attacked();return true;
+    }
+    V nerveVelocity(V ordinary,float dist)const{
+        using M=DuelNerve::Move;
+        const V side=b.face.right()*float(nerve.side);
+        switch(nerve.move){
+        case M::Flee:return escapeLine*(3.95f*cap(dot(b.face,escapeLine)));
+        case M::GiveGround:case M::Bait:{
+            const float amount=nerve.move==M::Bait?1.52f:b.block?3.35f:2.17f;
+            const V step=b.face*(-amount)+side*.63f;
+            return safeStep(step.unit(),.52f)?step:V{};
+        }
+        case M::Turn:case M::Fold:return {};
+        case M::Riposte:case M::Press:
+            return b.face*cap((dist-meleeSpacing(b)+.18f)*5,0,nerve.move==M::Riposte?3.6f:3.12f)
+                +side*(b.swing?.08f:.47f);
+        default:return ordinary;
+        }
+    }
     Game(){round();}
     void round(){
         ++boutId;hurtHero=hurtRival=roundParries=0;lastContact={};
@@ -932,6 +1063,7 @@ struct Game {
         for(auto& item:debris)item={};
         prepareCard();
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
+        resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
         if(card.teams())for(auto& lane:lanes){
             equipGear(lane.ally,2+unsigned(lane.ally.slot));
@@ -1295,8 +1427,8 @@ struct Game {
                 a.mounted=!a.mounted;mountDelay=.48f;travel={};mount.intent={};
             }
             V line=b.p-a.p;
-            b.face=line.unit()*(-1);
             float dist=line.len();
+            readNerve(dt,line.unit()*(-1),dist);
             if(tap&Focus){
                 if(playerView){trackEnemy();focused=false;}
                 else focused=!focused;
@@ -1383,14 +1515,15 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.block=false;
-            if(!card.ranked() && reading() && !opening){
+            const bool deliberate=nerveDecision(dist);
+            if(!deliberate&&!card.ranked() && reading() && !opening){
                 b.block=true;b.parry=.16f;think=.29f;readCooldown=2.35f;
             }
             if(field&&dist>5&&!card.ranked()){b.block=false;think=.31f;}
-            if(think<=0 && b.freeToAct() && card.ranked()){
+            if(!deliberate && think<=0 && b.freeToAct() && card.ranked()){
                 orbit=rng.roll()<.5f?1.f:-1.f;
                 choose(b,a,dist,think,true);
-            }else if(think<=0 && b.freeToAct()){
+            }else if(!deliberate && think<=0 && b.freeToAct()){
                 orbit=rng.roll()<.5f?1:-1;
                 float chance=style()==2?.44f:style()==3?.16f:.28f;
                 b.block=b.canBlock() && rng.roll()<chance;
@@ -1438,7 +1571,7 @@ struct Game {
                 if(dist>6)Enemy=roundTime<1.15f?1.05f:(style()==3?5.62f:4.39f);
                 if(card.ranked())Enemy=pace(b,dist);
                 float Flank=orbit*(style()==3?1.05f:.52f)*(1-Rush)+sinf(roundTime*1.37f)*.57f*Rush;
-                V Want=b.face*Enemy+b.face.right()*Flank;
+                V Want=nerveVelocity(b.face*Enemy+b.face.right()*Flank,dist);
                 V Delta=Want-drift;
                 drift=drift+Delta.unit()*fminf(Delta.len(),dt*19*climate.traction());
                 if(entry.holding())drift={};
@@ -1483,7 +1616,7 @@ struct Game {
             missile={};
             if(card.teams())for(auto& lane:lanes){lane.ally.interrupt();lane.rival.interrupt();}
             a.interrupt();b.interrupt();a.speed=b.speed=0;
-            a.posture={};b.posture={};
+            a.posture={};b.posture={};resetNerve();
         }
     }
     // A paid visit has already applied its upgrades. Leaving without an
