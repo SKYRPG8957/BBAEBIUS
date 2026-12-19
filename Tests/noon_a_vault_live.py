@@ -15,6 +15,7 @@ def inspect(path):
     assert rows[575]['gate']==4 and rows[634]['gate']==5
     assert rows[770]['rival'] and rows[770]['time']==0 and rows[929]['time']>0
     assert 'voices=273' in s and re.search('cue=(rival|boss|herald)\\.',s)
+    assert "cue=hero.retry" not in s, "fresh opponent was mistaken for a rematch"
     print('Live route passed, bout',int(rows[929]['level']))
 if __name__=='__main__':
     for p in sys.argv[1:]:inspect(p)

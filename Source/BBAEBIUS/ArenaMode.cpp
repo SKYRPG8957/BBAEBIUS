@@ -1537,6 +1537,7 @@ struct FArenaRuntime
             if(Arrival.seal&&Mixer.ready)Mixer.play(31,1,.26f,0,.80f);
             if(!Arrival.active()){
                 if(!Arrival.returning)Boss.bout=Duel.boutId;
+                else Boss.present(Duel); // No intervening Fight frame before the rival card.
                 Director.Fresh=true;Intro=Arrival.returning?0.f:2.4f;
                 Mixer.bed.callFrame=-1;
             }
