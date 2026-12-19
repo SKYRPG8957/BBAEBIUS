@@ -213,7 +213,7 @@ static void invalid(){
     deny(r,0,Action::Weather,3,Error::Invalid);
     deny(r,0,Action::Team,2,Error::Invalid);
     deny(r,1,Action::Ready,2,Error::Invalid);
-    for(unsigned k=unsigned(Action::Limit)+1;k<=255;++k)
+    for(unsigned k=unsigned(Action::Cancel)+1;k<=255;++k)
         deny(r,0,static_cast<Action>(k),0,Error::Invalid);
     for(Action a:{Action::Limit,Action::Kick,Action::Weather,Action::Ban,Action::Start,Action::Return})
         deny(r,1,a,0,Error::Denied);
@@ -279,7 +279,23 @@ static void mixed(){
     std::printf("100000 mixed steps: %d starts, %d cancelled, %d results, %d requests safely rejected\n",
                 starts,cancelled,results,rejected);
 }
+static void synchronizeLoad(){
+    Room r;r.open(true);add(r,1);add(r,2);ready(r);
+    assert(r.apply(0,Action::Start)==Error::Ok&&r.stage==Stage::Loading);
+    r.tick(90);
+    assert(r.apply(0,Action::Prepared)==Error::Ok&&r.stage==Stage::Loading);
+    assert(r.apply(2,Action::Prepared)==Error::Ok&&r.stage==Stage::Loading);
+    deny(r,2,Action::Cancel,0,Error::Denied);
+    deny(r,0,Action::Weather,2,Error::Busy);
+    assert(r.apply(1,Action::Prepared)==Error::Ok&&r.stage==Stage::Countdown);
+    r.tick(2.9f);assert(r.stage==Stage::Countdown);
+    assert(r.apply(0,Action::Cancel)==Error::Ok&&r.stage==Stage::Lobby&&!r.seats[1].ready);
+    ready(r);r.apply(0,Action::Start);
+    assert(r.stage==Stage::Loading);
+    r.leave(2);assert(r.stage==Stage::Lobby&&!r.seats[1].ready);
+}
 int main(){
+    synchronizeLoad();
     capacity();rules();transitions();invalid();mixed();
     std::puts("PASS private room: limits 1..10, 10v10 and 10v1, all ban orders, 11 tick rates, permissions, leave, return and invalid input");
 }

@@ -5,8 +5,8 @@ namespace Sand::Custom {
 inline constexpr int MaxPlayers=20, TeamSize=10, WeaponCount=3;
 static_assert(MaxPlayers==2*TeamSize);
 
-enum class Stage:unsigned char {Lobby,Countdown,Playing,Results};
-enum class Action:unsigned char {Team,Weapon,Ready,Weather,Ban,Start,Return,Kick,Limit};
+enum class Stage:unsigned char {Lobby,Countdown,Playing,Results,Loading};
+enum class Action:unsigned char {Team,Weapon,Ready,Weather,Ban,Start,Return,Kick,Limit,Prepared,Cancel};
 enum class Error:unsigned char {Ok,Full,Busy,Denied,Invalid,TeamFull,Banned,LastWeapon,NotReady,EmptyTeam,Unbalanced};
 
 struct Seat {
@@ -22,9 +22,10 @@ struct Room {
     int weather=0,limit=TeamSize,winner=-1;
     unsigned bans=0,round=0;
     float countdown=0;
+    bool waitForPlayers=false;
 
-    void open(){
-        *this=Room{};
+    void open(bool synchronize=false){
+        *this=Room{};waitForPlayers=synchronize;
         seats[0].present=true;
     }
     int count(int team)const{
@@ -65,10 +66,24 @@ struct Room {
         return Error::Ok;
     }
     Error apply(int actor,Action what,int value=0){
-        if(!occupied(actor)||static_cast<unsigned>(what)>static_cast<unsigned>(Action::Limit))
+        if(!occupied(actor)||static_cast<unsigned>(what)>static_cast<unsigned>(Action::Cancel))
             return Error::Invalid;
+        if(what==Action::Prepared){
+            if(stage!=Stage::Loading)return Error::Busy;
+            if(value!=0)return Error::Invalid;
+            seats[actor].ready=true;
+            for(const auto& s:seats)if(s.present&&!s.ready)return Error::Ok;
+            seats[0].ready=false;
+            stage=Stage::Countdown;countdown=3;
+            return Error::Ok;
+        }
         if(actor!=0&&what!=Action::Team&&what!=Action::Weapon&&what!=Action::Ready)
             return Error::Denied;
+        if(what==Action::Cancel){
+            if(stage!=Stage::Loading&&stage!=Stage::Countdown)return Error::Busy;
+            if(value!=0)return Error::Invalid;
+            lobby();return Error::Ok;
+        }
         if(what==Action::Return){
             if(stage!=Stage::Results)return Error::Busy;
             if(value!=0)return Error::Invalid;
@@ -123,8 +138,8 @@ struct Room {
             if(value!=0)return Error::Invalid;
             const Error state=canStart();
             if(state!=Error::Ok)return state;
-            stage=Stage::Countdown;
-            countdown=3.f;
+            if(waitForPlayers){stage=Stage::Loading;clearReady();}
+            else{stage=Stage::Countdown;countdown=3.f;}
             break;
         }
         default:return Error::Invalid;
@@ -135,7 +150,7 @@ struct Room {
         if(!occupied(slot))return;
         if(!slot){*this=Room{};return;}
         seats[slot]={};
-        if(stage==Stage::Countdown)lobby();
+        if(stage==Stage::Countdown||stage==Stage::Loading)lobby();
         // In play, only the simulation decides a win or simultaneous draw.
     }
     void tick(float dt){
