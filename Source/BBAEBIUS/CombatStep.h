@@ -12,10 +12,18 @@ struct CombatStep {
     struct Pose {
         float duck=0,slide=0,jump=0,land=0;
         bool right=false;
+        float cower=0;
+        // Fold uses the existing planted crouch. Knees soften first, then the
+        // pelvis settles back onto the heels. Keep a small breath in the hold.
+        void fold(float sink,float age){
+            duck=sink;
+            const float breath=sink>0?std::sin(2.2f*age):0.f;
+            cower=sink*sink*(1.f-.06f*breath*breath);
+        }
         float bend()const{return duck+land;}
-        float drop()const{return 32.f*duck+53.f*slide+15.f*land;}
-        float back()const{return -9.f*duck-12.f*slide-4.f*land;}
-        float lean()const{return .26f*duck+.19f*slide+.14f*land;}
+        float drop()const{return 32.f*duck+53.f*slide+15.f*land+22.f*cower;}
+        float back()const{return -9.f*duck-12.f*slide-4.f*land-8.f*cower;}
+        float lean()const{return .26f*duck+.19f*slide+.14f*land+.23f*cower;}
         float lift(int foot)const{return jump*(foot==int(right)?25.f:12.f);}
         float reach(int foot)const{
             return slide*(foot==int(right)?52.f:-10.f)+jump*(foot==int(right)?16.f:-13.f);
@@ -80,6 +88,7 @@ struct CombatStep {
         const float d=std::isfinite(dt)?std::fmax(0.f,std::fmin(dt,.1f)):0;
         duck=available?saturate(duck+(hold?d/.18f:-d/.16f)):0;
         raw=out.low;
+        pose.cower=0;
         pose.right=lead;
         pose.slide=landed||!available?0:ease(raw);
         pose.land=landed&&available?ease(raw/.42f):0;
