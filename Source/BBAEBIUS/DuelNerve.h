@@ -68,9 +68,10 @@ struct DuelNerve {
         // manufacture a charge when float positions round to one point.
         if(lastRange>=0)closing+=(std::fmax(-8.f,std::fmin(8.f,(lastRange-v.range)/dt))-closing)*sat(dt*9.f);
         lastRange=v.range;
+        const float priorDelay=delay,priorFear=fear,calmRate=cautious?.052f:.082f;
         age+=dt;
         quiet=decay(quiet,dt);recent=decay(recent,dt);delay=decay(delay,dt);breather=decay(breather,dt);
-        fear=decay(fear,dt*(cautious?.052f:.082f));
+        fear=decay(fear,dt*calmRate);
         heat=decay(heat,.11f*dt);
         if(danger){
             recent=2.8f;
@@ -80,7 +81,8 @@ struct DuelNerve {
             heat=sat(heat+(hot?.44f:-.32f)*v.hit);
             delay=rank>=4?.105f:.19f;
         }
-        if(v.success>0||v.deflected){
+        const bool success=v.success>0||v.deflected;
+        if(success){
             heat=sat(heat+.29f+.44f*v.success+.19f*v.deflected);
             fear=decay(fear,.35f);
         }
@@ -114,7 +116,11 @@ struct DuelNerve {
         if(!v.ready||delay>0)return;
         // Exhausted, wounded novices can lose their nerve once. They remain
         // alive and vulnerable. The usual hit, collapse and KO rules still win.
-        const float stress=fear+.34f*sat(1-v.health)+.26f*sat(1-v.breath*2);
+        // Sample fear when the reaction delay expired, not at the end of
+        // the frame that crossed it. The clock still advances by the full
+        // step. A fresh success or deflection must retain its calming effect.
+        const float pressure=priorDelay>0&&!success?decay(priorFear,priorDelay*calmRate):fear;
+        const float stress=pressure+.34f*sat(1-v.health)+.26f*sat(1-v.breath*2);
         if(!folded&&rank<4&&recent>0&&v.range<4.8f&&
            (v.health<(rank==1?.34f:.22f)||(v.disarmed&&v.health<.44f))&&
            stress>(rank==1?.77f:1.01f)){
