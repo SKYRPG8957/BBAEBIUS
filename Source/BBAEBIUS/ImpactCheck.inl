@@ -60,7 +60,7 @@ void NerveView(int Test,int Frame,FVector& Eye,FVector& Aim,float& Lens,FPostPro
     const float Wider=FMath::Clamp((Distance-1.75f)/4.5f,0.f,1.f);
     const float FocusRival=Test==1?.52f+.36f*Sink:Test==0?.54f+.16f*Wider:.5f;
     Aim=FMath::Lerp(Lead,Other,double(FocusRival))+FVector(0,0,98.-27.*Sink);
-    Eye=Aim+FVector(-110.-47.*Wider,397.+308.*Wider-91.*Sink,34.+60.*Wider-4.*Sink);
+    Eye=Aim+FVector(-110.-47.*Wider,Test==1?-397.+57.*Sink:397.+308.*Wider,34.+60.*Wider-4.*Sink);
     Lens=58-7*Sink;
     Post.DepthOfFieldFstop=8;
     Post.DepthOfFieldFocalDistance=(Aim-Eye).Length();
@@ -77,7 +77,7 @@ void NerveView(int Test,int Frame,FVector& Eye,FVector& Aim,float& Lens,FPostPro
     if(Frame!=ImpactFrames-1)return;
     const auto Was=[&](N M){return bool(R.Seen&(1u<<int(M)));};
     const bool Pass=Test==0?R.Hits>0&&Was(N::Flee)&&R.Turn<-.75f&&R.Far>4.3f&&Distance<R.Far-.35f:
-        Test==1?R.Hits>0&&Was(N::Fold)&&R.Low>120&&R.Lowest>0&&R.Lowest<83&&!R.Illegal&&MoveNow!=N::Fold:
+        Test==1?R.Hits>0&&Was(N::Fold)&&R.Low>120&&R.Lowest>0&&R.Lowest<52&&!R.Illegal&&MoveNow!=N::Fold:
         Test==2?Was(N::Press)&&R.Attacks>=2&&R.Hits>0:
         Test==3?Was(N::GiveGround)&&F.hp==F.maxHp&&R.Far>2.35f:
         Was(N::Bait)&&Was(N::Riposte)&&R.Hits>0;

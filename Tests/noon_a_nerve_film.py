@@ -12,14 +12,14 @@ def check(log: Path, film=None):
     for row, moves in zip(rows, [(2, 4), (3, 4), (5,), (1,), (6, 7)]):
         assert all(int(row[1]) & (1 << move) for move in moves)
     assert float(rows[0][4]) > 4.3 and float(rows[0][5]) < -.75
-    assert int(rows[1][6]) > 120 and 0 < float(rows[1][7]) < 83
+    assert int(rows[1][6]) > 120 and 0 < float(rows[1][7]) < 52
     assert int(rows[2][3]) >= 2
     track = re.findall(r"NERVE_FRAME case=1 frame=(\d+) move=(\d+) hp=([\d.]+) separation=[\d.]+ hip=([-\d.]+) sink=([\d.]+)", text)
     assert len(track) >= 24 and all(float(x[2]) > 0 for x in track)
     start = float(track[0][3])
     low = [float(x[3]) for x in track if x[1] == "3" and float(x[4]) > .95]
-    assert len(low) >= 8 and min(low) > 0 and start - max(low) > 15, (start, low)
-    assert float(track[-1][3]) > min(low) + 15
+    assert len(low) >= 8 and min(low) > 0 and start - min(low) > 33 and start - max(low) > 15, (start, low)
+    assert float(track[-1][3]) > min(low) + 33
     if film:
         where = Path(film)
         assert sorted(p.name for p in where.glob("*.png")) == [f"{n:04d}.png" for n in range(540)]
