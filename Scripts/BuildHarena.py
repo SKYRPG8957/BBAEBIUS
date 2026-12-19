@@ -289,7 +289,9 @@ def locks():
         return float3(.0093,.0056,.0037)*tone;
         """, mp.MP_BASE_COLOR, out.CMOT_FLOAT3, -120)
     custom(mat, pins, """
-        return lerp(.61,.48,Wet)+(Seed-.5)*.103;
+        // Broaden the crown highlight, fading back to the original finish at the tips.
+        float crown=1.-smoothstep(.59,.88,Along);
+        return lerp(.61,.48,Wet)+(Seed-.5)*.103+.25*crown;
         """, mp.MP_ROUGHNESS, out.CMOT_FLOAT1, 120)
     custom(mat, pins, """
         return .052+.05*Seed+.047*Wet;
