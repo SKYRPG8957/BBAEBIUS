@@ -3,6 +3,11 @@
 #include <type_traits>
 
 namespace Sand {
+// Release the combat-ready arm IK as the knees give way. Keep the underlying
+// idle take, grip and ground clearance. Breath must not re-raise the board.
+inline float cowerCarry(const CombatStep::Pose& pose,float ready){
+    return pose.cower>0?ready*(1.f-pose.duck):ready;
+}
 // The existing Littoral41 takes have a loading pose and a planted finish.
 // Keep the proxy on the fighter's motion clock even after immunity expires.
 struct EvadeBlend {
@@ -1006,7 +1011,8 @@ struct FPerformer {
         // The shield-side solve independently checks the missing limb.
         const float Ready=(!Title&&Act<=Run&&!F.block&&!Leg&&!F.prone()&&(!Extra||!Arm))?
             (Act==Idle?.85f:Act==Walk?.61f:Act==Jog?.54f:.48f):0;
-        Pose->Stride=FMath::FInterpConstantTo(Pose->Stride,F.mounted&&Act==Idle?1.f:Ready,Dt,Act>=Cut||ShieldStep.moving?15:5);
+        const float CarryReady=F.mounted&&Act==Idle?1.f:Sand::cowerCarry(F.posture.pose,Ready);
+        Pose->Stride=FMath::FInterpConstantTo(Pose->Stride,CarryReady,Dt,Act>=Cut||ShieldStep.moving?15:5);
         const bool Brace=!Arm && (F.block || F.recoil>.02f || (F.move==Bash && F.swing>.27f));
         const float LiftTarget=F.block?(F.guardZone==Sand::Head?19.f:F.guardZone==Sand::Leg?-44.f:0.f):0.f;
         Pose->GuardLift=FMath::FInterpConstantTo(Pose->GuardLift,LiftTarget,Dt,210.f);
