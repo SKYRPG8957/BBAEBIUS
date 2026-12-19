@@ -269,7 +269,7 @@ struct Visit {
         const auto stand=walkView();
         if(resting())return restView();
         if(stage==Explore&&rackPan>0)
-            return stand.toward(View::look({rackX,-1.025f,2.29f},{rackX,-2.32f,2.42f}),ease(rackPan));
+            return stand.toward(View::look({rackX,-.49f,2.31f},{rackX,-2.32f,2.34f}),ease(rackPan));
         if(stage==Depart){
             const V near=position+Up*1.59f;
             // Iron ring on Exit.at(-.4,1.142) in ArmorerRoom.

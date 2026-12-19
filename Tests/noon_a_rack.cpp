@@ -37,6 +37,13 @@ int main(){
         tick(Left);tick(Left);assert(v.rackId==Armorer::Mace);
         tick(Shove);wait();assert(p.mace&&v.cue==Visit::Quiet);
         assert(fabsf(v.eye().x-Visit::peg(v.rackId))<.001f);
+        // The entire mace and blade must fit between caption and inventory label.
+        const auto camera=v.view();
+        assert(camera.eye.y+2.32f>1.78f&&camera.forward().y<-.99f);
+        for(float tip:{1.78f,2.90f}){
+            const float slope=(tip-camera.eye.z)/(camera.eye.y+2.32f);
+            assert(fabsf(slope-camera.forward().z)<.33f);
+        }
         tick(0,-1);tick(ContinueRun);assert(!p.mace&&p.weapon==Armorer::Sword);
         tick(0,-1);tick(Shove);assert(v.rackId==Armorer::Shield&&p.weapon==Armorer::Sword);
         tick(Left);tick(Shove);assert(v.rackId==Armorer::Cuirass&&p.weapon==Armorer::Sword);
