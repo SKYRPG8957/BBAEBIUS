@@ -12,13 +12,17 @@ using Room=S::Space;
 using ShopView=Shop::Visit;
 static std::vector<unsigned char> fixture(){
     std::vector<unsigned char> b={'B','V','O','1',128,187,0,0,0,0,0,0,0,0,0,0};
-    unsigned n=0;
+    unsigned n=0,total=0;
     auto put=[&](size_t p,unsigned v,int width=4){for(int k=0;k<width;++k)b.at(p+k)=(v>>(k*8))&255;};
     auto add=[&](int id,const std::string& key){
         const auto p=b.size();b.resize(p+22);
-        put(p,id);put(p+4,89);put(p+12,800);put(p+16,unsigned(key.size()),2);
-        b.insert(b.end(),key.begin(),key.end());b.insert(b.end(),1600,13);
-        put(8,++n);put(12,n*800);
+        const unsigned frames=id==420?135000:id==421?69500:id>=440?112000:800;
+        put(p,id);put(p+4,89);put(p+12,frames);put(p+16,unsigned(key.size()),2);
+        put(p+20,id>=420?1:0,2);
+        b.insert(b.end(),key.begin(),key.end());
+        if(id>=420)b.push_back('x'); // Synthetic subtitle, no team recordings.
+        b.insert(b.end(),frames*2,13);
+        put(8,++n);total+=frames;put(12,total);
     };
     add(402,"intro.king");add(403,"intro.oath");add(404,"gate.call");
     for(int i=410;i<=413;++i)add(i,"king.urge");
@@ -28,6 +32,63 @@ static std::vector<unsigned char> fixture(){
     }
     for(int n:{1,2,5,11,12,22,32,35,45})add(450+n,"shop.short."+std::to_string(n));
     return b;
+}
+
+// Walk to the counter as soon as the room opens. Browse while the seller
+// speaks, try an unaffordable item, then buy another without waiting.
+static void counter(const std::vector<unsigned char>& bank,int hz){
+    Game g;g.field=g.playerView=g.extendedStory=true;g.series=Series::Story;g.round();
+    S s;assert(s.voices.load(bank.data(),bank.size()));
+    s.begin(g,Room::Fight,false,false,90,100);
+    g.phase=Reward;g.wait=4;g.purse.settle(g.boutId,1,false);
+    ShopView v;v.begin(g,0);v.enterRoom(g);v.openCatalog(g);
+    auto tick=[&](int keys=0){
+        v.advance(g,1.f/hz,keys);
+        s.begin(g,Room::Lodge,false,false,90,100);s.merchant(v,&g.purse);
+        s.voices.mix(nullptr,48000/hz);
+    };
+    auto id=[&](){return s.voices.caption().id;};
+    auto awaitCue=[&](unsigned previous,unsigned target){
+        for(int i=0;i<12*hz&&id()!=target;++i){
+            assert(!id()||id()==previous);tick();
+        }
+        assert(id()==target&&!s.voices.caption().text.empty());
+    };
+    tick();assert(id()==420);
+    for(int n=0;!v.atCounter();++n){assert(n<hz);tick(Forward);}
+    const auto arriving=s.voices.caption();
+    tick(Shove);assert(v.stage==ShopView::Approach);
+    for(int n=0;v.stage==ShopView::Approach;++n){assert(n<hz);tick();}
+    tick(Two);
+    assert(v.stage==ShopView::Exchange&&id()==420&&s.voices.caption().remaining<arriving.remaining);
+    awaitCue(420,421);
+    const auto question=s.voices.caption();
+    s.begin(g,Room::Lodge,true,false,90,100);s.merchant(v,&g.purse);s.mix(nullptr,48000,false);
+    assert(id()==421&&s.voices.caption().remaining==question.remaining);
+    tick(Aim);tick();tick(Two);
+    assert(v.stage==ShopView::Exchange&&id()==421&&s.voices.caption().remaining<question.remaining);
+    awaitCue(421,435);
+    assert(v.display==Armorer::Spear&&v.stage==ShopView::Inspect);
+    tick(Shove);assert(id()==485&&g.purse.gold==100&&!v.sold);
+    for(int repeat=0;repeat<4;++repeat){
+        auto prior=s.voices.caption();
+        for(int i=0;i<hz/5;++i)tick();
+        tick(Shove);
+        auto after=s.voices.caption();
+        assert(after.id==485&&after.text==prior.text&&after.remaining<prior.remaining);
+        assert(g.purse.gold==100&&!g.purse.boughtBout);
+    }
+    tick(Aim);assert(!id()); // The previous shortfall no longer applies.
+    awaitCue(0,430);tick(Shove);
+    assert(v.sold&&g.purse.gold==15&&id()==440&&!s.voices.caption().text.empty());
+    assert(!s.askPending&&!s.pitchPending);
+    for(int n=0;n<3*hz;++n){
+        tick(n%2?Shove:0);
+        assert(!id()||id()==440);
+        assert(g.purse.tier(Armorer::Sword)==1&&g.purse.gold==15);
+    }
+    assert(!id()&&v.stage==ShopView::Explore);
+    std::printf("%d Hz arrival, question, browsing, repeated refusal and single receipt OK\n",hz);
 }
 int main(int argc,char** argv){
     auto b=fixture();
@@ -75,9 +136,16 @@ int main(int argc,char** argv){
         ShopView v;v.display=Armorer::Mace;v.cue=ShopView::Refuse;v.stage=ShopView::Inspect;
         const int cash=g.purse.gold=g.purse.price(v.display)-n;
         s.merchant(v,&g.purse);
-        if(n&&n!=3)expect(450+n);else assert(s.voices.caption().id<450);
+        if(n&&n!=3){
+            expect(450+n);s.voices.mix(nullptr,400);
+            const auto left=s.voices.caption().remaining;
+            s.merchant(v,&g.purse);expect(450+n);
+            assert(s.voices.caption().remaining==left);
+            finish();s.merchant(v,&g.purse);expect(450+n);
+        }else assert(s.voices.caption().id<450);
         assert(g.purse.gold==cash);
     }
     assert(heard.size()==28);
+    for(int hz:{30,60,120})counter(b,hz);
     printf("28 new cues including 5 wares, 5 purchases, 9 exact deficits and 4 royal alternates OK\n");
 }

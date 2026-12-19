@@ -276,16 +276,22 @@ struct SceneVoices : ArenaBus {
         lastShop=int(v.stage);
         if(purse&&v.stage==ShopVisit::Explore&&changed&&v.guide().target==ShopVisit::Guide::Arrive)
             line("shop.arrive",true);
+        // These lines apply to the visit, independent of the selected item.
+        // Let their audio and subtitle finish while the player browses.
+        const auto speaking=voices.caption().event;
+        const bool welcome=speaking=="shop.arrive"||speaking=="shop.greet"||
+            speaking=="shop.origin"||speaking=="shop.written"||speaking=="shop.ask";
         if(v.stage==ShopVisit::Approach&&changed){
             askPending=pitchPending=purse!=nullptr;shownItem=v.display;
             ++merchantVisits;
             const auto greeting=merchantVisits>1?"shop.written":lastMatch==1?"shop.origin":"shop.greet";
-            if(!line(greeting,true))line("shop.greet",true);
+            if(!welcome&&!line(greeting,true))line("shop.greet",true);
             visitNext=v.age+4.2f;
         }
-        if(v.stage==ShopVisit::Withdraw&&v.sold&&voices.caption().event.substr(0,10)=="shop.sale.")return;
+        if(v.stage==ShopVisit::Withdraw&&v.sold&&
+           (speaking=="shop.sale"||speaking.substr(0,10)=="shop.sale."))return;
         if(v.stage==ShopVisit::Withdraw||v.stage==ShopVisit::Depart){
-            voices.stop();return;
+            askPending=pitchPending=false;voices.stop();return;
         }
         if(v.resting()){
             if(changed&&v.stage==ShopVisit::Recline){
@@ -296,15 +302,17 @@ struct SceneVoices : ArenaBus {
         const bool valid=purse&&Armorer::item(v.display);
         if(v.cue==ShopVisit::Coins&&!sold){
             static constexpr const char* sale[]={"shop.sale.0","shop.sale.1","shop.sale.2","","shop.sale.4","shop.sale.5"};
-            voices.stop();sold=true;
+            // Never defer the confirmation or speak a stale offer after payment.
+            askPending=pitchPending=false;voices.stop();sold=true;
             if(!valid||!line(sale[v.display],true))line("shop.sale",true);
             return;
         }
         if(purse&&v.stage==ShopVisit::Exchange){
-            voices.stop();pitchPending=true;askPending=false;return;
+            if(!welcome)voices.stop();
+            pitchPending=true;return;
         }
         if(v.cue==ShopVisit::Refuse&&v.stage==ShopVisit::Inspect){
-            voices.stop();askPending=pitchPending=false;
+            askPending=pitchPending=false;shownItem=v.display;
             const int need=purse&&valid?purse->price(v.display)-purse->gold:0;
             const char* key=nullptr;
             switch(need){
@@ -318,6 +326,9 @@ struct SceneVoices : ArenaBus {
                 case 35:key="shop.short.35";break;
                 case 45:key="shop.short.45";break;
             }
+            // Repeated interact taps refresh the UI, not the same recording.
+            if(speaking==(key?key:"shop.insufficient"))return;
+            voices.stop();
             if(!key||!line(key,true))line("shop.insufficient",true);
             return;
         }
