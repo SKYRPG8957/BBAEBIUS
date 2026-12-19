@@ -54,6 +54,8 @@ int main(int argc,char** argv){
         printf("suite=%d peak=%d voices=%d\n",int(cue),loud,a.peakVoices);
     }
     if(demo)std::fclose(demo);
+    a.reset(3);b.reset(3);
+    assert(render(a,Cue::Challenge,2*Bar,241)!=render(b,Cue::Boss,2*Bar,241));
     for(auto cue:{Cue::TitlePage,Cue::Court,Cue::Procession,Cue::Challenge,Cue::Duel,Cue::Victory,
                   Cue::Armory,Cue::Procession,Cue::Boss,Cue::Lament,Cue::TitlePage}){
         render(a,cue,Bar+511,512);

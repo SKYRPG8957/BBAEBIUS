@@ -351,8 +351,8 @@ struct BattleScore {
         static constexpr int walk[]={4,5,7,6,4,1,6,7,8,10,11,9,4,6,14,7};
         const bool hearth=scene==Scene::Armory;
         const bool oath=scene==Scene::Court;
-        const bool challenge=scene==Scene::Challenge;
-        const bool step=scene==Scene::Procession||challenge;
+        const bool bossCall=scene==Scene::Challenge;
+        const bool step=scene==Scene::Procession||bossCall;
         const bool end=scene==Scene::Summit||scene==Scene::Lament;
         const int i=int(bar%16);
         if(end&&(scene==Scene::Lament?bar>=4:bar>=11))return;
@@ -361,7 +361,7 @@ struct BattleScore {
         const int index=hearth?lodge[i]:step?walk[i]:scene==Scene::Lament?14-(i==1?3:0):
                         scene==Scene::Summit&&i>=9?i+5:i;
         const auto& r=page[index];
-        const float level=end?.52f:oath?.46f:hearth?.70f:challenge?.92f:step?.66f:1.f;
+        const float level=end?.52f:oath?.46f:hearth?.70f:bossCall?.92f:step?.66f:1.f;
         const bool answer=(bar/16)%2!=0;
         auto play=[&](Part instrument,int key,int onset,int hold,float gain,float pan){
             if(key>0)strike(instrument,key,onset,hold,gain*level,pan);
@@ -369,11 +369,11 @@ struct BattleScore {
         const bool rest=i%4==3;
         if(!hearth||!(i&1))play(Bass,r.bass,0,rest?7:11,.129f,-.13f);
         if(step){
-            play(Kettle,r.bass+12,0,4,challenge?.204f:.137f,.07f);
+            play(Kettle,r.bass+12,0,4,bossCall?.204f:.137f,.07f);
             play(ShortBow,r.bass+12,0,3,.153f,-.33f);
             play(ShortBow,r.fifth,6,2,.108f,-.18f);
             if(!rest)play(ShortBow,r.third,9,2,.082f,.14f);
-            if(challenge){
+            if(bossCall){
                 play(Tenor,42,5,3,.109f,.39f);
                 play(Hide,39,8,3,.135f,-.36f);
                 play(Viola,r.a,1,7,.142f,.25f);
