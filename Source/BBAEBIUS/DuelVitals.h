@@ -28,7 +28,36 @@ struct DuelVitals {
             return hp+fmaxf(0,echo-hp)*(1-k*k*(3-2*k));
         }
     } player,rival;
+    // Work in the same 1440 x 810 reference canvas as the health, guard
+    // and name. The projected marker and feet bound one distant opponent.
+    struct Nameplate {
+        int side=0;
+        float shift=0;
+        float center()const{return 720.f+side*440.f*shift;}
+        float span(bool boss)const{return boss?478.f-152.f*shift:354.f-66.f*shift;}
+        void avoid(bool boss,float x,float y,float feetX,float feetY){
+            if(!std::isfinite(x)||!std::isfinite(y)||!std::isfinite(feetX)||!std::isfinite(feetY)){
+                *this={};return;
+            }
+            const float reach=cap(fabsf(feetY-y)*.41f,26.f,148.f);
+            const float l=fminf(x,feetX)-reach,r=fmaxf(x,feetX)+reach;
+            const float top=fminf(y,feetY)-10.f,bottom=fmaxf(y,feetY)+4.f;
+            // Ease out of the centre before the silhouette touches the
+            // status line. Include metal tips and the champion ornament.
+            const float edge=boss?316.f:228.f;
+            const auto ease=[](float u){const float t=cap(u);return t*t*(3.f-2.f*t);};
+            shift=ease((236.f-top)/120.f)*ease((bottom+48.f)/60.f)*
+                  ease((r-720.f+edge+96.f)/96.f)*ease((720.f+edge-l+96.f)/96.f);
+            if(shift<=0){*this={};return;}
+            // A docked crest spans at most 474 units. Keep the chosen side
+            // as the target crosses the middle or the camera swaps shoulders.
+            if(!side)side=x<720.f?1:-1;
+            if(side>0&&r>908.f)side=-1;
+            else if(side<0&&l<532.f)side=1;
+        }
+    } plate;
     void read(const Game& g){
+        if(rival.bout!=g.boutId||rival.slot!=g.b.slot||g.time<rival.clock)plate={};
         player.read(g.a,g.boutId,g.time);rival.read(g.b,g.boutId,g.time);
     }
     using Paint=VitalsPaint;
@@ -62,7 +91,7 @@ struct DuelVitals {
     }
     template<class Rect,class Stroke>
     void draw(bool boss,Rect box,Stroke line)const{
-        const float span=boss?478.f:354.f,left=720-span*.5f;
+        const float span=plate.span(boss),left=plate.center()-span*.5f;
         // A narrow value wash protects the lettering against bright sky.
         for(int j=0;j<12;++j){
             float t=1.f-j/12.f;
@@ -74,7 +103,7 @@ struct DuelVitals {
             if(rival.guard>0)box(left+4,76,(span-8)*rival.guard,2,Honey);
         }
         for(int sign:{-1,1}){
-            const float a=720+sign*span*.5f;
+            const float a=plate.center()+sign*span*.5f;
             const float x=a+sign*19;
             line(x+sign*6,66,x+sign*(boss?55.f:29.f),66,Black,3);
             line(x+sign*6,65,x+sign*(boss?55.f:29.f),65,LightEdge,1);
