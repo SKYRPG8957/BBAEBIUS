@@ -116,7 +116,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         }
         Paint(Art::Pin,329,95,22,22);
         Lit(TEXT("BBAEBIUS"),Mid,210,60,GoldLeaf,484);
-        Lit(TEXT("배 민 우 의    콜 로 세 움"),Mid,278,18,Ivory,380);
+        Lit(TEXT("배 비 우 스 의    콜 로 세 움"),Mid,278,18,Ivory,380);
         Rule(339,241,0);
         const int Selected=G.series==Sand::Series::Story?0:G.series==Sand::Series::Infinite?1:2;
         const TCHAR* Modes[]={TEXT("스토리 시작"),TEXT("무한 도전"),TEXT("고전 결투")};
