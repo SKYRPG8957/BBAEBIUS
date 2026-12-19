@@ -580,7 +580,8 @@ struct FArenaRuntime
     Sand::StoryEpilogue::LastMotion LastFall;
     bool ShowEpilogue=false;
 #if !UE_BUILD_SHIPPING
-    const bool NoonCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaNoonCheck"));
+#include "VaultCheck.inl"
+    const bool NoonCheck=VaultCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaNoonCheck"));
     int NoonFrame=0;
 #else
     static constexpr bool NoonCheck=false;
@@ -1397,7 +1398,8 @@ struct FArenaRuntime
         if(TeamTest&&!Arrival.active()){Dt=1.f/60;TeamInput(PC);}
 #endif
 #if !UE_BUILD_SHIPPING
-        if(NoonCheck){
+        if(VaultCheck){Dt=1.f/30;VisitCheck(++NoonFrame);}
+        else if(NoonCheck){
             Dt=1.f/30;
             const int N=++NoonFrame;
             auto Round=[&](int Bout){
@@ -1501,7 +1503,7 @@ struct FArenaRuntime
                 const auto Start=Outcome.take(Duel);
                 if(Start.started())ShowEpilogue=Start.grandmother||Start.phase==Sand::Champion;
                 if(ShowEpilogue&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::Enter)))ShowEpilogue=false;
-                if(Duel.a.hp>0&&Duel.b.hp>0)Boss.begin(Duel,false);
+                if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
             }
             if((Curtain.active()||Boss.active())&&!Paused){
                 BlockedButtons=Keys;Duel.clearAudioEvents();
@@ -1527,14 +1529,15 @@ struct FArenaRuntime
             BlockedButtons=Keys;
             if(Press(EKeys::M))SoundToggle();
             if(Press(EKeys::P)||Press(EKeys::Escape))Paused=!Paused;
-            if(!TeamTest&&Probe.Frame<0&&!FApp::HasFocus())Paused=true;
+            if(!TeamTest&&!NoonCheck&&Probe.Frame<0&&!FApp::HasFocus())Paused=true;
             if(Paused)return;
             Clock+=Dt;
             Arrival.advance(Duel,FMath::Clamp(Dt,0.f,.12f),Press(EKeys::Enter));
             if(Arrival.horn)Mixer.bed.signal();
             if(Arrival.seal&&Mixer.ready)Mixer.play(31,1,.26f,0,.80f);
             if(!Arrival.active()){
-                Director.Fresh=true;Intro=2.4f;
+                if(!Arrival.returning)Boss.bout=Duel.boutId;
+                Director.Fresh=true;Intro=Arrival.returning?0.f:2.4f;
                 Mixer.bed.callFrame=-1;
             }
             return;
@@ -1661,6 +1664,7 @@ struct FArenaRuntime
             int Wheel=int(Press(EKeys::MouseScrollDown))-int(Press(EKeys::MouseScrollUp));
 #if !UE_BUILD_SHIPPING
             if(ShopTest){Turn=ShopTurn;Pitch=0;Wheel=0;}
+            if(VaultCheck){Keys=RackKeys(NoonFrame,Turn);Pitch=0;Wheel=0;}
 #endif
             if(InArmory())Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel);
             else if(!Verify&&Duel.wait>.55f&&(Keys&Sand::ContinueRun)){
@@ -1700,7 +1704,7 @@ struct FArenaRuntime
         if(Leaving&&Duel.leaveArmory()){
             if(Duel.extendedStory)Sand::Shop::fitPlayer(Duel);
             BlockedButtons|=PressedHere;
-            ReturnFade=.36f;
+            ReturnFade=Duel.extendedStory&&Arrival.revisit(Duel)?0.f:.36f;
         }
         Rhythm.step(Duel,Dt);
         if(!Verify && !InputTest){
@@ -1787,24 +1791,26 @@ struct FArenaRuntime
         const bool TripMovie=TripFilm&&CheckFrame>0&&CheckFrame<=2*FTripReview::Span;
         const bool FilmMix=ContactFilm&&ContactFrame>0&&!PoleDone&&!SurfaceDone&&
             ProofAudio.Num()==(ContactFrame-1)*3200;
-        if(TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix){
+        const bool VaultMovie=VaultFilm&&NoonFrame>=1&&NoonFrame<=VaultEnd;
+        if(VaultCheck||TeamTest||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix){
             // -nosound has no device pulling the queue. Run the same stereo
             // mixer into a bounded buffer and verify the horn has a signal.
             int16 ProbePCM[1024];
             const bool EntryMovie=TeamTest&&EntryFilm&&SawStory&&!Story.active()&&ControlFrames<46;
-            const int Frames=EntryMovie&&ControlFrames==0?1600:
+            const int Frames=VaultCheck||(EntryMovie&&ControlFrames==0)?1600:
                 Arrival.active()?FMath::Clamp(FMath::RoundToInt(FrameStep*48000),1,5760):800;
             for(int Remain=Frames;Remain>0;Remain-=512){
                 const int N=FMath::Min(Remain,512);
                 Mixer.render(ProbePCM,N,Duel.cheer,Title,Duel.phase,Paused,Muted);
                 MixVoices(ProbePCM,N);
-                if(EntryMovie||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix)
+                if(VaultMovie||EntryMovie||ImpactMovie||ShieldMovie||ShopMovie||StepMovie||TripMovie||FilmMix)
                     ProofAudio.Append(reinterpret_cast<const uint8*>(ProbePCM),4*N);
                 if(Arrival.shot==Sand::StoryEntrance::Shot::Horn){
                     TeamSamples+=N;
                     for(int I=0;I<2*N;++I)StereoPeak=FMath::Max(StereoPeak,FMath::Abs(int(ProbePCM[I])));
                 }
             }
+            if(VaultMovie&&NoonFrame==VaultEnd)SaveProofAudio(TEXT("VaultFilm"));
             if(StepMovie&&CheckFrame==22+5*StepSpan)SaveProofAudio(TEXT("StepFilm"));
             if(TripMovie&&CheckFrame==2*FTripReview::Span)SaveProofAudio(TEXT("TripFilm"));
             if(ShopMovie&&CheckFrame==840)SaveProofAudio(TEXT("ShopFilm"));
@@ -2955,10 +2961,10 @@ void AArenaHUD::DrawHUD()
                 const float U=1.f-i/54.f;
                 Box(Other?1428-12*i:12*i,71,12.1f,668,C(.004f,.002f,.006f,.89f*U*U));
             }
-            Text(Other?TEXT("M V R M I L L O"):TEXT("N O V I C I V S"),X,457,16,Gold);
+            Text(Other?TEXT("S E C V T O R"):TEXT("N O V I C I V S"),X,457,16,Gold);
             Line(X-92,479,X+92,479,Gold);
             Text(Other?Names[G.style()]:TEXT("배비우스"),X,515,31,Paper);
-            Text(Other?TEXT("무르밀로"):TEXT("훈련생"),X,557,17,Paper);
+            Text(Other?Sand::BossEntrance::school(G.b.school):TEXT("훈련생"),X,557,17,Paper);
         }
         if(Time<3.5f||ShotId==Shot::Prepare)
             Text(TEXT("ENTER   결투로 건너뛰기"),1262,771,13,Paper);
@@ -2973,8 +2979,17 @@ void AArenaHUD::DrawHUD()
         return;
     }
     if(!R.Paused&&R.Boss.active()){
-        if(R.Boss.time>=R.Boss.plan().announce)Text(FString(R.Boss.title()),720,683,28,Paper);
-        if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,747);
+        for(int I=0;I<54;++I){
+            const float V=(I+.5f)/54.f;
+            const float T=FMath::RoundToFloat(Y0+S*(522.f+I*6.f));
+            DrawRect(C(.009f,.004f,.002f,.8f*V*V),0,T,W,FMath::RoundToFloat(Y0+S*(528.f+I*6.f))-T);
+        }
+        if(R.Boss.time>=R.Boss.plan().announce){
+            const float T=Sand::cap(float(R.Boss.time-R.Boss.plan().announce)*3.6f);
+            Text(FString(R.Boss.title()),720,656,29,C(.99f,.831f,.50f,T));
+            for(int D:{-1,1})Line(720+D*6,689,720+D*T*113,689,C(.74f,.438f,.174f,T),1.2f);
+        }
+        if(!SpokenLine.IsEmpty())Say(FString(),SpokenLine,735);
         Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
         return;
     }
@@ -2998,9 +3013,11 @@ void AArenaHUD::DrawHUD()
         const FString Who=Royal&&Speaker.IsEmpty()?FString(TEXT("왕")):Speaker;
         const float Base=R.ShowDebug?644.f:671.f;
         const float Top=Base-76.f-(Words.Len()>38?30:0);
-        for(int I=0;I<21;++I){
-            const float V=(I+.5f)/21.f;
-            Box(-480,Top+I*6.f,2400.f,6.2f,C(.006f,.004f,.003f,.58f*FMath::Sin(V*PI)));
+        for(int I=0;I<63;++I){
+            const float V=(I+.5f)/63.f;
+            const float T=roundf(Y0+(Top+I*2)*S);
+            const float B=roundf(Y0+(Top+I*2+2)*S);
+            if(B>T)DrawRect(C(.006f,.004f,.003f,.61f*FMath::Sin(V*PI)),0,T,W,B-T);
         }
         Say(Who,Words,Base);
     }
