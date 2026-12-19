@@ -1,0 +1,288 @@
+"""Exercise a running private-match QA host with 19 real loopback TCP clients.
+
+Use --port 27816 --code <six digits>. No discovery or external endpoints.
+The host sets storm, bans maces, starts when ready and returns after results.
+"""
+import argparse
+import select
+import socket
+import struct
+import sys
+import time
+
+HELLO, ACTION, INPUT, PULSE, ROOM, FRAME, NOTICE, REJECT = range(1, 9)
+LOBBY, COUNTDOWN, PLAYING, RESULTS, LOADING = range(5)
+PREPARED = 9
+WEAPON, READY, WEATHER = 1, 2, 3
+DENIED, BANNED = 3, 6
+WRONG_CODE, FULL = 4, 5
+HEADER = struct.Struct("<2sBBH")
+SEATS = struct.Struct("<6BIHI20s")
+FRAME_HEADER, FIGHTER_SIZE = 42, 231
+INPUT_PERIOD = 1 / 25
+TIMEOUT = 60
+now = time.monotonic
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def packet(op, data=b""):
+    return HEADER.pack(b"BR", 2, op, len(data)) + data
+
+
+class Peer:
+    def __init__(self, port):
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=3)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self.buffer = bytearray()
+        self.slot = self.stage = self.reject = None
+        self.seats = b""
+        self.round = self.revision = self.duration = 0
+        self.frames = self.pulses = self.inputs = 0
+        self.first_frame = self.last_frame = None
+        self.spawn_x = None
+        self.moved = self.swung = False
+        self.loaded_revision = None
+        self.next_pulse = now() + 1
+        self.next_input = 0
+        self.denied = self.expect_denial = 0
+        self.configured = self.counting = self.won = False
+
+    def action(self, kind, value):
+        self.sock.sendall(packet(ACTION, struct.pack("<BBI", kind, value, self.revision)))
+
+    def send_due(self, t, drive):
+        if t >= self.next_pulse:
+            self.sock.sendall(packet(PULSE))
+            self.next_pulse = t + 1
+        if drive and self.stage == PLAYING and t >= self.next_input:
+            # W and brief left-button presses, facing the opposing spawn.
+            yaw = 62832 if self.seats[self.slot] & 2 else 31416
+            keys = 1 | (16 if self.inputs % 40 < 5 else 0)
+            sample = struct.pack("<IIHHBB", self.round, keys, yaw, 15000, 0, 0)
+            self.sock.sendall(packet(INPUT, sample))
+            self.inputs += 1
+            # Keep a fixed cadence despite timer granularity. Skip missed
+            # samples on a stall instead of flooding the host to catch up.
+            self.next_input += INPUT_PERIOD
+            if self.next_input <= t:
+                self.next_input = t + INPUT_PERIOD
+
+    def read(self):
+        chunk = self.sock.recv(65536)
+        require(chunk, f"seat {self.slot} disconnected")
+        self.buffer.extend(chunk)
+        while len(self.buffer) >= HEADER.size:
+            magic, version, op, n = HEADER.unpack_from(self.buffer)
+            require(magic == b"BR" and version == 2 and n <= 16384, "invalid header")
+            end = HEADER.size + n
+            if len(self.buffer) < end:
+                break
+            body = bytes(self.buffer[HEADER.size:end])
+            del self.buffer[:end]
+            self.accept(op, body)
+
+    def accept(self, op, data):
+        if op == PULSE:
+            require(not data, "unexpected pulse body")
+            self.pulses += 1
+        elif op == REJECT:
+            require(len(data) == 1 and self.slot is None, "unexpected rejection")
+            self.reject = data[0]
+        elif op == NOTICE:
+            require(self.expect_denial and data == bytes([self.expect_denial]), "unexpected action response")
+            self.denied, self.expect_denial = self.expect_denial, 0
+        elif op == ROOM:
+            require(len(data) == SEATS.size, "invalid room size")
+            slot, stage, sky, limit, winner, bans, number, ms, revision, seats = SEATS.unpack(data)
+            require(1 <= slot < 20 and self.slot in (None, slot), "seat changed")
+            require(stage <= LOADING and 1 <= limit <= 10 and bans < 7 and sky <= 2, "room rules")
+            require(ms <= 3000 and (not ms or stage == COUNTDOWN), "countdown mismatch")
+            require((winner != 0) == (stage == RESULTS), "stage/result mismatch")
+            require(seats[0] & 1 and seats[slot] & 1, "missing host or guest")
+            for s in seats:
+                weapon = (s >> 2) & 3
+                require(not s or (s & 1 and s <= 31 and weapon < 3 and not bans & (1 << weapon)),
+                        "invalid or banned equipment")
+            settings = (sky, limit, bans) == (1, 10, 2)
+            require(not self.configured or settings, "host rules were changed")
+            self.configured = settings
+            self.slot, self.stage, self.round = slot, stage, number
+            self.seats, self.revision = seats, revision
+            if stage == LOADING and self.loaded_revision != revision:
+                self.loaded_revision = revision
+                self.action(PREPARED, 0)
+            if stage == COUNTDOWN:
+                require(self.loaded_revision == revision, "skipped loading barrier")
+                require(all(s & 16 for s in seats[1:]), "start before all guests were ready")
+                self.counting = True
+            if stage == RESULTS:
+                require(winner == 1, "expected team zero to win")
+                self.won = True
+        elif op == FRAME:
+            require(self.stage in (PLAYING, RESULTS), "out-of-stage frame")
+            require(data[:4] == b"BPS1" and len(data) > FRAME_HEADER, "invalid battle frame")
+            mask, ms = struct.unpack_from("<II", data, 4)
+            active = [i for i, flags in enumerate(self.seats) if flags]
+            require(mask == sum(1 << i for i in active), "frame and room seat masks differ")
+            require(len(data) == FRAME_HEADER + FIGHTER_SIZE * len(active), "incomplete seat data")
+            require(data[12] == 1 and data[13] == 2, "storm not active in simulation")
+            # Snapshot::Wire::seat includes slot, fixed-point position and
+            # swingSerial. Confirm our own inputs reached the simulation.
+            base = FRAME_HEADER + FIGHTER_SIZE * active.index(self.slot)
+            require(data[base + 2] == self.slot, "wrong fighter in snapshot")
+            chosen = (self.seats[self.slot] >> 2) & 3
+            require(data[base + 4] == (3 if chosen == 2 else 0) and data[base + 5] == 0,
+                    "chosen sword or spear did not reach the fighter")
+            x = struct.unpack_from("<H", data, base + 18)[0]
+            swings = struct.unpack_from("<I", data, base + 62)[0]
+            if self.spawn_x is None:
+                self.spawn_x = x
+            sign = -1 if self.seats[self.slot] & 2 else 1
+            self.moved |= (x - self.spawn_x) * sign >= 128  # at least one metre
+            self.swung |= swings > 0
+            require(ms >= self.duration, "battle clock went backwards")
+            self.duration = ms
+            if self.first_frame is None:
+                self.first_frame = now()
+            self.last_frame = now()
+            self.frames += 1
+        else:
+            raise ValueError("unexpected server operation")
+
+
+class Clients:
+    def __init__(self, port):
+        self.port = port
+        self.peers = []
+        self.drive = False
+
+    def wait(self, label, done, deadline=None):
+        end = now() + TIMEOUT if deadline is None else deadline
+        while not done():
+            t = now()
+            if t >= end:
+                raise TimeoutError(label)
+            for p in self.peers:
+                require(p.reject is None, f"{label} rejected")
+                p.send_due(t, self.drive)
+            live = {p.sock: p for p in self.peers}
+            wake = min((p.next_input for p in self.peers if self.drive and p.stage == PLAYING),
+                       default=t + .05)
+            readable, _, _ = select.select(list(live), [], [], max(0, min(.05, wake-t, end-t)))
+            for sock in readable:
+                live[sock].read()
+
+    def delay(self, seconds, label):
+        until = now() + seconds
+        self.wait(label, lambda: now() >= until)
+
+    def connect(self, code, fragmented=False, reject=None, deadline=None):
+        peer = Peer(self.port)
+        self.peers.append(peer)
+        hello = packet(HELLO, struct.pack("<I", code))
+        if fragmented:
+            peer.sock.sendall(hello[:2])
+            self.delay(.08, "partial header")
+            peer.sock.sendall(hello[2:8])
+            self.delay(.08, "partial body")
+            require(peer.slot is None and peer.reject is None, "accepted incomplete hello")
+            hello = hello[8:]
+        peer.sock.sendall(hello)
+        self.wait("handshake", lambda: peer.slot is not None or peer.reject is not None, deadline)
+        require(peer.reject == reject, "unexpected handshake outcome")
+        if reject is not None:
+            self.drop(peer)
+
+    def drop(self, peer):
+        self.peers.remove(peer)
+        try:
+            peer.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        peer.sock.close()
+
+    def run(self, code):
+        self.connect(code + 1 if code < 999999 else code - 1, reject=WRONG_CODE)
+        print("PASS incorrect code rejected", flush=True)
+        guests = self.peers
+        end = now() + TIMEOUT
+        for i in range(19):
+            self.connect(code, fragmented=i == 0, deadline=end)
+        require(sorted(p.slot for p in guests) == list(range(1, 20)), "duplicate seats")
+        self.wait("10v10 roster", lambda: all(p.stage == LOBBY and p.configured and all(p.seats)
+                  and p.seats == guests[0].seats for p in guests))
+        require(sum(bool(s & 2) for s in guests[0].seats) == 10, "expected 10v10")
+        actor = guests[0]
+        actor.expect_denial = DENIED
+        actor.action(WEATHER, 2)
+        self.wait("guest weather denial", lambda: actor.denied == DENIED)
+        actor.expect_denial = BANNED
+        actor.action(WEAPON, 1)
+        self.wait("banned mace rejection", lambda: actor.denied == BANNED)
+        # Half the opposing pairs carry spears, half swords.
+        for peer in guests:
+            if peer.slot % 4 >= 2:
+                peer.action(WEAPON, 2)
+        self.wait("mixed equipment", lambda: all(
+            all((s >> 2) & 3 == (2 if i % 4 >= 2 else 0) for i, s in enumerate(p.seats))
+            for p in guests))
+        self.connect(code, reject=FULL)
+        print("PASS split hello, 19 guests, 10v10, mixed weapons, banned mace and weather denied, overflow rejected", flush=True)
+        self.delay(2, "lobby settle")
+        # Observe each ready flag in all clients before sending the next.
+        end = now() + TIMEOUT
+        for peer in guests:
+            peer.action(READY, 1)
+            self.wait("ready", lambda: all(p.seats[peer.slot] & 16 for p in guests), end)
+        self.wait("match start", lambda: all(p.counting and p.stage == PLAYING for p in guests))
+        self.drive = True
+        print("PASS 19 ready, all loaded, countdown and start", flush=True)
+
+        def played():
+            require(all(p.stage == PLAYING for p in guests), "match ended before disconnect test")
+            return all(p.frames >= 20 and p.last_frame-p.first_frame >= 10 and p.pulses and p.duration > 0
+                       for p in guests)
+
+        self.wait("ten seconds of frames", played)
+        self.drive = False
+        require(all(p.moved and p.swung for p in guests), "missing movement or attack in snapshots")
+        print(f"PASS all guests 10s, movement, attacks, frames={min(p.frames for p in guests)}.."
+              f"{max(p.frames for p in guests)}, inputs={min(p.inputs for p in guests)}.."
+              f"{max(p.inputs for p in guests)}", flush=True)
+        for peer in list(guests):
+            if peer.seats[peer.slot] & 2:
+                self.drop(peer)
+        require(len(guests) == 9, "unexpected team sizes")
+        self.wait("team zero victory", lambda: all(p.won for p in guests))
+        self.wait("return to lobby", lambda: all(p.stage == LOBBY and sum(bool(s) for s in p.seats) == 10
+                  and not any(s & 18 for s in p.seats) for p in guests))
+        print("PASS team one left, team zero won, host and nine guests back in lobby", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=27816)
+    parser.add_argument("--code", required=True)
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("invalid port")
+    if not (len(args.code) == 6 and args.code.isascii() and args.code.isdecimal() and args.code[0] != "0"):
+        parser.error("expected a six-digit room code")
+    clients = Clients(args.port)
+    try:
+        clients.run(int(args.code))
+    except (OSError, ValueError) as error:
+        print("FAIL", error, file=sys.stderr)
+        return 1
+    finally:
+        for peer in list(clients.peers):
+            clients.drop(peer)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
