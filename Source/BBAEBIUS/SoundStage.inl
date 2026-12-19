@@ -98,7 +98,12 @@ void SceneSound(){
 #endif
     if(Paused)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
-    else if(Boss.active()&&Boss.call)Track.introduce(Duel.level);
+    else if(Boss.active()){
+        if(Boss.call){
+            Track.introduce(Duel.level);
+            Boss.speech(Track.voices.caption().duration);
+        }
+    }
     else if(InArmory())Track.merchant(Visit,&Duel.purse);
     else if(!Curtain.active()){Track.contact(Duel);Track.exchange(Duel);}
 #if !UE_BUILD_SHIPPING

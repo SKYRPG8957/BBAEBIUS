@@ -42,6 +42,7 @@ def verify(folder):
 if __name__=='__main__':
     source=(Path(__file__).resolve().parents[1]/'Source/BBAEBIUS/SoundStage.inl').read_text(encoding='utf8')
     assert 'Track.merchant(Visit,&Duel.purse)' in source
+    assert source.index("Track.introduce(Duel.level)")<source.index("Boss.speech(Track.voices.caption().duration)")
     assert 'Track.audience(' in source and 'Track.entrance(' in source
     if len(sys.argv)>1:
         verify(Path(sys.argv[1]))
