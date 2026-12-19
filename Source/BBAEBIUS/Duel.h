@@ -1633,7 +1633,14 @@ struct Game {
     }
     void tick(float dt,int keys){
         clearAudioEvents();dt=cap(dt,0,.1f);
-        while(dt>0){float step=fminf(dt,1.f/90);update(step,keys);dt-=step;}
+        // Avoid a tiny final update when the frame is almost a multiple of
+        // 1/90 s. At the gate, a displacement below one float ULP would
+        // otherwise become the speed used for the next slide or jump.
+        constexpr float h=1.f/90;
+        while(dt>0){
+            const float step=dt<=h?dt:dt<1.25f*h?.5f*dt:h;
+            update(step,keys);dt-=step;
+        }
     }
 };
 }
