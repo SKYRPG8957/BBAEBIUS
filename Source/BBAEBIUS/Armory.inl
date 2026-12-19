@@ -1851,7 +1851,10 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     FVector Lateral=Side;
     auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
     const float Show=(Extra||(Equipment&8))?0.f:Sand::BladeMount::showcase(F,Style,*Pose);
-    if(!F.swing&&!Extra&&!(Equipment&8)&&!F.severed&&
+    // Carry ignores charging. Use the same palm pivot and solve as release,
+    // even when free aim has no separate directional preview.
+    const bool RaisingMace=!F.swing&&F.charging>0&&Sand::AttackMotion::maceOverhead(F);
+    if(!F.swing&&!RaisingMace&&!Extra&&!(Equipment&8)&&!F.severed&&
        Skin->DoesSocketExist(TEXT("hand_r"))&&Skin->DoesSocketExist(TEXT("hand_l"))){
         const auto Hand=Skin->GetSocketTransform(TEXT("hand_r")).TransformVectorNoScale(FVector::ForwardVector);
         const auto Grip=Sand::BladeMount::carry(F,Metres(Sword->GetComponentLocation()),
@@ -1861,7 +1864,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Axis=WorldPoint(Grip.z)*.01;
             Lateral=WorldPoint(Grip.x)*.01;
         }else if(Show>0){FollowParent(Sword);return;}
-    }else if(F.swing>0&&!(Equipment&8)){
+    }else if((F.swing>0||RaisingMace)&&!(Equipment&8)){
         const auto Motion=Sand::BladeMount::motion(F,Style,Pose->Cue);
         if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
             if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l"))){FollowParent(Sword);return;}
