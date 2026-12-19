@@ -744,12 +744,12 @@ struct FPerformer {
     Sand::FootCadence Cadence;
     Sand::EvadeBlend Evasion;
     enum EAct { Idle,Walk,Jog,Run,Cut,Lunge,Heavy,Block,Roll,Hurt,Dash };
-    void Init(UWorld* W,int32 Outfit){
+    void Init(UWorld* W,int32 Outfit,USkeletalMesh* AlternateBody=nullptr){
         Style=Outfit;
         AActor* Owner=W->SpawnActor<AActor>();
         Skin=NewObject<USkeletalMeshComponent>(Owner);
         Owner->SetRootComponent(Skin);
-        auto* Model=Extra?LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/BBAEBIUS/Generated/SK_Levy.SK_Levy")):nullptr;
+        auto* Model=Extra?LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/BBAEBIUS/Generated/SK_Levy.SK_Levy")):AlternateBody;
         if(!Model)Model=Island<USkeletalMesh>(TEXT("Cast/Littoral41/SK_Minwoo"));
         Skin->SetSkeletalMeshAsset(Model);
         Skin->SetCollisionProfileName(TEXT("Ragdoll"));
@@ -881,7 +881,7 @@ struct FPerformer {
     void Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& ShieldDrop);
     UProceduralMeshComponent *CastHead=nullptr,*Sword=nullptr,*Shield=nullptr,*Helm=nullptr;
     void Update(UWorld* W,const Sand::Fighter& F,int Costume,float Time,float Dt,bool Title,int Gear,
-                const Sand::RideDrive& Balance={}){
+                const Sand::RideDrive& Balance={},USkeletalMesh* AlternateBody=nullptr){
         if(!Skin || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
             if(Skin){
                 ResetGearView();
@@ -890,7 +890,7 @@ struct FPerformer {
             bool InCrowd=Extra;float Height=Saddle;
             *this=FPerformer();Extra=InCrowd;Saddle=Height;
             Equipment=Gear;Kit=F.school;Ally=F.slot>=5;
-            Init(W,Costume);
+            Init(W,Costume,AlternateBody);
         }
         if(Fallen)return;
         using namespace Sand;

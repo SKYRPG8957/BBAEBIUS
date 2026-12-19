@@ -15,6 +15,9 @@ struct FPrivateCheck {
     unsigned Sampled=0;
     bool Cancelled=false,Rearm=false;
     unsigned LastRound=0;
+    const bool Measure=FParse::Param(FCommandLine::Get(),TEXT("RoomMeasure"));
+    double LastDisplay=0;
+    TArray<float> Intervals;
     FPrivateCheck(){
         FParse::Value(FCommandLine::Get(),TEXT("ArenaRoomTest="),Mode);
         Twin=Mode==TEXT("TwinHost")||Mode==TEXT("TwinGuest");
@@ -26,12 +29,21 @@ struct FPrivateCheck {
     }
     bool Enabled()const{return !Mode.IsEmpty();}
     void Capture(const TCHAR* Name){
-        if(!FApp::CanEverRender())return;
+        if(Measure||!FApp::CanEverRender())return;
         FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("MP52-%s-%s.png"),*Mode,Name),false,false);
     }
     void Finish(bool Ok){
         if(Bad)return;
         Bad=true;
+        if(Measure&&Intervals.Num()){
+            Intervals.Sort();
+            double Total=0;
+            for(float Milliseconds:Intervals)Total+=Milliseconds;
+            const int Samples=Intervals.Num();
+            const auto* Pool=IConsoleManager::Get().FindConsoleVariable(TEXT("r.Streaming.PoolSize"));
+            UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM ticks=%d hz=%.2f median_ms=%.2f p95_ms=%.2f peak_ms=%.2f pool=%d"),
+                Samples,1000.*Samples/Total,Intervals[Samples/2],Intervals[(Samples-1)*95/100],Intervals.Last(),Pool?Pool->GetInt():0);
+        }
         UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM_END mode=%s ok=%d frame=%d lan=%d round=%d hit=%d contact=%d elapsed=%.2f samples=%u returned=%d"),
             *Mode,int(Ok),Counter,int(LanJoined),Round,int(GotHit),int(HadContact),Peak,Sampled,int(Returned));
         FPlatformMisc::RequestExitWithStatus(false,Ok?0:1);
@@ -199,6 +211,11 @@ struct FPrivateCheck {
         }
         if(M.fighting()){
             const auto& B=M.battle;
+            if(Measure&&M.room.stage==State::Playing&&B.time>.5f){
+                const double Now=FPlatformTime::Seconds();
+                if(LastDisplay>0)Intervals.Add(float((Now-LastDisplay)*1000.));
+                LastDisplay=Now;
+            }else LastDisplay=0;
             if(LastRound!=M.room.round){
                 LastRound=M.room.round;
                 UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM first battle frame=%.3f"),B.time);

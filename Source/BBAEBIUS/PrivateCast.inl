@@ -11,6 +11,20 @@ struct FPrivateCast {
         Sand::Fighter Pose{};
         bool Initialized=false;
         unsigned Seen=0;
+        int Level=-1;
+        float LastDistance=-100;
+        void Detail(float Distance,bool Close){
+            auto* Skin=Actor.Skin;
+            if(!Skin||Actor.Fallen)return;
+            const int Last=Skin->GetSkeletalMeshAsset()->GetLODNum()-1;
+            if(Last<=0)return;
+            // Preserve faces, carried equipment, collision and the combat rig.
+            // Only vertex density scales with distance. Approach at full detail.
+            const int Wanted=Close||Distance<3.8f?0:
+                Distance<6.f?FMath::Min(Last,2):Distance<10.f?FMath::Max(1,Last-1):Last;
+            if(Level==Wanted||(Level>=0&&Wanted>Level&&FMath::Abs(Distance-LastDistance)<.6f))return;
+            Skin->SetForcedLOD(Wanted+1);Level=Wanted;LastDistance=Distance;
+        }
         void Release(){
             if(Actor.Skin&&IsValid(Actor.Skin)){
                 Actor.ResetGearView();
@@ -19,6 +33,31 @@ struct FPrivateCast {
             Actor=FPerformer{};Ground=FGroundContact{};Drop={};Initialized=false;Seen=0;
         }
     };
+    // SK_Levy is generated from the same recorded performer. Some older
+    // cooks provide only one reduced mesh. Never use those for a close-up.
+    TWeakObjectPtr<USkeletalMesh> FieldBody;
+    static USkeletalMesh* MatchBody(USkeletalMesh* Full){
+        if(!Full)return nullptr;
+        auto* Asset=LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/BBAEBIUS/Generated/SK_Levy.SK_Levy"));
+        if(!Asset)return nullptr;
+        const auto* CloseData=Full->GetResourceForRendering();
+        const auto* FieldData=Asset->GetResourceForRendering();
+        if(!CloseData||!FieldData||!CloseData->LODRenderData.Num()||!FieldData->LODRenderData.Num())return nullptr;
+#if !UE_BUILD_SHIPPING
+        UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM meshes base=%u field=%u last=%u levels=%d"),
+            CloseData->LODRenderData[0].GetNumVertices(),FieldData->LODRenderData[0].GetNumVertices(),
+            FieldData->LODRenderData.Last().GetNumVertices(),FieldData->LODRenderData.Num());
+#endif
+        if(FieldData->LODRenderData.Num()<2||Full->GetSkeleton()!=Asset->GetSkeleton()||
+            CloseData->LODRenderData[0].GetNumVertices()!=FieldData->LODRenderData[0].GetNumVertices()||
+            Asset->GetRefSkeleton().GetNum()!=Full->GetRefSkeleton().GetNum()||
+            Asset->GetMaterials().Num()!=Full->GetMaterials().Num())return nullptr;
+        for(int I=0;I<Full->GetMaterials().Num();++I)
+            if(Full->GetMaterials()[I].MaterialSlotName!=Asset->GetMaterials()[I].MaterialSlotName)return nullptr;
+        for(int I=0;I<Full->GetRefSkeleton().GetNum();++I)
+            if(Full->GetRefSkeleton().GetBoneName(I)!=Asset->GetRefSkeleton().GetBoneName(I))return nullptr;
+        return Asset;
+    }
     TUniquePtr<Sand::Game> Saved;
     SeatView Seats[Count+1];
     FFieldCamera SavedView;
@@ -63,6 +102,16 @@ struct FPrivateCast {
         }
         const int Total=M.room.count(0)+M.room.count(1);
         if(!FApp::CanEverRender()){Built=Total;return true;}
+        bool Adaptive=Total>4;
+#if !UE_BUILD_SHIPPING
+        if(FParse::Param(FCommandLine::Get(),TEXT("RoomBaseline")))Adaptive=false;
+#endif
+        if(!Scan&&Adaptive&&R.Hero.Skin){
+            FieldBody=MatchBody(R.Hero.Skin->GetSkeletalMeshAsset());
+#if !UE_BUILD_SHIPPING
+            UE_LOG(LogTemp,Display,TEXT("ARENA_ROOM adaptive_mesh=%d"),int(FieldBody.IsValid()));
+#endif
+        }
         int Budget=Total>12?4:2;
         while(Scan<Count&&Budget>0){
             const int I=Scan++;
@@ -74,7 +123,7 @@ struct FPrivateCast {
             Model.weapon=int(Seat.weapon==1);
             Model.p={0,0,-20.f};
             auto& Rig=Seats[I].Actor;
-            Rig.Update(World,Model,Style(I),R.Clock,1.f/60,false,Gear(Model));
+            Rig.Update(World,Model,Style(I),R.Clock,1.f/60,false,Gear(Model),{},FieldBody.Get());
             Rig.Skin->GetOwner()->SetActorHiddenInGame(true);
             Rig.Skin->SetComponentTickEnabled(false);
             ++Built;--Budget;
@@ -223,6 +272,11 @@ struct FPrivateCast {
             Seats[Count].Pose.p={-50.f,0,-10.f};
         }
         G.b=Seats[Other].Pose;
+        if(FieldBody.IsValid())for(int I=0;I<Count;++I){
+            if(I==Self||!M.room.seats[I].present)continue;
+            const float Distance=(Seats[I].Pose.p-G.a.p).len();
+            Seats[I].Detail(Distance,I==Other&&Distance<6.5f);
+        }
         for(int I=0;I<Count;++I){
             const int Flags=M.consume(I);
             if(!Flags||!M.room.seats[I].present)continue;
