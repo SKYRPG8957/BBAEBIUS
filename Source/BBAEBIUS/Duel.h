@@ -294,12 +294,26 @@ struct Fighter {
     struct SaddleAim {float lateral=0;bool high=false;} saddleAim;
     float exhaustion()const{return cap((28.f-breath)/28.f);}
     float progress()const{return swing>0?1-swing/(wind+.38f):0;}
+    // Only a standing overhead with the intact one-handed mace. A low,
+    // horizontal or mounted cut must not be redirected over the head.
+    bool overhandMace(int action,BladeLine line)const{
+        return weapon&&school==School::Open&&!gear.weaponBroken&&!mounted&&!prone()&&
+            !posture.airborne()&&!lowStrike()&&!hop&&
+            (action==Smash||action==Swing)&&
+            (line==BladeLine::High||(line==BladeLine::Free&&action==Smash));
+    }
+    static constexpr float MaceLift=.235f,MaceFall=.290f;
+    float maceHeld=0;
     void start(int action,float charge,bool npc,BladeLine line=BladeLine::Free){
         if(action==Bash&&!canBlock())return;
         ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
         if(cut==BladeLine::Free)chamber=0;
         finisher=false;throwing=Throw::None;
+        const bool overhead=overhandMace(action,cut);
+        // Measure actual preparation time before releasing the buttons.
+        // AI strength is not elapsed input time.
+        maceHeld=overhead&&!npc?cap(charging/1.4f,0.f,MaceLift):0.f;
         move=action; force=charge; held=0; charging=0; block=false;
         wind=(npc?.53f:.145f)+.11f*charge+.13f*trauma.grip+.1f*trauma.dizzy;
         if(prone()){wind+=.12f;target=Leg;}
@@ -310,6 +324,9 @@ struct Fighter {
             const float cost=(action==Smash?19.f:action==Swing?14.f:action==Bash?12.f:9.f)+cap(charge)*9.f;
             breath=fmaxf(0,breath-cost);
         }
+        // Finish lifting after a tap. A held attack pays only for time
+        // still needed, and always keeps room for the forward stroke.
+        if(overhead)wind=fmaxf(wind,MaceFall+(MaceLift-maceHeld));
         wind+=.17f*tired;
         swing=wind+.38f;cool=swing+(npc?.55f:.06f)+.22f*tired;
     }
