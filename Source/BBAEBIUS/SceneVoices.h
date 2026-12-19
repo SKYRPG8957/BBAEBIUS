@@ -229,7 +229,9 @@ struct SceneVoices : ArenaBus {
             case Shot::Horn:
                 // The gate cue can have a longer subtitle than its 48 kHz take.
                 // The horn is mixed separately. Let the caption finish.
-                if(step==int(Shot::Prepare)){step=int(which);return;}
+                if(step==int(Shot::Prepare)&&voices.caption().duration>StoryEntrance::Call-StoryEntrance::Chamber){
+                    step=int(which);return;
+                }
                 break;
             case Shot::Rival:cue="intro.rival";break;
             case Shot::Minwoo:cue="intro.minwoo";break;
@@ -241,7 +243,7 @@ struct SceneVoices : ArenaBus {
     void introduce(int level){
         if(space!=Space::Boss||step==level||input.paused)return;
         step=level;
-        if(!stageBoss){
+        if(!stageBoss&&level==gateLevel){
             if(mountedIntro&&line("rival.rider"))return;
             choice("rival.dare","intro.rival");return;
         }

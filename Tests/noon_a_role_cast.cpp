@@ -25,6 +25,7 @@ int main(int argc,char** argv){
         gate.insert(call.id);
         s.voices.mix(nullptr,136320);s.entrance(StoryEntrance::Shot::Horn);
         if(call.duration>2.84f)assert(s.voices.caption().id==call.id);
+        else assert(!s.voices.active());
         s.begin(g,Room::Boss,false,false,90,100);s.introduce(i);
         const auto cue=s.voices.caption();assert(cue.id&&cue.duration<6);
         if(storyBoss(i)){
