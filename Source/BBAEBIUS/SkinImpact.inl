@@ -150,8 +150,21 @@ struct SkinRelief {
         constexpr float k=.70710678f;
         constexpr V planes[]={{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},
             {k,k,0},{-k,k,0},{k,-k,0},{-k,-k,0},{0,0,1},{0,0,-1}};
+        // Most high-density skin faces are either fully inside or fully
+        // outside the footprint. Clip only faces which touch a boundary.
+        auto outside=[](float x,float y,float z,float limit){
+            return (x>limit&&y>limit&&z>limit)||(x< -limit&&y< -limit&&z< -limit);
+        };
+        if(outside(a.x,b.x,c.x,.85f)||outside(a.y,b.y,c.y,.85f)||
+           outside(a.z,b.z,c.z,.78f))return 0;
+        auto inside=[](V v){
+            const float x=fabsf(v.x),y=fabsf(v.y);
+            return x<=.85f&&y<=.85f&&fabsf(v.z)<=.78f&&
+                   x*.70710678f+y*.70710678f<=.85f;
+        };
         Corner scratch[Limit];
         out[0]={{1,0,0},a};out[1]={{0,1,0},b};out[2]={{0,0,1},c};
+        if(inside(a)&&inside(b)&&inside(c))return 3;
         int count=3;
         for(const auto axis:planes){
             const float bound=axis.z==0?.85f:.78f;
@@ -459,10 +472,15 @@ private:
         const V Ray=(Mark.normal-Slide*.58f).unit();
         V Normal{};
         float Surface=-1,Garment=-1;
-        TMap<uint32,int32> IDs;
-        IDs.Reserve(2048);
-        Points.Reserve(2048);
-        Faces.Reserve(2048);
+        // Candidate IDs are sparse in the mesh, but neighbouring faces
+        // usually share two corners. One bounded scratch allocation avoids
+        // growing a map repeatedly during the impact.
+        constexpr uint32 BinBits=14,BinCount=1u<<BinBits;
+        static_assert(BinCount>10000,"The table must always have a free bucket.");
+        TArray<int32> Bins;
+        Bins.Init(INDEX_NONE,BinCount);
+        Points.Reserve(4096);
+        Faces.Reserve(8192);
         int32 Scanned=0;
         for(const auto& Span:Ranges.Ranges){
             if(Span.Box.ComputeSquaredDistanceToPoint(Centre)>13.f*13.f)continue;
@@ -479,7 +497,9 @@ private:
                 bool Valid=true;
                 for(int32 J=0;J<3;++J){
                     const uint32 Id=Index->Get(I+J);
-                    if(const int32* Found=IDs.Find(Id)){Triangle.Id[J]=*Found;continue;}
+                    uint32 Bin=(Id*2654435761u)>>(32-BinBits);
+                    while(Bins[Bin]!=INDEX_NONE&&Points[Bins[Bin]].Id!=Id)Bin=(Bin+1)&(BinCount-1);
+                    if(Bins[Bin]!=INDEX_NONE){Triangle.Id[J]=Bins[Bin];continue;}
                     FMatrix44f Skinning;
                     FNode Node;Node.Id=Id;Node.Section=Span.Section;
                     if(!View.Matrix(Span.Section,Id,Skinning,Mark.bone,&Node.Influence)){Valid=false;break;}
@@ -488,7 +508,7 @@ private:
                     if(!std::isfinite(Node.Local.len())){Valid=false;break;}
                     if(Points.Num()>=10000)return Relief::Preparing;
                     Triangle.Id[J]=Points.Add(Node);
-                    IDs.Add(Id,Triangle.Id[J]);
+                    Bins[Bin]=Triangle.Id[J];
                 }
                 if(!Valid)continue;
                 const auto& A=Points[Triangle.Id[0]];
@@ -555,14 +575,13 @@ private:
         if(Stats.Vertices<3||Stats.MinMM>-.1f)return Relief::Missed;
         for(auto Face:Faces){
             auto& A=Points[Face.Id[0]];auto& B=Points[Face.Id[1]];auto& C=Points[Face.Id[2]];
-            if(Sand::dot(A.UV,A.UV)>6&&Sand::dot(B.UV,B.UV)>6&&Sand::dot(C.UV,C.UV)>6)continue;
+            Relief::Corner Clip[Relief::Limit];
+            const int32 Count=Relief::clip(A.UV,B.UV,C.UV,Clip);
+            if(Count<3)continue;
             const auto Cross=Sand::cross(B.Local-A.Local,C.Local-A.Local);
             const float Facing=Sand::dot(Cross,Shape.n);
             if(fabsf(Facing)<1.e-10f||fabsf(Facing)<Cross.len()*.24f)continue;
             Face.Reverse=Facing<0;
-            Relief::Corner Clip[Relief::Limit];
-            const int32 Count=Relief::clip(A.UV,B.UV,C.UV,Clip);
-            if(Count<3)continue;
             for(int32 J=0;J<3;++J){
                 auto& Node=Points[Face.Id[J]];
                 if(Node.Compact<0){Node.Compact=Item.Nodes.Add(Node);Item.Lookup.Add(Node.Id,Node.Compact);}

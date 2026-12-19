@@ -107,6 +107,29 @@ int main(){
     assert(!R::clip(x+Up,y+Up,z+Up,out));
     assert(!R::clip(x+V{4,0,0},y+V{4,0,0},z+V{4,0,0},out));
 
+    // Faces entirely inside must retain their original indices. Faces
+    // spanning an opening still need clipping even if all corners are far.
+    const V insideA={.4f,.4f,.42f},insideB={-.6f,.2f,-.42f},insideC={-.4f,-.4f,.24f};
+    assert(R::clip(insideA,insideB,insideC,out)==3);
+    assert(out[0].bary.x==1&&out[1].bary.y==1&&out[2].bary.z==1);
+    assert(R::clip(x*5,y*5,z*5,out)>=8);
+    assert(R::clip({.87f,0,0},{.9f,.02f,.15f},{.94f,.6f,.2f},out)==0);
+    assert(R::clip({.8f,.8f,0},{.7f,.73f,0},{.81f,.74f,0},out)==0);
+    assert(R::clip({.62f,.62f,0},{.7f,.1f,0},{.1f,.7f,0},out)==4);
+    assert(R::clip({.4f,.2f,.78f},{.4f,-.2f,.78f},{-.2f,.2f,.78f},out)==3);
+    Dice random;
+    for(int round=0;round<4096;++round){
+        auto sample=[&](){return V{random.roll()*8-4,random.roll()*8-4,random.roll()*2-1};};
+        const V va=sample(),vb=sample(),vc=sample();
+        const int count=R::clip(va,vb,vc,out);
+        for(int i=0;i<count;++i){
+            const V weights=out[i].bary,uv=out[i].uv;
+            assert(fabsf(uv.x)<.8501f&&fabsf(uv.y)<.8501f&&fabsf(uv.z)<.7801f);
+            assert(fabsf(uv.x)+fabsf(uv.y)<1.2022f);
+            assert((va*weights.x+vb*weights.y+vc*weights.z-uv).len()<.0001f);
+        }
+    }
+
     // Same contact consumes once. A third distinct hit evicts the oldest.
     R::History one={m.serial,m.bone,m.point,m.normal,.1f};
     R::History two={p.serial,p.bone+1,p.point,p.normal,.2f};
