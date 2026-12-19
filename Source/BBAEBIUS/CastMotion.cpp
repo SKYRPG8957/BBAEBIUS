@@ -748,6 +748,49 @@ struct GripAim {
     V rimTravel{};
     bool walkingShield=false,raising=false;
     V carryFace{};
+    unsigned board=0;
+    float unbrace=0;
+    V releaseFace{};
+    bool roundShield()const{return halfHeight>=34&&halfHeight<37;}
+    // On a round board the forearm may clear the wood but cut straight
+    // through the centre grip. Roll the hand about the wrist so the socket
+    // and shield move together. Keep the arm clear of the chest.
+    GripFit cuff(V shoulder,V elbow,V wrist,V grip,V fingers)const{
+        const float radius=(grip-wrist).len();
+        if(!(unbrace>0&&unbrace<=1&&roundShield()&&
+             radius>7&&radius<10&&fabsf(normal.len()-1)<.01f&&
+             fabsf(axis.len()-1)<.01f&&fabsf(dot(normal,axis))<.01f&&
+             fabsf(fingers.len()-1)<.01f))return {};
+        const V arm=wrist-elbow,upper=elbow-shoulder;
+        const float a=upper.len(),b=arm.len();
+        if(!(a>12&&a<52&&b>12&&b<52))return {};
+        const V n=releaseFace.len()>.99f?releaseFace:normal.unit(),p=(grip-wrist).unit();
+        // Keep some ulnar deviation as the load crosses the wrist.
+        const V bar=(axis-n*dot(axis,n)).unit();
+        if(!(bar.len()>.99f))return {};
+        const float slide=dot(p,bar);
+        const V radial=p-bar*slide;
+        if(!(radial.len()>.1f))return {};
+        // Roll around the bar, leaving part of the natural wrist angle.
+        const float angle=atan2f(dot(bar,cross(radial,n)),dot(radial,n));
+        const float station=slide+(.34f-slide)*unbrace;
+        const V goal=bar*station+GripFit::turn(radial.unit(),bar,.84f*angle*unbrace)*
+                     sqrtf(fmaxf(0,1-station*station));
+        const V across=cross(p,goal);
+        if(!(across.len()>.0001f&&dot(p,goal)>-.98f))return {};
+        GripFit result;
+        result.axis=across.unit();
+        result.sweep=atan2f(across.len(),dot(p,goal));
+        const V palm=GripFit::turn(p,result.axis,result.sweep);
+        result.palm=palm;
+        const V after=GripFit::turn(fingers,result.axis,result.sweep);
+        const float along=dot(after,bar)-dot(after,palm)*dot(bar,palm);
+        result.roll=unbrace*atan2f(dot(palm,cross(after,bar)),fmaxf(.05f,along));
+        result.joint=elbow;
+        result.end=wrist;
+        result.ready=true;
+        return result;
+    }
     // In the board's width/depth plane, test the nearest point on each
     // strip of towerShield(false). Mirror the other half. The four-layer
     // cap extends 18.8922 cm from the shoulder, the rim 1.4 cm from the
@@ -802,10 +845,25 @@ struct GripAim {
         // A missing, changed or abruptly reoriented board breaks the arc.
         rimTravel={};
         carryFace={};
+        const auto face=[](float t){return V{.49f+.51f*t,-1.f+.85f*t,0}.unit();};
+        // Start this roll only during a moving guard release on the
+        // same full-size round shield. Bound the change if interrupted.
+        releaseFace={};
+        if(board&&board==last.board&&roundShield()&&
+           fabsf(halfHeight-last.halfHeight)<.01f&&dt>0&&dt<=.05f&&
+           ((last.raising&&last.walkingShield)||last.unbrace>0)){
+            // On a quick re-guard keep the cuff outside the fasteners
+            // until the bar has swung past it. Return at the normal lift rate.
+            const float drop=raising?3.f+15.f*cap((brace-.60f)*6):6.f;
+            unbrace=cap(unbrace,last.unbrace-drop*dt,last.unbrace+14*dt);
+            if(!raising&&unbrace>0&&brace>=0&&brace<=1){
+                // Account for one stale prop sample at the 6/s guard rate.
+                if(dot(normal,face(cap(brace+6*dt)))>.9999f)releaseFace=face(brace);
+            }
+        }else unbrace=0;
         if(walkingShield&&GripFit::shortTower(halfHeight)&&dt>0&&dt<=.05f&&brace>=0&&brace<=1){
             // The component still has the previous displayed yaw. Use
             // Performer's guard rates and the same facing as Weapons.
-            auto face=[](float t){return V{.49f+.51f*t,-1.f+.85f*t,0}.unit();};
             if(dot(normal,face(brace))>.99f)carryFace=face(cap(brace+(raising?18.f:-6.f)*dt));
         }
         const bool compact=GripFit::shortTower(halfHeight)&&guardReturn&&last.braced;
@@ -836,6 +894,15 @@ struct GripAim {
         result.walkingShield=result.braced&&cue.shield&&
             (cue.clip==7||cue.clip==9)&&current>=B::Walk&&current<=3;
         result.raising=cue.guard.moving;
+        // Only start on a fast release. Fade on the same board if
+        // interrupted by a stop or a renewed guard.
+        if(result.braced&&!cue.guard.brokenBoard&&current<=3)result.board=cue.guard.board;
+        constexpr float tail=GuardStride::TurnSpan-.015f; // 15 ms to clear the end fasteners
+        if(result.walkingShield&&!result.raising&&result.board&&cue.guard.lowering>tail){
+            const auto smooth=[](float k){k=cap(k);return k*k*(3-2*k);};
+            result.unbrace=smooth((1-cue.guard.brace)*2.5f)*smooth((cue.running-.76f)*6)*
+                           (1-GuardStride::easeArm(cue.guard.lowering-tail));
+        }
         result.guardReturn=result.braced&&current==B::Idle&&previous==B::Guard&&
             cue.clip<0&&cue.guard.take<0&&fabsf(stride-.85f*blend)<.00001f;
         if(left||cue.attack!=AttackMotion::Line::None)return result;
@@ -1202,20 +1269,31 @@ struct FCastProxy final : FAnimInstanceProxy {
             Fit.shelter(Point(Shoulder),Point(Elbow),Point(Wrist),Point(Pivot-Wrist),
                         Aim.normal,Aim.halfHeight,Aim.rimTravel);
         if(!Fit.ready)return;
-        const auto Shift=Root==13?Aim.carry(Point(Shoulder),Fit.joint,Fit.end,Point(Pivot)):Sand::V{};
+        auto Shift=Root==13?Aim.carry(Point(Shoulder),Fit.joint,Fit.end,Point(Pivot)):Sand::V{};
         Fit.end=Fit.end+Shift;
+        // Keep the captured forearm twist and wrist history independent
+        // of the temporary roll. Only the hand carries the round board.
+        const FQuat DH=RotateHand(Fit);
+        const auto BaseHand=(DH*Hand.GetRotation()).GetNormalized();
+        auto H=BaseHand;
+        if(Root==13&&!ElbowOnly&&Aim.unbrace>0){
+            const auto Cuff=Aim.cuff(Point(Shoulder),Fit.joint,Fit.end,Point(Pivot),Fit.apply(Fingers));
+            if(Cuff.ready){
+                const auto Radius=Point(Pivot)-Fit.end;
+                Shift=Cuff.apply(Radius)-Radius;
+                H=(RotateHand(Cuff)*H).GetNormalized();
+            }
+        }
         const auto NewUpper=(Vector(Fit.joint)-Shoulder).GetSafeNormal();
         const auto NewLower=(Vector(Fit.end)-Vector(Fit.joint)).GetSafeNormal();
         const auto DU=FQuat::FindBetweenNormals((Elbow-Shoulder).GetSafeNormal(),NewUpper);
         const auto DL=FQuat::FindBetweenNormals((Wrist-Elbow).GetSafeNormal(),NewLower);
-        const auto DH=RotateHand(Fit);
         // Share pronation with the forearm about its new axis. This cannot
         // move the elbow, wrist or socket, even under a rotated pelvis.
         const FQuat Diff=DH*DL.Inverse();
         const double Spin=FMath::Clamp(2.*FMath::Atan2(NewLower|FVector(Diff.X,Diff.Y,Diff.Z),Diff.W),-1.04,1.04);
         const FQuat U=(DU*Arm.GetRotation()).GetNormalized();
         const FQuat L=(FQuat(NewLower,Spin)*DL*Forearm.GetRotation()).GetNormalized();
-        const FQuat H=(DH*Hand.GetRotation()).GetNormalized();
         auto Upper=Local(Root),Lower=Local(Root+1),Tip=Local(Root+2);
         Upper.SetRotation((Parent.GetRotation().Inverse()*U).GetNormalized());
         Lower.SetRotation((U.Inverse()*L).GetNormalized());
@@ -1225,7 +1303,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         const auto Check=Tip*(Lower*(Upper*Parent));
         if(!((Check.TransformPosition(Offset)-Pivot-Vector(Shift)).SizeSquared()<=.02*.02))return;
         Local(Root)=Upper;Local(Root+1)=Lower;Local(Root+2)=Tip;
-        History.Current=H;
+        History.Current=BaseHand;
     }
     // Preserve the captured wrist/sole orientation in component space.
     // Use the lengths of the animated rig for both segments.
