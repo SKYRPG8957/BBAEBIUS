@@ -52,8 +52,8 @@ struct StoryEpilogue {
     }
     const wchar_t* subtitle()const{
         if(!live||time<lineAt()||time>=lineEnd())return nullptr;
-        return won?L"민우야… 제발 나 좀 구해다오.":
-            L"민우야, 여기서 쓰러지면 안 된단다. 더 높은 곳을 바라보렴.";
+        return won?L"배비우스야… 제발 나 좀 구해다오.":
+            L"배비우스야, 여기서 쓰러지면 안 된단다. 더 높은 곳을 바라보렴.";
     }
     static float ease(float t){t=cap(t);return t*t*(3-2*t);}
     float phase(float start,float span)const{return ease((float(time)-start)/span);}
