@@ -191,6 +191,12 @@ struct AttackMotion {
     int clip=-1;
     float phase=0,take=0,weight=0,lead=0,follow=0;
     V axis{};
+    float draw=0;
+    static bool maceOverhead(const Fighter& f){
+        if(!f.swing&&!(f.held&&f.charging>0))return false;
+        const int motion=f.swing?f.move:((f.held&Light)?Swing:Smash);
+        return f.overhandMace(motion,f.cut);
+    }
     // Subinterval of the current tick. Do not promote the entire tick to active.
     Window window(float previous,float current)const{
         if(line==Line::None||line==Line::Shield||!(previous>current&&current>=0))return {};
@@ -222,7 +228,8 @@ struct AttackMotion {
     }
     static AttackMotion pose(const Fighter& f,int variant,bool slide=false,float pulse=0){
         AttackMotion m;
-        const bool preparing=!f.swing&&f.held&&f.charging>0&&f.cut!=BladeLine::Free&&!f.prone();
+        const bool overhead=maceOverhead(f)&&!slide;
+        const bool preparing=!f.swing&&f.held&&f.charging>0&&(f.cut!=BladeLine::Free||overhead)&&!f.prone();
         const int action=preparing?(f.weapon?(f.held==Light?Swing:Smash):(f.held==Light?Slash:Thrust)):f.move;
         if(!(f.hp>0&&(preparing||(f.swing>0&&f.wind>0)))||f.throwing!=Throw::None||f.headLost||
            f.dodge||f.trauma.falling()||f.trauma.ending!=Condition::Active||
@@ -249,7 +256,7 @@ struct AttackMotion {
         const bool thrust=m.line==Line::Point;
         // Lead the selected take into its attack from the held pose. Do not
         // restart at frame zero after charging or change the contact frame.
-        const float wind=preparing?.145f+.11f*f.charging:f.wind;
+        const float wind=preparing?(overhead?Fighter::MaceFall:.145f+.11f*f.charging):f.wind;
         const float t=preparing?-wind:ContactAt-f.swing;
         m.lead=fminf(wind*.54f,thrust?.087f:pole?.115f:.101f);
         m.follow=thrust?.072f:heavy||pole?.122f:.097f;
@@ -289,7 +296,19 @@ struct AttackMotion {
         const float idleYaw=pole?.3805f:.3912f,idlePitch=crawl?.055f:(pole?.4192f:-.4975f);
         yaw=idleYaw+(yaw-idleYaw)*fade;
         pitch=idlePitch+(pitch-idlePitch)*fade;
+        // Wind the haft over the right shoulder. Taper back into the
+        // measured strike BEFORE its first live socket sample. Use pitch,
+        // not a chord between unit vectors, to pass over the shoulder.
+        if(overhead&&t<-.138f){
+            const float seconds=preparing?f.charging/1.4f:f.maceHeld+fmaxf(0.f,t+wind);
+            const float set=ease(seconds/Fighter::MaceLift);
+            const float before=ease((-t-.138f)/(Fighter::MaceFall-.138f));
+            m.draw=set*before;
+            yaw+=(.3912f-.43f*set-yaw)*before;
+            pitch+=(.253f+2.30f*set-pitch)*before;
+        }
         m.axis=(forward*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch);
+        if(m.draw>0)m.axis=(m.axis+side*(.135f*m.draw)).unit();
         // Work on the outgoing pose only, after the authored blade arc.
         // A held direction has no running swing and owns its own clock.
         if(!crawl&&!f.mounted&&!f.hop&&f.swing>0&&f.swing<ReturnSpan){
@@ -329,6 +348,9 @@ struct PerformanceCue {
     float glance=0,kick=0;
     bool lostShieldArm=false,crawlStrike=false;
     float poseScale=1;
+    // A component-space direction is safe to copy to an animation proxy.
+    V maceAxis{};
+    float maceDraw=0;
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}
@@ -421,7 +443,7 @@ struct PerformanceCue {
             const float leave=f.prone()?1-rise:1-sq(sq(rise));
             return {id,f.prone()?0:rise,blend*leave*.96f};
         }
-        if((f.swing>0||(f.held&&f.charging>0&&f.cut!=BladeLine::Free))&&f.throwing==Throw::None){
+        if((f.swing>0||(f.held&&f.charging>0&&(f.cut!=BladeLine::Free||AttackMotion::maceOverhead(f))))&&f.throwing==Throw::None){
             const auto swing=AttackMotion::pose(f,variant,slide,pulse);
             if(swing.clip<0||(f.prone()&&swing.line==AttackMotion::Line::Shield))return {};
             PerformanceCue cue{swing.clip,swing.phase,swing.weight};
@@ -437,6 +459,11 @@ struct PerformanceCue {
                 cue.poseScale=1/retain;
             }
             cue.attack=swing.line;cue.kick=cap(pulse);
+            if(AttackMotion::maceOverhead(f)&&!slide){
+                cue.maceDraw=swing.draw;
+                const V facing=V{f.face.x,f.face.y,0}.unit();
+                cue.maceAxis={dot(swing.axis,facing),dot(swing.axis,facing.right()),swing.axis.z};
+            }
             cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
             cue.lostShieldArm=f.severed;
             // Breakage frees the arm. Only limb loss suppresses its capture.
