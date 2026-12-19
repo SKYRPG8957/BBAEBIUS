@@ -57,12 +57,18 @@ struct BossEntrance {
     int index=0,footfalls=0;
     unsigned bout=0;
     double time=0;
-    bool live=false,call=false;
+    bool live=false,call=false,company=false;
+    float voiceEnd=0;
+    const wchar_t* challenger=nullptr;
     bool active()const{return live;}
     const Plan& plan()const{return roster[index];}
-    const wchar_t* title()const{return plan().name;}
+    const wchar_t* title()const{return challenger?challenger:plan().name;}
     float walkTime()const{return plan().steps*plan().beat;}
-    float duration()const{return walkTime()+plan().hold+.66f;}
+    float duration()const{return fmaxf(voiceEnd,walkTime()+plan().hold+.66f);}
+    void speech(float seconds){
+        if(live&&call&&std::isfinite(seconds)&&seconds>0)
+            voiceEnd=float(time)+fminf(seconds,6.f)+.21f;
+    }
     static float ease(float t){t=cap(t);return t*t*(3-2*t);}
     bool begin(const Game& g,bool originalPlaying){
         if(originalPlaying||live||g.endless||g.a.hp<=0||g.b.hp<=0||g.series!=Series::Story||g.phase!=Fight||g.roundTime!=0||
@@ -71,10 +77,40 @@ struct BossEntrance {
            g.card.school!=g.b.school||g.card.venue!=storyFixture(g.level).venue||g.card.teams())return false;
         for(int i=0;i<int(sizeof(roster)/sizeof(roster[0]));i++){
             if(roster[i].level!=g.level)continue;
-            index=i;bout=g.boutId;time=0;live=true;call=false;footfalls=0;
+            *this=BossEntrance{};
+            index=i;bout=g.boutId;live=true;
             return true;
         }
         return false;
+    }
+    static const wchar_t* school(School kind){
+        switch(kind){
+        case School::Murmillo:return L"무르밀로";
+        case School::Thraex:return L"트라엑스";
+        case School::Hoplomachus:return L"호플로마쿠스";
+        case School::Retiarius:return L"레티아리우스";
+        case School::Secutor:return L"세쿠토르";
+        case School::Slinger:return L"투석병";
+        default:return L"검투사";
+        }
+    }
+    // The full opening has its own first rival. Its caller marks that
+    // bout seen. Subsequent opponents reuse the matching weapon performance.
+    bool present(const Game& g){
+        if(live||bout==g.boutId||!g.field||!g.playerView||g.phase!=Fight||
+           g.a.hp<=0||g.b.hp<=0||g.roundTime!=0||g.entry.holding())return false;
+        if(g.longStory()&&storyBoss(g.level))return begin(g,false);
+        *this=BossEntrance{};bout=g.boutId;live=true;
+        company=g.card.teams()||g.b.mounted;
+        challenger=company?L"동문 기마대":school(g.b.school);
+        switch(g.b.school){
+        case School::Thraex:index=1;break;
+        case School::Hoplomachus:index=2;break;
+        case School::Retiarius:index=5;break;
+        case School::Secutor:index=4;break;
+        default:index=0;break;
+        }
+        return true;
     }
     void advance(float dt,bool skip,bool paused=false){
         call=false;footfalls=0;
@@ -86,7 +122,7 @@ struct BossEntrance {
         time=fmin(time+dt,duration());
         call=before<p.announce&&time>=p.announce;
         const float from=p.steps*travelAt(float(before)),to=p.steps*travel();
-        for(int i=0;i<p.steps;++i)footfalls+=from<i+.79f&&to>=i+.79f;
+        if(!company)for(int i=0;i<p.steps;++i)footfalls+=from<i+.79f&&to>=i+.79f;
         live=time<duration();
     }
     static float blend(float a,float b,float u){return a+(b-a)*u;}
@@ -114,6 +150,13 @@ struct BossEntrance {
         View v{g.b,{},g.b.p+Up*1.35f,52};
         if(!active())return v;
         auto& f=v.rival;
+        if(company){
+            // The live formation and the horse own their transforms.
+            const float take=ease(float(time)/3.15f);
+            v.eye=f.p+f.face*(6.7f-2.1f*take)+f.face.right()*(3.55f-1.75f*take)+Up*(1.2f+.45f*take);
+            v.aim=f.p+Up*(f.mounted?1.96f:1.31f);
+            v.lens=61-13*take;return v;
+        }
         const auto& p=plan();
         const auto& b=shot();
         const float age=float(time),walk=travel(),u=(age-walkTime())/p.hold;
@@ -148,7 +191,7 @@ struct BossEntrance {
     // Bind to the existing UCastMotion after Rival.Update. No attacks,
     // damage, AI changes or separate asset loads during the introduction.
     template<class Motion> bool bind(Motion& pose)const{
-        if(!live)return false;
+        if(!live||company)return false;
         const Plan& p=plan();
         const float beat=float(time)-walkTime();
         const bool walking=beat<0,returning=beat>=p.hold;
