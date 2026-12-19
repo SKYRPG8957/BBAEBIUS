@@ -1,4 +1,8 @@
-# BBAEBIUS | 배민우의 콜로세움
+# BBAEBIUS | 배비우스의 콜로세움
+
+[Windows 런처 받기](https://github.com/SKYRPG8957/BBAEBIUS/releases/latest/download/BBAEBIUS-Launcher.exe) · [본편 설치와 업데이트](Tools/Launcher/README.md)
+
+**게임 시작**으로 본편을 열고 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전 중 하나를 고른다. 현재 게임 다운로드는 저장소 쓰기 권한이 있는 팀 계정이나 이미 받은 팀 ZIP이 필요하다.
 
 ## CP01 플레이 점검
 
