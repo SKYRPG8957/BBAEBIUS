@@ -183,20 +183,118 @@ inline void grains(Mesh& m,float t,V lip,V mouth){
 }
 // Reuse the fitted shoulder-to-cuff pattern without integrating the court
 // mantle. Sleeve goals are a pure function of this frame's posed bones.
-inline void sleeves(Mesh& m,Court::RoyalCloth& cloth,const Court::RoyalCloth::Rig& rig){
-    using Cloth=Court::RoyalCloth;
-    const int first=m.size;
-    for(int i=0;i<2;i++){
-        cloth.sleeveGoals(rig,i,false);
-        auto& sleeve=cloth.sleeves[i];
-        for(auto& n:sleeve.nodes)n.p=n.goal;
-        sleeve.surface(m,Cloth::Rig{},[](int col,int row){
-            return shade(row==Cloth::Length-2?0x876745u:row>Cloth::Length-5?0x433129u:0x604839u,
-                         .94f+.05f*cosf(col*1.57f+row*.29f));
-        },false);
+using Wool=Court::RoyalCloth;
+constexpr Tint Madder=0x888786,Binding=0x805c50,Thread=0xb39a80;
+// Shared vertices on each side of a fold need the same dye. Sample
+// concavity on the loom, leaving sharp colour changes only at the trim.
+template<int W,int H,class Dye>
+inline void weave(Mesh& m,Wool::Panel<W,H>& panel,Dye dye){
+    int start=m.size;
+    panel.surface(m,Wool::Rig{},dye,false);
+    std::array<float,W*(H+1)> wash;
+    for(int j=0;j<=H;++j)for(int i=0;i<W;++i){
+        const auto& v=panel.at(i,j);
+        const V across=panel.at(i-1,j).p+panel.at(i+1,j).p-v.p*2;
+        const V along=j&&j<H?panel.at(i,j-1).p+panel.at(i,j+1).p-v.p*2:V{};
+        const float hollow=cap(dot(across+along*.52f,v.normal)*27.f,-.25f,1);
+        wash[panel.id(i,j)]=.963f-.13f*hollow+.026f*sinf(Tau*7*i/W+.41f*j);
     }
-    // Tight folds at the inside of a bent elbow can be below V::unit's
-    // cutoff before the lattice is scaled to metres.
+    auto colour=[&](int i,int j){
+        auto& v=m.data[start++];
+        v.color=shade(v.color,wash[panel.id(i,j)]);
+    };
+    for(int j=0;j<H;++j)for(int i=0;i<W;++i){
+        colour(i,j+1);colour(i+1,j+1);colour(i+1,j);
+        colour(i,j+1);colour(i+1,j);colour(i,j);
+    }
+}
+// Narrow woven borders sit on the actual edges of the moving panels.
+// Offset by one millimetre so a thread never shares depth with its base.
+template<int W,int H>
+inline void piping(Mesh& m,const Wool::Panel<W,H>& panel,int x,int y,
+                   int dx,int dy,int across,int down,Tint dye,float fraction){
+    auto point=[&](int i,int j,float u){
+        const auto& a=panel.at(i,j);
+        const auto& b=panel.at(i+across,j+down);
+        const V n=mix(a.normal,b.normal,u).unit();
+        return Vertex{mix(a.p,b.p,u)+n*.0012f,n,dye};
+    };
+    const auto a=point(x,y,0),b=point(x+dx,y+dy,0);
+    const auto c=point(x+dx,y+dy,fraction),d=point(x,y,fraction);
+    const bool reverse=dot(cross(b.p-a.p,d.p-a.p),a.n)<0;
+    auto put=[&](Vertex v){m.put(v.p,v.n,v.color);};
+    put(a);put(reverse?d:b);put(c);put(a);put(c);put(reverse?b:d);
+}
+// A fillet between the two bones keeps the inside of a flexed sleeve
+// from turning back on itself. Transport the warp from the shoulder
+// around that arc, so the weave stays put as the hand lifts the spoon.
+inline V sleeveRoot(const Wool::Rig& rig,int arm){
+    const auto& a=rig.arms[arm];
+    return a.shoulder+(a.elbow-a.shoulder).unit()*.045f+rig.side*(arm?.017f:-.017f);
+}
+inline void sleeves(Mesh& m,Wool& cloth,const Wool::Rig& rig){
+    const int first=m.size;
+    for(int arm=0;arm<2;++arm){
+        cloth.sleeveGoals(rig,arm,false);
+        auto& sleeve=cloth.sleeves[arm];
+        const auto& a=rig.arms[arm];
+        const V upper=(a.elbow-a.shoulder).unit(),lower=(a.wrist-a.elbow).unit();
+        const float cosine=cap(dot(upper,lower),-.9999f,1.f),bend=acosf(cosine);
+        const float halfAngle=tanf(.5f*bend);
+        const float reach=fminf((a.elbow-a.shoulder).len(),(a.wrist-a.elbow).len());
+        const V start=sleeveRoot(rig,arm),end=mix(a.elbow,a.wrist,.94f);
+        const V inside=bend<.001f?(sleeve.at(0,0).goal-a.shoulder).unit():(lower-upper*cosine).unit();
+        for(int i=0;i<Wool::Sides;++i){
+            const V root=(sleeve.at(i,0).goal-a.shoulder).unit();
+            const float inner=dot(root,inside),angle=Tau*i/Wool::Sides;
+            // Follow the elbow closely on the outside, gathering the
+            // longer inside fibres before they can cross at the joint.
+            const float setback=cap((.034f+.076f*cap(inner))*halfAngle,.15f*reach,.60f*reach);
+            const float radius=setback/fmaxf(.001f,halfAngle);
+            const V entry=a.elbow-upper*setback,exit=a.elbow+lower*setback;
+            for(int j=0;j<=Wool::Length;++j){
+                auto& node=sleeve.at(i,j);
+                const float t=j/float(Wool::Length),u=cap((j-7)/6.f);
+                const float sn=sinf(bend*u),cs=cosf(bend*u);
+                const V fold=inside*cs-upper*sn,axis=upper*cs+inside*sn;
+                const V radial=root+(fold-inside)*inner;
+                // Keep the three courses of the cuff square to the wrist.
+                // Only the loose forearm cloth can gather above them.
+                const V band=end-lower*.063f;
+                const V centre=j<7?mix(start,entry,j/7.f):j>=17?mix(band,end,(j-17)/3.f):
+                    j>13?mix(exit,band,(j-13)/4.f):bend<.01f?mix(entry,exit,u):
+                    entry+upper*(radius*sn)+inside*(radius*(1-cs));
+                const V rest=t<=.5f?mix(a.shoulder,a.elbow,2*t):mix(a.elbow,a.wrist,1.88f*(t-.5f));
+                const float base=(node.goal-rest).len();
+                const float joint=cap(1-fabsf(float(j-10))*.16f),loose=cap((17-j)*.5f);
+                const float bunch=cap(1-fabsf(j-15.1f)*.53f);
+                const float roll=sinf(2.05f*j+1.93f*cosf(angle+.4f)+arm*.8f);
+                const float pleat=.006f*sinf(5*angle+3.2f*t+arm)+.003f*cosf(8*angle-j*.57f);
+                const float dart=expf(-sq((j-4-1.5f*sinf(angle+arm))*.97f));
+                const float width=j>=17?.0535f+.003f*(20-j)+.001f*sinf(5*angle):
+                    base*.89f+.002f+loose*(pleat*(1-joint*.7f)+
+                    .0075f*roll*(joint*cap(inner+.42f)+bunch)+.008f*bunch-.010f*dart-.006f*joint);
+                const V slack=(Up-axis*axis.z)*(.008f*joint+.006f*bunch);
+                const float easeIn=cap(1-j/3.f);
+                const float relief=cap(dot(radial,rig.side)*(arm?-1.f:1.f));
+                node.p=centre+radial*(width-easeIn*(.004f+.009f*relief))-slack;
+            }
+        }
+        // Relax the sawtooth edge of compressed folds without moving
+        // the shoulder or the woven cuff. Use unfiltered neighbours.
+        for(int i=0;i<Wool::Sides;++i){
+            V prev=sleeve.at(i,0).p;
+            for(int j=1;j<17;++j){
+                V& q=sleeve.at(i,j).p;
+                const V raw=q;
+                q=mix(q,mix(prev,sleeve.at(i,j+1).p,.5f),j<6?.16f:.33f);
+                prev=raw;
+            }
+        }
+        weave(m,sleeve,[](int,int row){
+            return row==18?0x8e6654u:row>=17?Binding:Madder;
+        });
+    }
     for(int i=first;i<m.size;++i)m.data[i].n=m.data[i].n.unit();
 }
 
@@ -255,7 +353,6 @@ inline Film::Camera inspect(const Film& f,const Game& g,V head,bool side){
     }else if(f.shot()==Film::Release)c.eye.y=-c.eye.y;
     return c;
 }
-using Wool=Court::RoyalCloth;
 
 // One skinned instance per cuff. The other hand must not share its
 // collapse point, or skin triangles can bridge across the entire chest.
@@ -283,7 +380,7 @@ inline void cuff(Mesh& m,Wool& wool,const Wool::Rig& rig){
                 const V radial=loop(i,0)-center;
                 const V normal=j==3?radial*(-1):j==2?axis:radial;
                 Court::patch(m,loop(i,j),loop(i+1,j),loop(i+1,j+1),loop(i,j+1),
-                    normal,j==1?0x987147u:j==3?0x36251cu:0x543929u);
+                    normal,j==1?Thread:j==3?0x36251cu:Binding);
             }
             Court::patch(m,loop(i,4),loop(i+1,4),loop(i+1,4)-axis*.007f,loop(i,4)-axis*.007f,
                 center-loop(i,0),0x312016);
@@ -297,7 +394,6 @@ struct Cut {
     Wool::Rig body;
     V knees[2];
     static constexpr int Width=64,Rows=20;
-    static constexpr Tint Dye=0x604839,Seam=0x876745;
     void align(){
         body.side=(body.arms[1].shoulder-body.arms[0].shoulder).unit();
         body.front=cross(body.side,body.neck-body.origin).unit();
@@ -316,34 +412,55 @@ struct Cut {
         // per station so a loose front never grows a pointed centre seam.
         for(int i=0;i<Width;++i){
             const float a=Tau*i/Width,c=cosf(a),s=sinf(a);
-            const float fold=.0045f*sinf(11*a+.53f)+.002f*sinf(23*a);
+            const float fold=.009f*sinf(11*a+.53f)+.004f*sinf(20*a);
             const V radial=r.front*c+r.side*s;
+            const float frontArc=cap(c),pull=s>0?p.lift:p.heed;
+            const float raised=sq(s)*pull;
+            // From the clavicle to the underarm the front descends much
+            // sooner than the shoulder seam. Pull the cloth toward the
+            // active arm instead of moving the whole neck opening.
             auto row=[&](int j,V center,float depth,float width,float gather){
-                panel.at(i,j).p=center+r.front*(depth*c)+r.side*(width*s)+radial*(fold*gather);
+                // Keep the two woven bands about a hand's breadth from
+                // the centre as the cut widens from the neck to the ribs.
+                const float turn=j==3?.415f:j==4?.172f:j==5?.070f:0;
+                const float theta=a+turn*sinf(2*a),x=cosf(theta),y=sinf(theta);
+                const float fall=cap((j-3)/7.f);
+                const float bias=(1-fall)*pull*s;
+                const float warp=theta+.12f*bias+.13f*fall*sinf(3*a+.7f);
+                const float pleats=.011f*cosf(9*warp-1.1f)+.0075f*sinf(16*warp+1.2f*fall);
+                const float biasLine=j-9.6f+5.9f*fabsf(y)-.84f*raised;
+                const float crease=frontArc*cap((j-3)*.5f)*(.008f*expf(-sq(biasLine+1.f))-
+                    .015f*expf(-sq(1.3f*biasLine))+.007f*expf(-sq(biasLine-1.f)));
+                const float ridge=(pleats+crease)*gather;
+                panel.at(i,j).p=center+r.front*(depth*(x+.25f*(square(x)-x))+ridge*x)+
+                    r.side*(width*y+ridge*y*.64f)+r.up*((.013f*raised+ridge*.6f)*(1-fall)
+                    +.019f*sq(y)*cap(1-.42f*fabsf(j-4.2f)));
             };
             const V opening=r.neck+r.up*(.021f-.024f*c)+r.front*(.006f+.067f*c)+r.side*(.071f*s);
             panel.at(i,0).p=opening-r.up*.014f-radial*.003f;
             panel.at(i,1).p=opening;
             panel.at(i,2).p=opening+radial*.014f+r.up*.002f;
-            row(3,mid+r.up*(.073f-.023f*c),.115f,shoulder*.77f,.19f);
-            row(4,mid+r.up*.053f,.157f,shoulder+.026f,.5f);
-            row(5,mid+r.up*.012f,.179f,shoulder+.042f,.7f);
-            row(6,mid-r.up*.042f,.184f,shoulder+.026f,.9f);
-            row(7,mid-r.up*.100f,.178f,shoulder+.002f,1);
-            row(8,mix(mid,r.origin,.35f),.168f+breath*.55f,.222f,1);
+            row(3,mid+r.up*(.063f-.033f*frontArc),.107f,shoulder*.66f,.31f);
+            row(4,mid+r.up*(.041f-.057f*frontArc),.135f,shoulder*.84f,.56f);
+            row(5,mid+r.up*(.006f-.066f*frontArc),.144f,shoulder+.004f,.78f);
+            row(6,mid-r.up*(.042f+.048f*frontArc),.151f,shoulder+.021f,.95f);
+            row(7,mid-r.up*(.100f+.023f*frontArc),.157f,shoulder+.014f,1);
+            row(8,mix(mid,r.origin,.35f),.162f+breath*.55f,.222f,1);
             row(9,mix(mid,r.origin,.47f),.161f+breath,.213f,.79f);
-            row(10,mix(mid,r.origin,.53f),.167f+breath,.213f,.48f);
-            row(11,mix(mid,r.origin,.57f),.179f+breath,.226f,.85f);
+            row(10,mix(mid,r.origin,.53f),.167f+breath,.213f,.25f);
+            row(11,mix(mid,r.origin,.57f),.179f+breath,.226f,.64f);
             const V hip=r.origin;
             const V forward=(lap-hip-Up*(lap.z-hip.z)).unit(),across=forward.right();
             const float front=cap(c*1.33f),acrossLegs=square(s);
             const V back=hip+forward*(.181f*c)+across*(.254f*s);
             const V knee=lap+across*(span*acrossLegs)+forward*(.016f*c+.043f*sq(acrossLegs));
-            const V hem=mix(back,knee,front);
+            // Let the lap sag between the knees, with longer folds below.
+            const float valley=.037f*front*expf(-sq(acrossLegs*3.4f));
+            const V hem=mix(back,knee,front)-forward*(.008f*front+valley);
             const V waist=panel.at(i,11).p;
             V lapel=mix(waist,hem,.265f);
             lapel.z=waist.z-.051f+.019f*front;
-            const float drape=.116f-.038f*sq(acrossLegs)+fold;
+            const float drape=.116f-.038f*sq(acrossLegs)+fold-valley;
             panel.at(i,12).p=lapel;
             panel.at(i,13).p=mix(hem,lapel,.35f)+Up*(drape*.74f);
             panel.at(i,14).p=hem+Up*(drape-.013f);
@@ -356,6 +473,21 @@ struct Cut {
             panel.at(i,19).p=edge+Up*.023f+radial*(.023f+fold);
             panel.at(i,20).p=edge+radial*(.022f+fold);
         }
+        // Fair the inside and outside edges through the turn at the
+        // clavicle. The trim and the base then follow one continuous seam.
+        for(int sign:{-1,1})for(int end:{0,Width/2}){
+            const int step=end?-1:1;
+            auto point=[&](int i,int j)->V&{return panel.at(sign*(end+step*i),j).p;};
+            for(int i=5;i<=7;++i){
+                const int top=i==5?3:4;
+                for(int j=9;j>=top;--j){
+                    const V above=j==top?point(i+1,j):point(i,j-1);
+                    V& q=point(i,j);
+                    q=mix(q,mix(above,point(i,j+1),.5f),j==top?.66f:.45f);
+                    q=q-r.side*(sign*.009f*cap((7-j)/3.f));
+                }
+            }
+        }
     }
     struct Support {
         V x,z,wrist;
@@ -366,10 +498,13 @@ struct Cut {
     };
     static constexpr V LeftPole{.28f,.79f,-1};
     Support support(const Film& f,const Pose& p,float a,float b)const{
-        // Touch the drape, not the knee joint inside it. Move across
-        // the tunic with the breath, lifting over the edge of the belt.
         Panel panel;
         drape(panel,p);
+        return support(f,panel,a,b);
+    }
+    Support support(const Film& f,const Panel& panel,float a,float b)const{
+        // Touch the drape, not the knee joint inside it. Move across
+        // the tunic with the breath, lifting over the edge of the belt.
         const float u=f.phase(12.80f,.82f)-f.phase(18.23f,.86f);
         const V root=body.arms[0].shoulder;
         const V thigh=panel.at(-5,13).p,belly=panel.at(-2,10).p;
@@ -388,28 +523,90 @@ struct Cut {
     void wear(Mesh& m,Wool& cloth,const Pose& p)const{
         Panel panel;
         drape(panel,p);
+        wear(m,cloth,panel);
+    }
+    void wear(Mesh& m,Wool& cloth,Panel& panel)const{
         const auto& r=body;
         const V mid=mix(r.arms[0].shoulder,r.arms[1].shoulder,.5f);
         const int start=m.size;
-        panel.surface(m,Wool::Rig{},[](int i,int j){
-            return shade(j==1||j==19?Seam:j==10?0x493127u:Dye,
-                .93f+.049f*sinf(3.3f*i+j*.21f)+.046f*cosf(.7f*i-j*.28f));
-        },false);
+        weave(m,panel,[](int i,int j){
+            const int warp=i<Width/2?i:Width-1-i;
+            const int edge=warp<Width/4?warp:Width/2-1-warp;
+            const bool clavi=(j==3&&edge>=5)||(j>=4&&j<10&&edge>=5&&edge<=6);
+            const Tint dye=j<=1||j==10||j==19||clavi?Binding:Madder;
+            return dye;
+        });
+        const int sleeveStart=m.size;
         sleeves(m,cloth,r);
         cuff(m,cloth,r);
+        // The clavi cross the shoulder outside the neck opening. Stitch
+        // along the same columns and rings as the bands on the base.
+        for(int sign:{-1,1}){
+            for(int i=5;i<27;++i)
+                piping(m,panel,sign*i,3,sign,0,0,1,Thread,.065f);
+            for(int i=7;i<25;++i)
+                piping(m,panel,sign*i,4,sign,0,0,-1,Thread,.065f);
+            for(int j=3;j<10;++j)for(int i:{5,27})
+                piping(m,panel,sign*i,j,0,1,sign*(i==5?1:-1),0,Thread,.15f);
+            for(int j=4;j<10;++j)for(int i:{7,25})
+                piping(m,panel,sign*i,j,0,1,sign*(i==7?-1:1),0,Thread,.15f);
+        }
+        for(int i=0;i<Width;++i){
+            piping(m,panel,i,1,1,0,0,1,Thread,.28f);
+            piping(m,panel,i,10,1,0,0,1,Thread,.11f);
+        }
+        for(const auto& sleeve:cloth.sleeves)for(int i=0;i<Wool::Sides;++i){
+            piping(m,sleeve,i,17,1,0,0,1,Thread,.15f);
+            piping(m,sleeve,i,18,1,0,0,1,Thread,.13f);
+            piping(m,sleeve,i,19,1,0,0,-1,Thread,.13f);
+            // Small lozenges worked between the two rows of edging.
+            auto thread=[&](float u,float v){
+                const auto& a=sleeve.at(i,18);
+                const auto& b=sleeve.at(i+1,18);
+                const auto& c=sleeve.at(i+1,19);
+                const auto& d=sleeve.at(i,19);
+                const V n=mix(mix(a.normal,b.normal,u),mix(d.normal,c.normal,u),v).unit();
+                const V p=mix(mix(a.p,b.p,u),mix(d.p,c.p,u),v)+n*.0016f;
+                m.put(p,n,Thread);
+            };
+            thread(.19f,.5f);thread(.50f,.81f);thread(.81f,.5f);
+            thread(.19f,.5f);thread(.81f,.5f);thread(.50f,.19f);
+        }
         // Fold the sleeve caps into the yoke. Each outer vertex is the
         // actual sleeve root, including at the maximum elbow flexion.
         for(int arm=0;arm<2;++arm){
             const V joint=r.arms[arm].shoulder;
             auto& sleeve=cloth.sleeves[arm];
-            auto capPoint=[&](int i,float u){
-                const V seam=sleeve.at(i,0).p;
-                return mix(joint,mid,.53f*u)+(seam-joint)*(1-.42f*u)+r.up*(.033f*sinf(2.5f*u));
+            const V axis=(r.arms[arm].elbow-joint).unit();
+            const V seamCentre=sleeveRoot(r,arm);
+            Wool::Panel<Wool::Sides,5> capPanel;
+            for(int i=0;i<Wool::Sides;++i){
+                const V seam=sleeve.at(i,0).p,radial=seam-seamCentre;
+                const V control=seam+(seam-sleeve.at(i,1).p)*1.3f;
+                const V crown=mix(joint,mid,.34f)-axis*.052f+radial*.67f;
+                const V inset=mix(joint,mid,.42f)-r.up*.037f+radial*.30f;
+                for(int j=0;j<=5;++j){
+                    const float u=j*.2f,v=1-u;
+                    capPanel.at(i,j).p=seam*(v*v*v)+control*(3*u*v*v)+crown*(3*u*u*v)+inset*(u*u*u);
+                }
+            }
+            for(int i=0;i<Wool::Sides;++i){
+                capPanel.at(i,0).normal=sleeve.at(i,0).normal;
+                for(int j=1;j<=5;++j){
+                    const V across=capPanel.at(i+1,j).p-capPanel.at(i-1,j).p;
+                    const V along=capPanel.at(i,j<5?j+1:5).p-capPanel.at(i,j-1).p;
+                    capPanel.at(i,j).normal=cross(across,along).unit();
+                }
+            }
+            auto put=[&](int i,int j){
+                const auto& n=capPanel.at(i,j);
+                const int root=sleeveStart+(arm*Wool::Length*Wool::Sides+i%Wool::Sides)*6+5;
+                const Tint dye=j?shade(Madder,.962f+.026f*sinf(i*Tau*7/Wool::Sides+.26f*j)):m.data[root].color;
+                m.put(n.p,n.normal,dye);
             };
             for(int i=0;i<Wool::Sides;++i)for(int j=0;j<5;++j){
-                const float u=j*.2f,v=u+.2f;
-                Court::patch(m,capPoint(i,u),capPoint(i+1,u),capPoint(i+1,v),capPoint(i,v),
-                    sleeve.at(i,0).p-joint,j==0?Seam:Dye);
+                put(i,j);put(i+1,j);put(i+1,j+1);
+                put(i,j);put(i+1,j+1);put(i,j+1);
             }
         }
         for(int i=start;i<m.size;++i)m.data[i].n=m.data[i].n.unit();
@@ -778,7 +975,7 @@ struct FEpilogueDiner {
         if(!total)UE_LOG(LogTemp,Warning,TEXT("E_DINER_OUTLINE CPU vertices unavailable. Check editor LOD0 with Allow CPU Access."));
     }
 #endif
-    void Perform(const Sand::StoryEpilogue& f,Sand::Mesh& m,V& head,V& lip){
+    void Perform(const Sand::StoryEpilogue& f,Sand::Mesh& m,Sand::Mesh& tunic,V& head,V& lip){
         using namespace Sand::SupperAct;
         const Pose p=at(f);
         Body->BoneSpaceTransforms=Neutral;
@@ -825,7 +1022,10 @@ struct FEpilogueDiner {
         }
         cut.align();
         auto& bare=rig.arms[0];
-        const auto hold=cut.support(f,p,(bare.shoulder-bare.elbow).len(),(bare.wrist-bare.elbow).len());
+        // The hand and the rendered tunic use the very same lap.
+        Cut::Panel panel;
+        cut.drape(panel,p);
+        const auto hold=cut.support(f,panel,(bare.shoulder-bare.elbow).len(),(bare.wrist-bare.elbow).len());
         const auto pole=Cut::LeftPole;
         const FQuat L=FRotationMatrix::MakeFromXZ(facing(hold.x),facing(hold.z)).ToQuat();
         Limb(TEXT("upperarm_l"),TEXT("lowerarm_l"),TEXT("hand_l"),
@@ -838,8 +1038,17 @@ struct FEpilogueDiner {
         const auto Hand=Body->GetSocketTransform(TEXT("hand_r"),RTS_Component);
         const V actual=stage(M(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(false)))));
         utensil(m,s,p.food,actual);
-        cut.wear(m,*Cloth,p);
+        cut.wear(tunic,*Cloth,panel);
 #if !UE_BUILD_SHIPPING
+        // The stock Supper capture is taken just after the spoon has
+        // separated. Keep an additional image inside the contact window.
+        if(!(Probed&4u)&&f.time>=10.81&&f.time<=11.15&&
+           FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerProbe"))&&
+           FParse::Param(FCommandLine::Get(),TEXT("ArenaNoonCheck"))){
+            Probed|=4u;
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("CP06DinerBite.png"),false,false);
+            UE_LOG(LogTemp,Display,TEXT("E_DINER_BITE t=%.3f"),f.time);
+        }
         const unsigned Key=f.time>=14.05?2u:f.time>=10.79?1u:0u;
         if(Key&&!(Probed&Key)&&FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerProbe"))){
             Probed|=Key;
@@ -872,12 +1081,54 @@ struct FStoryEpilogueScene {
     double LastTime=0;
 #if defined(WITH_ENGINE) && WITH_ENGINE
     FEpilogueDiner Diner;
+    Sand::Mesh Tunic;
+    TWeakObjectPtr<UCameraComponent> Graded;
+    FVector4 OriginalContrast{};
+    // Unroll the body's and arms' grids once. The host leaves supplied
+    // UVs intact on subsequent updates to a fixed-size section.
+    template<class Runtime>
+    void Dress(Runtime& Host){
+        using namespace Sand::SupperAct;
+        const bool first=!Figures->GetProcMeshSection(1);
+        Host.Upload(Figures,1,Tunic);
+        if(!first)return;
+        if(auto* cloth=ArenaFinish(TEXT("M_ClothShade"))){
+            auto* dye=UMaterialInstanceDynamic::Create(cloth,Figures);
+            dye->SetVectorParameterValue(TEXT("Variation"),FLinearColor(3.3f,3.2f,3.2f));
+            Figures->SetMaterial(1,dye);
+        }else if(auto* flat=ArenaFinish(TEXT("M_ArenaVertex")))Figures->SetMaterial(1,flat);
+        TArray<FVector2D> uv;
+        uv.Reserve(Tunic.size);
+        auto grid=[&](int cols,int rows,float width,float length){
+            auto put=[&](int i,int j){uv.Emplace(width*i/cols,length*j/rows);};
+            for(int j=0;j<rows;++j)for(int i=0;i<cols;++i){
+                put(i,j+1);put(i+1,j+1);put(i+1,j);
+                put(i,j+1);put(i+1,j);put(i,j);
+            }
+        };
+        grid(Cut::Width,Cut::Rows,1.5f,1.25f);
+        for(int i=0;i<2;++i)grid(Wool::Sides,Wool::Length,.5f,.68f);
+        // Short courses and diamonds use a local repeat. Never project
+        // from the first pose, which can be any frame after a seek.
+        auto tile=[&](float u,float v,float w,float h){
+            uv.Emplace(u,v);uv.Emplace(u+w,v);uv.Emplace(u+w,v+h);
+            uv.Emplace(u,v);uv.Emplace(u+w,v+h);uv.Emplace(u,v+h);
+        };
+        const int capStart=Tunic.size-2*Wool::Sides*5*6;
+        while(uv.Num()<capStart)tile(0,0,.024f,.009f);
+        for(int arm=0;arm<2;++arm)for(int i=0;i<Wool::Sides;++i)for(int j=0;j<5;++j)
+            tile(i*.50f/Wool::Sides,-j*.028f,.50f/Wool::Sides,-.028f);
+        check(uv.Num()==Tunic.size);
+        Figures->UpdateMeshSection(1,Host.Points,Host.Normals,uv,Host.Colors,TArray<FProcMeshTangent>());
+    }
     UProceduralMeshComponent* Jug=nullptr;
 #endif
     void Close(){
 #if defined(WITH_ENGINE) && WITH_ENGINE
         Diner=FEpilogueDiner{};
-        Jug=nullptr;
+        Jug=nullptr;Tunic.size=0;
+        if(auto* Camera=Graded.Get())Camera->PostProcessSettings.ColorContrast=OriginalContrast;
+        Graded.Reset();
 #endif
         if(Lead){
             if(Lead->Skin)Lead->Skin->GetOwner()->Destroy();
@@ -998,25 +1249,46 @@ struct FStoryEpilogueScene {
 #if defined(WITH_ENGINE) && WITH_ENGINE
             if(Jug)Launch=FEpilogueDiner::M(Jug->GetComponentTransform().TransformPosition(
                 FVector(22.5,-20,0))-Origin());
-            if(Diner.Body)Diner.Perform(Film,Moving,Head,Lip);
+            Tunic.size=0;
+            if(Diner.Body)Diner.Perform(Film,Moving,Tunic,Head,Lip);
 #endif
             Sand::SupperAct::grains(Moving,float(Film.time),Launch,Lip);
             if(!Figures){
                 Figures=ForumPiece(Set->GetRootComponent(),Moving);
                 if(!Figures){Close();return false;}
             }else Host.Upload(Figures,0,Moving);
+#if defined(WITH_ENGINE) && WITH_ENGINE
+            if(Tunic.size)Dress(Host);
+#endif
         }
         bool Side=false;
 #if defined(WITH_ENGINE) && WITH_ENGINE && !UE_BUILD_SHIPPING
         Side=FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerSide"));
 #endif
-        const auto Shot=Sand::SupperAct::inspect(Film,G,Head,Side);
+        auto Shot=Sand::SupperAct::inspect(Film,G,Head,Side);
+#if defined(WITH_ENGINE) && WITH_ENGINE && !UE_BUILD_SHIPPING
+        if(Film.won&&(Film.shot()==Sand::StoryEpilogue::Supper||Film.shot()==Sand::StoryEpilogue::Plea)&&
+           FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerWide"))){
+            Shot.eye={-1.92f,-.50f,1.38f};Shot.aim={.45f,0,.62f};Shot.lens=55;
+        }
+#endif
         FVector Eye=WorldPoint(Shot.eye);
         if(Film.won)Eye=Origin()+Eye;
         auto* Camera=View->GetCameraComponent();
         Camera->SetFieldOfView(Sand::SupperAct::fov(Shot.lens,Aspect));
         auto& Post=Camera->PostProcessSettings;
         Post.AutoExposureBias=Film.won?.20f-.19f*Film.phase(6.65f,1.9f):.19f;
+#if defined(WITH_ENGINE) && WITH_ENGINE
+        if(Film.won){
+            // Lift the foreground out of the courtyard haze only during
+            // the meal. Fast already has stronger foreground contrast.
+            const float meal=Film.phase(9.01f,.64f)-Film.phase(18.31f,1.4f);
+            const bool fast=Host.Graphics.Preset==Host.Graphics.Fast;
+            if(!Graded.IsValid()){Graded=Camera;OriginalContrast=Post.ColorContrast;}
+            Post.ColorContrast.W=OriginalContrast.W+(fast?.025f:.205f)*meal;
+            Post.AutoExposureBias-=(fast?.035f:.28f)*meal;
+        }
+#endif
         Post.VignetteIntensity=Film.won?.30f:.60f;
         View->GateOffset=FVector2D::ZeroVector;
         View->SetActorLocationAndRotation(Eye,WorldPoint(Shot.aim-Shot.eye).Rotation());
