@@ -122,7 +122,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         const TCHAR* Modes[]={TEXT("스토리 시작"),TEXT("무한 도전"),TEXT("고전 결투")};
         for(int I=0;I<3;++I){
             const auto& A=Folio::modes[I];
-            const bool Hot=R.Hover==Folio::choices[I]||(R.Hover==Link::NoneHere&&I==Selected);
+            const bool Hot=R.Hover==Folio::choices[I]||(!R.Lounge.Over&&R.Hover==Link::NoneHere&&I==Selected);
             if(Hot){
                 Rule(A.y,176,103);
                 Paint(Art::Pin,A.x-114,A.y-9,18,18);
@@ -130,6 +130,12 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             }
             Lit(Modes[I],A.x,A.y-1,Hot?23:20,Hot?Gold:Smoke,192);
         }
+        const auto& Private=FPrivateLobby::TitleButton;
+        if(R.Lounge.Over){
+            Rule(Private.y,176,103);
+            for(int D:{-1,1})Paint(Art::Pin,Private.x+D*105-9,Private.y-9,18,18);
+        }
+        Lit(TEXT("사설 대전"),Private.x,Private.y-1,R.Lounge.Over?23:20,R.Lounge.Over?Gold:Smoke,192);
         Lit(TEXT("환경 설정"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
         if(G.veteran)Lit(TEXT("상급"),Mid,378,14,GoldLeaf);
         Lit(TEXT("종료"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);

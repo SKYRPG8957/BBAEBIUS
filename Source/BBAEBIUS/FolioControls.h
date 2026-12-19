@@ -31,7 +31,7 @@ struct Area {
 };
 constexpr Area modes[]={{340,436.5f,400,67},{340,506,400,60},{340,575,400,60}};
 constexpr Link choices[]={Link::Start,Link::InfiniteMode,Link::ClassicMode};
-constexpr Area Exit{340,687,200,52};
+constexpr Area Exit{420,699,164,52};
 constexpr Area Resume{578,621,231,54},Home{859,621,229,54},Close{720,621,240,54};
 constexpr Area Yes{593,465,206,51},No{850,465,201,51};
 constexpr Area NewGame{720,570,362,62},Endless{559,570,340,62},Restart{890,570,276,62};

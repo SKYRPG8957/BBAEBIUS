@@ -82,6 +82,7 @@ class UCastMotion final : public UAnimInstance
 {
     GENERATED_BODY()
 public:
+    static void PrimeMovement();
     UPROPERTY(Transient) TArray<TObjectPtr<UAnimSequence>> Takes;
     int32 Current=0,Previous=0;
     FArenaGroundFrame Ground;

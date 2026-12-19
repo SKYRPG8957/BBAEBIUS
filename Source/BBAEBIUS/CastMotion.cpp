@@ -17,6 +17,11 @@
 #include "CourtPerformance.h"
 #include "PerformancePose.inl"
 
+// Called on the game thread before the network load barrier is released.
+void UCastMotion::PrimeMovement(){
+    (void)FMeasuredPose::Library();
+}
+
 #endif
 #include "HitMotion.h"
 #include "BossEntrance.h"

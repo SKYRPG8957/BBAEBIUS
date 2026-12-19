@@ -21,6 +21,9 @@
 #include "StandSound.h"
 #include "Prologue.h"
 #include "FolioControls.h"
+#include "PrivateLink.h"
+#include "RenderCommandFence.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "FrameHistory.h"
 #include "Misc/ConfigCacheIni.h"
 #include "ImageUtils.h"
@@ -50,6 +53,7 @@
 #include "Engine/Canvas.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerInput.h"
 #include "Kismet/GameplayStatics.h"
 #include "Materials/MaterialInterface.h"
 #include "ProceduralMeshComponent.h"
@@ -463,8 +467,18 @@ struct FArenaPauseProbe {
     }
 };
 
+#include "PrivateLobby.inl"
+#include "PrivateCast.inl"
+#if !UE_BUILD_SHIPPING
+#include "PrivateCheck.inl"
+#endif
 struct FArenaRuntime
 {
+    FPrivateLobby Lounge;
+    TUniquePtr<FPrivateCast> MatchCast,Primed;
+#if !UE_BUILD_SHIPPING
+    FPrivateCheck RoomTest;
+#endif
     FArenaPanel Panel;
     FArenaPauseProbe Probe;
     FArenaMeter Meter;
@@ -609,7 +623,7 @@ struct FArenaRuntime
 #include "SoundStage.inl"
     TSharedPtr<const FCompositeFont> BookFace;
     Folio::Link Hover=Folio::Link::NoneHere;
-    static constexpr Folio::Area TitleSettings{340,636,200,46};
+    static constexpr Folio::Area TitleSettings{258,699,152,46};
     bool OverSettings=false;
     Folio::Page Menu() const {
         using Page=Folio::Page;
@@ -1793,6 +1807,10 @@ struct FArenaRuntime
             Mixer.atmosphere(Spectators.waveBoo,Spectators.waveCheer,Duel.climate.rain,Duel.climate.thunder,Duel.audibleHorse());
             if(!Paused)Mixer.bed.gravel(Gravel.Loud,Gravel.Rumble);
             Impacts.trigger(Mixer,Duel,Title,Paused,Transition,Track.voices.active());
+            if(MatchCast&&MatchCast->Nearby.size&&Mixer.ready&&!Paused&&!Title){
+                Impacts.post(Mixer,MatchCast->Nearby,Duel.a.p+Sand::Up*1.56f,Duel.forward().right(),Track.voices.active());
+                MatchCast->Nearby={};
+            }
         }
         Transition=false;
 #if !UE_BUILD_SHIPPING
@@ -1852,6 +1870,8 @@ struct FArenaRuntime
     }
 };
 
+#include "PrivateTick.inl"
+
 AArenaMode::AArenaMode()
 {
     DefaultPawnClass=nullptr;
@@ -1869,6 +1889,11 @@ void AArenaHUD::BeginPlay()
     Super::BeginPlay();
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
+#if !UE_BUILD_SHIPPING
+    // The network regression harness also runs with -nullrhi. Cooked static
+    // meshes cannot initialize render resources without an RHI.
+    if(Runtime->RoomTest.Enabled()&&!FApp::CanEverRender())return;
+#endif
     Runtime->Meter.Run&=!Runtime->InputTest&&!Runtime->TeamTest&&!Runtime->Verify&&!Runtime->Reel;
     const bool Test=Runtime->NoonCheck||Runtime->Verify||Runtime->InputTest||Runtime->Reel||Runtime->TeamTest||Runtime->Meter.Run;
     if(Test)Runtime->Probe.Frame=-1;
@@ -2138,6 +2163,8 @@ void AArenaHUD::EndPlay(const EEndPlayReason::Type Reason)
 {
     ClosePrologue();
     if(Runtime && Runtime->Output.IsValid())Runtime->Output->Stop();
+    if(Runtime&&Runtime->Primed)Runtime->Primed->End(*Runtime);
+    if(Runtime&&Runtime->MatchCast)Runtime->MatchCast->End(*Runtime);
     if(Runtime){Runtime->RetireGear();Runtime->EndingAudio.Stop(CrowdSound);Runtime->Ending.Close();Runtime->Store.Close();}
     delete Runtime;
     Runtime=nullptr;
@@ -2161,14 +2188,20 @@ void AArenaHUD::Tick(float DeltaSeconds)
         DeltaSeconds=1.f/30;
     if(Runtime->Step120)DeltaSeconds=1.f/120;
     Runtime->FrameStep=FMath::Clamp(DeltaSeconds,0.f,.12f);
-    if(TickPrologue(DeltaSeconds))return;
-    if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
+    if(!TickPrivateRoom(*Runtime,PlayerOwner,GetWorld(),DeltaSeconds)){
+        if(TickPrologue(DeltaSeconds))return;
+        if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
+    }
+#if !UE_BUILD_SHIPPING
+    if(Runtime->RoomTest.Enabled()&&!FApp::CanEverRender())return;
+#endif
+    auto* PrivateCast=Runtime->MatchCast.Get();
     const bool OutOfField=Runtime->Title||Runtime->InArmory()||Runtime->Curtain.active()||
         Runtime->Arrival.active()||Runtime->Boss.active();
     if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField))Runtime->RetireGear();
     if(!OutOfField)Runtime->GearScene=Game.boutId;
     Runtime->Graphics.Count(!Runtime->Paused&&!Runtime->Title&&!Runtime->Arrival.active());
-    const bool MouseMenu=Runtime->Menu()!=Folio::Page::Outside;
+    const bool MouseMenu=Runtime->Lounge.Active()?Runtime->Lounge.WantsCursor():Runtime->Menu()!=Folio::Page::Outside;
     if(MouseMenu!=bool(PlayerOwner->bShowMouseCursor))TitleCursor(MouseMenu);
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
@@ -2233,7 +2266,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Store.Room)Runtime->Store.Close();
     auto& Hero=Runtime->Hero;
     Runtime->Bridge.Set(GetWorld(),Game.card.bridge());
-    auto& Rival=Runtime->Team.Select(Game,Runtime->Rival);
+    auto& Rival=PrivateCast?PrivateCast->Seats[PrivateCast->Other].Actor:Runtime->Team.Select(Game,Runtime->Rival);
     if(Runtime->LastSlot!=Game.b.slot){
         Runtime->LastSlot=Game.b.slot;
         Runtime->EdgeA={};Runtime->EdgeB={};
@@ -2256,6 +2289,9 @@ void AArenaHUD::Tick(float DeltaSeconds)
         King.p={Sand::StoryEntrance::TableX+.55f,0,0};
         King.school=Sand::School::Open;
         Rival.Update(GetWorld(),King,5,Runtime->Clock,Dt,true,8);
+    }else if(PrivateCast){
+        Rival.Update(GetWorld(),Game.b,FPrivateCast::Style(PrivateCast->Other),Runtime->Clock,Dt,false,FPrivateCast::Gear(Game.b));
+        PrivateCast->Others(*Runtime,GetWorld(),Dt);
     }else{
         Rival.Update(GetWorld(),ShownRival,Game.card.teams()?Runtime->Team.Costume(Game.b.slot):Game.style(),
             Runtime->Clock,Dt,Runtime->Title,
@@ -2302,13 +2338,15 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Breathe(Hero,Game.a,0);Breathe(Rival,Game.b,1);
     }
     Runtime->Footwork[0].Update(Hero,Game.a,Rival,Game.b,Runtime->Terrain,Game,Dt,Runtime->Title||AtCourt);
-    auto& Footwork=Game.card.teams()?Runtime->Team.Ground[Game.b.slot]:Runtime->Footwork[1];
+    auto& Footwork=PrivateCast?PrivateCast->Seats[PrivateCast->Other].Ground:
+        Game.card.teams()?Runtime->Team.Ground[Game.b.slot]:Runtime->Footwork[1];
     Footwork.Update(Rival,ShownRival,Hero,Game.a,Runtime->Terrain,Game,Dt,Runtime->Title||AtCourt);
     Runtime->Gravel.Step(Game,Hero,Rival,Runtime->Team,Runtime->Steed,Dt,Runtime->Title||Runtime->Arrival.active());
     Runtime->Weather.Follow(Game.a.p);
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Runtime->Weather.Ground&&Runtime->Weather.HasTracks)
         Runtime->Tracks.Update(Game,Runtime->Weather.Ground,Hero,Rival,Runtime->Team,Runtime->Gravel,Dt);
-    Rival.Skin->GetOwner()->SetActorHiddenInGame(Runtime->Title||Runtime->Arrival.corridor());
+    Rival.Skin->GetOwner()->SetActorHiddenInGame(Runtime->Title||Runtime->Arrival.corridor()||
+        (PrivateCast&&PrivateCast->Other==FPrivateCast::Count));
     if(Runtime->Chamber.Room&&!AtCourt){
         Hero.Sword->SetVisibility(true);Hero.Shield->SetVisibility(true);
     }
@@ -2337,7 +2375,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const auto Grip=FitHeldBlade(Game.a,Motion,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),Pivot,Other,Hero.Skin);
         if(Grip.ready)Hero.Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(WorldPoint(Grip.z),WorldPoint(Grip.x)).Rotator());
     }
-    if(!AtCourt)Rival.Weapons(ShownRival,Game.a,Game.shieldFor(Game.b));
+    if(!AtCourt)Rival.Weapons(ShownRival,Game.a,PrivateCast?PrivateCast->Seats[PrivateCast->Other].Drop:Game.shieldFor(Game.b));
     Runtime->Chamber.Update(GetWorld(),Runtime->Arrival,Hero,Rival,Runtime->Paused?0.f:Dt);
     Runtime->HeroPerformance.Update(Hero,Game.a,Dt,Runtime->Arrival);
     Runtime->OtherPerformance.Update(Rival,Game.b,Dt,Runtime->Arrival);
@@ -2358,7 +2396,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         StepOver(Hero,Game.a);StepOver(Rival,Game.b);
     }
     // A caught foot can interrupt a cut before the live edge is sampled.
-    const bool LiveTrips=!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Reel&&
+    const bool LiveTrips=!PrivateCast&&!OutOfField&&!AtCourt&&!ShowingBoss&&!Runtime->Reel&&
         !Runtime->Meter.Run&&!Runtime->NoonCheck&&Runtime->Probe.Frame<0&&
         !Runtime->InputTest&&!Runtime->TeamTest&&(!Runtime->Verify||Runtime->TestTrips);
     // An object already carried from the previous physics step cannot plant a foot.
@@ -2398,8 +2436,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         !Runtime->Reel&&!Runtime->TeamTest&&!Runtime->Meter.Run;
     Runtime->Cadence.step(Game,Dt,Runtime->Director.Mode,LiveImpact,
         Runtime->Blade.shift(Game),Hero.Pose,Rival.Pose,Runtime->Impacts.panels);
-    Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
-    Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+    if(!PrivateCast){
+        Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
+        Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
+    }
     // Do not feed the visible guard rebound back through either melee sweep.
     Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
     Runtime->PoleHook.Step(Game,Hero,Rival,Dt,LiveImpact);
@@ -2901,6 +2941,7 @@ void AArenaHUD::DrawHUD()
     auto Line=[&](float A,float B,float U,float V,C Color,float Size=1.5f){
         DrawLine(X0+A*S,Y0+B*S,X0+U*S,Y0+V*S,Color,Size*S);
     };
+#include "PrivateCanvas.inl"
     const TCHAR* Names[]={TEXT("마르쿠스 아틸리우스"),TEXT("켈라두스"),TEXT("우르비쿠스"),TEXT("힐라루스"),TEXT("플람마")};
     using StoryStage=Sand::Prologue::Stage;
     if(R.Story.stage==StoryStage::Playing||R.Story.stage==StoryStage::FadeOut){

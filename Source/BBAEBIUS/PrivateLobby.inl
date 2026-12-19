@@ -1,0 +1,277 @@
+// Coordinates are in the same 1440x810 book space as the front menu. The
+// canvas registers the exact clickable rectangles it actually painted.
+struct FPrivateLobby {
+    using Fault=Sand::Custom::Fault;
+    using Command=Sand::Custom::Action;
+    using Phase=Sand::Custom::Stage;
+    using Problem=Sand::Custom::Error;
+    using MatchState=Sand::Custom::Session;
+    enum class Page {Closed,Entry,Connecting,Joined};
+    enum Button {Idle,BackOut,MakeRoom,FindRooms,AddressField,PinField,Paste,Go,Copy,Cycle,
+        Small,Large,TeamChoice,Kit,WeatherChoice,Ban,Ready,CancelStart,Kick,ConfirmYes,ConfirmNo,Listed,PrevPage,NextPage};
+    struct Target {Folio::Area Place;Button Task=Idle;int Value=0;};
+    static constexpr Folio::Area TitleButton{340,634,368,52};
+    Page Screen=Page::Closed;
+    TUniquePtr<FPrivateLink> Link;
+    TArray<Target> Areas;
+    FString Address,Pin,Message;
+    float MouseX=-1,MouseY=-1,MessageTime=0;
+    bool Over=false,EditCode=false,SelectAll=false,Scoreboard=false;
+    int Modal=-1,Network=0,PageIndex=0,Loaded=0;
+    unsigned LastNotice=0,SelectedGeneration=0;
+    double Clock=0;
+    bool Active()const{return Screen!=Page::Closed;}
+    bool InBattle()const{return Screen==Page::Joined&&Link&&Link->Match.fighting();}
+    bool WantsCursor()const{return !InBattle()||Link->Match.room.stage==Phase::Results||Modal>=0;}
+    bool Point(Folio::Area Rect)const{return Rect.contains(MouseX,MouseY);}
+    void Pointer(APlayerController* PC){
+        int W=0,H=0;float X=0,Y=0;
+        PC->GetViewportSize(W,H);
+        const float Scale=FMath::Min(W/1440.f,H/810.f);
+        MouseX=MouseY=-1;
+        if(Scale>0&&PC->GetMousePosition(X,Y)){
+            MouseX=(X-(W-1440*Scale)*.5f)/Scale;
+            MouseY=(Y-(H-810*Scale)*.5f)/Scale;
+        }
+    }
+    Target Clicked()const{
+        for(int I=Areas.Num()-1;I>=0;--I)if(Point(Areas[I].Place))return Areas[I];
+        return {};
+    }
+    void Toast(const FString& Msg){
+        Message=Msg;MessageTime=3.5f;
+    }
+    const TCHAR* Why(Problem E)const{
+        switch(E){
+        case Problem::Ok:return TEXT("");
+        case Problem::Busy:return TEXT("경기가 진행 중입니다.");
+        case Problem::Denied:return TEXT("방장만 바꿀 수 있습니다.");
+        case Problem::TeamFull:return TEXT("팀 인원 제한을 확인하세요.");
+        case Problem::Banned:return TEXT("이 방에서 금지된 무기입니다.");
+        case Problem::LastWeapon:return TEXT("무기 하나는 허용해야 합니다.");
+        case Problem::EmptyTeam:return TEXT("두 팀에 한 명씩 있어야 합니다.");
+        case Problem::NotReady:return TEXT("참가자 모두 준비를 마쳐야 합니다.");
+        default:return TEXT("현재 선택할 수 없습니다.");
+        }
+    }
+    static const TCHAR* Explain(Fault F){
+        switch(F){
+        case Fault::Timeout:return TEXT("응답이 없습니다. 주소와 방화벽을 확인하세요.");
+        case Fault::WrongCode:return TEXT("입장 번호가 일치하지 않습니다.");
+        case Fault::Full:return TEXT("빈자리가 없습니다.");
+        case Fault::Busy:return TEXT("경기가 끝나고 다시 참가하세요.");
+        case Fault::Kicked:return TEXT("방장이 내보냈습니다.");
+        case Fault::Bind:return TEXT("방을 열 수 없습니다. 이미 켜 둔 방이 있는지 확인하세요.");
+        case Fault::Connect:return TEXT("주소와 방장의 접속 상태를 확인하세요.");
+        case Fault::Overload:return TEXT("접속 요청이 많습니다. 잠시 뒤에 시도하세요.");
+        case Fault::Version:case Fault::Malformed:return TEXT("서로 같은 버전의 게임인지 확인하세요.");
+        default:return TEXT("방장과의 연결이 종료됐습니다.");
+        }
+    }
+    void ScreenTo(Page Next){
+        Screen=Next;Areas.Reset();Modal=-1;MessageTime=0;LastNotice=0;
+    }
+    void Enter(){
+        ScreenTo(Page::Entry);Link=MakeUnique<FPrivateLink>();
+        Address.Reset();Pin.Reset();PageIndex=Network=0;
+        EditCode=SelectAll=false;Clock=FPlatformTime::Seconds();
+    }
+    void Leave(){
+        ScreenTo(Page::Closed);Link.Reset();Pin.Reset();Address.Reset();
+        Over=false;Scoreboard=false;
+    }
+    void Back(){
+        const FString Previous=Address;
+        Enter();Address=Previous;EditCode=!Address.IsEmpty();
+    }
+    void Listen(int Port=Sand::Custom::Wire::Port,uint32 Code=0,bool LocalOnly=false){
+        Link=MakeUnique<FPrivateLink>();
+        const auto Status=Link->Host(Port,Code,LocalOnly);
+        if(Status==Fault::None){ScreenTo(Page::Joined);Network=0;}
+        else Toast(Explain(Status));
+    }
+    FString InviteText()const{
+        if(!Link||!Link->Addresses.IsValidIndex(Network))return {};
+        return FPrivateLink::Address(Link->Addresses[Network],Link->Port)+FString::Printf(TEXT("#%06u"),Link->Code);
+    }
+    void PasteInvite(){
+        FString S;
+        FPlatformApplicationMisc::ClipboardPaste(S);
+        S.TrimStartAndEndInline();
+        if(S.Len()==6&&S.IsNumeric()&&EditCode){
+            Pin=S;SelectAll=false;return;
+        }
+        Sand::Custom::Wire::Invite Parsed;
+        if(S.Len()>30||!Sand::Custom::Wire::Invite::parse(TCHAR_TO_UTF8(*S),Parsed,false)){
+            Toast(TEXT("방장이 복사한 초대장이나 IPv4 주소를 붙여 넣으세요."));return;
+        }
+        Address=FPrivateLink::Address(Parsed.ip,Parsed.port);
+        Pin=Parsed.pin?FString::Printf(TEXT("%06u"),Parsed.pin):FString();
+        EditCode=true;SelectAll=false;
+    }
+    void Dial(){
+        Sand::Custom::Wire::Invite Parsed;
+        FString Whole=Address+TEXT("#")+Pin;
+        if(!Sand::Custom::Wire::Invite::parse(TCHAR_TO_UTF8(*Whole),Parsed)){
+            Toast(TEXT("IPv4 주소와 여섯 자리 입장 번호를 확인하세요."));return;
+        }
+        Link=MakeUnique<FPrivateLink>();
+        const auto Status=Link->Connect(Parsed);
+        if(Status!=Fault::None){Toast(Explain(Status));return;}
+        ScreenTo(Page::Connecting);
+    }
+    void Handle(Button Task,int Value=0){
+        if(Task==Idle)return;
+        if(Modal>=0){
+            int Seat=Modal;
+            Modal=-1;
+            if(Task==ConfirmYes){
+                if(Seat==0)Back();
+                else if(Screen==Page::Joined&&Link&&(!Link->Match.sameGuest(Seat,SelectedGeneration)||
+                        Link->Command(Command::Kick,Seat)!=Problem::Ok))Toast(TEXT("참가자가 바뀌어 내보내기를 취소했습니다."));
+            }
+            return;
+        }
+        if(Task==BackOut){
+            if(Screen==Page::Joined)Modal=0;
+            else if(Screen==Page::Connecting)Back();
+            else Leave();
+            return;
+        }
+        if(Screen==Page::Entry){
+            switch(Task){
+            case MakeRoom:Listen();return;
+            case FindRooms:
+                PageIndex=0;
+                if(!Link->Search())Toast(TEXT("방 검색을 시작할 수 없습니다. 직접 참가를 이용하세요."));
+                return;
+            case PinField:case AddressField:EditCode=Task==PinField;SelectAll=true;return;
+            case Paste:PasteInvite();return;
+            case Go:Dial();return;
+            case NextPage:if((PageIndex+1)*5<Link->Rooms.Num())++PageIndex;return;
+            case PrevPage:PageIndex=FMath::Max(0,PageIndex-1);return;
+            case Listed:
+                if(Link->Rooms.IsValidIndex(Value)){
+                    const auto& Item=Link->Rooms[Value];
+                    if(Item.Playing){Toast(Explain(Fault::Busy));return;}
+                    if(Item.Players>=2*Item.Limit){Toast(Explain(Fault::Full));return;}
+                    Address=FPrivateLink::Address(Item.Ip,Item.Port);
+                    EditCode=true;Pin.Reset();SelectAll=false;
+                }
+                return;
+            default:return;
+            }
+        }
+        if(Screen!=Page::Joined||!Link->Match.joined())return;
+        auto& M=Link->Match;
+        auto& R=M.room;
+        switch(Task){
+        case Copy:if(M.hosting){
+            FPlatformApplicationMisc::ClipboardCopy(*InviteText());
+            Toast(TEXT("초대장을 복사했습니다. 함께할 사람에게 전달하세요."));
+        }return;
+        case Cycle:if(M.hosting&&Link->Addresses.Num()>1)Network=(Network+1)%Link->Addresses.Num();return;
+        case TeamChoice:Link->Command(Command::Team,Value);return;
+        case Kit:Link->Command(Command::Weapon,Value);return;
+        case WeatherChoice:Link->Command(Command::Weather,Value);return;
+        case Ban:Link->Command(Command::Ban,Value);return;
+        case Small:case Large:Link->Command(Command::Limit,FMath::Clamp(R.limit+(Task==Large?1:-1),1,10));return;
+        case Kick:
+            if(M.hosting&&Value>0&&Value<Sand::Custom::MaxPlayers&&R.seats[Value].present){
+                SelectedGeneration=M.generations[Value];Modal=Value;
+            }
+            return;
+        case CancelStart:Link->Command(Command::Cancel);return;
+        case Ready:
+            if(M.hosting)Link->Command(R.stage==Phase::Results?Command::Return:Command::Start);
+            else if(R.stage==Phase::Lobby)Link->Command(Command::Ready,!R.seats[M.local].ready);
+            return;
+        default:return;
+        }
+    }
+    struct Stroke {uint32 Index;TCHAR Char;};
+    using Typing=TArray<Stroke,TInlineAllocator<16>>;
+    void Type(Typing& Events){
+        // Simultaneous key presses must retain their order, including duplicate
+        // digits and the final Enter that confirms an invitation.
+        Events.Sort([](const Stroke& A,const Stroke& B){return A.Index<B.Index;});
+        for(const auto& StrokeEvent:Events){
+            const TCHAR C=StrokeEvent.Char;
+            if(C=='\t'){EditCode=!EditCode;SelectAll=true;continue;}
+            if(C=='\r'){
+                if(!EditCode&&Pin.IsEmpty()&&!Address.IsEmpty()){EditCode=true;SelectAll=false;continue;}
+                Handle(Go);return;
+            }
+            FString& Field=EditCode?Pin:Address;
+            if(C=='\b'||C==127){
+                if(SelectAll||C==127)Field.Reset();
+                else if(!Field.IsEmpty())Field.LeftChopInline(1);
+                SelectAll=false;continue;
+            }
+            if(EditCode&&(C<'0'||C>'9'))continue;
+            if(SelectAll){Field.Reset();SelectAll=false;}
+            if(Field.Len()<(EditCode?6:21))Field.AppendChar(C);
+        }
+    }
+    void Keys(APlayerController* PC){
+        const auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(K);};
+        const bool Ctrl=PC->IsInputKeyDown(EKeys::LeftControl)||PC->IsInputKeyDown(EKeys::RightControl);
+        Scoreboard=PC->IsInputKeyDown(EKeys::Tab);
+        if(Press(EKeys::Escape)){Handle(Modal>=0?ConfirmNo:BackOut);return;}
+        if(Press(EKeys::LeftMouseButton)&&WantsCursor()){
+            const Target Hit=Clicked();
+            if(Hit.Task!=Idle)Handle(Hit.Task,Hit.Value);
+            return;
+        }
+        if(Modal>=0){if(Press(EKeys::Enter))Handle(ConfirmYes);return;}
+        if(Screen==Page::Entry){
+            if(Ctrl&&Press(EKeys::V)){Handle(Paste);return;}
+            if(Ctrl&&Press(EKeys::A)){SelectAll=true;return;}
+            if(Press(EKeys::H)){Handle(MakeRoom);return;}
+            if(Press(EKeys::F5)){Handle(FindRooms);return;}
+            Typing Events;
+            const auto Collect=[&](FKey Key,TCHAR Char){
+                if(!PC->PlayerInput)return;
+                const FKeyState* State=PC->PlayerInput->GetKeyState(Key);
+                if(!State)return;
+                for(uint32 Index:State->EventCounts[IE_Pressed])Events.Add(Stroke{Index,Char});
+                if(Char=='\b')for(uint32 Index:State->EventCounts[IE_Repeat])Events.Add(Stroke{Index,Char});
+            };
+            static const FKey Row[]={EKeys::Zero,EKeys::One,EKeys::Two,EKeys::Three,EKeys::Four,
+                EKeys::Five,EKeys::Six,EKeys::Seven,EKeys::Eight,EKeys::Nine};
+            static const FKey Pad[]={EKeys::NumPadZero,EKeys::NumPadOne,EKeys::NumPadTwo,EKeys::NumPadThree,
+                EKeys::NumPadFour,EKeys::NumPadFive,EKeys::NumPadSix,EKeys::NumPadSeven,EKeys::NumPadEight,EKeys::NumPadNine};
+            for(int I=0;I<10;++I){
+                Collect(Row[I],TCHAR('0'+I));Collect(Pad[I],TCHAR('0'+I));
+            }
+            Collect(EKeys::BackSpace,'\b');Collect(EKeys::Delete,127);
+            Collect(EKeys::Decimal,'.');Collect(EKeys::Period,'.');
+            Collect(EKeys::Semicolon,':');Collect(EKeys::Colon,':');
+            Collect(EKeys::Tab,'\t');Collect(EKeys::Enter,'\r');
+            Type(Events);
+        }else if(Screen==Page::Joined){
+            auto& M=Link->Match;
+            if(M.hosting&&Ctrl&&Press(EKeys::C)&&!InBattle()){Handle(Copy);return;}
+            if(Press(EKeys::Enter)&&(M.room.stage==Phase::Lobby||M.room.stage==Phase::Results)){Handle(Ready);return;}
+            if(M.room.stage==Phase::Lobby){
+                if(Press(EKeys::Tab))Handle(TeamChoice,1-M.room.seats[M.local].team);
+                for(int I=0;I<3;++I)if(Press(I==0?EKeys::One:I==1?EKeys::Two:EKeys::Three))Handle(Kit,I);
+            }
+        }
+    }
+    void Pump(float Dt,const Sand::Custom::Input& Input){
+        MessageTime=FMath::Max(0.f,MessageTime-Dt);
+        if(!Active()||!Link)return;
+        Link->Tick(Dt,Input);
+        auto& M=Link->Match;
+        if(M.failed!=Fault::None){
+            const Fault Reason=M.failed;
+            Back();Toast(Explain(Reason));return;
+        }
+        if(Screen==Page::Connecting&&M.joined())ScreenTo(Page::Joined);
+        if(Modal>0&&(!M.sameGuest(Modal,SelectedGeneration)||M.room.stage!=Phase::Lobby)){
+            Modal=-1;Toast(TEXT("참가자나 경기 상태가 바뀌어 내보내기를 취소했습니다."));
+        }
+        if(M.noticeSerial!=LastNotice){LastNotice=M.noticeSerial;Toast(Why(M.notice));}
+    }
+};

@@ -66,7 +66,8 @@ bool KingSpeaking()const{return !Title&&!Paused&&Track.king();}
 void SyncTrack(){
     using Show=Sand::SceneVoices;
     const auto Where=Show::classify(Duel,Title,Arrival,Boss.active(),Curtain.active(),InArmory());
-    Track.begin(Duel,Where,Paused,Muted,Tune.score,Tune.dialogue);
+    Track.begin(Duel,Where,Paused,Muted,Tune.score,MatchCast?0:Tune.dialogue);
+    if(MatchCast&&Track.voices.active())Track.voices.stop();
     Mixer.bed.music=Track.ownsMusic()?0.f:Sand::cap(Tune.score*.01f);
     // Retire the old oscillator from the first sample, including the
     // 24 kHz bed's gain smoothing tail on a freshly opened title.
@@ -96,7 +97,7 @@ void SceneSound(){
             CheckFrame,Activity.playing,Started[0],Started[1],Started[2],Started[3],Started[4],Started[5],Started[6]);
     }
 #endif
-    if(Paused)return;
+    if(Paused||MatchCast)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
     else if(Boss.active()){
         if(Boss.call){

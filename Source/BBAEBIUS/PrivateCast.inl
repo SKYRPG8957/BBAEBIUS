@@ -1,0 +1,266 @@
+// A view of the host's immutable sample. The original renderer has a local
+// hero, a close-up opponent and nine fixed story lanes. Online seat IDs are
+// never supplied to those lane arrays, and the other rigs stay with their
+// seats even when the closest opponent changes.
+struct FPrivateCast {
+    static constexpr int Count=Sand::Custom::MaxPlayers;
+    struct SeatView {
+        FPerformer Actor;
+        FGroundContact Ground;
+        Sand::Relic Drop{};
+        Sand::Fighter Pose{};
+        bool Initialized=false;
+        unsigned Seen=0;
+        void Release(){
+            if(Actor.Skin&&IsValid(Actor.Skin)){
+                Actor.ResetGearView();
+                Actor.Skin->GetOwner()->Destroy();
+            }
+            Actor=FPerformer{};Ground=FGroundContact{};Drop={};Initialized=false;Seen=0;
+        }
+    };
+    TUniquePtr<Sand::Game> Saved;
+    SeatView Seats[Count+1];
+    FFieldCamera SavedView;
+    int Other=Count;
+    float Strike=0,Hurt=0,Deflect=0,FocusFor=0;
+    unsigned LoadRevision=0;
+    Sand::ImpactRoute::Batch Nearby{};
+    Sand::DirectionInput Mouse;
+    Sand::DirectionInput::Result Cursor{};
+    unsigned Round=0;
+    int Blocked=0;
+    static int Style(int I){
+        constexpr int Outfits[]={2,0,5,3};
+        return Outfits[I%4];
+    }
+    static int Gear(const Sand::Fighter& F){return F.weapon?16:0;}
+    int Built=0,Scan=0;
+    bool Notified=false;
+    TUniquePtr<Sand::Custom::Battle> Lineup;
+    FRenderCommandFence FieldFence;
+    int FieldFrames=0;
+    // The title loads meshes but does not submit a field with twenty
+    // performers and their effects. Wait for that first submission too.
+    bool FieldDrawn(){
+        if(!FApp::CanEverRender())return true;
+        ++FieldFrames;
+        if(FieldFrames==2)FieldFence.BeginFence(FRenderCommandFence::ESyncDepth::RHIThread);
+        return FieldFrames>=4&&FieldFence.IsFenceComplete();
+    }
+    // Prepare real equipment and meshes while gameplay is still locked. Keep
+    // ownership per seat and share the preparations with the live field.
+    template<class RuntimeType> bool Prepare(RuntimeType& R,UWorld* World){
+        const auto& M=R.Lounge.Link->Match;
+        const auto& Local=M.room.seats[M.local];
+        if(!Saved){
+            Saved=MakeUnique<Sand::Game>(R.Duel);SavedView=R.Director;LoadRevision=M.revision;
+            R.Duel.a.school=Local.weapon==2?Sand::School::Hoplomachus:Sand::School::Open;
+            R.Duel.a.weapon=int(Local.weapon==1);R.Duel.purse.mace=Local.weapon==1;
+            UCastMotion::PrimeMovement();
+            Built=1;
+            return false; // one title pass loads the local fighter's kit
+        }
+        const int Total=M.room.count(0)+M.room.count(1);
+        if(!FApp::CanEverRender()){Built=Total;return true;}
+        int Budget=Total>12?4:2;
+        while(Scan<Count&&Budget>0){
+            const int I=Scan++;
+            const auto& Seat=M.room.seats[I];
+            if(!Seat.present||I==M.local)continue;
+            Sand::Fighter Model{};
+            Model.slot=Seat.team==Local.team?5:0;
+            Model.school=Seat.weapon==2?Sand::School::Hoplomachus:Sand::School::Open;
+            Model.weapon=int(Seat.weapon==1);
+            Model.p={0,0,-20.f};
+            auto& Rig=Seats[I].Actor;
+            Rig.Update(World,Model,Style(I),R.Clock,1.f/60,false,Gear(Model));
+            Rig.Skin->GetOwner()->SetActorHiddenInGame(true);
+            Rig.Skin->SetComponentTickEnabled(false);
+            ++Built;--Budget;
+        }
+        return Scan==Count;
+    }
+    template<class RuntimeType> void Begin(RuntimeType& R,APlayerController* PC,bool Preview){
+        const auto& M=R.Lounge.Link->Match;
+        if(!Saved){Saved=MakeUnique<Sand::Game>(R.Duel);SavedView=R.Director;}
+        for(auto& Seat:Seats)if(Seat.Actor.Skin){
+            Seat.Actor.Skin->SetComponentTickEnabled(true);
+            Seat.Actor.Skin->GetOwner()->SetActorHiddenInGame(false);
+        }
+        R.RetireGear();
+        R.Duel=Sand::Game{};
+        auto& G=R.Duel;
+        G.field=G.playerView=true;G.extendedStory=false;G.entry={};
+        G.yaw=M.room.seats[M.local].team?Sand::Tau*.5f:0;
+        G.elevation=.085f;G.phase=Sand::Fight;G.traceMelee=false;
+        Round=M.room.round+unsigned(Preview);
+        if(Preview){
+            LoadRevision=M.revision;
+            auto Setup=M.room;Setup.round=Round;
+            Lineup=MakeUnique<Sand::Custom::Battle>();
+            Lineup->start(Setup);
+        }
+        G.boutId=0x5200000u+Round;
+        R.Director.Fresh=true;R.Title=false;R.Transition=true;
+        R.OverSettings=false;R.Hover=Folio::Link::NoneHere;
+        if(R.Rival.Skin){
+            R.Rival.Skin->GetOwner()->SetActorHiddenInGame(true);
+            R.Rival.Skin->SetComponentTickEnabled(false);
+        }
+        Blocked=ReadButtons(PC);
+    }
+    template<class RuntimeType> void End(RuntimeType& R){
+        for(auto& Slot:Seats)if(Slot.Actor.Skin)Slot.Release();
+        if(R.Rival.Skin)R.Rival.Skin->SetComponentTickEnabled(true);
+        R.RetireGear();
+        R.SkinImpact.Reset();R.Cuirass.Reset();
+        if(Saved){R.Duel=*Saved;R.Director=SavedView;}
+        R.Title=true;R.Director.Fresh=true;R.LastSlot=-1;R.Transition=true;
+        R.Blade.cancel();R.Footwork[0]=FGroundContact{};R.Footwork[1]=FGroundContact{};
+    }
+    template<class RuntimeType> Sand::Custom::Input Controls(RuntimeType& R,APlayerController* PC,float Dt){
+        auto& G=R.Duel;
+        const auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(K);};
+        int Keys=ReadButtons(PC);
+        const bool Active=R.Lounge.Modal<0&&FApp::HasFocus()&&R.Lounge.Link->Match.room.stage==Sand::Custom::Stage::Playing;
+        if(!Active){Blocked|=Keys;Mouse.reset();Cursor={};return {0,G.yaw,G.elevation,Sand::BladeLine::Free,false,G.firstView,true};}
+        Blocked&=Keys;Keys&=~Blocked;
+        R.Director.Controls(Press(EKeys::V),(Keys&Sand::Focus)?0:
+            int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown)));
+        G.firstView=R.Director.First;
+        G.freeLook=PC->IsInputKeyDown(EKeys::LeftAlt)&&!G.firstView;
+        float X=0,Y=0;PC->GetInputMouseDelta(X,Y);
+        const auto Look=R.Tune.look(X,Y,(Keys&Sand::Focus)!=0);
+        const bool Preparing=G.a.held||((Keys&(Sand::Light|Sand::Heavy))&&G.a.cool<=.16f&&!(Keys&Sand::Guard));
+        Cursor=Mouse.step(Dt,Look.yaw,-Look.pitch,G.firstView,(Keys&Sand::Focus)!=0,Preparing);
+        if(Cursor.capture||FMath::Abs(X)+FMath::Abs(Y)>.1f)R.Director.Manual=.17f;
+        if(!Cursor.capture){
+            const float Turn=float(!!(Keys&Sand::TurnRight)-!!(Keys&Sand::TurnLeft));
+            G.rotateView(Sand::lookTurn(Look.yaw)+Turn*Dt*2.5f,Look.pitch);
+            if(Cursor.recenter&&Other<Count)G.trackEnemy();
+        }
+        return {Sand::bodyActive(G.a)?Keys:0,G.yaw,G.elevation,Cursor.line,G.freeLook,G.firstView,false};
+    }
+    template<class RuntimeType> void Present(RuntimeType& R,float Dt){
+        auto& M=R.Lounge.Link->Match;
+        auto& G=R.Duel;
+        const auto& B=Lineup?*Lineup:M.battle;
+        const int Self=M.local,Faction=M.room.seats[Self].team;
+        Strike=FMath::Max(0.f,Strike-Dt);Hurt=FMath::Max(0.f,Hurt-Dt);
+        G.clearAudioEvents();G.roundTime=B.time;G.time=G.elapsed=B.time;G.climate=B.climate;
+        G.shake=FMath::Max(0.f,G.shake-Dt);G.cheer=FMath::Max(0.f,G.cheer-Dt*.58f);
+        G.impact=FMath::Max(0.f,G.impact-Dt*4);
+        Deflect=FMath::Max(0.f,Deflect-Dt);FocusFor=FMath::Max(0.f,FocusFor-Dt);
+        Nearby={};
+        bool Fresh[Count+1]{};
+        int Next=B.focus(M.room,Self);
+        if(FocusFor>0&&Other<Count&&M.room.seats[Other].present&&Sand::bodyActive(B.fighters[Other])&&
+           (B.fighters[Self].p-B.fighters[Other].p).len()<3.2f)Next=Other;
+        float Best=1.e6f;
+        // Keep watching the same visible rival on death until they depart.
+        if(Next<0&&Other<Count&&M.room.seats[Other].present)Next=Other;
+        if(Next<0)for(int I=0;I<Count;++I){
+            if(!M.room.seats[I].present||M.room.seats[I].team==Faction)continue;
+            const float D=(B.fighters[I].p-B.fighters[Self].p).len()+(Sand::bodyActive(B.fighters[I])?0.f:100.f);
+            if(D<Best){Best=D;Next=I;}
+        }
+        if(Next<0)Next=Count;
+        for(int I=0;I<Count;++I){
+            auto& Seat=Seats[I];
+            if(!M.room.seats[I].present){
+                if(Seat.Initialized)Seat.Release();
+                continue;
+            }
+            const auto& Current=B.fighters[I];
+            const Sand::V Old=Seat.Pose.p;
+            Seat.Pose=Current;
+            Seat.Pose.slot=I!=Self&&M.room.seats[I].team==Faction?5:0;
+            if(!M.hosting&&Seat.Initialized&&Current.hp>0&&(Current.p-Old).len()<1.75f){
+                const float Weight=1.f-FMath::Exp(-(I==Self?62.f:30.f)*Dt);
+                Seat.Pose.p=Sand::mix(Old,Current.p,Weight);
+            }
+            if(Current.severed&&!Seat.Drop.active&&!Current.gear.shieldBroken)
+                Seat.Drop.drop(Seat.Pose,3,Current.push);
+            if(Seat.Drop.active)Seat.Drop.step(Dt);
+            if(Current.touchSerial!=Seat.Seen){
+                Seat.Seen=Current.touchSerial;
+                Fresh[I]=true;
+                const auto& Touch=Current.touch(Current.touchSerial);
+                const bool Guard=Touch.guarded||Touch.parried;
+                if(I==Self){
+                    if(Guard)Deflect=.24f;
+                    else Hurt=.32f;
+                    G.shake=FMath::Max(G.shake,Guard?.06f:.18f);
+                }
+                if(B.lastHitBy[I]==Self){
+                    if(Guard)Deflect=.19f;
+                    else Strike=.23f;
+                    G.shake=FMath::Max(G.shake,Guard?.045f:.12f);
+                    Next=I;FocusFor=.48f;
+                }
+                G.cheer=.85f;
+                if(I==Self||B.lastHitBy[I]==Self)G.impact=.67f;
+            }
+            Seat.Initialized=true;
+        }
+        if(Next!=Other){
+            // Focus is a display lane, not a new match. A new opponent must
+            // never inherit a previous wound emitter, sound or contact edge.
+            Other=Next;
+            const auto& Pose=Seats[Other].Pose;
+            const unsigned Seen=Pose.touchSerial-unsigned(Fresh[Other]&&Pose.touchSerial);
+            R.Flow.roster[1]={};R.Flow.roster[1].seen=Seen;
+            R.Jets.bodies[1]={};R.Jets.bodies[1].seen=Seen;
+            R.Drops.outlets[1]={};
+            R.Impacts.route.seen[1]=Seen;
+            R.Impacts.route.swing[1]=Pose.swingSerial-unsigned(Pose.swingSerial&&(M.sounds[Other<Count?Other:Self]&Sand::Whoosh));
+            R.EdgeB={};R.Footwork[1]=FGroundContact{};
+        }
+        G.a=Seats[Self].Pose;G.purse.mace=G.a.weapon!=0;
+        if(Other==Count){
+            Seats[Count].Pose={};
+            Seats[Count].Pose.p={-50.f,0,-10.f};
+        }
+        G.b=Seats[Other].Pose;
+        for(int I=0;I<Count;++I){
+            const int Flags=M.consume(I);
+            if(!Flags||!M.room.seats[I].present)continue;
+            const int Bit=I==Self?1:I==Other?2:0;
+            if(!Bit){
+                const auto& Victim=Seats[I].Pose;
+                if(Fresh[I]&&(Flags&(Sand::Clash|Sand::Hit))&&(Victim.p-G.a.p).len()<15.f){
+                    const auto& Touch=Victim.touch(Victim.touchSerial);
+                    Nearby.add(Sand::ImpactRoute::describe(-1,Victim,Touch,{},5+6*Touch.load));
+                }
+                continue;
+            }
+            G.sounds|=Flags;
+            if(Flags&Sand::StepDust)G.steps|=Bit;
+            if(Flags&Sand::Whoosh)G.swishes|=Bit;
+            if(Flags&(Sand::Clash|Sand::Hit)){
+                G.contacts|=Bit;
+                if(Flags&Sand::Clash)G.blocks|=Bit;
+                const auto& Victim=B.fighters[I];
+                G.strikeSpeed[Bit-1]=Victim.touchSerial?5+6*Victim.touch(Victim.touchSerial).load:6;
+                if(Victim.touchSerial&&Victim.touch(Victim.touchSerial).parried)G.deflections|=Bit;
+            }
+        }
+        G.debris[3]=Seats[Self].Drop;
+    }
+    template<class RuntimeType> void Others(RuntimeType& R,UWorld* World,float Dt){
+        const auto& M=R.Lounge.Link->Match;
+        const auto& G=R.Duel;
+        for(int I=0;I<Count;++I){
+            if(I==M.local||I==Other||!M.room.seats[I].present)continue;
+            auto& View=Seats[I];
+            auto& Man=View.Actor;
+            const auto& F=View.Pose;
+            Man.Update(World,F,Style(I),R.Clock,Dt,false,Gear(F));
+            if((G.a.p-F.p).len()<12.f)
+                View.Ground.Update(Man,F,R.Hero,G.a,R.Terrain,G,Dt,false);
+            else if(Man.Pose)Man.Pose->Ground={};
+            Man.Weapons(F,G.a,View.Drop);
+        }
+    }
+};
