@@ -35,7 +35,7 @@ int main(){
             assert((c.eye-c.aim).len()>.34f&&c.lens>30&&c.lens<90);
             if(auto line=f.subtitle()){
                 caption=true;
-                assert(!std::wcscmp(line,won?L"민우야… 제발 나 좀 구해다오.":L"민우야, 여기서 쓰러지면 안 된단다. 더 높은 곳을 바라보렴."));
+                assert(!std::wcscmp(line,won?L"배비우스야… 제발 나 좀 구해다오.":L"배비우스야, 여기서 쓰러지면 안 된단다. 더 높은 곳을 바라보렴."));
             }
         }
         assert(!f.active()&&!f.begin(g,false)&&g.purse.gold==gold);
