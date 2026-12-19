@@ -6,7 +6,7 @@
 
 1. 방장이 `Battle::start(room)`으로 전투를 초기화하고 60Hz로 `step`을 호출한다. `Fighter[20]`, `int sounds[20]`, `int lastHitBy[20]`를 각각 준비한다. 사운드는 0, 마지막 공격자는 전 좌석 -1로 시작한다. `int by[20]{-1}`은 첫 자리만 -1이므로 원소별로 설정한다.
 2. 방장과 참가자는 직전에 합의된 방 상태에서 `mask`를 구한다. 0~19번의 참가 좌석마다 한 비트를 켠다. 사망해도 방에 남은 좌석은 유지한다. 인원이 바뀌면 새 방 상태를 먼저 전송한다.
-3. 방장은 전송 사이의 소리를 좌석별 비트 OR로 누적한다. `unsigned char packet[Snapshot::Capacity]`에 `Snapshot::encode(packet, sizeof packet, fighters, climate, seconds, mask, sounds, lastHitBy)`로 기록한다. 반환한 길이만 보낸다. 0이면 보내지 않는다.
+3. 방장은 전송 사이의 소리를 좌석별 비트 OR로 누적한다. 전송이 잠시 밀린 연결은 최근 다섯 번의 생략된 소리만 합쳐 최신 자세와 함께 보낸다. 이전 경기 기록은 비운다. `unsigned char packet[Snapshot::Capacity]`에 `Snapshot::encode(packet, sizeof packet, fighters, climate, seconds, mask, sounds, lastHitBy)`로 기록한다. 반환한 길이만 보낸다. 0이면 보내지 않는다.
 4. 참가자는 같은 방·라운드의 순서가 보장된 데이터에 `Snapshot::decode(packet, size, fighters, climate, seconds, mask, sounds, lastHitBy)`를 호출한다. 실패하면 어느 출력도 바뀌지 않는다. 성공하면 비참가 좌석의 상태는 `Fighter{}`, 0, -1로 초기화된다. 표시 여부는 반드시 좌석 비트로 판정한다.
 5. 받은 `sounds`는 0~63의 `Sand::Sound` 조합이다. `lastHitBy`는 -1 또는 0~19이며 공격자가 이미 나갔을 수 있으니 조회 전에 참가 여부를 확인한다. 각 좌석의 `touchSerial`이 바뀌었을 때만 `touch(touchSerial)`을 한 번 소비한다. 라운드 전환 때 이전 관측값을 비운다.
 
