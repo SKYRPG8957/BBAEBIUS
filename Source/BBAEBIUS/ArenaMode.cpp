@@ -5,6 +5,7 @@
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
 #include "SplashStrand.h"
+#include "WoundJet.h"
 #include "ImpactAcoustics.h"
 #include "ImpactCadence.h"
 #include "WoundSurface.h"
@@ -553,6 +554,7 @@ struct FArenaRuntime
     Sand::Mesh LoosePatch;
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
+    Sand::WoundJet Jets;
     Sand::BleedTrace Trace;
     FCuirassContact Cuirass;
     FSkinImpact SkinImpact;
@@ -2481,8 +2483,27 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
 #endif
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
+    Runtime->Jets.step(Game,Dt,ArenaFloor,[&](const Sand::Fighter& Victim,const Sand::WoundJet::Emitter& Port){
+        if(!Port.detached){
+            Sand::WoundMark Origin{};
+            Runtime->Trace.visible(Game,Victim,[&](const Sand::WoundMark& Hit){
+                if(Hit.serial==Port.serial&&Hit.zone==Port.zone&&Hit.right==Port.right)Origin=Hit;
+            });
+            if(Origin.valid())return MarkPoint(Victim,Origin);
+        }
+        return WoundPoint(Victim,Port.zone,Port.right);
+    });
     Runtime->Drops.draw(Runtime->Characters,Game);
     Runtime->Flow.draw(Runtime->Characters);
+    Runtime->Jets.draw(Runtime->Characters);
+#if !UE_BUILD_SHIPPING
+    if((Runtime->ImpactCheck||Runtime->TestTrips||Runtime->FootActionCheck||Runtime->ShieldCheck)&&
+        (Game.contacts||Runtime->CheckFrame%4==0)){
+        const auto& Jet=Runtime->Jets;
+        UE_LOG(LogTemp,Display,TEXT("ARENA_JET frame=%d opened=%u pulses=%u links=%d peak_cm=%.2f reach_cm=%.2f emitted=%u landed=%u"),
+               Runtime->CheckFrame,Jet.opened,Jet.shots,Jet.connections,100*Jet.peak,100*Jet.reach,Jet.spray.emitted,Jet.spray.landed);
+    }
+#endif
     const int Streaks=Sand::SplashStrand::draw(Runtime->Characters,Runtime->Flow);
 #if !UE_BUILD_SHIPPING
     if(InspectSplash&&Streaks>0){
