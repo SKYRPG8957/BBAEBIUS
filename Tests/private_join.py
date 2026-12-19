@@ -4,6 +4,7 @@ Use --port 27816 --code <six digits>. No discovery or external endpoints.
 The host sets storm, bans maces, starts when ready and returns after results.
 """
 import argparse
+import math
 import select
 import socket
 import struct
@@ -50,6 +51,9 @@ class Peer:
         self.next_input = 0
         self.denied = self.expect_denial = 0
         self.configured = self.counting = self.won = False
+        self.finish = False
+        self.field = {}
+        self.result = None
 
     def action(self, kind, value):
         self.sock.sendall(packet(ACTION, struct.pack("<BBI", kind, value, self.revision)))
@@ -62,6 +66,22 @@ class Peer:
             # W and brief left-button presses, facing the opposing spawn.
             yaw = 62832 if self.seats[self.slot] & 2 else 31416
             keys = 1 | (16 if self.inputs % 40 < 5 else 0)
+            if self.finish and self.field:
+                # Keep all twenty sockets open. Both teams swing, then the red
+                # side stops attacking while blue closes on remaining targets.
+                x, y, hp = self.field[self.slot]
+                red = self.seats[self.slot] & 2
+                enemies = [(xx - x, yy - y) for i, (xx, yy, life) in self.field.items()
+                           if life and (self.seats[i] & 2) != red]
+                keys = 0
+                if hp and enemies:
+                    dx, dy = min(enemies, key=lambda v: math.hypot(*v))
+                    gap = math.hypot(dx, dy) / 128
+                    yaw = round((math.atan2(dy, dx) + math.pi) * 10000)
+                    if gap > 1.18:
+                        keys |= 1
+                    if gap < 2.15 and (not red or self.duration < 5200) and self.inputs % 33 < 13:
+                        keys |= 16
             sample = struct.pack("<IIHHBB", self.round, keys, yaw, 15000, 0, 0)
             self.sock.sendall(packet(INPUT, sample))
             self.inputs += 1
@@ -137,6 +157,16 @@ class Peer:
             chosen = (self.seats[self.slot] >> 2) & 3
             require(data[base + 4] == (3 if chosen == 2 else 0) and data[base + 5] == 0,
                     "chosen sword or spear did not reach the fighter")
+            if self.finish:
+                require(len(active) == 20, "a participant left before the field verdict")
+                for row, i in enumerate(active):
+                    pos = FRAME_HEADER + FIGHTER_SIZE * row
+                    xx, yy = struct.unpack_from("<HH", data, pos + 18)
+                    hp = struct.unpack_from("<H", data, pos + 42)[0]
+                    require(hp <= 100 * 64, "unexpected health in initial kits")
+                    self.field[i] = xx, yy, hp
+                if self.stage == RESULTS:
+                    self.result = (ms, tuple(self.field[i][2] for i in active))
             x = struct.unpack_from("<H", data, base + 18)[0]
             swings = struct.unpack_from("<I", data, base + 62)[0]
             if self.spawn_x is None:
@@ -205,13 +235,15 @@ class Clients:
             pass
         peer.sock.close()
 
-    def run(self, code):
+    def run(self, code, finish=False):
         self.connect(code + 1 if code < 999999 else code - 1, reject=WRONG_CODE)
         print("PASS incorrect code rejected", flush=True)
         guests = self.peers
         end = now() + TIMEOUT
         for i in range(19):
             self.connect(code, fragmented=i == 0, deadline=end)
+        for peer in guests:
+            peer.finish = finish
         require(sorted(p.slot for p in guests) == list(range(1, 20)), "duplicate seats")
         self.wait("10v10 roster", lambda: all(p.stage == LOBBY and p.configured and all(p.seats)
                   and p.seats == guests[0].seats for p in guests))
@@ -242,6 +274,19 @@ class Clients:
         self.drive = True
         print("PASS 19 ready, all loaded, countdown and start", flush=True)
 
+        if finish:
+            self.wait("uninterrupted match", lambda: all(p.won and p.result for p in guests))
+            self.drive = False
+            require(len({p.result for p in guests}) == 1, "inconsistent final tick or health")
+            elapsed, hp = guests[0].result
+            require(all(p.moved and p.swung for p in guests), "missing movement or attack")
+            require(not any(hp[1::2]) and any(hp[::2]), "red team still active or unexpected draw")
+            self.wait("full rematch lobby", lambda: all(p.stage == LOBBY and all(p.seats)
+                      and not any(s & 16 for s in p.seats) for p in guests))
+            print(f"PASS 20 seats through elimination at {elapsed}ms, identical verdict and health,"
+                  " all connected for rematch", flush=True)
+            return
+
         def played():
             require(all(p.stage == PLAYING for p in guests), "match ended before disconnect test")
             return all(p.frames >= 20 and p.last_frame-p.first_frame >= 10 and p.pulses and p.duration > 0
@@ -267,6 +312,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=27816)
     parser.add_argument("--code", required=True)
+    parser.add_argument("--finish-on-field", action="store_true",
+                        help="play to elimination without disconnecting any participant")
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("invalid port")
@@ -274,7 +321,7 @@ def main():
         parser.error("expected a six-digit room code")
     clients = Clients(args.port)
     try:
-        clients.run(int(args.code))
+        clients.run(int(args.code), args.finish_on_field)
     except (OSError, ValueError) as error:
         print("FAIL", error, file=sys.stderr)
         return 1

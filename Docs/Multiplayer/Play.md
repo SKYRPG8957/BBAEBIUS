@@ -52,7 +52,7 @@
 - 완전히 채운 20석의 한 장면은 4,662바이트다. 초당 24회씩 19명에게 보내면 호스트에서 상태 데이터만 초당 약 2.13MB가 나간다. 이 값은 전송 헤더와 재전송을 빼고 계산한 크기다.
 - `bash Scripts/test.sh`로 독립 C++ 검사를 실행한다. 전투와 상태 복원 연동을 따로 확인하려면 [상태 전송 검사](Snapshot.md)의 빌드 옵션을 쓴다.
 - UE 5.9 Windows Development 스테이징이 끝난 뒤 PowerShell에서 `./Tests/private_twin.ps1 -Executable '경로/Windows/BBAEBIUS/Binaries/Win64/BBAEBIUS.exe'`를 실행한다. 독립적인 두 게임이 로컬 네트워크 검색, 폭우 결투, 규칙 변경, 눈 결투, 재입장 없는 대기실 복귀를 진행한다. 승리 팀과 표시 체력, 경기 시간이 일치하는지 확인한다.
-- 10대10 부하 검사는 같은 개발 실행본을 `-ArenaRoomTest=Full -RoomPort=28736 -RoomTestCode=654321`로 실행하고 대기 중에 `python -B Tests/private_join.py --port 28736 --code 654321`을 실행한다. 이 예시 번호는 테스트 전용이며 개발용 자동 검사는 루프백에서만 동작한다. `Pair`와 `Guest`는 각각 방장과 참가자 화면을 검증한다. 이 자동 조작은 Shipping 실행본에는 포함하지 않는다.
+- 10대10 부하 검사는 같은 개발 실행본을 `-ArenaRoomTest=Full -RoomPort=28736 -RoomTestCode=654321`로 실행하고 대기 중에 `python -B Tests/private_join.py --port 28736 --code 654321`을 실행한다. 이 예시 번호는 테스트 전용이며 개발용 자동 검사는 루프백에서만 동작한다. 기본 검사는 전투 중 한 팀이 나가는 경우를 본다. 같은 명령에 `--finish-on-field`를 덧붙이면 20명이 끝까지 남아 싸운다. 양쪽에서 공격한 다음 홍 팀이 공격을 멈추도록 설정해 전멸 승리를 재현한다. 이때 모든 참가자가 같은 시각과 전원의 최종 체력을 받고 20명 그대로 대기실에 돌아오는지 대조한다. `Pair`와 `Guest`는 각각 방장과 참가자 화면을 검증한다. 이 자동 조작은 Shipping 실행본에는 포함하지 않는다.
 
 ## 팀 실기 확인
 
