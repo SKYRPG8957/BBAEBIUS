@@ -1674,7 +1674,22 @@ struct FArenaRuntime
             }
             Keys=0;
         }
-        Duel.tick(Dt,Keys);
+        // A title choice or retry can begin a bout after the cinematic
+        // check above. Never advance its first combat step under the menu.
+        const bool LiveIntro=Duel.extendedStory&&!Verify&&!InputTest&&!TeamTest&&!Reel&&
+            !Meter.Run&&Probe.Frame<0&&!Arrival.active()&&!Story.active();
+        if(LiveIntro&&Before==Sand::Fight&&Duel.roundTime==0&&Boss.present(Duel)){
+            BlockedButtons|=PressedHere;
+            Duel.clearAudioEvents();
+            return;
+        }
+        // Consume a fresh retry in exactly one update. A second 90 Hz
+        // substep would advance roundTime before Boss.present can run.
+        const bool Retry=LiveIntro&&(Before==Sand::Defeat||Before==Sand::Champion)&&
+            (Keys&Sand::Restart)&&!(Duel.prev&Sand::Restart)&&
+            !(Before==Sand::Champion&&(Keys&Sand::ContinueRun));
+        if(Retry)Duel.tick(FMath::Min(Dt,1.f/90),Keys);
+        else Duel.tick(Dt,Keys);
 #if !UE_BUILD_SHIPPING
         if(DirectionTest&&!FootActionCheck){
             using L=Sand::BladeLine;
