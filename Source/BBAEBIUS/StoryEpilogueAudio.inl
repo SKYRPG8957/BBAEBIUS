@@ -54,7 +54,9 @@ struct FStoryEpilogueAudio {
             Film.render(Samples,Count,Cursor,Line,Muted,Paused);
             if(!Paused){
                 Bus.finale(Film.won,double(Cursor)/Story::Rate);
-                Bus.voices.mix(Samples,Count,Bus.dialogue,Muted,false);
+                // Share one score and voice clock. SceneVoices::mix also
+                // advances while muted, with speech on top of the strings.
+                Bus.mix(Samples,Count,Muted);
             }
             Wave->QueueAudio(reinterpret_cast<const uint8*>(Samples),Count*4);
             if(!Paused)Cursor+=Count;
