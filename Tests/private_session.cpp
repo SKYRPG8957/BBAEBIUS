@@ -1,5 +1,6 @@
 #include "../Source/BBAEBIUS/PrivateSession.h"
 #include <cassert>
+#include <deque>
 #include <cstdio>
 #include <memory>
 #include <limits>
@@ -214,6 +215,69 @@ static void synchronizedRematch(){
     h->detach(2);h->advance(.02f,{});
     assert(h->room.stage==Stage::Lobby&&!h->room.seats[1].present);
 }
+// A virtual ordered link. Normal one-way delay varies from 4 to 8 ticks.
+// A short blackout holds bytes in order, just like a stalled reliable stream.
+static void delayedControls(){
+    using namespace Sand;
+    struct Transit{
+        struct Parcel{int due;Wire::Bytes data;};
+        std::deque<Parcel> flight;
+        int resume=0;
+        void move(Session& a,int from,Session& b,int to,int now){
+            auto& bytes=a.links[from].tx;
+            if(bytes.size()){
+                const int arrival=now+4+(now*7)%5;
+                flight.push_back({arrival,{bytes.data(),bytes.data()+bytes.size()}});
+                bytes.pop(bytes.size());
+            }
+            while(now>=resume&&!flight.empty()&&now>=flight.front().due){
+                const auto& data=flight.front().data;
+                assert(b.receive(to,data.data(),int(data.size()))==Fault::None);
+                flight.pop_front();
+            }
+        }
+    } up,down;
+    auto h=std::make_unique<Session>();h->host(testPin,true);
+    auto g=std::make_unique<Session>();g->join(testPin);
+    assert(h->attach(8));
+    int frame=0;
+    auto run=[&](int count,int keys=0,bool cancel=false){
+        while(count-->0){
+            ++frame;
+            Input input{keys,Tau*.5f};input.cancel=cancel;
+            g->advance(Session::Step,input);
+            up.move(*g,0,*h,8,frame);
+            h->advance(Session::Step,{});
+            down.move(*h,8,*g,0,frame);
+            assert(g->failed==Fault::None&&h->failed==Fault::None);
+        }
+    };
+    run(24);assert(g->joined());
+    assert(g->command(Action::Ready,1)==Error::Ok);
+    run(24);assert(h->command(Action::Start)==Error::Ok);
+    run(24);assert(g->room.stage==Stage::Loading);
+    assert(h->command(Action::Prepared)==Error::Ok);
+    assert(g->command(Action::Prepared)==Error::Ok);
+    run(212);assert(h->fighting()&&g->fighting());
+    const auto& fighter=h->battle.fighters[1];
+    run(22,Guard);assert(fighter.block);
+    up.resume=frame+50;
+    run(43,0,true);assert(!fighter.block);
+    run(52);assert(!fighter.block&&!fighter.held);
+    for(int i=0;i<15&&!fighter.held;++i)run(1,Light);
+    assert(fighter.held==Light&&fighter.swingSerial==0);
+    up.resume=frame+50;
+    run(43,0,true);assert(!fighter.held&&fighter.swingSerial==0);
+    run(34);assert(!fighter.held&&fighter.swingSerial==0);
+    run(4,Light);run(80);
+    assert(fighter.swingSerial==1&&g->battle.fighters[1].swingSerial==1);
+    down.resume=frame+48;
+    h->battle.fighters[1].hp=0;run(30);
+    assert(g->room.stage==Stage::Playing&&h->room.stage==Stage::Results);
+    run(32);assert(g->room.winner==0&&g->battle.fighters[1].hp==0);
+    assert(h->command(Action::Return)==Error::Ok);
+    run(18);assert(g->room.stage==Stage::Lobby&&!g->fighting());
+}
 static void coalescedAudio(){
     using namespace Sand;
     Session::RecentCues history;
@@ -281,6 +345,6 @@ static void twenty(){
     peers[2]->advance(15,{});assert(peers[2]->failed==Fault::Timeout);
 }
 int main(){
-    inputs();roundtrip();badPackets();lateFrameAndDepartures();synchronizedRematch();coalescedAudio();twenty();
+    inputs();roundtrip();badPackets();lateFrameAndDepartures();synchronizedRematch();delayedControls();coalescedAudio();twenty();
     std::puts("private sessions: split streams, authority, limits, 20 players, combat, departure and results passed");
 }
