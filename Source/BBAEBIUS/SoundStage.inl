@@ -68,6 +68,9 @@ void SyncTrack(){
     const auto Where=Show::classify(Duel,Title,Arrival,Boss.active(),Curtain.active(),InArmory());
     Track.begin(Duel,Where,Paused,Muted,Tune.score,Tune.dialogue);
     Mixer.bed.music=Track.ownsMusic()?0.f:Sand::cap(Tune.score*.01f);
+    // Retire the old oscillator from the first sample, including the
+    // 24 kHz bed's gain smoothing tail on a freshly opened title.
+    if(Track.ownsMusic())Mixer.bed.musicLevel=0.f;
 }
 void SpectatorSound(){
     SyncTrack();
