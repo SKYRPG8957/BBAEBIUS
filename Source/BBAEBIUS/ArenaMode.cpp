@@ -96,6 +96,7 @@ int ReadButtons(APlayerController* PC)
 #include "ReactionProbe.inl"
 #include "Armory.inl"
 #include "CuirassContact.inl"
+#include "SkinImpact.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
 #include "GuardSurface.h"
@@ -554,6 +555,7 @@ struct FArenaRuntime
     Sand::ImpactFlow Flow;
     Sand::BleedTrace Trace;
     FCuirassContact Cuirass;
+    FSkinImpact SkinImpact;
     unsigned TraceBout=0;
     float Entrance=0,Slow=0;
     TArray<FVector> Points,Normals;
@@ -2344,6 +2346,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->TraceBout!=Game.boutId){
         Runtime->Trace.reset(Game.boutId);
         Runtime->Cuirass.Reset();
+        Runtime->SkinImpact.Reset();
         Runtime->TraceBout=Game.boutId;
     }
     // Right here both live sockets and pre-hit armour are available. The
@@ -2387,6 +2390,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const auto Mark=Runtime->Trace.record(Game,Game.boutId,Hit.serial,Before,After,Local,
             Sand::Move(Hit.action),Hit.depth,Hit.load,Hit.protection);
         Runtime->Cuirass.Strike(Game,Actor,After,Mark,(&After==&Game.a)?&Rival:&Hero);
+        Runtime->SkinImpact.Strike(Game,Actor,After,Mark);
 #if !UE_BUILD_SHIPPING
         if(Runtime->DirectionTest||Runtime->ImpactCheck)
             UE_LOG(LogTemp,Display,TEXT("ARENA_MARK hero=%d serial=%u bone=%d shield=%d type=%d exposed=%d"),
@@ -2397,6 +2401,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     };
     RecordContact(Hero,PreHero,Game.a);
     RecordContact(Rival,PreRival,Game.b);
+    Runtime->SkinImpact.Step(Game,Hero,Rival);
     Runtime->Spectators.step(Game,Runtime->InputTest&&!Runtime->Step120?1.f/60:Dt,Runtime->Title,
         !Runtime->Arrival.active()&&!ShowingBoss,&Runtime->Gravel.Floor);
     Runtime->CrowdStones.Update(Runtime->Spectators,Runtime->Gravel);
@@ -2518,6 +2523,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
             const auto Bone=Actor.Skin->GetBoneName(Mark.bone);
             const bool UseFace=HasFace(Actor,Mark.zone,Victim);
             if(!UseFace&&Actor.Skin->IsBoneHiddenByName(Bone))return;
+            if(Runtime->SkinImpact.Paint(Runtime->Characters,Game,Actor,Victim,Mark)){
+                ++SurfaceMarks;
+                return;
+            }
             const auto PoseAt=UseFace?Actor.CastHead->GetComponentTransform():Actor.Skin->GetSocketTransform(Bone);
             const bool Covered=Mark.zone==Sand::Chest||
                 (Mark.zone==Sand::Head&&Actor.Helm&&Actor.Helm->IsVisible())||
@@ -2537,6 +2546,17 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }else{
         Rival.VisitCuts(Dt,AppendCut);
         DrawMarks(Rival,Game.b);
+#if !UE_BUILD_SHIPPING
+        if((Runtime->DirectionTest||Runtime->SurfaceCheck||Runtime->ImpactCheck||Runtime->PoleCheck||Runtime->FractureCheck||
+            FParse::Param(FCommandLine::Get(),TEXT("ArenaSkinCheck")))){
+            for(int32 I=0;I<2;++I){
+                const auto& S=Runtime->SkinImpact.Info[I];
+                if(!S.Serial||(!Game.contacts&&S.Code!=1&&Runtime->CheckFrame%20))continue;
+                UE_LOG(LogTemp,Display,TEXT("ARENA_SKIN f=%d side=%d serial=%u bone=%d code=%d vertices=%d faces=%d active=%d painted=%d age=%.4f press=%.4f swell=%.4f min_mm=%.4f max_mm=%.4f"),
+                    Runtime->CheckFrame,I,S.Serial,S.Bone,S.Code,S.Vertices,S.Faces,S.Active,S.Painted,S.Age,S.Press,S.Swell,S.MinMM,S.MaxMM);
+            }
+        }
+#endif
     }
 #if !UE_BUILD_SHIPPING
     if(Runtime->DirectionTest&&SurfaceMarks>0&&Runtime->CheckFrame%24==0)
