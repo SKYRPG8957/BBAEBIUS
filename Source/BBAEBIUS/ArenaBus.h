@@ -37,7 +37,7 @@ struct ArenaBus {
         if(restart||space!=now){
             if(restart||now==Space::Title||now==Space::Epilogue){
                 score.reset(g.boutId);
-                voices.resetScene();
+                voices.resetScene(initialized);
             }else voices.stop();
             prompt=nullptr;promptFrames=remaining=0;
             duck=depth=1.f;step=-1;
