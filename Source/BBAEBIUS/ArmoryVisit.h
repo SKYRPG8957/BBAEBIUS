@@ -14,6 +14,54 @@ struct Visit {
     float age=0,elapsed=0,blend=0,reach=0,push=0,lift=0,denial=0,drawBack=1;
     int held=0,display=0,wanted=0;
     bool sold=false,seen=false,catalog=false;
+    // Only acquired equipment appears over the smith's workbench. The
+    // scenery remembers visibility, never money, ownership or an order.
+    static constexpr int slots[5]={Armorer::Sword,Armorer::Mace,Armorer::Spear,Armorer::Cuirass,Armorer::Shield};
+    static constexpr float peg(int id){
+        return id==Armorer::Sword?-3.52f:id==Armorer::Mace?-3.07f:id==Armorer::Spear?-2.63f:
+            id==Armorer::Cuirass?-2.06f:id==Armorer::Shield?-1.36f:-2.44f;
+    }
+    bool rack=false;
+    unsigned rackMask=0;
+    int rackId=-1;
+    float rackPan=0,rackX=peg(-1);
+    bool atRack()const{
+        return position.y<-.94f&&position.x>-3.82f&&dir(yaw).y<-.43f;
+    }
+    bool stored(int id)const{return Armorer::item(id)&&(rackMask&(1u<<id));}
+    void stock(const Armorer& purse){
+        rackMask=0;
+        for(int id:slots)if(purse.tier(id))rackMask|=1u<<id;
+    }
+    void browseRack(int step){
+        int i=0;
+        while(i<5&&slots[i]!=rackId)++i;
+        if(i==5)i=step>0?4:0;
+        for(int n=0;n<5;++n){
+            i=(i+(step>0?1:4))%5;
+            if(stored(slots[i])){rackId=slots[i];return;}
+        }
+        rackId=-1;
+    }
+    bool visitRack(Armorer& purse,float dt,int tap,int wheel,bool use){
+        if(rack){
+            if(tap&(Heavy|Back|Aim)){rack=false;cue=Slide;}
+            else{
+                const int step=!!(tap&(Right|TurnRight))-!!(tap&(Left|TurnLeft))+wheel;
+                if(step){const int was=rackId;browseRack(step);if(was!=rackId)cue=Slide;}
+                else if(use&&stored(rackId)&&rackId!=purse.weapon&&purse.equip(rackId)){
+                    cue=Take;
+                }
+            }
+        }else if(rackPan==0&&((tap&Aim)||(use&&atRack()))){
+            stock(purse);rackId=purse.weapon;
+            if(!stored(rackId))browseRack(1);
+            rackX=peg(rackId);rack=true;bob=0;cue=Slide;
+        }else if(rackPan==0)return false;
+        rackPan=cap(rackPan+(rack?1.f:-1.f)*dt/.46f);
+        rackX+=(peg(rackId)-rackX)*(1.f-expf(-10.f*dt));
+        return true;
+    }
     // Opt in once the HUD and scene can both present the second page.
     void openCatalog(const Game& g){
         if(catalog)return;
@@ -37,7 +85,7 @@ struct Visit {
     void begin(const Game& g,int keys){
         *this={};
         bout=g.boutId;held=keys;
-        sold=g.purse.boughtBout==bout;
+        sold=g.purse.boughtBout==bout;stock(g.purse);
         display=wanted=g.purse.mace?1:0;
     }
     bool atCounter()const{
@@ -103,7 +151,7 @@ struct Visit {
         }
     };
     Guide guide()const{
-        if(stage!=Explore)return {};
+        if(stage!=Explore||rack||rackPan>0)return {};
         const bool bed=needsBed();
         const auto target=bed?Guide::Rest:Guide::Exit;
         const wchar_t* save=L"진행과 장비는 게임을 종료하거나 새로 시작하면 초기화됩니다.";
@@ -159,7 +207,7 @@ struct Visit {
         *this=v;return true;
     }
     bool hasProduct()const{return !resting()&&(!sold||(stage==Handover&&lift<1));}
-    float focus()const{return resting()?0.f:blend;}
+    float focus()const{return resting()?0.f:rackPan>0?ease(rackPan):blend;}
     // Camera-only blocking. No rotation or movement is fed back into
     // the player, even when a key is held across the end of a night.
     struct View {
@@ -220,6 +268,8 @@ struct Visit {
     View view()const{
         const auto stand=walkView();
         if(resting())return restView();
+        if(stage==Explore&&rackPan>0)
+            return stand.toward(View::look({rackX,-1.025f,2.29f},{rackX,-2.32f,2.42f}),ease(rackPan));
         if(stage==Depart){
             const V near=position+Up*1.59f;
             // Iron ring on Exit.at(-.4,1.142) in ArmorerRoom.
@@ -290,6 +340,7 @@ struct Visit {
         dt=cap(dt,0,.10f);age+=dt;elapsed+=dt;
         denial=fmaxf(0,denial-dt);
         if(stage==Explore){
+            if(visitRack(g.purse,dt,tap,wheel,use))return false;
             walk(dt,keys,dx,dy);
             // The merchant rests behind the opening until spoken to.
             if(needsBed()&&atBed()&&(tap&Shove)){g.purse.cancel();next(Recline);}
@@ -353,7 +404,7 @@ struct Visit {
         }else if(stage==Withdraw){
             reach=drawBack*(1-ease(elapsed/.65f));
             blend=1-ease((elapsed-.12f)/.58f);
-            if(elapsed>=.70f){g.purse.cancel();next(Explore);}
+            if(elapsed>=.70f){g.purse.cancel();stock(g.purse);next(Explore);}
         }
         departed=stage==Depart&&elapsed>=.40f;
         return departed;
