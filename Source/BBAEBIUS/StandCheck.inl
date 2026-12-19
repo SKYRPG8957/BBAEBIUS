@@ -54,7 +54,7 @@ int StandKeys(){
     if(N==1||N==StandNear||N==StandCentre||N==StandBout){
         G.series=Series::Classic;G.field=G.playerView=true;G.extendedStory=false;
         G.climate.forced=Climate::Clear;G.requestEntry=N==1;
-        G.restart();G.think=180;G.orbit=0;G.climate.next=180;G.climate.thunder=180;
+        G.restart();G.scriptedOpponent=true;G.orbit=0;G.climate.next=180;G.climate.thunder=180;
         G.prev=0;G.b.block=false;G.a.mounted=G.b.mounted=false;
         Director.Fresh=true;
         if(N!=1){

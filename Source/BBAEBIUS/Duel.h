@@ -893,6 +893,7 @@ struct Game {
     // Temper belongs to the visible duellist. Keep observation independent
     // of the player's camera, keys and combat random stream.
     DuelNerve nerve;
+    bool scriptedOpponent=false; // Rehearsals with timed attacks own the rival decision track.
     unsigned seenSelf=0,seenOther=0;
     int watchedSlot=0;
     V escapeLine{};
@@ -923,7 +924,7 @@ struct Game {
     void readNerve(float dt,V toward,float range){
         using M=DuelNerve::Move;
         if(watchedSlot!=b.slot)resetNerve();
-        if(!field||!playerView||entry.holding()||handOver||a.mounted||b.mounted||
+        if(scriptedOpponent||!field||!playerView||entry.holding()||handOver||a.mounted||b.mounted||
            b.school==School::Slinger||b.headLost||b.legLost||b.prone()){
             if(nerve.move!=M::Watch)resetNerve();
             seenSelf=b.touchSerial;seenOther=a.touchSerial;
@@ -1063,7 +1064,7 @@ struct Game {
         for(auto& item:debris)item={};
         prepareCard();
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
-        resetNerve();
+        scriptedOpponent=false;resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
         if(card.teams())for(auto& lane:lanes){
             equipGear(lane.ally,2+unsigned(lane.ally.slot));
@@ -1515,7 +1516,7 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.block=false;
-            const bool deliberate=nerveDecision(dist);
+            const bool deliberate=scriptedOpponent||nerveDecision(dist);
             if(!deliberate&&!card.ranked() && reading() && !opening){
                 b.block=true;b.parry=.16f;think=.29f;readCooldown=2.35f;
             }
