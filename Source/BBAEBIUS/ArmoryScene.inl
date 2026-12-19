@@ -138,6 +138,43 @@ inline void displayPiece(Mesh& item,Mesh& pads,int id){
     item.size=keep;
 }
 
+// The rack reuses the smith's actual stock. Remove the tray pads and
+// rotate each piece into a wall mount, keeping winding and normals intact.
+inline void wallPiece(Mesh& m,Mesh& pads,int id){
+    displayPiece(m,pads,id);
+    if(!m.size)return;
+    auto rotate=[id](V v){
+        return id==Armorer::Cuirass?V{v.y,-v.x,v.z}:V{-v.x,v.z,v.y};
+    };
+    V lo={10,10,10},hi={-10,-10,-10};
+    for(int j=0;j<m.size;++j){
+        auto& v=m.data[j];v.n=rotate(v.n);v.p=rotate(v.p);
+        lo={fminf(lo.x,v.p.x),fminf(lo.y,v.p.y),fminf(lo.z,v.p.z)};
+        hi={fmaxf(hi.x,v.p.x),fmaxf(hi.y,v.p.y),fmaxf(hi.z,v.p.z)};
+    }
+    const float span=Armorer::primary(id)?.36f:.58f;
+    const float scale=fminf(.89f/(hi.z-lo.z),fminf(.355f/(hi.y-lo.y),span/(hi.x-lo.x)));
+    const V anchor={Visit::peg(id)-(hi.x+lo.x)*scale*.5f,-2.346f-lo.y*scale,2.45f-(hi.z+lo.z)*scale*.5f};
+    for(int j=0;j<m.size;++j)m.data[j].p=m.data[j].p*scale+anchor;
+}
+inline void wallRail(Mesh& m){
+    m.size=0;
+    for(float z:{2.24f,2.65f}){
+        m.box({-2.37f,-2.46f,z},ForwardAxis*1.51f,Across*.062f,Up*.054f,0x51281a);
+        m.box({-2.37f,-2.395f,z+.033f},ForwardAxis*1.51f,Across*.004f,Up*.005f,Brass);
+        for(int id:Visit::slots){
+            const float x=Visit::peg(id);
+            for(float s:{-1.f,1.f}){
+                const V p={x+s*.133f,-2.395f,z-.008f};
+                m.rod(p,p+Across*.018f,.016f,.011f,Brass,9,Up);
+            }
+            const V pin={x,-2.39f,z};
+            m.rod(pin,pin+Across*.085f,.019f,.013f,0x4b3726,10,Up);
+            m.rod(pin+Across*.067f,pin+Across*.09f+Up*.042f,.013f,.014f,Brass,10,ForwardAxis);
+        }
+    }
+}
+
 // Rolled rawhide with two rows of saddle stitch and a hammered bronze
 // clasp. Local X runs from wrist to elbow. This is fitted to the forearm,
 // not a rigid glove or a replacement for the character's hand.
@@ -333,6 +370,8 @@ struct FCounterRests {
 struct FArmoryScene {
     AActor* Room=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
+    UProceduralMeshComponent* Stored[Sand::Armorer::Count]={};
+    UPointLightComponent* RackLight=nullptr;
     TWeakObjectPtr<UCameraComponent> CounterCamera;
     bool SavedCrop=false,SavedOverride=false;
     EAspectRatioAxisConstraint SavedAxis=AspectRatio_MaintainXFOV;
@@ -468,6 +507,8 @@ struct FArmoryScene {
             Camera->bOverrideAspectRatioAxisConstraint=SavedOverride;
             Camera->SetAspectRatioAxisConstraint(SavedAxis);
         }
+        for(auto& Item:Stored)Item=nullptr;
+        RackLight=nullptr;
         CounterCamera.Reset();
 #endif
         if(Room)Room->Destroy();
@@ -495,6 +536,8 @@ struct FArmoryScene {
         Tray=ForumPiece(Root,M);
 #if defined(WITH_ENGINE) && WITH_ENGINE
         FitMerchant(Root,M);
+        Sand::Shop::Merchant::wallRail(M);
+        ForumPiece(Root,M);
 #endif
         Sand::Mesh Supports;
         for(int I=0;I<Sand::Armorer::Count;++I){
@@ -502,6 +545,10 @@ struct FArmoryScene {
             Sand::Shop::Merchant::displayPiece(M,Supports,I);
             Pads[I].Fit(Tray,M,Supports);
             Goods[I]=ForumPiece(Tray,M);
+#if defined(WITH_ENGINE) && WITH_ENGINE
+            Sand::Shop::Merchant::wallPiece(M,Supports,I);
+            Stored[I]=ForumPiece(Root,M);
+#endif
         }
         auto Light=[&](FVector At,FLinearColor Color,float Lumens,float Radius,float Size,bool Shadows){
             auto* L=NewObject<UPointLightComponent>(Room);
@@ -519,6 +566,9 @@ struct FArmoryScene {
             L->RegisterComponent();
             return L;
         };
+#if defined(WITH_ENGINE) && WITH_ENGINE
+        RackLight=Light(FVector(-241,-168,257),FLinearColor(1.f,.745f,.438f),0,147,14,false);
+#endif
         for(int I=0;I<2;++I)
             Lamp[I]=Light(WorldPoint(Sand::Shop::Light[I]),FLinearColor(1.f,.52f,.23f),430,510,18,true);
         // Diffuse skylight leaking in from the arena door. The aperture
@@ -540,6 +590,9 @@ struct FArmoryScene {
         }
         const bool Visible=Sand::Shop::Merchant::serving(V);
 #if defined(WITH_ENGINE) && WITH_ENGINE
+        for(int Id:Sand::Shop::Visit::slots)Stored[Id]->SetVisibility(V.stored(Id),false);
+        RackLight->SetRelativeLocation(FVector(V.rackX*100,-168,261));
+        RackLight->SetIntensity(98.f*V.rackPan);
         Serve(V,Visible);
 #endif
         Tray->SetVisibility(Visible,false);
