@@ -1231,6 +1231,32 @@ struct Game {
     }
     // Use the same ring, post centres, bridge rails and fighter clearance as
     // ordinary travel. The stride is independent of camera and render rate.
+    static void sweepPassage(CombatStep::Sweep& s){
+        // Once the grille has lifted, a returning fighter can jump or slide
+        // through the doorway. Check the crossed faces, not just the endpoint.
+        using Gate=ArenaStory::Entry;
+        constexpr float lane=Gate::Clearance-.40f,wall=Gate::Width+.98f;
+        const auto p=s.from,d=s.to-p;
+        if(p.x>=Gate::Exit&&d.x<0){
+            const float t=(Gate::Exit-p.x)/d.x;
+            const float y=fabsf(p.y+t*d.y);
+            if(y>lane&&y<wall)s.stop(t,{1,0,0});
+        }
+        if(d.x<0){
+            constexpr float back=Gate::Back+.46f;
+            const float t=(back-p.x)/d.x;
+            if(fabsf(p.y+t*d.y)<=lane)s.stop(t,{1,0,0});
+        }
+        if(d.y==0)return;
+        const float sign=d.y>0?1.f:-1.f;
+        // Crossing an inner wall or returning from the outside. A path
+        // entirely in front of the passage is never clipped by its sides.
+        for(float face:{sign*lane,-sign*wall}){
+            const float t=(face-p.y)/d.y;
+            const float x=p.x+t*d.x;
+            if(x<Gate::Exit||(x==Gate::Exit&&d.x<0))s.stop(t,{0,-sign,0});
+        }
+    }
     ActionTravel::Contact sweepStep(ActionTravel::Point from,ActionTravel::Point to)const{
         CombatStep::Sweep s{from,to};
         if(card.bridge()){
@@ -1239,6 +1265,7 @@ struct Game {
             s.wall({0,1,0},DeckY);s.wall({0,-1,0},DeckY);
         }else{
             s.circle({},radius(),true);
+            if(entry.enabled&&entry.entered)sweepPassage(s);
             if(posts&&from.planar()>PoleBand-.25f)
                 for(int i=0;i<PoleCount;i++)
                     s.circle({posts[i].x,posts[i].y,0},WalkingPost);
