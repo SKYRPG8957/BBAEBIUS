@@ -33,6 +33,9 @@ int main(){
             if(k<0)assert(hud.player.broken&&!hud.player.shield&&hud.player.integrity==0);
         }
     }
+    g.b.severed=true;g.b.gear.shieldBroken=true;g.b.hp=0;
+    hud.read(g);assert(r.lost&&r.broken&&!r.shield&&r.integrity==0);
+    g.time=0;g.b.hp=g.b.maxHp;hud.read(g);assert(r.tail(g.time)==1);
     assert(g.purse.gold==gold);
     puts("18 duels: echo, handoff, state bounds, damaged and lost shield OK");
 }

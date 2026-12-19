@@ -16,6 +16,7 @@
 #include "ArenaAudio.h"
 #include "ArenaMix.h"
 #include "SceneVoices.h"
+#include "DuelVitals.h"
 #include "StandSound.h"
 #include "Prologue.h"
 #include "FolioControls.h"
@@ -567,6 +568,7 @@ struct FArenaRuntime
     Sand::ArenaMix Mixer;
     FArmoryScene Store;
     Sand::BossEntrance Boss;
+    Sand::DuelVitals Vitals;
     Sand::StoryEpilogue Curtain;
     Sand::BoutResult Outcome;
     FStoryEpilogueScene Ending;
@@ -2822,7 +2824,7 @@ void AArenaHUD::DrawHUD()
 #endif
     auto& R=*Runtime;
 #if !UE_BUILD_SHIPPING
-    if(R.TestTrips||R.PoleCheck||R.SurfaceCheck||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||R.ImpactCheck||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
+    if(R.TestTrips||R.PoleCheck||R.SurfaceCheck||(R.FractureCheck&&!R.FracturePOV&&!R.FractureFirst)||R.ShieldCheck||(R.ImpactCheck&&!R.NerveCheck)||R.Tour||R.Technical||(R.Cards&&!R.CardHUD()))return;
 #endif
     const auto& G=R.Duel;
     float W=Canvas->SizeX,H=Canvas->SizeY,S=FMath::Min(W/1440.f,H/810.f);
@@ -2981,7 +2983,7 @@ void AArenaHUD::DrawHUD()
         DrawRect(C(0,0,0,Sand::Shop::Visit::ease((G.wait-R.VictorySpan()+.28f)/.28f)),0,0,W,H);
         return;
     }
-    if(R.KingSpeaking()||!SpokenLine.IsEmpty()){
+    if(R.KingSpeaking()||(!SpokenLine.IsEmpty()&&Spoken.event!="gate.call")){
         const bool Royal=R.KingSpeaking();
         const FString Words=SpokenLine.IsEmpty()?FString(UTF8_TO_TCHAR(R.Track.prompt)):SpokenLine;
         const FString Who=Royal&&Speaker.IsEmpty()?FString(TEXT("왕")):Speaker;
@@ -3043,27 +3045,39 @@ void AArenaHUD::DrawHUD()
                     for(int D:{-1,1})Line(X+6*D,Y-6,X,Y,Gold,1.8f);
                 }
             }
-            if(R.Intro>.15f){
-                Text(TEXT("F  막기      V  시점      Tab  전투 정보"),720,746,14,Paper);
-            }
-            if(MountCue||A.hp<A.maxHp||A.breath<90||A.guard<97||A.block||A.held){
-                const float Values[]={A.hp/A.maxHp,A.guard*.01f,A.breath*.01f};
-                const C Swatch[]={Red,Gold,Blue};
-                for(int I=0;I<3;++I){
-                    Box(49,731+10*I,190,5,Ink);
-                    Box(50,732+10*I,188*Sand::cap(Values[I]),3,Swatch[I]);
+            if(!G.entry.holding()){
+                R.Vitals.read(G);
+                using Paint=Sand::DuelVitals::Paint;
+                const bool ChampionBout=G.longStory()&&Sand::storyBoss(G.level);
+                auto Pigment=[](Paint P){return C(P.r,P.g,P.b,P.a);};
+                R.Vitals.draw(ChampionBout,
+                    [&](float X,float Y,float DX,float DY,Paint P){Box(X,Y,DX,DY,Pigment(P));},
+                    [&](float X,float Y,float U,float V,Paint P,float Bold){Line(X,Y,U,V,Pigment(P),Bold);});
+                const auto& Rival=R.Vitals.rival;
+                const auto& Own=R.Vitals.player;
+                const TCHAR* Name=Card.ranked()?Classes[int(G.b.school)]:Names[G.style()];
+                if(ChampionBout)for(const auto& RivalPlan:Sand::BossEntrance::roster){
+                    if(RivalPlan.level==G.level){Name=RivalPlan.name;break;}
                 }
+                Text(FString(Name),720,37,ChampionBout?21:18,Paper);
+                const TCHAR* Condition=Rival.broken&&!Rival.lost?TEXT("방패 파손"):
+                    G.b.gear.weaponBroken?TEXT("무기 파손"):G.b.broken?TEXT("방어 무너짐"):
+                    Rival.shield&&Rival.integrity<.32f?TEXT("방패 균열"):nullptr;
+                if(Condition)Text(Condition,720,96,14,Gold);
                 FString Signs;
                 if(MountCue)Signs+=MountCue;
                 if(A.bleed)Signs+=TEXT("출혈   ");
                 if(A.prone())Signs+=TEXT("포복   ");
                 else if(A.legLost||A.slow)Signs+=TEXT("다리 부상   ");
                 if(A.severed)Signs+=TEXT("방패 상실   ");
+                else if(Own.broken)Signs+=TEXT("방패 파손   ");
+                else if(Own.shield&&Own.integrity<.32f)Signs+=TEXT("방패 균열   ");
                 else if(A.trauma.grip>.4f)Signs+=TEXT("악력 저하   ");
+                if(A.gear.weaponBroken)Signs+=TEXT("무기 파손   ");
                 if(A.lung)Signs+=TEXT("호흡 곤란   ");
                 else if(A.breath<28)Signs+=TEXT("숨 고르기   ");
                 if(A.broken)Signs+=TEXT("방어 무너짐");
-                if(!Signs.IsEmpty())Text(Signs,50,710,13,Paper,false);
+                if(!Signs.IsEmpty())Text(Signs,51,693,14,Paper,false);
             }
             if(A.charging>0)Box(650,702,140*A.charging,3,Gold);
             if(G.traceMelee&&!G.entry.holding()&&A.hp>0&&
