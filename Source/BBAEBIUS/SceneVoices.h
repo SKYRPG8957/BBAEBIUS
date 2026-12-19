@@ -43,7 +43,7 @@ struct SceneVoices : ArenaBus {
         const float range=g.distance(),t=g.roundTime;
         const bool safe=range>3.6f&&!p.swing&&!f.swing;
         if(!able(p)||!able(f))return false;
-        if(safe&&t>.55f&&t<3.9f&&!g.a.mounted){
+        if(safe&&t>.55f&&t<3.9f&&!g.a.mounted&&!p.touchSerial&&!f.touchSerial){
             if(first(0,true,Lines::meet(g,retry)))return true;
         }
         if(part==Role::Last){
@@ -104,11 +104,17 @@ struct SceneVoices : ArenaBus {
            g.contacts||g.deflections||g.blocks)return;
         if(g.nerve.changes!=moraleSerial&&g.nerve.age>.12f){
             const bool fold=g.nerve.move==DuelNerve::Move::Fold;
-            if(fold||!voices.active()||g.nerve.age>.55f){
+            const bool flee=g.nerve.move==DuelNerve::Move::Flee;
+            const bool bark=voices.active()&&voices.caption().event=="rival.hit";
+            // A pain sound at contact used to consume the escape cue even
+            // though the higher priority sound was still playing. Wait for
+            // it to finish, or let a sustained reaction replace its tail.
+            const bool tail=bark&&(fold||flee)&&g.nerve.age>.68f;
+            if(!voices.active()||tail||(fold&&!bark)){
                 moraleSerial=g.nerve.changes;
                 // The mentor's farewell opens the next gate. He cannot say it
                 // while still able to get up and continue this bout.
-                if(line(fold?"rival.plead":Lines::nerves(g),fold)){
+                if(line(fold?"rival.plead":Lines::nerves(g),fold||tail)){
                     nextVoice=g.time+3.35f;return;
                 }
             }

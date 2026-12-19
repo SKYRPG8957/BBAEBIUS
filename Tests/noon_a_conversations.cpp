@@ -21,7 +21,7 @@ static Data fixture(){
     auto write=[&](size_t p,unsigned v,int n=4){for(int j=0;j<n;++j)b.at(p+j)=(v>>(8*j))&255;};
     unsigned id=0;
     for(std::string key:{"title.welcome","story.start","rival.fear","rival.plead","shop.origin",
-        "shop.armor","boss.02","herald.02","mentor.yield","hero.press","rival.heavy","rival.heavy"}){
+        "shop.armor","boss.02","herald.02","mentor.yield","hero.press","rival.heavy","rival.heavy","rival.hit","hero.first"}){
         size_t p=b.size();b.resize(p+22);
         write(p,++id);write(p+4,46);write(p+12,1000);write(p+16,unsigned(key.size()),2);
         b.insert(b.end(),key.begin(),key.end());b.insert(b.end(),2000,17);
@@ -95,17 +95,25 @@ static void rooms(const Data& b){
     s.audience(c,[](const auto&){});is("mentor.yield");s.voices.stop();
     s.audience(c,[](const auto&){});is("");
 }
-static void live(const Data& b,int hz,bool fold){
+static void live(const Data& b,int hz,bool fold,bool strike){
     SceneVoices s;assert(s.voices.load(b.data(),b.size()));
     auto g=setup(1);
     s.begin(g,Room::Fight,false,false,90,100);s.voices.stop();
     if(fold)g.b.hp=g.b.maxHp*.30f;
-    g.b.receive(Slash,Chest,fold?.90f:1.f,fold?.67f:.99f);
+    if(strike){
+        g.a.p={-.88f,0,0};g.b.p={.88f,0,0};g.yaw=0;
+        g.a.face={1,0,0};g.b.face={-1,0,0};
+        g.think=1.36f;g.b.stun=.62f;
+    }else g.b.receive(Slash,Chest,fold?.90f:1.f,fold?.67f:.99f);
     int count=0;unsigned previous=0;
     for(int k=0;k<hz*5;++k){
+        if(strike&&k==hz*3/10){
+            g.a.target=Chest;g.a.start(Slash,fold?.67f:.99f,false);
+        }
         g.tick(1.f/hz,0);s.begin(g,Room::Fight,false,false,90,100);
         s.contact(g);s.exchange(g);
         const auto cue=s.voices.caption();
+        if(g.b.touchSerial)assert(cue.event!="hero.first");
         if(cue.event==(fold?"rival.plead":"rival.fear")&&cue.id!=previous){
             ++count;assert(g.b.hp>0&&g.nerve.move==(fold?NMove::Fold:NMove::Flee));
             printf("%d Hz at %.3f s %s take %u\n",hz,g.roundTime,std::string(cue.event).c_str(),cue.id);
@@ -121,5 +129,5 @@ int main(int argc,char** argv){
         b.assign(std::istreambuf_iterator<char>(f),{});
     }
     rotation(b);rooms(b);
-    for(int hz:{30,60,120})for(bool fold:{false,true})live(b,hz,fold);
+    for(int hz:{30,60,120})for(bool fold:{false,true})for(bool strike:{false,true})live(b,hz,fold,strike);
 }
