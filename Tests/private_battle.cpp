@@ -118,6 +118,9 @@ static void squad(){
         const Fighter& f=m.at(i);
         assert(f.slot==i&&f.gear.owner==unsigned(i+1));
         assert(f.p.x*f.face.x<0&&m.battle.focus(m.room,i)==(i^1));
+        assert(f.p.y==m.at(i^1).p.y);
+        if(i<4)assert(fabsf(f.p.y)<1.21f);
+        if(i>=4)assert(fabsf(f.p.y)>fabsf(m.at(i-4).p.y));
         for(int j=0;j<i;++j){
             assert((f.p-m.at(j).p).len()>2&&f.gear.weaponId!=m.at(j).gear.weaponId);
         }
@@ -284,7 +287,24 @@ static void stanceAndCost(){
     std::printf("Blocked 10v10, %d ticks, %.2f us/tick (simulation only)\n",ticks,micros/ticks);
 }
 
+static void cameraAndCancel(){
+    Match q;
+    q.in[0].firstPerson=true;q.in[0].keys=Back;
+    q.run(40);assert(q.at(0).p.x<-6.5f&&q.at(0).face.x>.99f);
+    q.in[0].keys=Right;q.run(40);
+    assert(q.at(0).p.y>.65f&&q.at(0).face.x>.99f);
+    q.in[0].keys=Light;q.run(9);
+    assert(q.at(0).held==Light);
+    const auto before=q.at(0).swingSerial;
+    q.in[0].cancel=true;q.run(3);q.in[0].cancel=false;q.in[0].keys=0;q.run(4);
+    assert(!q.at(0).held&&!q.at(0).swing&&!q.at(0).charging&&q.at(0).swingSerial==before);
+    q.in[0].keys=Light;q.run(5);q.in[0].keys=0;q.run(2);
+    assert(q.at(0).swing>0);
+    q.in[0].cancel=true;q.run(2);assert(q.at(0).swing>0&&q.at(0).swingSerial>before);
+}
+
 int main(){
+    cameraAndCancel();
     duel();weapons();squad();outcomes();motion();integrity();stanceAndCost();
     std::puts("PrivateBattle 1v1 / 10v10 passed");
 }

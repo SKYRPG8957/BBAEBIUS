@@ -7,7 +7,7 @@ struct Input {
     int keys=0;
     float yaw=0,elevation=0;
     BladeLine line=BladeLine::Free;
-    bool freeLook=false;
+    bool freeLook=false,firstPerson=false,cancel=false;
 };
 
 // The host advances all seats together. No client-provided target, position,
@@ -38,7 +38,12 @@ struct Battle {
             f.slot=i;
             if(!eligible(room,s)){f.hp=0;continue;}
             const float side=s.team?1.f:-1.f;
-            const float lane=float(index[s.team]++)-.5f*float(count[s.team]-1);
+            // Line up in opposing pairs, filling both wings from the centre.
+            // An odd team has a centre fighter. An even team straddles the axis.
+            const int place=index[s.team]++;
+            const float lane=(count[s.team]&1)?
+                float((place+1)/2)*(place%2?-1.f:1.f):
+                (float(place/2)+.5f)*(place%2?1.f:-1.f);
             f.p={side*6.f,2.4f*lane,0};
             f.face={-side,0,0};
             f.skill=.71f;
@@ -210,19 +215,25 @@ private:
             }
         }
         int keys=in.keys&(Forward|Back|Left|Right|Light|Heavy|Guard|Shove|Dodge|Creep|Crouch|Jump);
+        if(in.cancel){
+            // Losing input focus is not a release gesture. Drop any uncommitted
+            // strike and buffered tap, but let a committed swing finish.
+            keys=0;c.buffer=0;c.pending=0;c.line=BladeLine::Free;
+            f.held=0;f.charging=0;f.chamber=0;f.parry=0;f.block=false;
+        }
         int tap=keys&~c.previous;c.previous=keys;
         const int ahead=!!(keys&Forward)-!!(keys&Back);
         const int across=!!(keys&Right)-!!(keys&Left);
         const V camera=std::isfinite(in.yaw)?dir(in.yaw):f.face;
-        const V view=c.turn.axes(f.face,camera,in.freeLook,ahead||across);
+        const V view=c.turn.axes(f.face,camera,in.freeLook&&!in.firstPerson,ahead||across);
         V wish=(view*float(ahead)+view.right()*float(across)).unit();
         const bool moving=game.stepAction(dt,keys,wish);
         if(moving){keys&=~(Dodge|Guard|Shove);tap&=~(Dodge|Guard|Shove);}
         const bool aiming=f.held||(keys&(Light|Heavy|Guard|Shove));
-        if(f.freeToAct()&&!f.root&&!aiming&&!(tap&Dodge))c.turn.step(f,wish,dt);
+        if(!in.firstPerson&&f.freeToAct()&&!f.root&&!aiming&&!(tap&Dodge))c.turn.step(f,wish,dt);
         else{
             c.turn.rate=0;
-            if(f.freeToAct()&&aiming)f.face=view;
+            if(f.freeToAct()&&(aiming||in.firstPerson))f.face=view;
         }
         f.guardZone=f.lowStrike()||in.elevation>.34f?Leg:in.elevation<-.09f?Head:Chest;
         const BladeLine line=in.line<=BladeLine::Point?in.line:BladeLine::Free;
