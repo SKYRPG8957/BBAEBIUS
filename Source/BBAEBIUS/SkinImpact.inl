@@ -418,7 +418,7 @@ private:
                             V From,V Ray,float Surface){
         const FVector World=Joint.TransformPositionNoScale(WorldPoint(From));
         const FVector Axis=Joint.TransformVectorNoScale(WorldPoint(Ray));
-        for(auto* Child:Actor.Skin->GetAttachChildren()){
+        for(USceneComponent* Child:Actor.Skin->GetAttachChildren()){
             auto* Part=Cast<UProceduralMeshComponent>(Child);
             if(!IsValid(Part)||!Part->IsVisible()||!Part->IsRegistered()||
                Part==Actor.CastHead||Part==Actor.Sword||Part==Actor.Helm)continue;
