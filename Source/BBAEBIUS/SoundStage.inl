@@ -99,7 +99,7 @@ void SceneSound(){
     if(Paused)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
     else if(Boss.active()&&Boss.call)Track.introduce(Duel.level);
-    else if(InArmory())Track.merchant(Visit);
+    else if(InArmory())Track.merchant(Visit,&Duel.purse);
     else if(!Curtain.active()){Track.contact(Duel);Track.exchange(Duel);}
 #if !UE_BUILD_SHIPPING
     const auto CurrentCue=Track.voices.caption();
