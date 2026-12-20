@@ -2,8 +2,19 @@
 #include "../Source/BBAEBIUS/BossEntrance.h"
 #include <cassert>
 #include <cstdio>
+#include <string_view>
 using namespace Sand;
 int main(){
+    using Title=std::wstring_view;
+    const auto classic=BossEntrance::titleFor(StoryCard[0].school);
+    const auto full=BossEntrance::titleFor(storyFixture(1).school);
+    assert(Title(classic.name)==L"무르밀로"&&Title(classic.inscription)==L"M V R M I L L O");
+    assert(Title(full.name)==L"세쿠토르"&&Title(full.inscription)==L"S E C V T O R");
+    for(auto kind:{School::Murmillo,School::Thraex,School::Hoplomachus,School::Retiarius,School::Secutor,School::Slinger}){
+        const auto label=BossEntrance::titleFor(kind);
+        assert(Title(label.name)==BossEntrance::school(kind));
+        assert(Title(label.inscription)!=BossEntrance::titleFor(School::Open).inscription);
+    }
     for(auto series:{Series::Story,Series::Classic,Series::Infinite}){
         Game g;g.field=g.playerView=g.extendedStory=true;g.series=series;g.restart();
         BossEntrance b;

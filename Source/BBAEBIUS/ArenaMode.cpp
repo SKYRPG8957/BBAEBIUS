@@ -3387,10 +3387,11 @@ void AArenaHUD::DrawHUD()
                 const float U=1.f-i/54.f;
                 Box(Other?1428-12*i:12*i,71,12.1f,668,C(.004f,.002f,.006f,.89f*U*U));
             }
-            Text(Other?TEXT("S E C V T O R"):TEXT("N O V I C I V S"),X,457,16,Gold);
+            const auto RivalTitle=Sand::BossEntrance::titleFor(G.b.school);
+            Text(Other?RivalTitle.inscription:TEXT("N O V I C I V S"),X,457,16,Gold);
             Line(X-92,479,X+92,479,Gold);
             Text(Other?Names[G.style()]:TEXT("배비우스"),X,515,31,Paper);
-            Text(Other?Sand::BossEntrance::school(G.b.school):TEXT("훈련생"),X,557,17,Paper);
+            Text(Other?RivalTitle.name:TEXT("훈련생"),X,557,17,Paper);
         }
         if(Time<3.5f||ShotId==Shot::Prepare)
             Text(TEXT("SPACE   결투로 건너뛰기"),1262,771,13,Paper);

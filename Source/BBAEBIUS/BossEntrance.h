@@ -83,17 +83,20 @@ struct BossEntrance {
         }
         return false;
     }
-    static const wchar_t* school(School kind){
+    // Keep both lines of the entrance card on the same school.
+    struct SchoolTitle {const wchar_t* name;const wchar_t* inscription;};
+    static constexpr SchoolTitle titleFor(School kind){
         switch(kind){
-        case School::Murmillo:return L"무르밀로";
-        case School::Thraex:return L"트라엑스";
-        case School::Hoplomachus:return L"호플로마쿠스";
-        case School::Retiarius:return L"레티아리우스";
-        case School::Secutor:return L"세쿠토르";
-        case School::Slinger:return L"투석병";
-        default:return L"검투사";
+        case School::Murmillo:return {L"무르밀로",L"M V R M I L L O"};
+        case School::Thraex:return {L"트라엑스",L"T H R A E X"};
+        case School::Hoplomachus:return {L"호플로마쿠스",L"H O P L O M A C H V S"};
+        case School::Retiarius:return {L"레티아리우스",L"R E T I A R I V S"};
+        case School::Secutor:return {L"세쿠토르",L"S E C V T O R"};
+        case School::Slinger:return {L"투석병",L"F V N D I T O R"};
+        default:return {L"검투사",L"G L A D I A T O R"};
         }
     }
+    static const wchar_t* school(School kind){return titleFor(kind).name;}
     // The full opening has its own first rival. Its caller marks that
     // bout seen. Subsequent opponents reuse the matching weapon performance.
     bool present(const Game& g){

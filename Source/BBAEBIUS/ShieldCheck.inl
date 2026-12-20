@@ -5,7 +5,8 @@ bool ShieldFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaShieldFilm"));
 int ShieldFaults=0;
 static constexpr int ShieldSpan=282;
 struct FShieldTrial {
-    double Low=1.e6,OldLow=1.e6,Rest=1.e6,Contact=0;
+    double Low=1.e6,OldLow=1.e6,Rest=1.e6,Contact=0,FlatLow=1.e6;
+    int DeepFrame=0;
     FVector Landed=FVector::ZeroVector;
     int Bodies=0,Near=0,BeforePushes=0;
     float Travel=0;
@@ -51,7 +52,23 @@ void ShieldView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post
     auto* Item=Hero.Shield;
     const auto T=Item->GetComponentTransform();
     if(Body.Released){
-        const double Gap=FShieldBody::Lowest(Item)-DeckZ;
+        // The arena floor now follows the sand ridges. Compare each rendered
+        // vertex to the surface at its own XY, including the historical pose.
+        // Keep the old flat datum in the log to distinguish the two readings.
+        auto Clearance=[&](const FVector& P){
+            return P.Z-(DeckZ>0?DeckZ:double(Terrain.sand(float(P.X),float(P.Y))));
+        };
+        double Gap=1.e8;
+        for(int Section=0;Section<Item->GetNumSections();++Section){
+            auto* Part=Item->GetProcMeshSection(Section);
+            if(!Part||!Part->bSectionVisible)continue;
+            for(const auto& Vtx:Part->ProcVertexBuffer){
+                const FVector P=T.TransformPosition(Vtx.Position);
+                ShieldRun.FlatLow=FMath::Min(ShieldRun.FlatLow,P.Z-DeckZ);
+                Gap=FMath::Min(Gap,Clearance(P));
+            }
+        }
+        if(Gap<ShieldRun.Low)ShieldRun.DeepFrame=N;
         ShieldRun.Low=FMath::Min(ShieldRun.Low,Gap);
         if(N>120&&N<192)ShieldRun.Rest=FMath::Min(ShieldRun.Rest,Gap);
         ShieldRun.Bodies+=int(Item->IsSimulatingPhysics());
@@ -69,8 +86,8 @@ void ShieldView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post
         const auto& Old=Duel.debris[3];
         const auto Orientation=FRotationMatrix::MakeFromZ(FVector::UpVector*cosf(Old.pitch)+FVector::ForwardVector*sinf(Old.pitch));
         for(auto& P:Body.Hull){
-            const double OldZ=100.*Old.p.z+Orientation.TransformVector(P).Z;
-            ShieldRun.OldLow=FMath::Min(ShieldRun.OldLow,OldZ-DeckZ);
+            const FVector OldPoint=WorldPoint(Old.p)+Orientation.TransformVector(P);
+            ShieldRun.OldLow=FMath::Min(ShieldRun.OldLow,Clearance(OldPoint));
         }
         if(N==58||N==76||N==110||N==191||N==246)
             UE_LOG(LogTemp,Display,TEXT("SHIELD_MOTION case=%d frame=%d floor=%.2f gap=%.2f speed=%.3f"),Case,N,DeckZ,Gap,Item->GetPhysicsLinearVelocity().Length());
@@ -89,6 +106,8 @@ void ShieldView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Post
     }
     if(N!=ShieldSpan-1)return;
     const auto& R=ShieldRun;
+    UE_LOG(LogTemp,Display,TEXT("SHIELD_DATUM case=%d flat_cm=%.3f surface_cm=%.3f deepest_frame=%d"),
+        Case,R.FlatLow,R.Low,R.DeepFrame);
     const bool Grounded=R.Bodies>=230&&R.Near>45&&R.Low> -1.5&&R.Rest>-.6&&R.Rest<1.65;
     const bool Nudge=R.Contact>0&&R.Travel>1.f&&R.Travel<200.f&&Hero.Contacts.Pushes>R.BeforePushes;
     UE_LOG(LogTemp,Display,TEXT("SHIELD_RESULT case=%d valid=%d nudge=%d contact=%.0f old_cm=%.3f min_cm=%.3f rest_cm=%.3f travel_cm=%.2f near=%d bodies=%d pushes=%d"),
