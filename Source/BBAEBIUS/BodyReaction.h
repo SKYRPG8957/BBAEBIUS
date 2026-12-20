@@ -26,8 +26,8 @@ struct BodyUse {
             for(int i=0;i<2;++i)out.step[i]=in.usable[i].sole;
         }
         out.guard=f.canBlock();
-        out.net=!f.severed; // Game::choose already selects the school and throw cooldown.
-        out.weapon=true; // CP01: severed is the left arm. Right-arm pain is not loss.
+        out.net=!f.severed&&!f.slung(); // Game::choose already selects the school and throw cooldown.
+        out.weapon=f.armed()&&!f.passing;
         return out;
     }
 };
@@ -51,7 +51,7 @@ struct FallEdges {
         Event out;
         if(id!=bout||fallen)return out;
         fallen=!bodyActive(f);
-        if(!leftLost&&(f.severed||fallen)){
+        if(!leftLost&&((f.severed&&!f.slung())||fallen)){
             leftLost=true;
             out.dropLeft=leftAttached;
         }
@@ -152,7 +152,7 @@ struct BodyReaction {
         const float inhale=.5f+.5f*sinf(seconds*(2.15f+lung*1.8f)+f.step*.13f);
         out.breathing=(.022f+effort*.045f+lung*.084f)*inhale;
         out.chestPitch=out.breathing+.19f*lung+.17f*cold+.105f*deficit+.23f*forward*stagger;
-        out.chestRoll=-.24f*side*stagger+(f.severed?.135f:0);
+        out.chestRoll=-.24f*side*stagger+.135f*(int(f.severed)-int(f.rightArmLost));
         out.turn=(f.lastZone==Arm?.26f:.09f)*impulse*(side>.05f?-1.f:1.f);
         out.head=.18f*deficit+.1f*cold+.29f*stagger*(f.lastZone==Head?1:.47f);
         out.shake=(.016f*cold+.009f*f.trauma.grip)*(sinf(48*seconds)+.38f*sinf(79*seconds));
@@ -189,15 +189,16 @@ struct BodyReaction {
         // releasing the hand's existing grasp or moving the weapon socket.
         if(f.block||f.parry||f.recoil||f.throwing==Throw::CastNet||(f.swing&&f.move==Bash))
             out.support.usable[0].palm=false;
-        if(f.swing||f.held||f.charging||f.throwing!=Throw::None)out.support.usable[1].palm=false;
+        if(f.swing||f.held||f.charging||f.throwing!=Throw::None)
+            out.support.usable[f.leftGrip?0:1].palm=false;
         // A broken or absent board leaves the palm free. Guard cooldown
         // alone never removes the grip, and severed arms have no support.
         if(f.hasShield())out.leftHeight=f.boardSchool()==School::Murmillo||f.boardSchool()==School::Secutor?40.f:28.f;
         if(out.oneLeg){
-            // Same phase as Game::walk. The right leg is the only remaining support.
+            // Same phase as Game::walk, loading only the surviving knee.
             out.hop=cap(sinf(f.hop*8.38f));
-            out.buckle[1]=.77f-.53f*out.hop; // existing CastMotion right knee
-            out.chestRoll-=.22f-.08f*out.hop;
+            out.buckle[f.rightLegFirst?0:1]=.77f-.53f*out.hop;
+            out.chestRoll+=(f.rightLegFirst?1.f:-1.f)*(.22f-.08f*out.hop);
             out.drop+=6*(1-out.hop);
         }
         if(t.descending()){

@@ -83,8 +83,8 @@ static void roundTrip(){
     populate(a);
     unsigned char packet[bound]{};
     int n=a.put(packet);
-    assert(n==42+20*237);
-    assert(packet[0]=='B'&&packet[1]=='P'&&packet[2]=='S'&&packet[3]=='2');
+    assert(n==42+20*240);
+    assert(packet[0]=='B'&&packet[1]=='P'&&packet[2]=='S'&&packet[3]=='3');
     assert(packet[4]==255&&packet[5]==255&&packet[6]==15&&packet[7]==0);
     assert(b.get(packet,n));
     assert(nearValue(b.seconds,a.seconds,.001f)&&b.c.freshBolt&&b.c.struck==a.c.struck);
@@ -100,7 +100,7 @@ static void roundTrip(){
         assert(f.step==h.step&&f.touchSerial==h.touchSerial);
         for(int j=0;j<6;++j){
             assert(f.armorDamage[j]==h.armorDamage[j]);
-            assert(packet[42+237*i+231+j]==h.armorDamage[j]);
+            assert(packet[42+240*i+231+j]==h.armorDamage[j]);
         }
         assert(b.sounds[i]==a.sounds[i]&&b.by[i]==a.by[i]);
     }
@@ -137,7 +137,7 @@ static void roundTrip(){
     int two=a.put(packet,n,sparse),one=a.put(copy,n,1);
     int stride=two-one,header=one-stride;
     assert(stride>0&&stride<=240&&n==header+20*stride);
-    std::printf("snapshot v2: header=%d seat=%d total=%d sparse=%d\n",header,stride,n,two);
+    std::printf("snapshot v3: header=%d seat=%d total=%d sparse=%d\n",header,stride,n,two);
     assert(b.get(packet,two,sparse));
     assert(b.f[19].slot==19&&b.f[19].swingSerial==0xffffffffu);
     assert(!b.f[8].ankle&&!b.f[11].touchSerial&&b.by[9]==-1&&b.sounds[10]==0);
@@ -159,7 +159,7 @@ static void malformed(){
     assert(a.put(packet)==n);
     const int end=n-stride;
     for(int off:{0,6,11,12,13,14,17,end,end+1,end+2,end+3,end+4,end+5,end+6,end+7,
-                 end+8,end+9,end+10,end+11,end+12,end+13,end+14,end+17,n-6-7}){
+                 end+8,end+9,end+10,end+11,end+12,end+13,end+14,end+17,n-3-6-7,n-1}){
         const unsigned char saved=packet[off];
         packet[off]=255;
         assert(!b.get(packet,n));
@@ -169,6 +169,8 @@ static void malformed(){
     packet[3]='1';
     assert(!b.get(packet,n)&&std::memcmp(before,&b,sizeof b)==0);
     packet[3]='2';
+    assert(!b.get(packet,n)&&std::memcmp(before,&b,sizeof b)==0);
+    packet[3]='3';
     packet[n-1]=0x53;
     assert(a.put(packet,n-1)==0&&packet[n-1]==0x53);
     assert(a.put(packet,n)==n&&b.get(packet,n));

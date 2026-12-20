@@ -36,7 +36,7 @@ struct FGroundContact {
             const float Sign=I?1.f:-1.f;
             const FVector P=Skin->GetSocketLocation(I?TEXT("upperarm_r"):TEXT("upperarm_l"));
             FVector From=LastShoulder[I];LastShoulder[I]=P;
-            if(First||(!I&&F.severed)||P.Z<Root.Z+72||FVector::DistSquared(P,From)>4900)continue;
+            if(First||F.lostArm(I!=0)||P.Z<Root.Z+72||FVector::DistSquared(P,From)>4900)continue;
             auto Consider=[&](FVector Normal,FVector Approach){
                 Normal=Normal.GetSafeNormal2D();
                 if(Normal.IsNearlyZero())return;

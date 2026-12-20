@@ -431,11 +431,11 @@ struct LooseCut {
 // slots, and the right thigh or ankle in slot 4. A right forearm hit
 // cannot borrow the shield arm's cut, even when that cut already exists.
 struct ImpactSite {
-    static constexpr int RightLeg=4,Count=5;
+    static constexpr int RightLeg=4,RightArm=5,Count=6;
     const char* bone;
     int slot;
     static constexpr ImpactSite select(int zone,bool right){
-        if(zone==Arm)return right?ImpactSite{"lowerarm_r",-1}:ImpactSite{"lowerarm_l",Arm};
+        if(zone==Arm)return right?ImpactSite{"lowerarm_r",RightArm}:ImpactSite{"lowerarm_l",Arm};
         if(zone==Leg)return right?ImpactSite{"calf_r",RightLeg}:ImpactSite{"calf_l",Leg};
         if(zone==Head)return {"head",Head};
         return {nullptr,-1};
@@ -669,20 +669,22 @@ struct FPerformer {
     // Called once, after Separate has bound the loose sleeve and before
     // HideBoneByName collapses the upper arm. VisitCuts and ImpactLocation
     // read the same surviving frame. Part, PartNormal and PartAlong stay put.
-    void FitArmOpening(){
-        auto& Cut=Wounds[Sand::Arm];
+    void FitArmOpening(bool Right=false){
+        auto& Cut=Wounds[Right?Sand::ImpactSite::RightArm:int(Sand::Arm)];
         const bool Plate=Style<0?(Equipment&2)!=0:Kit!=Sand::School::Retiarius&&Kit!=Sand::School::Slinger;
-        if(!Sand::ArmOpening::accepts(Sand::Arm,Arm,Extra,Plate,Skin->GetNumBones(),Skin->GetPredictedLODLevel())||
-           !Cut.Loose.IsValid()||Cut.Parent!=TEXT("clavicle_l"))return;
+        if(!Sand::ArmOpening::accepts(Sand::Arm,Right?OtherArm:Arm,Extra,Plate,Skin->GetNumBones(),Skin->GetPredictedLODLevel())||
+           !Cut.Loose.IsValid()||Cut.Parent!=(Right?TEXT("clavicle_r"):TEXT("clavicle_l")))return;
         const FName Spine(TEXT("spine_01"));
-        const int32 Root=Skin->GetBoneIndex(Spine),Upper=Skin->GetBoneIndex(TEXT("upperarm_l"));
+        const int32 Root=Skin->GetBoneIndex(Spine),Upper=Skin->GetBoneIndex(Right?TEXT("upperarm_r"):TEXT("upperarm_l"));
         const auto* Model=Skin->GetSkeletalMeshAsset();
         if(!Model||Root==INDEX_NONE||Upper==INDEX_NONE)return;
         const FTransform BindRoot(Model->GetComposedRefPoseMatrix(Root));
         const FTransform BindArm(Model->GetComposedRefPoseMatrix(Upper));
         const auto Joint=BindRoot.InverseTransformPosition(BindArm.GetLocation());
         const auto From=Skin->GetSocketTransform(Cut.Parent),To=Skin->GetSocketTransform(Spine);
-        auto Vector=[](FVector A){return Sand::V{float(A.X),float(A.Y),float(A.Z)};};
+        // Sample the actual opening on the requested side. Mirror into
+        // the aperture solver's left-handed frame and back, once.
+        auto Vector=[Right](FVector A){return Sand::V{float(A.X),float(Right?-A.Y:A.Y),float(A.Z)};};
         auto Axis=[&](FVector A){return Vector(To.InverseTransformVectorNoScale(From.TransformVectorNoScale(A)));};
         for(auto Child:Skin->GetAttachChildren()){
             auto* Part=Cast<UProceduralMeshComponent>(Child);
@@ -700,13 +702,16 @@ struct FPerformer {
             Sand::ArmOpening Hole;
             for(const auto& Vertex:Section->ProcVertexBuffer)Hole.sample(Vector(Vertex.Position)*.01f);
             Sand::ArmOpening::Frame Seat;
-            if(!Hole.fit(Vector(Local.GetScale3D()),Vector(Local.GetLocation())*.01f,Vector(Joint)*.01f,
+            auto Scale=Vector(Local.GetScale3D());
+            Scale.y=fabsf(Scale.y);
+            if(!Hole.fit(Scale,Vector(Local.GetLocation())*.01f,Vector(Joint)*.01f,
                          Axis(Cut.Normal),Axis(Cut.Along),Seat))continue;
+            if(Right){Seat.point.y*=-1;Seat.normal.y*=-1;Seat.tangent.y*=-1;}
             Cut.Parent=Spine;Cut.Offset=WorldPoint(Seat.point);
             Cut.Normal=WorldPoint(Seat.normal)*.01;Cut.Along=WorldPoint(Seat.tangent)*.01;
 #if !UE_BUILD_SHIPPING
             UE_LOG(LogTemp,Display,TEXT("ARM_OPENING style=%d slot=%d parent=spine_01 centre_cm=%s normal=%s"),
-                Style,int(Sand::Arm),*Cut.Offset.ToString(),*Cut.Normal.ToString());
+                Style,Right?Sand::ImpactSite::RightArm:int(Sand::Arm),*Cut.Offset.ToString(),*Cut.Normal.ToString());
 #endif
             return;
         }
@@ -720,7 +725,8 @@ struct FPerformer {
         for(int I=0;I<Sand::ImpactSite::Count;++I){
             auto& Edge=Wounds[I];
             if(Edge.Parent.IsNone()||Edge.Normal.IsNearlyZero()){Edge.Hide();continue;}
-            const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):I;
+            const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):
+                I==Sand::ImpactSite::RightArm?int(Sand::Arm):I;
             const auto Base=Skin->GetSocketTransform(Edge.Parent);
             Write(Base.TransformPosition(Edge.Offset),Base.TransformVectorNoScale(Edge.Normal),
                 Base.TransformVectorNoScale(Edge.Along),Zone,Edge.Seconds,Edge.Ankle,false);
@@ -752,7 +758,7 @@ struct FPerformer {
     }
     bool Extra=false,Foot=false;
     float Saddle=0;
-    bool Fallen=false,Arm=false,Leg=false,OtherLeg=false,Head=false;
+    bool Fallen=false,Arm=false,OtherArm=false,Leg=false,OtherLeg=false,Head=false;
     int32 Style=-1,Equipment=0;
     Sand::School Kit=Sand::School::Open;
     bool Ally=false;
@@ -915,7 +921,8 @@ struct FPerformer {
         static const bool Reforge=FParse::Param(FCommandLine::Get(),TEXT("RoomReforge"));
         if(Reforge)WarmChest=false;
 #endif
-        if(!Skin || WarmChest!=FieldPlate || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(Leg&&!F.legLost)))){
+        if(!Skin || WarmChest!=FieldPlate || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(OtherArm&&!F.rightArmLost)||
+            (Leg&&!F.lostLeg(false))||(OtherLeg&&!F.lostLeg(true))))){
             if(Skin){
                 ResetGearView();
                 Skin->GetOwner()->Destroy();
@@ -940,6 +947,7 @@ struct FPerformer {
         }
         Pose->Crawl=F.trauma.low;
         Pose->Tilt=F.prone()?0:F.trauma.orientation==2?3.14159f:F.trauma.orientation==3?1.5708f:F.trauma.orientation==4?-1.5708f:0;
+        Pose->Relay=Title?Sand::GripRelay{}:Sand::GripRelay::read(F);
         Pose->Labor=F.trauma.fatigue+.65f*(1-F.breath*.01f);
         Pose->Flinch=F.trauma.dizzy;
         Pose->Crawl=Pose->Crawl*Pose->Crawl*(3-2*Pose->Crawl);
@@ -952,13 +960,13 @@ struct FPerformer {
             if(New&&!Old){
                 Old=true;
                 Separate(Bone,F.push);
-                if(Bone==TEXT("upperarm_l"))FitArmOpening();
+                if(Bone==TEXT("upperarm_l")||Bone==TEXT("upperarm_r"))FitArmOpening(Bone==TEXT("upperarm_r"));
                 Skin->HideBoneByName(Bone,PBO_None);
             }
         };
         Lose(F.ankle,Foot,F.rightFoot?"foot_r":"foot_l");
-        Lose(F.severed,Arm,"upperarm_l");Lose(F.legLost,Leg,"thigh_l");
-        Lose(F.bothLegsLost,OtherLeg,"thigh_r");
+        Lose(F.severed,Arm,"upperarm_l");Lose(F.rightArmLost,OtherArm,"upperarm_r");
+        Lose(F.lostLeg(false),Leg,"thigh_l");Lose(F.lostLeg(true),OtherLeg,"thigh_r");
         if(F.headLost&&!Head&&CombatNeck){
             CombatNeck.Reset();
             if(CastHead)CastHead->ClearMeshSection(1);
@@ -975,6 +983,7 @@ struct FPerformer {
             if(Foot)Skin->SetAllBodiesBelowPhysicsDisabled(F.rightFoot?"foot_r":"foot_l",true);
             if(Head)Skin->SetAllBodiesBelowPhysicsDisabled("head",true);
             if(Arm)Skin->SetAllBodiesBelowPhysicsDisabled("upperarm_l",true);
+            if(OtherArm)Skin->SetAllBodiesBelowPhysicsDisabled("upperarm_r",true);
             if(Leg)Skin->SetAllBodiesBelowPhysicsDisabled("thigh_l",true);
             if(OtherLeg)Skin->SetAllBodiesBelowPhysicsDisabled("thigh_r",true);
             Skin->WakeAllRigidBodies();
@@ -1043,7 +1052,7 @@ struct FPerformer {
         Pose->Cue.guard=ShieldStep;
         // Keep the weapon-side hand active after losing the shield arm.
         // The shield-side solve independently checks the missing limb.
-        const float Ready=(!Title&&Act<=Run&&!F.block&&!Leg&&!F.prone()&&(!Extra||!Arm))?
+        const float Ready=(!Title&&Act<=Run&&!F.block&&!F.legLost&&!F.prone()&&(!Extra||!Arm))?
             (Act==Idle?.85f:Act==Walk?.61f:Act==Jog?.54f:.48f):0;
         const float CarryReady=F.mounted&&Act==Idle?1.f:Sand::cowerCarry(F.posture.pose,Ready);
         Pose->Stride=FMath::FInterpConstantTo(Pose->Stride,CarryReady,Dt,Act>=Cut||ShieldStep.moving?15:5);

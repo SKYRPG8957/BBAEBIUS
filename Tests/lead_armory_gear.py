@@ -13,15 +13,15 @@ def build():
     points = [equip.index(token) for token in order]
     if points != sorted(points):
         raise ValueError("capture the final geometry at the correct hand before scratch reuse")
-    order = ("ShieldView.Step(", "WeaponView.Step(", "GroundShield.Drop(", "if(Fallen){",
-             "if(!WeaponView.OwnsRelease())", "Release(Sword,", "if(!GroundShield.Released")
+    order = ("ShieldView.Step(", "WeaponView.Step(", "GroundShield.Drop(", "if(Fallen||!F.armed()){",
+             "if(!WeaponView.OwnsRelease())", "Release(Sword,", "if(Fallen&&!GroundShield.Released")
     points = [weapons.index(token) for token in order]
     if points != sorted(points) or weapons.count("Release(Sword,") != 1:
         raise ValueError("death and fracture must have exactly one release owner")
     primary = between(equip, "    if(!Extra&&Kit!=Sand::School::Slinger)", "    if(Line.size)")
     guard = between(equip, "    const auto Fitted=Sand::CampaignKit::read(Equipment);", "    if(Ally)")
     secondary = between(equip, "    if(HandGrip)ShieldView.Capture", "    if(Equipment&4)")
-    step = between(weapons, "    if(!Extra&&!(Equipment&8)){", "    if(Fallen){")
+    step = between(weapons, "    if(!Extra&&!(Equipment&8)){", "    if(Fallen||!F.armed()){")
     release = between(weapons, "        if(!WeaponView.OwnsRelease())", "        const bool Large=")
     return TEST.replace("// FIT GUARD", guard).replace("// CAPTURE PRIMARY", primary).replace(
         "// CAPTURE SECONDARY", secondary).replace(
@@ -63,7 +63,7 @@ struct Stage:Rig {
     void run(const FighterState& F,const Relic& Drop={}){
         auto FollowParent=[&](Item* p){assert(p==Shield);};
         // UPDATE
-        if(Fallen){
+        if(Fallen||!F.armed()){
             const bool Pole=Kit==School::Hoplomachus||Kit==School::Retiarius;
             auto Release=[&](Item* p,FVector,float,int){
                 if(p->GetAttachParent()!=Skin)return;

@@ -38,9 +38,21 @@ float floorError(const Fracture::Piece& p){
     return worst;
 }
 
-void inspect(School kit,bool club,bool upgrade){
+void inspect(School kit,bool club,bool upgrade,int form=-1){
     Mesh rest;
-    forge(rest,kit,club,upgrade);
+    if(form<0)forge(rest,kit,club,upgrade);
+    else{
+        primaryGear(rest,kit,club,CampaignKit{form,0,0}.flags()|int(upgrade),true);
+        if(kit==School::Open&&!club&&!form)ArenaForge::straight(rest,upgrade);
+        assert(rest.size%3==0&&rest.size>3000*3);
+        for(int i=0;i<rest.size;i+=3){
+            const auto* p=rest.data+i;
+            const V n=cross(p[1].p-p[0].p,p[2].p-p[0].p);
+            assert(n.len()>1.e-11f&&std::isfinite(n.len()));
+            for(int j=0;j<3;++j)assert(fabsf(p[j].n.len()-1.f)<.001f);
+        }
+        if(kit==School::Hoplomachus&&form==2)kit=School::Retiarius;
+    }
     const auto shape=WeaponRemnant::profile(kit,club);
     const double total=area(rest);
     Fracture::Pieces pair;
@@ -96,6 +108,11 @@ int main(){
         for(bool upgrade:{false,true})inspect(kit,false,upgrade);
     }
     inspect(School::Open,true,false);inspect(School::Open,true,true);
+    for(int form=0;form<3;++form){
+        inspect(form==2?School::Thraex:School::Open,false,true,form);
+        inspect(School::Open,true,true,form);
+        inspect(School::Hoplomachus,false,true,form);
+    }
     Fracture::Pieces pieces;
     Mesh bad;
     assert(!Fracture::split(bad,School::Open,false,pieces));

@@ -76,30 +76,36 @@ void cuts(){
         const float hp=body.hp;
         assert(body.receive(Slash,zone,1,1,false,0)<0&&body.touchSerial==3&&body.hp==hp);
         body.receive(Slash,zone,1,1,false,1);
-        assert(body.touch(4).right&&body.touch(4).detached==(zone==Leg));
+        assert(body.touch(4).right&&body.touch(4).detached);
         if(zone==Leg)assert(body.bothLegsLost&&!body.hop);
-        else assert(body.severed&&body.trauma.grip>0&&!body.canBlock());
+        else assert(body.severed&&body.rightArmLost&&!body.armed()&&body.trauma.grip>0&&!body.canBlock());
     }
 }
 
 void rightSide(){
-    // The current rig drops the shield arm and left leg first. Repeated
-    // weapon-side hits must never remove the opposite hand or wrong leg.
+    // The weapon-side arm and leg can go first. A third contact on the
+    // absent limb is rejected, never re-routed to the other side.
     for(auto zone:{Arm,Leg}){
         Fighter f;
         f.hp=f.maxHp=500;f.face={1,0,0};f.push={-1,0,0};
-        for(int j=0;j<3;++j)f.receive(Slash,zone,1,1,false,1);
+        for(int j=0;j<2;++j)assert(f.receive(Slash,zone,1,1,false,1)>0);
+        assert(f.touchSerial==2&&f.touch(2).detached&&f.touch(2).right);
+        assert(f.receive(Slash,zone,1,1,false,1)<0&&f.touchSerial==2);
         assert(f.armorBroken(zone,true)&&!f.armorWear(zone,false));
-        assert(!f.severed&&!f.legLost&&!f.bothLegsLost&&f.canBlock()&&!f.touch(3).detached);
+        assert(!f.severed&&!f.lostLeg(false)&&!f.bothLegsLost&&f.canBlock());
+        assert(f.lostLeg(true)==(zone==Leg)&&f.rightArmLost==(zone==Arm));
+        assert(f.armed()==(zone==Leg));
         assert(!f.injury[zone]);
         f.decay(.11f);
         auto reaction=BodyReaction::derive(f,.11f,0);
         auto hit=HitMotion::from(f);
-        assert(hit.active&&hit.side==1);
         if(zone==Leg){
-            assert(hit.shift<0&&hit.sink>0);
-            assert(reaction.limp>f.trauma.limp);
-        }else assert(f.trauma.grip>0&&hit.hand[1].back>0);
+            assert(!hit.active&&reaction.oneLeg&&reaction.support.usable[0].sole);
+            assert(!reaction.support.usable[1].sole&&reaction.buckle[0]>0&&!reaction.buckle[1]);
+        }else{
+            assert(hit.active&&hit.side==1&&f.trauma.grip>0&&hit.hand[1].back==0);
+            assert(!reaction.support.usable[1].palm&&reaction.support.usable[0].palm);
+        }
     }
     Game g;
     g.field=true;

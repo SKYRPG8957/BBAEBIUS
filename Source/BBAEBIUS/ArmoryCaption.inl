@@ -33,7 +33,7 @@ if(R.InArmory()){
     const bool Trading=Visit.stage==State::Inspect||Visit.stage==State::Exchange;
     // Align the dimmer to the same 16:9 safe area as the labels.
 #if WITH_ENGINE
-    const float Top=Y0+S*(Trading?488.f:545.f);
+    const float Top=Y0+S*(Trading?488.f+Visit.detail()*148.f:545.f);
     const float Bottom=Y0+810*S;
     const float Upper=Y0+202*S;
 #else
@@ -129,6 +129,10 @@ if(R.InArmory()){
              TEXT("넓은 테로 받아 흘리게."),TEXT("양쪽 날까지 써서 옆으로 쓸어 버려.")}};
         const int Form=Visit.form;
         const TCHAR* Name=Goods[Form][Item];
+        if(Visit.detail()>.42f&&Visit.stage==State::Inspect){
+            if(!MerchantLine(743,false))Text(Name,720,741,18,Candle);
+            return;
+        }
         const int Tier=Wallet.tier(Item);
         const bool Owned=Wallet.has(Item,Form);
         const bool Worn=Visit.wearing(Wallet,Item,Form);
@@ -147,8 +151,9 @@ if(R.InArmory()){
         if(Visit.stage==State::Inspect){
             const TCHAR* Action=!Owned?TEXT("E   구매"):Worn?TEXT("장착 중"):TEXT("E   무료 장착");
             const TCHAR* Improve=Owned&&!Limit?TEXT("      Shift + E   강화"):TEXT("");
-            Text(FString::Printf(TEXT("A D   품목        W   형태  %d/3        %s%s        Q   진열대        S   뒤로"),
-                Form+1,Action,Improve),720,749,16,Paper);
+            const TCHAR* Inspect=Stock::primary(Item)?TEXT("      F 유지   살펴보기"):TEXT("");
+            Text(FString::Printf(TEXT("A D   품목      W   형태  %d/3      %s%s%s      Q   진열대 전환      S   뒤로"),
+                Form+1,Action,Improve,Inspect),720,749,16,Paper);
         }
     }
     if(Visit.fade()>0)DrawRect(C(0,0,0,Visit.fade()),0,0,W,H);

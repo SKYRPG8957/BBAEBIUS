@@ -50,17 +50,17 @@ static Sand::Cordage::Form NetForm(const FPerformer& Actor,const Sand::Fighter& 
     Body.waist=Joint("pelvis");Body.neck=Joint("neck_01");
     Body.limb(Body.waist,Body.neck,.249f);
     for(bool Left:{true,false}){
-        if(!Left||!State.severed){
+        if(!State.lostArm(!Left)){
             auto Shoulder=Joint(Left?"upperarm_l":"upperarm_r"),Elbow=Joint(Left?"lowerarm_l":"lowerarm_r");
             Body.limb(Shoulder,Elbow,.113f);
             Body.limb(Elbow,Joint(Left?"hand_l":"hand_r"),.109f);
         }
-        if(State.bothLegsLost||(Left&&State.legLost))continue;
+        if(State.lostLeg(!Left))continue;
         auto Knee=Joint(Left?"calf_l":"calf_r");
         Body.limb(Joint(Left?"thigh_l":"thigh_r"),Knee,.139f);
         if(!State.ankle||State.rightFoot==Left)Body.limb(Knee,Joint(Left?"foot_l":"foot_r"),.105f);
     }
-    if(!State.severed&&Actor.Shield&&Actor.Shield->GetAttachParent()==Actor.Skin&&Actor.Shield->IsVisible()){
+    if(State.hasShield()&&Actor.Shield&&Actor.Shield->GetAttachParent()==Actor.Skin&&Actor.Shield->IsVisible()){
         auto* Shield=Actor.Shield;
         Body.shield(Metric(Shield->GetComponentLocation()),Metric(Shield->GetUpVector()*100),
             Metric(Shield->GetRightVector()*100),Metric(Shield->GetForwardVector()*100));

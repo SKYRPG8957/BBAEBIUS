@@ -7,7 +7,7 @@ namespace Sand {
 // bounded force and pressure couple act only on the immersed shaft.
 struct PoleHook {
     using Frame=GearStress::Frame;
-    static constexpr int RightLeg=4;
+    static constexpr int RightLeg=4,RightArm=5,Capacity=4;
     struct Part {
         Frame box{};
         V half{},velocity{},spin{};
@@ -66,7 +66,7 @@ struct PoleHook {
         unsigned bout=0,swing=0,weapon=0,mesh=0,source=0,target=0;
         School kit=School::Open;
         float remaining=0,floor=0;
-        Part parts[3]{};
+        Part parts[Capacity]{};
         int count=0;
         bool same(const Sample& p)const{
             return bout==p.bout&&swing==p.swing&&source==p.source&&target==p.target&&
@@ -132,10 +132,10 @@ struct PoleHook {
     }
     static bool pole(School kit){return kit==School::Hoplomachus||kit==School::Retiarius;}
     static bool loose(const Fighter& f,int site,bool ankle){
-        if(site==Arm)return !ankle&&f.severed;
+        if(site==Arm||site==RightArm)return !ankle&&f.lostArm(site==RightArm);
         if(site!=Leg&&site!=RightLeg)return false;
         if(ankle)return f.ankle&&f.rightFoot==(site==RightLeg);
-        return site==RightLeg?f.bothLegsLost:f.legLost;
+        return f.lostLeg(site==RightLeg);
     }
     static bool eligible(const Fighter& f){
         return pole(f.school)&&f.hp>0&&!f.headLost&&!f.gear.weaponBroken&&
@@ -145,7 +145,7 @@ struct PoleHook {
     }
     static bool finite(V v){return std::isfinite(dot(v,v));}
     static bool usable(const Part& p,float floor){
-        return p.id&&(p.site==Arm||p.site==Leg||p.site==RightLeg)&&p.mass>=.8f&&p.mass<=12&&
+        return p.id&&(p.site==Arm||p.site==RightArm||p.site==Leg||p.site==RightLeg)&&p.mass>=.8f&&p.mass<=12&&
             p.box.valid()&&finite(p.box.origin)&&p.half.x>.02f&&p.half.y>.02f&&p.half.z>.02f&&
             p.half.len()<.8f&&p.velocity.len()<14&&p.spin.len()<28&&p.validShapes()&&p.bottom()>=floor-.018f;
     }
@@ -163,7 +163,7 @@ struct PoleHook {
     void cut(){release();prior={};} // preserve the spent swing through a pause
     Pull step(const Sample& now,float dt){
         const auto old=prior;
-        if(!pole(now.kit)||!(dt>=.001f&&dt<=.0625f)||now.count<0||now.count>3||
+        if(!pole(now.kit)||!(dt>=.001f&&dt<=.0625f)||now.count<0||now.count>Capacity||
            !now.bout||!now.swing||!now.weapon||!now.mesh||!now.source||!now.target||
            now.source==now.target||!now.grip.valid()||!finite(now.grip.origin)||
            now.motion.line!=AttackMotion::Line::Point||!(now.remaining>0&&now.remaining<2)||
@@ -366,8 +366,8 @@ struct FPoleHookView {
             Now.source=A.gear.owner;Now.target=B.gear.owner;
             Now.weapon=A.gear.weaponId;Now.mesh=Tool->GetUniqueID();
             Now.floor=G.card.bridge()?Sand::DeckZ:0.f;
-            UBoxComponent* Bodies[3]{};
-            for(int I=0;I<Sand::ImpactSite::Count&&Now.count<3;++I){
+            UBoxComponent* Bodies[Hook::Capacity]{};
+            for(int I=0;I<Sand::ImpactSite::Count&&Now.count<Hook::Capacity;++I){
                 const auto& Wound=Victim.Wounds[I];
                 if(Wound.Parent.IsNone()||!Hook::loose(B,I,Wound.Ankle))continue;
                 auto* Body=Cast<UBoxComponent>(Wound.Loose.Get());

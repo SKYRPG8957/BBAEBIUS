@@ -24,7 +24,9 @@ struct Edge {
         const float z=ground+1.15f;
         pose.frame.hand={x,y,z};
         auto& rig=pose.frame.rig;
-        rig.blade={{x+.115f,y,z},{x+1.14f,y,z},.033f};
+        const bool spear=owner.school==School::Hoplomachus;
+        const float pivot=x+(spear?.17f:0.f);
+        rig.blade={{pivot+(spear?1.42f:.115f),y,z},{pivot+(spear?1.88f:1.14f),y,z},spear?.042f:.033f};
         rig.body[rig.count++]={{{target.p.x,0,z-.16f},{target.p.x,0,z+.16f},.08f},8,Chest,false,false,false};
         return path.sample(action,tick,pose,dt,hit);
     }
@@ -139,6 +141,56 @@ struct LessonRun {
         assert(tutorial.active&&tutorial.step==T::Complete&&hits==1);
     }
 };
+void rack(int hz,bool first){
+    LessonRun s(hz,first);
+    auto& g=s.g;
+    auto& a=g.a;
+    auto& t=s.tutorial;
+    s.frame(One|Two);s.frame();
+    assert(t.step==T::Walk&&!g.trainingRack);
+    for(int number:{One,Two,Three}){
+        int item=number==One?Armorer::Sword:number==Two?Armorer::Mace:Armorer::Spear;
+        for(int shape:{0,1,2,0}){
+            const auto previous=g.boutId;
+            s.frame(number|Light);
+            assert(g.boutId!=previous&&t.atRack()&&g.trainingPell&&g.trainingRack);
+            assert(g.purse.weapon==item&&g.purse.model(item)==shape);
+            assert(a.fittings.hand==shape&&bool(a.weapon)==(number==Two));
+            assert((a.school==School::Hoplomachus)==(number==Three));
+            const auto loan=g.boutId;
+            for(int i=0;i<5;++i)s.frame(number|Light);
+            assert(!a.held&&!a.swing&&g.boutId==loan);
+            s.frame();s.frame(PassGrip);
+            assert(a.passing==(number==Two));
+            for(int i=0;i<hz;++i)s.frame();
+            assert(!a.passing&&a.leftGrip==(number==Two));
+            const int focus=first?0:Focus;
+            s.first.crossing=true;
+            for(int i=0;i<hz/3;++i)s.frame(focus|Light,i?0:-36);
+            s.frame(focus);
+            assert(a.swingSerial==1);
+            for(int i=0;i<hz&&a.swing>.37f;++i)s.frame(focus);
+            s.frame(focus,36);
+            bool returning=false;
+            for(int i=0;i<hz*2;++i){s.frame(focus);returning|=a.riposte;}
+            assert(returning==(number!=Three)&&!a.leftGrip);
+            assert(a.swingSerial==(number==Three?1u:2u));
+            if(g.hits!=int(a.swingSerial))
+                fprintf(stderr,"rack hz=%d player=%d key=%d shape=%d hits=%d touches=%u swings=%u range=%.2f reach=%.2f\n",
+                    hz,int(first),number,shape,g.hits,g.b.touchSerial,a.swingSerial,g.distance(),a.reach());
+            assert(g.hits==int(a.swingSerial)&&g.b.touch(g.b.touchSerial).straw);
+            assert(!t.success&&!t.misses&&g.b.hp>0&&!g.b.legLost&&!g.b.severed&&!g.b.rightArmLost);
+        }
+    }
+    // The same helper is available after the directed lessons. A stale
+    // return gesture or a held X should never survive a change of weapon.
+    t.step=T::Complete;
+    s.frame(One|PassGrip);s.frame(PassGrip);s.frame();
+    assert(t.atRack()&&!a.passing&&g.purse.weapon==Armorer::Sword);
+    s.frame(Two);s.frame(PassGrip);assert(a.passing);
+    s.frame(Three);assert(!a.passing&&!a.leftGrip&&!a.swing);
+    g.round();assert(!g.trainingPell&&!g.trainingRack);
+}
 void recovery(){
     LessonRun s(60);
     s.g.a.root=2;s.frame(Forward);
@@ -159,6 +211,7 @@ void recovery(){
 
 int main(){
     recovery();
+    for(int hz:{24,30,60,120,240})for(bool eyes:{false,true})rack(hz,eyes);
     for(int key:{Back,Sand::Right,Sand::Left}){
         LessonRun run(60);
         for(int i=0;i<42;++i)run.frame(key);

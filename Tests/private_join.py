@@ -17,13 +17,13 @@ PREPARED, CHARACTER, VARIANT = 9, 11, 12
 WEAPON, READY, WEATHER = 1, 2, 3
 DENIED, INVALID, BANNED = 3, 4, 6
 WRONG_CODE, FULL = 4, 5
-VERSION = 3
+VERSION = 4
 HEADER = struct.Struct("<2sBBH")
 GREETING = struct.Struct("<I16s")
 SEATS = struct.Struct("<6BIHI20s")
 PROFILE = struct.Struct("<B16s")
 ROOM_BYTES = SEATS.size + 20 * PROFILE.size
-FRAME_HEADER, FIGHTER_SIZE = 42, 237
+FRAME_HEADER, FIGHTER_SIZE = 42, 240
 # Health, impact and base armour, in the same order as PrivateIdentity.h.
 CHAMPIONS = ((100, 100, 0), (91, 110, 0), (95, 105, 0),
              (108, 93, 0), (94, 96, 12), (102, 98, 0), (100, 104, 0))
@@ -103,7 +103,7 @@ class Peer:
                         keys |= 1
                     if gap < 2.15 and (not red or self.duration < 5200) and self.inputs % 33 < 13:
                         keys |= 16
-            sample = struct.pack("<IIHHBB", self.round, keys, yaw, 15000, 0, 0)
+            sample = struct.pack("<IIHHBBI", self.round, keys, yaw, 15000, 0, 0, 0)
             self.sock.sendall(packet(INPUT, sample))
             self.inputs += 1
             # Keep a fixed cadence despite timer granularity. Skip missed
@@ -169,7 +169,7 @@ class Peer:
                 self.won = True
         elif op == FRAME:
             require(self.stage in (PLAYING, RESULTS), "out-of-stage frame")
-            require(data[:4] == b"BPS2" and len(data) > FRAME_HEADER, "invalid battle frame")
+            require(data[:4] == b"BPS3" and len(data) > FRAME_HEADER, "invalid battle frame")
             mask, ms = struct.unpack_from("<II", data, 4)
             active = [i for i, flags in enumerate(self.seats) if flags]
             require(mask == sum(1 << i for i in active), "frame and room seat masks differ")

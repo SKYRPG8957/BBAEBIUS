@@ -26,6 +26,26 @@ int main(){
     for(int type=0;type<3;++type)for(int id:Visit::slots){
         inspect(g,v,id,type);
         int gold=g.purse.gold;
+        const auto stand=v.view();
+        for(int j=0;j<30;++j){
+            v.advance(g,1.f/60,Guard,-.032f,.7f);
+            assert(v.stage==Visit::Inspect&&v.display==id&&v.form==type);
+            assert(v.eye().z>=stand.eye.z-.001f&&v.eye().z<1.7f);
+        }
+        if(Armorer::primary(id)){
+            assert(v.detail()==1&&v.inspectPan<-.42f);
+            assert((v.eye()-stand.eye).len()>.72f);
+            for(int j=0;j<62;++j)v.advance(g,1.f/60,Guard,.034f,-.44f);
+            assert(v.inspectPan>.42f&&v.inspectPan<=.435f);
+            const auto forward=v.direction();
+            assert(dot(forward,V{-.216f,v.inspectPan,1.117f}-v.eye())>.74f);
+            const float start=v.inspectPan;
+            v.advance(g,.04f,Guard,NAN);
+            assert(v.inspectPan==start&&std::isfinite(v.eye().len()));
+        }else assert(!v.detail()&&!v.inspectPan);
+        for(int j=0;j<15;++j)v.advance(g,1.f/60,0);
+        assert(!v.detail()&&!v.inspectPan&&(v.eye()-stand.eye).len()<.0001f);
+        assert(g.purse.gold==gold&&!v.sold);
         v.advance(g,.05f,Shove,0,0,0);
         auto& p=g.purse;
         assert(v.sold&&p.tier(id)==type+1&&p.has(id,type));

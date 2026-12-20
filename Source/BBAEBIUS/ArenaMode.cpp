@@ -102,7 +102,7 @@ int ReadButtons(APlayerController* PC)
     Read(EKeys::F,Guard);Read(EKeys::MiddleMouseButton,Focus);Read(EKeys::Left,TurnLeft);Read(EKeys::Right,TurnRight);
     Read(EKeys::J,Light);Read(EKeys::K,Heavy);Read(EKeys::Q,Aim);
     Read(EKeys::LeftShift,Dodge);Read(EKeys::C,Sand::Crouch);
-    Read(EKeys::SpaceBar,Sand::Jump);Read(EKeys::E,Shove);
+    Read(EKeys::SpaceBar,Sand::Jump);Read(EKeys::E,Shove);Read(EKeys::X,Sand::PassGrip);
     Read(EKeys::One,One);Read(EKeys::Two,Two);Read(EKeys::Three,Three);Read(EKeys::Four,Four);Read(EKeys::R,Restart);
     return Result;
 }
@@ -571,6 +571,8 @@ struct FArenaRuntime
     FWarHorse Steed,ChallengerSteed;
     FHorseCoat Coat,ChallengerCoat;
     FFieldCamera Director;
+    Sand::LastBlow Closing;
+    Sand::VictoryLens LastView;
     FWestGate Passage;
     FSquall Weather;
     FResolution Video;
@@ -623,7 +625,7 @@ struct FArenaRuntime
         if(StandEncore)return 2.65f;
         if(Verify||NoonCheck||Reel||InputTest||TeamTest||Meter.Run||Probe.Frame>=0)return .85f;
 #endif
-        return 2.65f;
+        return Closing.owns(Duel)?Closing.span:2.65f;
     }
     bool InArmory() const {
         return !Title&&Duel.phase==Sand::Reward&&Duel.wait>VictorySpan()&&!Arrival.active();
@@ -645,7 +647,8 @@ struct FArenaRuntime
         using Page=Folio::Page;
         const bool Busy=Story.active()||((Arrival.active()||Curtain.active()||Boss.active())&&!Paused)||Verify||Reel||InputTest||TeamTest;
         const auto Base=Folio::menu(Busy,Title,Paused,Help,Confirm);
-        if(Busy||Base!=Page::Outside||Duel.wait<=.85f)return Base;
+        if(Busy||Base!=Page::Outside||Duel.wait<=.85f||Closing.playing(Duel)||
+           (ShowEpilogue&&Closing.owns(Duel)))return Base;
         if(Duel.phase==Sand::Champion)return Page::Crown;
         if(Duel.phase==Sand::Defeat)return Page::Defeat;
         return Base;
@@ -1569,7 +1572,7 @@ struct FArenaRuntime
         Practice.Hover=Title&&!Paused&&!Confirm&&!Help&&Lounge.Point(FTrainingSession::Button);
         bool Learn=Press(EKeys::Five)||(Practice.Hover&&Press(EKeys::LeftMouseButton));
         bool EndPractice=Practice.Course.active&&(Press(EKeys::Escape)||Press(EKeys::P)||
-            (Practice.Complete()&&Press(EKeys::Enter)));
+            ((Practice.Complete()||Practice.Course.atRack())&&Press(EKeys::Enter)));
 #if !UE_BUILD_SHIPPING
         if(Practice.Reviewing){
             EndPractice=Practice.TestExit(Duel);Learn=Practice.Frame==20;
@@ -1607,7 +1610,7 @@ struct FArenaRuntime
             if(!Paused&&!Arrival.active()&&!Story.active()){
                 const auto Start=Outcome.take(Duel);
                 if(Start.started())ShowEpilogue=Start.grandmother||Start.phase==Sand::Champion;
-                if(ShowEpilogue&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::Enter)))ShowEpilogue=false;
+                if(ShowEpilogue&&!Closing.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::Enter)))ShowEpilogue=false;
                 if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
             }
             if((Curtain.active()||Boss.active())&&!Paused){
@@ -1772,8 +1775,14 @@ struct FArenaRuntime
         // Only headless simulation fixtures can submit a selection directly.
         // All physical input, including held attacks from the killing blow,
         // goes through the same approach, dialogue and delivery sequence.
-        if(Before==Sand::Reward&&(!Verify||ShopTest)){
-            float Turn=Look.yaw,Pitch=Look.pitch;
+        if(Closing.playing(Duel)){
+            if(Keys&Sand::ContinueRun)Closing.skip(Duel);
+            // A skip can only close the shot, never continue the campaign,
+            // purchase an item or dismiss the following story scene.
+            BlockedButtons|=PressedHere;
+            Keys=0;
+        }else if(Before==Sand::Reward&&(!Verify||ShopTest)){
+            float Turn=Dailies.Active()?Dailies.InspectTurn():Look.yaw,Pitch=Look.pitch;
             int Wheel=int(Press(EKeys::MouseScrollDown))-int(Press(EKeys::MouseScrollUp));
 #if !UE_BUILD_SHIPPING
             if(ShopTest){Turn=ShopTurn;Pitch=0;Wheel=0;}
@@ -1821,6 +1830,10 @@ struct FArenaRuntime
             !(Before==Sand::Champion&&(Keys&Sand::ContinueRun));
         if(Retry)Duel.tick(FMath::Min(Dt,1.f/90),Keys);
         else Duel.tick(Dt,Keys);
+        if(Before==Sand::Fight&&Duel.phase!=Sand::Fight){
+            Closing.settle(Duel);
+            LastView={};
+        }
 #if !UE_BUILD_SHIPPING
         if(DirectionTest&&!FootActionCheck){
             using L=Sand::BladeLine;
@@ -2416,7 +2429,13 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Portrait.school=Choice->weapon==2?Sand::School::Hoplomachus:Sand::School::Open;
         Portrait.weapon=int(Choice->weapon==1);
     }
-    const auto& ShownHero=Dressing?Portrait:Game.a;
+    const bool FinalView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Closing.playing(Game);
+    Sand::LastBlow::Gesture Coda;
+    if(FinalView){
+        Portrait=Game.a;
+        Coda=Runtime->Closing.pose(Game,Portrait);
+    }
+    const auto& ShownHero=Dressing||FinalView?Portrait:Game.a;
     const int Gear=Choice?FPrivateCast::Gear(*Choice):Runtime->Title?Sand::ArenaKit::pack(Sand::ArenaKit::Minwoo,0):
         Game.a.fittings.outfit((Game.purse.mace?16:Game.upgrades[0]>0?1:0)|(Game.upgrades[1]>0?2:0)|(Game.upgrades[2]>0?4:0));
     Runtime->Passage.Pose(Game.entry.enabled,Game.entry.lift,Runtime->Clock);
@@ -2435,6 +2454,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Title&&!Dressing)Runtime->OpenPortrait(Hero.Skin,Dt);
     Hero.Pose->Stirrups.Set(Hero.Skin,Game.a.mounted&&Game.a.hp>0?Runtime->Steed.Horse:nullptr,Runtime->Steed.Facing);
     Hero.Pose->Oath=0;
+    Hero.Pose->Coda=Coda;
+    if(Coda.rest>0)Hero.Pose->Stride=FMath::Min(Hero.Pose->Stride,.85f*(1.f-Coda.rest));
     if(Hero.Locks)Hero.Locks->SetScalarParameterValue(TEXT("Wetness"),Game.climate.water);
     if(AtCourt){
         auto King=Game.b;
@@ -2492,7 +2513,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         };
         Breathe(Hero,Game.a,0);Breathe(Rival,Game.b,1);
     }
-    Runtime->Footwork[0].Update(Hero,Game.a,Rival,Game.b,Runtime->Terrain,Game,Dt,Runtime->Title||AtCourt);
+    Runtime->Footwork[0].Update(Hero,FinalView?ShownHero:Game.a,Rival,Game.b,Runtime->Terrain,Game,Dt,Runtime->Title||AtCourt);
     auto& Footwork=PrivateCast?PrivateCast->Seats[PrivateCast->Other].Ground:
         Game.card.teams()?Runtime->Team.Ground[Game.b.slot]:Runtime->Footwork[1];
     Footwork.Update(Rival,ShownRival,Hero,Game.a,Runtime->Terrain,Game,Dt,Runtime->Title||AtCourt);
@@ -2523,10 +2544,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Game.traceMelee&&!Runtime->Title&&!AtCourt&&!ShowingBoss&&Game.a.held&&
        Game.a.cut!=Sand::BladeLine::Free&&!Game.a.mounted&&Hero.Pose&&Hero.Skin&&
        Hero.Sword&&Hero.Sword->IsVisible()&&Hero.Sword->GetAttachParent()==Hero.Skin&&
-       (Game.a.severed||Hero.Skin->DoesSocketExist(TEXT("hand_l")))){
+       Game.a.armed()&&!Game.a.passing&&
+       (Game.a.lostArm(Game.a.leftGrip)||Hero.Skin->DoesSocketExist(Game.a.leftGrip?TEXT("hand_r"):TEXT("hand_l")))){
         const auto Motion=Sand::BladeMount::motion(Game.a,Hero.Style,Hero.Pose->Cue);
         const auto Pivot=FFallingWeapon::Point(Hero.Sword->GetComponentLocation());
-        const auto Other=Game.a.severed?Sand::V{}:FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("hand_l")));
+        const auto Other=Game.a.lostArm(Game.a.leftGrip)?Sand::V{}:
+            FFallingWeapon::Point(Hero.Skin->GetSocketLocation(Game.a.leftGrip?TEXT("hand_r"):TEXT("hand_l")));
         const auto Grip=FitHeldBlade(Game.a,Motion,Sand::BladeMount::mace(Hero.Equipment,Hero.Style),Pivot,Other,Hero.Skin);
         if(Grip.ready)Hero.Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(WorldPoint(Grip.z),WorldPoint(Grip.x)).Rotator());
     }
@@ -2590,6 +2613,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
         if((Accepted&1u)&&!Game.trainingPell)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
+        if(!PrivateCast&&Game.phase==Sand::Fight)
+            Runtime->Closing.record(Game,PreRival,Accepted);
     }else Runtime->Blade.cancel();
     if(Runtime->Practice.Course.active){
         auto& Training=Runtime->Practice;
@@ -2862,7 +2887,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Post.bOverride_DepthOfFieldSensorWidth=Dressing;
     Post.bOverride_DepthOfFieldMinFstop=Dressing;
     Post.DepthOfFieldFocalDistance=395;
-    const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head;
+    bool ShotChange=false;
+    const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head&&!FinalView;
     if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head,false);
     if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
     if(Hero.CastHead&&!Hero.Head)Hero.CastHead->SetVisibility(!Eyes,false);
@@ -2943,6 +2969,23 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Director.Fresh=true;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
         Post.DepthOfFieldFstop=4;
+    }else if(FinalView){
+        auto Clear=[&](Sand::V From,Sand::V To){
+            FHitResult Wall;
+            FCollisionQueryParams Params;
+            Params.AddIgnoredActor(Hero.Skin->GetOwner());
+            Params.AddIgnoredActor(Rival.Skin->GetOwner());
+            const bool Blocked=GetWorld()->SweepSingleByChannel(Wall,WorldPoint(From),WorldPoint(To),
+                FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(8.f),Params);
+            return Blocked?FMath::Max(0.f,Wall.Time-.025f):1.f;
+        };
+        const auto Shot=Runtime->LastView.frame(Game,Runtime->Closing,
+            FFallingWeapon::Point(Rival.Skin->GetSocketLocation(TEXT("spine_01"))),Dt,Clear);
+        Eye=WorldPoint(Shot.eye);Aim=WorldPoint(Shot.aim);Lens=Shot.fov;
+        ShotChange=Shot.edit;
+        Runtime->Director.Fresh=true;
+        Post.DepthOfFieldFstop=Runtime->LastView.take==1?5.6f:3.8f;
+        Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }else if(!Game.playerView&&Game.phase!=Sand::Fight){
         auto& Down=Hero.Fallen?Hero:Rival;
         FVector Center=WorldPoint(Hero.Fallen?Game.a.p:Game.b.p);
@@ -3051,9 +3094,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     FRotator Angle=(Aim-Eye).Rotation();
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Game.phase==Sand::Fight&&Runtime->Entrance<=0)Angle.Roll=Runtime->Director.Bank;
     if(Runtime->Dailies.Active()&&Runtime->Dailies.Angle>0)Angle.Roll=0;
-    bool ShotChange=false;
 #if !UE_BUILD_SHIPPING
-    ShotChange=Runtime->SurfaceCheck&&Runtime->SurfaceRun.capture()==3;
+    ShotChange|=Runtime->SurfaceCheck&&Runtime->SurfaceRun.capture()==3;
 #endif
     PlaceArenaCamera(PlayerOwner,ViewCamera,Eye,Angle,ShotChange);
     int32 W,H;PlayerOwner->GetViewportSize(W,H);
@@ -3274,8 +3316,14 @@ void AArenaHUD::DrawHUD()
         Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
         return;
     }
+    // The wait threshold may be crossed on the last substep. Hold black for
+    // that frame rather than flashing the champion menu under the edit.
+    if(!R.Paused&&R.ShowEpilogue&&R.Closing.owns(G)&&!R.Closing.playing(G)){
+        DrawRect(C(0,0,0,1),0,0,W,H);
+        return;
+    }
     if(R.Title||R.Paused||R.Help||R.Confirm||
-       (G.wait>.85f&&(G.phase==Sand::Champion||G.phase==Sand::Defeat))){
+       (G.wait>.85f&&!R.Closing.playing(G)&&(G.phase==Sand::Champion||G.phase==Sand::Defeat))){
         Illumination::DrawMenu(*this,Canvas,Pigments,BookCanvasFont,R);
         return;
     }
@@ -3285,7 +3333,7 @@ void AArenaHUD::DrawHUD()
         DrawRect(C(0,0,0,Sand::Shop::Visit::ease(R.ReturnFade/.36f)),0,0,W,H);
         return;
     }
-    if(G.phase==Sand::Reward&&G.wait>R.VictorySpan()-.28f){
+    if((G.phase==Sand::Reward||R.Closing.playing(G))&&G.wait>R.VictorySpan()-.28f){
         DrawRect(C(0,0,0,Sand::Shop::Visit::ease((G.wait-R.VictorySpan()+.28f)/.28f)),0,0,W,H);
         return;
     }
@@ -3303,7 +3351,7 @@ void AArenaHUD::DrawHUD()
         }
         Say(Who,Words,Base);
     }
-    if(G.phase==Sand::Reward)return;
+    if(G.phase==Sand::Reward||R.Closing.playing(G))return;
     const TCHAR* Ranks[]={TEXT("NOVICIUS"),TEXT("TIRO"),TEXT("GLADIATOR"),TEXT("VETERANUS"),TEXT("PRIMUS PALUS")};
     const TCHAR* Titles[]={TEXT("훈련생"),TEXT("신인 검투사"),TEXT("일반 검투사"),TEXT("유명 검투사"),TEXT("최고 검투사")};
     const TCHAR* Classes[]={TEXT("검투사"),TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("레티아리우스"),TEXT("세쿠토르"),TEXT("투석병")};
@@ -3387,7 +3435,11 @@ void AArenaHUD::DrawHUD()
                 if(A.bleed)Signs+=TEXT("출혈   ");
                 if(A.prone())Signs+=TEXT("포복   ");
                 else if(A.legLost||A.slow)Signs+=TEXT("다리 부상   ");
-                if(A.severed)Signs+=TEXT("방패 상실   ");
+                if(!A.armed())Signs+=TEXT("무기 상실   ");
+                else if(A.passing)Signs+=TEXT("고쳐 잡는 중   ");
+                else if(A.leftGrip)Signs+=TEXT("왼손   ");
+                if(A.severed)Signs+=TEXT("왼팔 상실   ");
+                if(A.rightArmLost)Signs+=TEXT("오른팔 상실   ");
                 else if(Own.broken)Signs+=TEXT("방패 파손   ");
                 else if(Own.shield&&Own.integrity<.32f)Signs+=TEXT("방패 균열   ");
                 else if(A.trauma.grip>.4f)Signs+=TEXT("악력 저하   ");
@@ -3429,7 +3481,8 @@ void AArenaHUD::DrawHUD()
             else if(F.trauma.limp>.53f&&!F.prone())Status+=TEXT("절뚝임  ");
             if(F.bleed)Status+=TEXT("출혈  ");
             if(F.lung)Status+=TEXT("호흡 곤란  ");
-            if(F.severed)Status+=TEXT("팔 손상  ");
+            if(F.severed)Status+=TEXT("왼팔 상실  ");
+            if(F.rightArmLost)Status+=TEXT("오른팔 상실  ");
             if(F.root>0&&!RightSide)Status+=TEXT("그물에 묶임  ");
             if(F.ankle)Status+=TEXT("발목 손상  ");
             if(F.legLost)Status+=TEXT("균형 상실  ");

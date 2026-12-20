@@ -146,7 +146,7 @@ private:
         }
         return 0;
     }
-    static void support(ShieldHull& hull,const Mesh& cluster){
+    static void support(ShieldHull& hull,const Mesh& cluster,bool flanged){
         // Most triangle corners share a point. Keep every distinct position,
         // including hash collisions, before sampling the support function.
         std::vector<int> last(2048,-1);
@@ -164,6 +164,15 @@ private:
             points.put(p,{},0);
         }
         hull.fit(points);
+        // Between the axe eye, the flange shoulder and its crown there
+        // are supports a shield's sparse axial slopes skip entirely.
+        if(flanged)for(int i=0;i<32;++i){
+            const V aim=dir(Tau*i/32);
+            for(float z:{.268f,.32f,.38f,.45f,.62f,.74f,.86f,1.20f,1.45f,2.25f}){
+                hull.addExtreme(points,aim+Up*z);
+                hull.addExtreme(points,aim-Up*z);
+            }
+        }
         // A dropped blade or long pole balances almost perpendicular to +Z.
         // The same directions as a broad shield alone can miss that contact.
         for(int i=0;i<32;++i){
@@ -191,7 +200,7 @@ private:
         part.mass=held?shape.gripMass:shape.mass-shape.gripMass;
         for(auto& cluster:clusters)if(cluster.size){
             auto& hull=part.hull[part.groups++];
-            support(hull,cluster);
+            support(hull,cluster,shape.kind==Kind::Mace&&!held);
             if(hull.points.size()<4)return false;
         }
         return part.groups>0;

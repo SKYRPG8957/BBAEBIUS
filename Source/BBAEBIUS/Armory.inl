@@ -7,7 +7,7 @@
 
 namespace Sand {
 // World metres, local +Z along the weapon. The origin is the component
-// attached to hand_r, including its authored socket offset.
+// attached to the active palm, including its authored socket offset.
 struct BladeMount {
     V origin{},x{},z{};
     bool ready=false;
@@ -232,13 +232,13 @@ struct BladeMount {
     }
     static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other,
                             const Segment* legs=nullptr){
-        if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
-           !finite(pivot)||(!f.severed&&!finite(other))||!finite(motion.axis)||
+        if(!f.armed()||f.passing||motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
+           !finite(pivot)||(!f.lostArm(f.leftGrip)&&!finite(other))||!finite(motion.axis)||
            !(motion.axis.len()>.99f&&motion.axis.len()<1.01f))return {};
         const V look{f.face.x,f.face.y,0};
         const V front=look.len()>.001f?look.unit():V{1,0,0};
         FallingBlade::Frame local;
-        FallingBlade::weapon(local,f.edgeSchool(),blunt);
+        FallingBlade::weapon(local,f.edgeSchool(),blunt,f.fittings.hand==2);
         WeaponRemnant::trim(local,f.edgeSchool(),blunt,f.gear.weaponBroken);
         if(!(local.blade.radius>0))return {};
         BladeMount out;
@@ -250,9 +250,23 @@ struct BladeMount {
         if(footwork&&legs&&motion.line==AttackMotion::Line::Low&&(stance.duck+stance.slide>0))
             out.z=passKnee(front,pivot,out.z,local.blade,legs);
         const bool club=f.school==School::Open&&blunt&&!f.gear.weaponBroken;
-        if(!f.severed&&!out.avoid(local,other,front,club))return {};
+        if(!f.lostArm(f.leftGrip)&&!out.avoid(local,other,front,club))return {};
         if(footwork)out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
-        if(!out.align(front)||(!f.severed&&!out.clear(local,other)))return {};
+        if(!out.align(front))return {};
+        if(club&&f.fittings.hand==2){
+            // The broad poll is +Y in the forging. Turn it into the
+            // stroke as the grip closes, then roll it home on recovery.
+            const auto ray=DirectionInput::startAxis(f.cut);
+            const bool straight=fabsf(ray.x)<.001f;
+            const float roll=straight?(ray.y>0||f.move==Smash?(f.leftGrip?-1:1)*.5f*Tau:0.f)
+                                     :atan2f(ray.x,-ray.y);
+            const float wind=cap((f.wind+.38f-f.swing)/fmaxf(.06f,f.wind*.76f));
+            const float enter=f.swing?fmaxf(wind,f.chamber):f.chamber;
+            const float leave=f.swing?cap(f.swing/.185f):1.f;
+            const float u=cap(enter*leave),angle=roll*u*u*(3.f-2.f*u);
+            out.x=(out.x*cosf(angle)+cross(out.z,out.x)*sinf(angle)).unit();
+        }
+        if(!f.lostArm(f.leftGrip)&&!out.clear(local,other))return {};
         out.ready=true;
         return out;
     }
@@ -1610,6 +1624,13 @@ static void FillForgedSection(UProceduralMeshComponent* Item,FName Socket,const 
         Linear.A=PlatedShin?.68f:C==Sand::Leather||C==Sand::Wine?.05f:C==Sand::Dark?.42f:
             (C==Sand::Gilt||C==Sand::Steel||C==Sand::Brass||C==Sand::Iron||C==Sand::Edge||
              C==Sand::Gold||C==Sand::Silver||C==0x4c6657||C==0xdca14b||C==0xd9a65c||C==0x556274||C==0x9d6737)?.79f:.03f;
+        const float Alloy=Sand::ArenaForge::response(C);
+        if(Alloy>=0&&I>=HelmVertices){
+            Linear.A=Alloy;
+            // Long fibres on haft and leather. Fine, close grain on metal.
+            UV.Last().X*=Alloy>.2f?2.3:3.0;
+            UV.Last().Y*=Alloy>.2f?1.15:.29;
+        }
         Colors.Add(Linear.ToFColor(false));
         Index.Add(I%3==0?I:I%3==1?I+1:I-1);
     }
@@ -1681,7 +1702,7 @@ void FPerformer::Equip(){
         return;
     }
     const bool Issued=Sand::ArenaKit::active(Equipment);
-    Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style),Equipment);
+    Sand::primaryGear(M,Kit,Sand::BladeMount::mace(Equipment,Style),Equipment,!Extra&&Style<0);
     Sand::Mesh Line;
     if(Kit==Sand::School::Slinger)Sand::SlingCast::split(M,Line);
     Sand::BladeMount::inlay(M,Kit,Equipment,Style);
@@ -1690,7 +1711,7 @@ void FPerformer::Equip(){
     // Keep the original hand socket and the final upgrade geometry. The
     // background split reads a copy before M is reused for the off hand.
     if(!Extra&&Kit!=Sand::School::Slinger)
-        WeaponView.Capture(M,Sword,Kit,Sand::BladeMount::mace(Equipment,Style));
+        WeaponView.Capture(M,Sword,Kit==Sand::School::Hoplomachus&&Sand::CampaignKit::read(Equipment).hand==2?Sand::School::Retiarius:Kit,Sand::BladeMount::mace(Equipment,Style));
     if(Line.size){
         Sword->SetRelativeRotation(FRotationMatrix::MakeFromZX(FVector::ForwardVector,FVector::RightVector).Rotator());
         auto* Cord=ForgePart(Sword,NAME_None,Line);
@@ -1919,20 +1940,38 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         if(F.mounted)FollowParent(Item);
         else if(!Item->IsUsingAbsoluteRotation())Item->SetAbsolute(false,true,false);
     };
-    // Resolve owned releases before both the ordinary D04 drop and the
-    // ragdoll early return. The severed arm is the shield arm, not hand_r.
+    // A whole shield is slung for the left-hand grip. Swing it around
+    // the outside of the shoulder rather than through the chest. Attaching
+    // to the trunk also keeps it independent of a subsequently lost arm.
+    const auto Relay=Sand::GripRelay::read(F);
+    if(!Extra&&!(Equipment&8)&&Kit==Sand::School::Open&&F.weapon){
+        if(!Fallen&&F.armed()&&Sword->GetAttachParent()==Skin){
+            const FName Socket=F.leftGrip?TEXT("hand_l"):TEXT("hand_r");
+            if(Sword->GetAttachSocketName()!=Socket)
+                Sword->AttachToComponent(Skin,FAttachmentTransformRules::KeepWorldTransform,Socket);
+            Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(F.leftGrip)));
+        }
+        if(!Fallen&&(!F.severed||F.slung())&&!F.gear.shieldBroken&&!Drop.active&&Shield->GetAttachParent()==Skin){
+            const FName Socket=F.slung()?TEXT("spine_01"):TEXT("hand_l");
+            if(Shield->GetAttachSocketName()!=Socket){
+                Shield->AttachToComponent(Skin,FAttachmentTransformRules::KeepWorldTransform,Socket);
+                if(!F.slung())Shield->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(true)));
+            }
+        }
+    }
+    // Only the owner of a fractured piece may release it.
     if(!Extra&&!(Equipment&8)){
         if(Sand::usesShield(Kit)){
             if(F.gear.shieldBroken&&Shield->GetAttachParent()==Skin)FollowParent(Shield);
             ShieldView.Step(GroundShield,F,Drop,F.gear,Sand::ArenaKit::active(Equipment));
         }
-        WeaponView.Step(F.gear,F,Fallen);
+        WeaponView.Step(F.gear,F,Fallen||!F.armed());
     }
     if(Sand::usesShield(Kit)&&(Fallen||Drop.active)){
         if(Shield->GetAttachParent()==Skin)FollowParent(Shield);
         GroundShield.Drop(Shield,F,Drop);
     }
-    if(Fallen){
+    if(Fallen||!F.armed()){
         auto Release=[&](UProceduralMeshComponent* Gear,FVector Half,float Center,double Spin){
             if(Gear->GetAttachParent()!=Skin)return;
             FollowParent(Gear);
@@ -1953,12 +1992,28 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Shape->SetPhysicsAngularVelocityInDegrees(Side*230*Spin+Up*115);
         };
         if(!WeaponView.OwnsRelease())
-            Release(Sword,Pole?FVector(5,10,126):FVector(4,7,65),Pole?64:47,1);
+            Release(Sword,Pole?FVector(5,10,126):FVector(4,7,65),Pole?64:47,F.leftGrip?-1:1);
         const bool Large=F.boardSchool()==Sand::School::Murmillo||F.boardSchool()==Sand::School::Secutor;
-        if(!GroundShield.Released&&Shield->IsVisible())Release(Shield,Large?FVector(56,34,11):FVector(32,32,9),10,-1);
-        return;
+        if(Fallen&&!GroundShield.Released&&Shield->IsVisible())Release(Shield,Large?FVector(56,34,11):FVector(32,32,9),10,-1);
+        if(Fallen)return;
     }
-    if(!Drop.active&&!GroundShield.Released){
+    if(!Drop.active&&!GroundShield.Released&&F.slung()&&
+       !F.gear.shieldBroken&&Shield->GetAttachParent()==Skin){
+        const double T=F.passing?Relay.sling:1.;
+        const FVector Hand=Skin->GetSocketTransform(TEXT("hand_l")).TransformPosition(WorldPoint(Sand::CourtAct::palm(true)));
+        const FTransform Torso=Skin->GetSocketTransform(TEXT("spine_01"));
+        const FVector Back=Torso.TransformPosition(FVector(-15,0,15));
+        const FVector BackNormal=Torso.TransformVectorNoScale(-FVector::ForwardVector).GetSafeNormal();
+        const FVector BackUp=Torso.TransformVectorNoScale(FVector::UpVector).GetSafeNormal();
+        const double Settle=Sand::GripRelay::ramp(.52f,1.f,float(T));
+        const FVector Position=FMath::Lerp(Hand,Back,T)+(-Side*44.+Up*11.)*FMath::Sin(UE_DOUBLE_PI*T);
+        const FVector Travel=Front*FMath::Cos(.99+T*(UE_DOUBLE_PI-.99))-Side*FMath::Sin(.99+T*(UE_DOUBLE_PI-.99));
+        const FVector Normal=FMath::Lerp(Travel,BackNormal,Settle).GetSafeNormal();
+        const FVector Top=FMath::Lerp(Up,BackUp,Settle).GetSafeNormal();
+        SetHeldAxes(Shield);
+        Shield->SetWorldLocationAndRotation(Position,FRotationMatrix::MakeFromZX(Normal,Top).Rotator());
+        GroundShield.Hold(Shield);
+    }else if(!Drop.active&&!GroundShield.Released&&!F.severed){
         FVector Dir=FMath::Lerp(Front*.49-Side,Front-Side*.15,double(Pose->Weight));
         if(Pose->Body.release>.001f)
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
@@ -1978,7 +2033,23 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     if(Pole)Axis=Front*.75+Side*.3+Up*.36;
     if(F.block)Axis=Up+Front*.22-Side*.3;
     if(F.charging)Axis=Front*(.8-F.charging)+Up*F.charging+Side*.54;
-    if(Sword->GetAttachParent()!=Skin)return;
+    if(!F.armed()||Sword->GetAttachParent()!=Skin)return;
+    if(Relay.moving){
+        auto Palm=[&](bool Left){
+            const FName Name=Left?TEXT("hand_l"):TEXT("hand_r");
+            const auto Hand=Skin->GetSocketTransform(Name);
+            return Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(Left)));
+        };
+        const FVector LeftPalm=Palm(true),RightPalm=Palm(false);
+        const double Alpha=Relay.fromLeft?1.-Relay.taken:Relay.taken;
+        const auto Shaft=Front*Relay.axis.x+Side*Relay.axis.y+Up*Relay.axis.z;
+        SetHeldAxes(Sword);
+        Sword->SetWorldLocationAndRotation(FMath::Lerp(RightPalm,LeftPalm,Alpha),
+            FRotationMatrix::MakeFromZX(Shaft,Side).Rotator());
+        return;
+    }
+    if(F.leftGrip)Axis-=Side*(2.*FVector::DotProduct(Axis,Side));
+
     if(Kit==Sand::School::Slinger&&!(Equipment&8)){
         const FVector AxisCord=WorldPoint(Sand::SlingCast::direction(F))*.01;
         for(USceneComponent* Cord:Sword->GetAttachChildren()){
@@ -1995,7 +2066,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     // Carry ignores charging. Use the same palm pivot and solve as release,
     // even when free aim has no separate directional preview.
     const bool RaisingMace=!F.swing&&F.charging>0&&Sand::AttackMotion::maceOverhead(F);
-    if(!F.swing&&!RaisingMace&&!Extra&&!(Equipment&8)&&!F.severed&&
+    if(!F.swing&&!RaisingMace&&!Extra&&!(Equipment&8)&&!F.severed&&!F.leftGrip&&
        Skin->DoesSocketExist(TEXT("hand_r"))&&Skin->DoesSocketExist(TEXT("hand_l"))){
         const auto Hand=Skin->GetSocketTransform(TEXT("hand_r")).TransformVectorNoScale(FVector::ForwardVector);
         const auto Grip=Sand::BladeMount::carry(F,Metres(Sword->GetComponentLocation()),
@@ -2008,8 +2079,9 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     }else if((F.swing>0||RaisingMace)&&!(Equipment&8)){
         const auto Motion=Sand::BladeMount::motion(F,Style,Pose->Cue);
         if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
-            if(!F.severed&&!Skin->DoesSocketExist(TEXT("hand_l"))){FollowParent(Sword);return;}
-            const auto Other=F.severed?Sand::V{}:Metres(Skin->GetSocketLocation(TEXT("hand_l")));
+            const FName FreeHand=F.leftGrip?TEXT("hand_r"):TEXT("hand_l");
+            if(!F.lostArm(F.leftGrip)&&!Skin->DoesSocketExist(FreeHand)){FollowParent(Sword);return;}
+            const auto Other=F.lostArm(F.leftGrip)?Sand::V{}:Metres(Skin->GetSocketLocation(FreeHand));
             const auto Grip=FitHeldBlade(F,Motion,Sand::BladeMount::mace(Equipment,Style),
                                          Metres(Sword->GetComponentLocation()),Other,Skin);
             if(!Grip.ready){FollowParent(Sword);return;} // C09a skips this sample.
@@ -2077,17 +2149,18 @@ struct FLooseFit {
 
 void FPerformer::Separate(FName Bone,Sand::V Push){
     const int32 Index=Skin->GetBoneIndex(Bone);
-    if(Index!=4 && Index!=9 && Index!=13 && Index!=11 && Index!=18 && Index!=16)return;
-    const bool Crown=Index==4,LeftArm=Index==13;
+    if(Index!=4 && Index!=6 && Index!=9 && Index!=13 && Index!=11 && Index!=18 && Index!=16)return;
+    const bool Crown=Index==4,IsArm=Index==13||Index==6;
     auto Bones=Skin->GetBoneSpaceTransforms();
     if(!Bones.IsValidIndex(Index))return;
     const FTransform Pivot=Skin->GetSocketTransform(Bone);
     // An unrelated injury must never move a previous stream to a different limb.
-    const int Site=Crown?Sand::Head:LeftArm?Sand::Arm:(Index==9||Index==11)?4:Sand::Leg;
+    const int Site=Crown?int(Sand::Head):Index==6?Sand::ImpactSite::RightArm:
+        IsArm?int(Sand::Arm):(Index==9||Index==11)?Sand::ImpactSite::RightLeg:int(Sand::Leg);
     auto& Source=Wounds[Site];
     Source.Parent=Skin->GetParentBone(Bone);
     const auto SocketParent=Skin->GetSocketTransform(Source.Parent);
-    const FName End=LeftArm?"hand_l":Index==9?"foot_r":"foot_l";
+    const FName End=Index==6?"hand_r":IsArm?"hand_l":Index==9?"foot_r":"foot_l";
     FVector Link=Crown?Pivot.GetUnitAxis(EAxis::Z)*16:Skin->GetSocketLocation(End)-Pivot.GetLocation();
     if(Index==11||Index==18)Link=Pivot.GetUnitAxis(EAxis::X)*18;
     FVector Center=Pivot.GetLocation()+Link*.5;
@@ -2099,31 +2172,31 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     const bool IsAnkle=Index==11||Index==18;
     FVector Axis=Pivot.GetLocation()-SocketParent.GetLocation();
     if(!Crown&&!IsAnkle){
-        const FName Next(LeftArm?TEXT("lowerarm_l"):Index==9?TEXT("calf_r"):TEXT("calf_l"));
+        const FName Next(Index==6?TEXT("lowerarm_r"):IsArm?TEXT("lowerarm_l"):Index==9?TEXT("calf_r"):TEXT("calf_l"));
         if(Skin->GetBoneIndex(Next)!=INDEX_NONE){
             const FVector Segment=Skin->GetSocketLocation(Next)-Pivot.GetLocation();
             // The humeral head sits inside the socket. Angle its exposed
             // rim partly towards the clavicle's lateral direction.
-            Axis=LeftArm?Segment.GetSafeNormal()*.61+Axis.GetSafeNormal()*.52:Segment;
+            Axis=IsArm?Segment.GetSafeNormal()*.61+Axis.GetSafeNormal()*.52:Segment;
         }
     }
-    const bool Right=Index==9||Index==11;
-    const FName Bend(LeftArm?TEXT("lowerarm_l"):Right?TEXT("calf_r"):TEXT("calf_l"));
+    const bool Right=Index==6||Index==9||Index==11;
+    const FName Bend(Index==6?TEXT("lowerarm_r"):IsArm?TEXT("lowerarm_l"):Right?TEXT("calf_r"):TEXT("calf_l"));
     bool Fitted=false;
     if(!Crown&&(IsAnkle||(Skin->GetBoneIndex(Bend)!=INDEX_NONE&&Skin->GetBoneIndex(End)!=INDEX_NONE))){
         const auto Base=FLooseFit::Pose(Pivot);
         const auto Tip=IsAnkle?Base:FLooseFit::Pose(Skin->GetSocketTransform(End));
         const auto Joint=IsAnkle?Base.origin:FLooseFit::Metres(Skin->GetSocketLocation(Bend));
-        Fitted=FLooseFit::Install(Shape,Sand::LooseFit::fit(Base,Joint,Tip,LeftArm,IsAnkle,Right),Frame);
+        Fitted=FLooseFit::Install(Shape,Sand::LooseFit::fit(Base,Joint,Tip,IsArm,IsAnkle,Right),Frame);
     }
     if(!Fitted){
-        const float Radius=Crown?13:LeftArm?7:9;
+        const float Radius=Crown?13:IsArm?7:9;
         Shape->InitBoxExtent({Radius,Radius,Crown?14.:Link.Size()*.5+4});
     }
     Shape->SetWorldTransform(Frame);
     Source.Bind(SocketParent,Frame,Shape,Pivot.GetLocation(),Axis,IsAnkle);
-    if(LeftArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*(Sand::LooseSleeve::Seat*100.));
-    if(LeftArm)Source.Part=Frame.InverseTransformPosition(SocketParent.TransformPosition(Source.Offset));
+    if(IsArm)Source.Offset=SocketParent.InverseTransformPosition(Pivot.GetLocation()-Axis.GetSafeNormal()*(Sand::LooseSleeve::Seat*100.));
+    if(IsArm)Source.Part=Frame.InverseTransformPosition(SocketParent.TransformPosition(Source.Offset));
     Shape->SetCollisionProfileName("PhysicsActor");
     Shape->SetCollisionResponseToAllChannels(ECR_Ignore);
     Shape->SetCollisionObjectType(ECC_PhysicsBody);
@@ -2132,7 +2205,7 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     Shape->SetUseCCD(true);
     Shape->SetMaxDepenetrationVelocity(NAME_None,90.f);
     Shape->RegisterComponent();
-    Shape->SetMassOverrideInKg(NAME_None,Crown?4.1f:LeftArm?3.8f:Link.Size()<23?1.25f:8.8f);
+    Shape->SetMassOverrideInKg(NAME_None,Crown?4.1f:IsArm?3.8f:Link.Size()<23?1.25f:8.8f);
 
     auto* Piece=NewObject<USkeletalMeshComponent>(Owner);
     Piece->SetupAttachment(Shape);
@@ -2167,15 +2240,16 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
         if(Socket.IsNone()||Item==Sword||Item==Shield)continue;
         if(Socket==Bone || Skin->BoneIsChildOf(Socket,Bone)){
             Item->AttachToComponent(Piece,FAttachmentTransformRules::KeepRelativeTransform,Socket);
-            if(LeftArm&&Socket==Bone&&(Sand::ArenaKit::active(Equipment)||
+            if(IsArm&&Socket==Bone&&(Sand::ArenaKit::active(Equipment)||
                (CastHead&&Sand::RivalDress::applies(Style,Equipment,Extra,Ally)))&&
                Skin->GetNumBones()==65&&Skin->GetMaterialIndex(TEXT("Weave"))!=INDEX_NONE){
                 auto* Panel=Cast<UProceduralMeshComponent>(Item);
                 const auto* Section=Panel&&Panel->GetNumSections()==1?Panel->GetProcMeshSection(0):nullptr;
                 if(Section&&Panel->GetRelativeTransform().Equals(FTransform::Identity,.0001)){
-                    const auto Cut=Sand::RivalDress::cut(Kit,Equipment);
+                    auto Cut=Sand::RivalDress::cut(Kit,Equipment);
                     Sand::Mesh Intact,Open,Collar;
-                    Cut.shoulder(Intact,-1.f);
+                    Cut.shoulder(Intact,Right?1.f:-1.f);
+                    if(Right)Cut.left=Cut.right; // panel layer count used by LooseSleeve
                     // Match the issued garment, not another accessory on
                     // the same socket. Leave unrecognised meshes untouched.
                     bool Matched=Section->ProcVertexBuffer.Num()==Intact.size;
@@ -2220,7 +2294,7 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
             Bound.half.y*200,Bound.half.z*200,Bound.bottom()*100);
     }
 #endif
-    Shape->SetPhysicsLinearVelocity(Fwd*(Crown?178:113)+Side*(Index==9?92:LeftArm?-33:-89)+FVector(0,0,69));
+    Shape->SetPhysicsLinearVelocity(Fwd*(Crown?178:113)+Side*(Right?(IsArm?33:92):IsArm?-33:-89)+FVector(0,0,69));
     Shape->SetPhysicsAngularVelocityInDegrees(Side*194+Fwd*76);
     ++Pieces;
     UE_LOG(LogTemp,Display,TEXT("SEPARATE bone=%s count=%d body=%d length=%.1f"),

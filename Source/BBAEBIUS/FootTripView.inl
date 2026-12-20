@@ -149,7 +149,7 @@ struct FFootTrips {
             Actors[Id]=&Actor;
             if(Id||!PlayerSliding)Scene.poses[Id]=ReadFeet(Actor,F);
             if(!Actor.Pieces)return;
-            constexpr int Sites[]={Sand::Arm,Sand::Leg,Sand::ImpactSite::RightLeg,Sand::Head};
+            constexpr int Sites[]={Sand::Arm,Sand::Leg,Sand::ImpactSite::RightLeg,Sand::Head,Sand::ImpactSite::RightArm};
             for(int I=0;I<Sensor::Parts;++I){
                 const int Index=Id*Sensor::Parts+I;
                 if(!Sensor::present(F,I))continue;

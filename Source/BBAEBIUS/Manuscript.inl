@@ -321,18 +321,19 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Row(A,1,TEXT("마우스  /  휠"),TEXT("시점 회전  /  거리 조절"));
             Row(A,2,TEXT("V  /  Alt"),TEXT("시점 전환  /  둘러보기"));
             Row(A,3,TEXT("휠 클릭"),TEXT("상대 쪽 바라보기"));
-            Row(A,4,TEXT("Shift  /  Ctrl"),TEXT("회피  /  걷기"));
+            Row(A,4,TEXT("Shift  /  Ctrl"),TEXT("회피  /  걷기 · 달리다 Ctrl로 슬라이딩"));
             Row(A,5,TEXT("C 유지  /  Space"),TEXT("앉기  /  점프"));
             Row(A,6,TEXT("H  /  G"),TEXT("승하마  /  단체전 상대 전환"));
             Row(B,0,TEXT("좌클릭  /  J"),G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
             Row(B,1,TEXT("우클릭  /  K"),G.purse.mace?TEXT("강타"):TEXT("찌르기"));
-            Row(B,2,TEXT("공격 길게 누르기"),TEXT("끌어 베기  ·  놓아서 타격"));
+            Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기  ·  방향 바꾸기"));
             Row(B,3,TEXT("F"),TEXT("방어  ·  타격 직전 받아치기"));
             Row(B,4,TEXT("E"),TEXT("방패 밀기  /  상점 상호작용"));
-            Row(B,5,TEXT("Tab"),TEXT("전투 정보"));
-            Row(B,6,TEXT("Esc  /  P"),TEXT("일시 정지"));
+            Row(B,5,TEXT("X"),TEXT("둔기 쥔 손 바꾸기"));
+            Row(B,6,TEXT("Tab  /  Esc 또는 P"),TEXT("전투 정보  /  일시 정지"));
             Rule(126,605,1170);
-            Lit(TEXT("좌클릭을 누른 채 끄는 방향으로 베기  ·  위에서 아래로 내려치기  ·  앉거나 슬라이딩 중 하단 베기"),128,632,16,Milk,1150,-1);
+            Lit(TEXT("1인칭은 마우스로, 3인칭은 휠 버튼을 누른 채 베기 방향을 정합니다."),128,620,16,Milk,1150,-1);
+            Lit(TEXT("휘두른 직후 반대로 끌면 검은 되베고, 둔기는 반대 손에 넘겨 칩니다."),128,647,16,Milk,1150,-1);
             Choice(Task::Return,TEXT("돌아가기"),126,666,285,17);
             Lit(TEXT("War Horse  /  vinish.dev  ·  CC BY 4.0  ·  Adapted coat, mane and riding"),1295,705,12,Dim,805,1);
 #if ARENA_DLSS

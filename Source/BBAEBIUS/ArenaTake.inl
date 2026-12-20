@@ -6,6 +6,9 @@ struct FArenaTake {
     FString Directory,Journal;
     TArray<uint8> Track;
     bool HUD=false;
+#if !UE_BUILD_SHIPPING
+    int32 Drill=0;
+#endif
     FVector Pivot=FVector::ZeroVector;
     bool Cut=true;
     bool Active()const{return Scene>0;}
@@ -21,17 +24,20 @@ struct FArenaTake {
         FParse::Value(Cmd,TEXT("ArenaTo="),Last);
         FParse::Value(Cmd,TEXT("ArenaStep="),Stride);
         FParse::Value(Cmd,TEXT("ArenaInput="),Plan);
+#if !UE_BUILD_SHIPPING
+        FParse::Value(Cmd,TEXT("ArenaGripDrill="),Drill);
+#endif
         HUD=FParse::Param(Cmd,TEXT("ArenaHUD"));
         Rate=FParse::Param(Cmd,TEXT("ArenaSixty"))?60:30;
         if(Slate<1||Slate>99999||First<1||Last<First||Last>1800||Last-First>960||
-                Stride<1||Stride>90||Angle<0||Angle>15||Plan<0||Plan>15)return;
+                Stride<1||Stride>90||Angle<0||Angle>19||Plan<0||Plan>23)return;
         Directory=FPaths::ProjectSavedDir()/FString::Printf(TEXT("Dailies/Take%05d"),Slate);
         if(IFileManager::Get().DirectoryExists(*Directory)||!IFileManager::Get().MakeDirectory(*Directory,true)){
             FPlatformMisc::RequestExitWithStatus(false,4);return;
         }
         Scene=Id;
         FApp::SetFixedDeltaTime(1.0/Rate);FApp::SetUseFixedTimeStep(true);
-        Journal=TEXT("frame,time,bout,phase,x1,y1,x2,y2,range,hp1,hp2,on1,on2,hits1,hits2,swing1,swing2,block1,block2,contact,parry,action1,action2,keys,weather,slot,armory,arrival,boss,cut,heroDamage,rivalDamage,blocked,heroClearanceMm,rivalClearanceMm\n");
+        Journal=TEXT("frame,time,bout,phase,x1,y1,x2,y2,range,hp1,hp2,on1,on2,hits1,hits2,swing1,swing2,block1,block2,contact,parry,action1,action2,keys,weather,slot,armory,arrival,boss,cut,heroDamage,rivalDamage,blocked,heroClearanceMm,rivalClearanceMm,finish,wait,remain,view,word,span,curtain,ending,leftHand,transfer,reversal,gear,form,missingArm,missingLeg,enemyArm,enemyLeg,breath,edgeClock,swingForce,heroArmour,rivalArmour,touchZone,touchSide,touchDepth,armLossTime,selfZone,selfSide,selfDepth,armL,armR,faceX,faceY,headBeforeMm,headAfterMm\n");
     }
     // Buy the loadout through the normal settlement and order rules. The
     // player receives no more purchases than the preceding rounds allow.
@@ -82,6 +88,14 @@ struct FArenaTake {
             if(!RoomAt)RoomAt=Number;
             const int F=(Number-RoomAt)*30/Rate;
             if(F<33)return Sand::Forward;
+            if(Plan==22){
+                // Follow the actual smith with F and a small mouse pan.
+                if(F==36)return Shove;
+                if(F==134)return Right;
+                if(F==160||F==186)return Sand::Forward;
+                if(F==269)return Shove;
+                return (F>=67&&F<126)||(F>=212&&F<260)?Guard:0;
+            }
             if(F==36||F==177)return Shove;
             if(F==75||F==112)return Sand::Forward;
             if(F==142)return Right;
@@ -98,6 +112,55 @@ struct FArenaTake {
         const float Reach=Rush?(B.mounted?2.69f:1.96f):Pole?1.89f:1.34f;
         int K=D>Reach?Sand::Forward:0;
         if(Pole&&!Rush&&D<1.62f&&!A.swing&&!A.held)K=Back;
+        // Offline playthroughs use the same button edges and viewport
+        // travel as live play. Never assign a limb, weapon state or hit.
+        if(Plan>=16){
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt)DuelAt=Number;
+            const int F=(Number-DuelAt)*30/Rate;
+#if !UE_BUILD_SHIPPING
+            // Development sparring drill. The coach repeats a real, aimed
+            // cut. Damage, side, trip, death and continuation remain subject
+            // to normal reach, socket sweeps and equipment. No scripted hit.
+            if(Drill&&G.phase==Fight&&Scene==11&&(Plan==18||Plan==20)){
+                G.scriptedOpponent=true;
+                const float Range=Drill==1?1.40f:Drill==2?1.62f:Drill==3?1.83f:1.18f;
+                if(F==8)return PassGrip;
+                if(G.b.freeToAct()&&!G.b.cool&&D<Range+.07f&&F>44&&!A.rightArmLost&&
+                   !A.severed&&G.b.swingSerial<4&&bodyAllows(G.b,Slash)){
+                    G.b.target=Arm;G.b.start(Slash,.94f,true);
+                    G.b.cut=Plan==18?BladeLine::FromLeft:BladeLine::FromRight;
+                }
+                if(F<35||A.passing||A.swing)return 0;
+                if(Drill>=2&&B.swing>.38f&&B.swing<.88f&&!A.rightArmLost&&
+                   (B.swing>(Drill==2?.718f:Drill==3?.61f:.525f)))
+                    return Creep|Left;
+                const int Walk=D>Range+.10f?Sand::Forward:D<Range-.16f&&B.swing>.38f?Creep|Back:0;
+                if((!A.lostArm(false)&&!A.lostArm(true)&&B.swingSerial<4)||A.hitAge<.65f)
+                    return Walk;
+                if(A.held||(D<1.83f&&A.freeToAct()&&!A.cool))
+                    return Focus|(A.charging<.47f?Light:0);
+                return Walk;
+            }
+#endif
+            if(Plan==16||Plan==20){
+                if(F==18||F==58||(F==101&&Plan==16))return PassGrip;
+                if(F<118)return 0;
+            }
+            if(Plan==18&&F==26)return PassGrip;
+            if(A.passing)return 0;
+            if(A.swing>0)return (Plan==18||Plan==20||Plan==23)?0:Focus;
+            if(!Rush&&D<2.47f&&!A.held&&!A.cool&&B.swing>.38f&&B.swing<.515f&&A.canBlock())return Guard;
+            if(Plan==21&&D<3.3f)K|=Crouch;
+            const bool ready=F>=(Plan==17||Plan==19?38:118)&&D<2.28f;
+            if(A.held||(A.freeToAct()&&A.cool<=.045f&&ready)){
+                const bool heavy=Plan==18&&A.weapon;
+                K|=Focus;
+                if(A.charging<(Plan==21||Plan==22?.83f:Plan==19?.61f:.43f))
+                    K|=heavy?Heavy:Light;
+            }
+            return K;
+        }
         const int Cycle=int(A.swingSerial)+Plan;
         if(!Rush&&D<2.85f&&!A.held&&!A.swing&&A.freeToAct()){
             if((B.swing>.38f&&B.swing<.505f&&Plan%4!=1)||(B.swing>.38f&&B.swing<.72f&&Plan%4==3))return Guard;
@@ -113,10 +176,29 @@ struct FArenaTake {
         }else if(!Rush&&D<Reach+.28f&&A.cool>.18f&&Plan%3==0)K|=Right;
         return K;
     }
-    int Keys=0,RoomAt=0;
+    int Keys=0,RoomAt=0,DuelAt=0;
+    float InspectTurn()const{
+        if(Plan!=22||!RoomAt||!(Keys&Sand::Guard))return 0;
+        const float F=(Number-RoomAt)*30.f/Rate;
+        const float Delta=30.f/Rate;
+        if(F<126)return Delta*(F<81?-.042f:F<120?.031f:0.f);
+        return Delta*(F<229?-.029f:F<257?.039f:0.f);
+    }
     void Drag(const Sand::Game& G,float& X,float& Y)const{
         X=Y=0;
         if(!(Keys&Sand::Focus))return;
+        if(Plan>=16){
+            const auto& A=G.a;
+            if(A.swing>0){
+                if(A.swing<.367f&&A.swing>.286f&&!A.riposte){
+                    const auto Start=Sand::DirectionInput::startAxis(A.cut);
+                    X=Start.x*31.f;Y=Start.y*31.f;
+                }
+            }else if(Plan==18||Plan==23)Y=-29.f;
+            else if(Plan==19){X=23.f;Y=-23.f;}
+            else X=Plan==22?29.f:-29.f;
+            return;
+        }
         const int Part=(Plan+int(G.a.swingSerial))%5;
         if(G.a.weapon&&(Keys&Sand::Heavy)){Y=-26;return;}
         X=Part==0?24:Part==1?-25:Part==2?0:Part==3?-24:22;
@@ -160,12 +242,23 @@ struct FArenaTake {
         }
         if(Number<First)return;
         auto& G=R.Duel;
-        Journal+=FString::Printf(TEXT("%d,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u,%d,%.2f,%.2f\n"),
+        auto Arms=[](const Sand::Fighter& F){return int(F.severed)+2*int(F.rightArmLost);};
+        auto Legs=[](const Sand::Fighter& F){return int(F.lostLeg(false))+2*int(F.lostLeg(true));};
+        const auto& W=G.b.touch(G.b.touchSerial);
+        const auto& Received=G.a.touch(G.a.touchSerial);
+        Journal+=FString::Printf(TEXT("%d,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u,%d,%.2f,%.2f,%d,%.3f,%.3f,%d,%u,%.3f,%d,%d,%d,%.3f,%d,%d,%d,%d,%d,%d,%d,%.2f,%.3f,%.2f,%.2f,%.2f,%d,%d,%.3f,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f\n"),
             Number,G.roundTime,G.level,G.phase,G.a.p.x,G.a.p.y,G.b.p.x,G.b.p.y,G.distance(),
             G.a.hp,G.b.hp,int(G.a.mounted),int(G.b.mounted),G.mount.hits,G.opposing.hits,G.a.swingSerial,G.b.swingSerial,
             int(G.a.block),int(G.b.block),G.contacts,G.deflections,G.a.move,G.b.move,Keys,G.climate.sky,G.b.slot,
             int(R.InArmory()),int(R.Arrival.active()),int(R.Boss.active()),int(G.a.cut),G.hurtHero,G.hurtRival,G.blocks,
-            Clearance[0],Clearance[1]);
+            Clearance[0],Clearance[1],R.Closing.owns(G)?int(R.Closing.style):0,G.wait,
+            R.Closing.playing(G)?R.Closing.remaining(G.wait):0.f,R.Closing.playing(G)?R.LastView.take:0,
+            unsigned(R.Track.voices.caption().id),R.Closing.span,int(R.Curtain.active()),int(G.b.trauma.ending),
+            int(G.a.leftGrip),G.a.passPhase,int(G.a.riposte),G.a.weapon,G.a.fittings.hand,
+            Arms(G.a),Legs(G.a),Arms(G.b),Legs(G.b),G.a.breath,G.a.swing,G.a.force,
+            G.a.armor,G.b.armor,W.zone,int(W.right),W.depth,G.b.hitAge,
+            Received.zone,int(Received.right),Received.depth,G.a.injury[Sand::Arm],G.a.rightArmInjury,
+            G.a.face.x,G.a.face.y,R.Cadence.headBefore[0],R.Cadence.headAfter[0]);
     }
     // Metres become camera centimetres only here. The director is a spectator:
     // combat continues to use the player's own yaw, evaluated sockets and hits.
@@ -243,6 +336,16 @@ struct FArenaTake {
             // High over the right shoulder, facing the direction of travel.
             Eye=Pivot-Front*(Mounted?423:268)-Side*(Mounted?137:78)+Z*(Mounted?273:173);
             Aim=Pivot+Front*350+Z*(Mounted?188:129);Lens=Mounted?50:56;break;
+        case 16:case 17:case 18:case 19:{
+            const FVector Face=WorldPoint(G.a.face).GetSafeNormal2D();
+            const FVector Right=Z^Face;
+            Aim=A+Face*26.+Z*126.;
+            if(Angle==16){Eye=A+Face*240.+Right*(119.-112.*u)+Z*147.;Lens=41;}
+            if(Angle==17){Eye=A+Face*44.-Right*338.+Z*114.;Aim+=Face*36.;Lens=54;}
+            if(Angle==18){Eye=A-Face*210.-Right*175.+Z*170.;Lens=49;}
+            if(Angle==19){Eye=A+Face*95.+Right*355.+Z*118.;Aim+=Face*44.;Lens=56;}
+            break;
+        }
         case 15:{
             const double T=.35*Tm-.81;
             const double Dist=FMath::Clamp(Gap*.86+197.0,Mounted?539.:368.,1580.);

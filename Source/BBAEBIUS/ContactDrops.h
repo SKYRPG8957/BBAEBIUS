@@ -18,7 +18,7 @@ struct ContactDrops {
     Outlet outlets[Owners]{};
 
     static bool rightSocket(Outlet& outlet,const Particle& drop,const Fighter& f){
-        if(f.severed || f.legLost || f.ankle || f.bothLegsLost)
+        if(f.severed || f.rightArmLost || f.legLost || f.ankle || f.bothLegsLost)
             return drop.rightSide;
         const bool newCut=f.bleed>=11 && f.lastZone==drop.hitZone && f.trauma.kind==InjuryKind::Cut;
         if(newCut || outlet.intensity!=f.bleed || outlet.zone!=drop.hitZone){

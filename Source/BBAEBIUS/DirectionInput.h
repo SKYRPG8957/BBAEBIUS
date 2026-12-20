@@ -8,6 +8,20 @@ enum class BladeLine : unsigned char { Free, High, FromRight, LowRight, LowLeft,
     ChopLeft, ChopRight, RiseLeft, RiseRight, Lift, Last=Lift };
 
 struct DirectionInput {
+    static constexpr BladeLine opposite(BladeLine v){
+        using L=BladeLine;
+        switch(v){
+            case L::FromRight:return L::FromLeft;
+            case L::FromLeft:return L::FromRight;
+            case L::High:return L::Lift;
+            case L::Lift:return L::High;
+            case L::ChopLeft:return L::RiseRight;
+            case L::ChopRight:return L::RiseLeft;
+            case L::RiseRight:return L::ChopLeft;
+            case L::RiseLeft:return L::ChopRight;
+            default:return L::Free;
+        }
+    }
     struct Axis { float x=0,y=0; }; // camera plane, positive up
     static constexpr Axis axis(BladeLine line){
         switch(line){
@@ -83,6 +97,7 @@ struct DirectionInput {
         chosen=stroke(travel.x,travel.y,chosen);
         return {chosen==BladeLine::Free?chamber:chosen,true,false,true};
     }
+    BladeLine strokeLine()const{return swiping?chosen:BladeLine::Free;}
     void reset(){*this={};}
 
     // yaw and up are already sensitivity- and inversion-adjusted radians per

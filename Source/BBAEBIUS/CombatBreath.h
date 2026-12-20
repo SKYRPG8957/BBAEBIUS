@@ -22,6 +22,7 @@ public:
 		}
 		pose.exhales=0; pose.interrupted=false;
 		if(f.severed) pose.leftLift=0;
+		if(f.rightArmLost) pose.rightLift=0;
 		if(!(dt>0 && dt<=60)) return pose;
 		const bool brace=f.held!=0 || f.swing>0 || f.parry>0;
 		const bool struck=impact || f.flash>flash+.0001f;
@@ -61,6 +62,7 @@ public:
 		pose.expansion=float((.006+.019*effort)*wave)*scale;
 		pose.rightLift=float((.002+.014*effort)*wave*wave)*scale;
 		pose.leftLift=f.severed?0:pose.rightLift;
+		if(f.rightArmLost) pose.rightLift=0;
 		return pose;
 	}
 

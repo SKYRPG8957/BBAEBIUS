@@ -51,7 +51,8 @@ struct RivalStudy {
 bool studying()const{return card.ranked()&&phase==Fight&&b.rank>=3;}
 static int equipmentKey(const Fighter& f){
     return int(f.school)*16+4*f.weapon+2*int(f.mounted)+int(f.severed)
-        +128*int(f.gear.weaponBroken)+256*int(f.gear.shieldBroken);
+        +128*int(f.gear.weaponBroken)+256*int(f.gear.shieldBroken)+512*int(f.rightArmLost)
+        +1024*int(f.leftGrip);
 }
 void resetStudy(){
     study={};
@@ -304,13 +305,14 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     if(!point&&!hurt&&dist<1.38f&&f.canBlock()&&r<.24f&&f.rank<5)act=Bash;
     else if(!point&&f.rank>=3&&f.rank<5&&!spear&&r>.87f)act=Trip;
     f.target=hurt?Leg:f.rank>=4&&rng.roll()<.68f?Head:int(rng.roll()*4);
-    if(target.severed&&f.target==Arm)f.target=Chest;
+    if(target.severed&&target.rightArmLost&&f.target==Arm)f.target=Chest;
     if(net||rock){act=net?Net:Swing;f.target=Chest;}
     if(observer)feet.cancel();
     const float charge=cap(rules.charge+(rng.roll()-.4f)*.23f);
     // start spends breath. The ranked windup below replaces its base
     // duration, so retain the same pre-attack exhaustion penalty once.
     const float tired=f.exhaustion();
+    if(!bodyAllows(f,act))return;
     f.start(act,charge,true);
     f.throwing=net?Throw::CastNet:rock?Throw::Stone:Throw::None;
     f.finisher=f.rank==5&&!net;

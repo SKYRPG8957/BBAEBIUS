@@ -99,6 +99,17 @@ void tuneCard(){
         static_assert(sizeof(plan)/sizeof(*plan)==NoonLength);
         const auto& p=plan[level<1?0:level>NoonLength?NoonLength-1:level-1];
         b.hp=b.maxHp*=p.life;b.power*=p.damage;b.armor=p.ward;
+        if(!circuit.rider&&b.rank<5){
+            // Equipment gains start to compound after the fifth purse.
+            // Grow pressure there without scaling against the player's kit.
+            const float later=cap((level-3)/7.f);
+            if(b.school==School::Secutor&&storyBoss(level)){
+                b.power*=1.055f;b.armor+=.024f;
+            }else{
+                b.power*=1.055f+.116f*later;
+                b.armor+=.022f+.042f*later;
+            }
+        }
     }else if(series==Series::Infinite){
         if(circuit.bill==Bill::Champion){b.hp=b.maxHp*=1.14f;b.power*=1.07f;}
         if(circuit.bill==Bill::Counter)b.guardZone=Arm;

@@ -11,7 +11,7 @@ using Wire::Op;
 namespace {
 constexpr unsigned pin=520731;
 constexpr int connection=7;
-static_assert(Wire::Version==3&&Wire::RoomBytes==376&&Wire::NameBytes==16);
+static_assert(Wire::Version==4&&Wire::RoomBytes==376&&Wire::NameBytes==16);
 static_assert(Minwoo==6&&ChampionCount==7&&VariantCount==2&&WeaponCount==3);
 static_assert(int(Action::Character)==11&&int(Action::Variant)==12);
 
@@ -42,7 +42,7 @@ struct Pair {
         assert(host.attach(connection));
         guest.join(pin,guestName);
         const auto& hello=guest.links[0].tx;
-        assert(hello.size()==26&&hello.data()[2]==3&&hello.data()[3]==Byte(Op::Hello));
+        assert(hello.size()==26&&hello.data()[2]==Wire::Version&&hello.data()[3]==Byte(Op::Hello));
         assert(Wire::u16(hello.data()+4)==20&&Wire::u32(hello.data()+6)==pin);
         for(int i=0;i<8;++i)assert(Wire::u16(hello.data()+10+2*i)==guestName.units[i]);
         assert(deliver(guest,0,host,connection,1)==Fault::None);
@@ -120,7 +120,7 @@ void exerciseLoadouts(){
         ++trials;
     }
     assert(trials==42);
-    std::printf("v3 two sessions, fragmented UTF-16 names, 42 loadouts per side, ready barrier and BPS2 movement passed\n");
+    std::printf("v4 two sessions, fragmented UTF-16 names, 42 loadouts per side, ready barrier and BPS3 movement passed\n");
 }
 
 void permissions(){

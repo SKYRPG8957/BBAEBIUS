@@ -92,7 +92,7 @@ struct HitMotion {
             out.lookYaw=sign*(armHit?.59f:legHit?.24f:.05f)*look;
             out.lookPitch=(armHit?.39f:legHit?.59f:.43f)*look;
         }
-        if(armHit&&(index?!busy:!f.severed&&!f.block)){
+        if(armHit&&!f.lostArm(index!=0)&&(index?!busy:!f.block&&(!f.leftGrip||!busy))){
             // Retain D07's shield release. Do not lower the same hand twice.
             const float free=index?1.f:1-clamp(f.armPain);
             auto& hand=out.hand[index];

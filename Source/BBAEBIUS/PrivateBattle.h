@@ -1,6 +1,7 @@
 #pragma once
 #include "Duel.h"
 #include "PrivateRoom.h"
+#include "Performance.h"
 
 namespace Sand::Custom {
 struct Input {
@@ -8,6 +9,7 @@ struct Input {
     float yaw=0,elevation=0;
     BladeLine line=BladeLine::Free;
     bool freeLook=false,firstPerson=false,cancel=false;
+    unsigned returnOf=0; // a request for an existing host swing, never a hit
 };
 
 // The host advances all seats together. No client-provided target, position,
@@ -133,6 +135,7 @@ private:
         float run=0,buffer=0;
         int previous=0,pending=0;
         BladeLine line=BladeLine::Free;
+        unsigned returnOf=0;
     } controls[MaxPlayers]{};
     unsigned roundId=0;
     struct ContactPlan {
@@ -219,7 +222,7 @@ private:
                 body2=d2;game.b.hp=1;game.b.p=before[j];
             }
         }
-        int keys=in.keys&(Forward|Back|Left|Right|Light|Heavy|Guard|Shove|Dodge|Creep|Crouch|Jump);
+        int keys=in.keys&(Forward|Back|Left|Right|Light|Heavy|Guard|Shove|Dodge|Creep|Crouch|Jump|PassGrip);
         if(in.cancel){
             // Losing input focus is not a release gesture. Drop any uncommitted
             // strike and buffered tap, but let a committed swing finish.
@@ -242,6 +245,26 @@ private:
         }
         f.guardZone=f.lowStrike()||in.elevation>.34f?Leg:in.elevation<-.09f?Head:Chest;
         const BladeLine line=in.line<=BladeLine::Last?in.line:BladeLine::Free;
+        if((tap&PassGrip)&&!(keys&(Light|Heavy|Guard|Shove|Dodge|Crouch|Jump))&&f.beginPass()){
+            c.buffer=0;c.pending=0;
+        }
+        const bool interrupt=in.cancel||in.freeLook||moving||
+            (keys&(Light|Heavy|Guard|Dodge|Crouch|Jump|PassGrip|Shove));
+        if(interrupt||!f.returnable()||f.swing<.033f||f.swing>.424f)c.returnOf=0;
+        else{
+            if(in.returnOf&&in.returnOf==f.swingSerial&&f.swing>=.052f&&
+               line!=BladeLine::Free&&line==DirectionInput::opposite(f.cut))
+                c.returnOf=in.returnOf;
+            if(c.returnOf&&c.returnOf!=f.swingSerial)c.returnOf=0;
+            if(c.returnOf&&f.swing<=.225f){
+                const auto exit=AttackMotion::pose(f,0);
+                if(exit.line!=AttackMotion::Line::None&&
+                   f.returnStroke(DirectionInput::opposite(f.cut),exit.axis)){
+                    c.buffer=0;c.pending=0;
+                }
+                c.returnOf=0;
+            }
+        }
         actions(f,c,keys,tap,view,wish,line,dt);
         if(!moving){
             const bool running=!f.posture.duck&&wish.len()>.1f&&!f.block&&!f.swing&&!f.held&&
@@ -268,10 +291,10 @@ private:
         }
         if(!(keys&Guard))f.parry=0;
         c.buffer=fmaxf(0,c.buffer-dt);
-        if((tap&(Light|Heavy))&&!f.held&&f.cool<=.16f){
+        if((tap&(Light|Heavy))&&f.armed()&&!f.passing&&!f.held&&f.cool<=.16f){
             c.pending=(tap&Light)?Light:Heavy;c.buffer=.17f;c.line=line;
         }
-        if(!c.buffer||f.stun||f.broken||f.knock||(keys&Guard)||(tap&(Dodge|Shove)))c.pending=0;
+        if(!f.armed()||f.passing||!c.buffer||f.stun||f.broken||f.knock||(keys&Guard)||(tap&(Dodge|Shove)))c.pending=0;
         f.block=(keys&Guard)&&f.freeToAct()&&f.canBlock()&&!f.held;
         if(!f.freeToAct())return;
         if((tap&Dodge)&&!f.ankle&&!f.locked&&!f.legLost&&!f.bothLegsLost&&f.breath>=14&&!f.root){
@@ -339,6 +362,9 @@ private:
 
     ContactPlan commit(const Room& room,int i,float dt){
         auto& f=fighters[i];
+        // This mode resolves once at the host's contact crossing. Mark the
+        // active edge for the same return checks as the on-foot solo duel.
+        if(f.swing&&!f.edgeClosed&&f.move!=Bash)f.edgeDriven=true;
         const float before=f.swing;
         f.swing=fmaxf(0,before-dt);
         if(before<=.38f||f.swing>.38f||f.edgeClosed)return {};

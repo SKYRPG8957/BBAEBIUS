@@ -27,7 +27,7 @@ struct SceneVoices : ArenaBus {
     unsigned long long played=0;
     bool welcomed=false,retry=false,hadSwing=false,ensnared=false;
     bool champion=false,storyFinal=false,spared=false;
-    bool rematch=false;
+    bool rematch=false,pendingWinner=false;
     float jeeredUntil=0;
     float visitNext=0,netFreeUntil=0;
     unsigned triedBoss=0;
@@ -168,6 +168,7 @@ struct SceneVoices : ArenaBus {
     void begin(const Game& g,Space s,bool paused,bool muted,int musicGain,int speechGain){
         const bool change=!initialized||bout!=g.boutId||space!=s;
         if(change){
+            pendingWinner=false;
             fled=g.mount.fled;spent[0]=spent[1]=sold=false;
             lastShop=shownItem=-1;askPending=pitchPending=false;merchantVisits=0;visitNext=0;
             stageBoss=Lines::boss(g);gateLevel=g.level;mountedIntro=g.card.teams();
@@ -386,19 +387,14 @@ struct SceneVoices : ArenaBus {
         }
     }
     template<class Landing>
-    void audience(const Spectacle& c,Landing&& playStone){
+    void audience(const Spectacle& c,Landing&& playStone,bool deferWinner=false){
         if(input.paused)return;
         Spectacle::Event e;
         while(c.next(lastEvent,e)){
             if(e.bout!=bout)continue;
             if(e.kind==Reaction::Landing){playStone(e);continue;}
             if(space==Space::Result){
-                if(e.kind==Reaction::Victory){
-                    const char* key=spared&&Lines::role(stageBoss)==Role::Marcus?"mentor.yield":
-                        storyFinal&&spared?"final.yield":
-                        champion?"champion":bout%3==0?"hero.win":"result.victory";
-                    if(!line(key))choice("result.victory","crowd.cheer");
-                }
+                if(e.kind==Reaction::Victory)pendingWinner=true;
                 else if(e.kind==Reaction::Defeat)choice("result.defeat","crowd.jeer");
                 continue;
             }
@@ -413,6 +409,15 @@ struct SceneVoices : ArenaBus {
                 case Reaction::Stone:line("crowd.throw");break;
                 default:break;
             }
+        }
+        // Drain the event ring and keep the live stand reaction. Only the
+        // spoken verdict waits for the fall, even across a pause.
+        if(space==Space::Result&&pendingWinner&&!deferWinner){
+            pendingWinner=false;
+            const char* key=spared&&Lines::role(stageBoss)==Role::Marcus?"mentor.yield":
+                storyFinal&&spared?"final.yield":
+                champion?"champion":bout%3==0?"hero.win":"result.victory";
+            if(!line(key))choice("result.victory","crowd.cheer");
         }
     }
 };

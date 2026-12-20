@@ -1,11 +1,11 @@
 #pragma once
-#include "Duel.h"
+#include "CampaignLoadout.h"
 
 namespace Sand {
 // Drive a separate, unsaved Game. The caller runs before -> DirectionLive
 // input -> Game::tick -> measured weapon sample -> after exactly once a frame.
 struct Training {
-    enum class Lesson { Walk, Right, Left, High, Diagonal, Reverse, Block, Escape, Spar, Complete };
+    enum class Lesson { Walk, Right, Left, High, Diagonal, Reverse, Block, Escape, Spar, Complete, Rack };
     Lesson step=Lesson::Walk;
     bool active=false;
     int misses=0;
@@ -24,6 +24,10 @@ struct Training {
             default:return BladeLine::Free;
         }
     }
+    // The rack loans all nine primaries inside the disposable practice game.
+    // Number taps select a family and subsequent taps cycle its forms.
+    int loan=-1,form=0,shelfHeld=0;
+    bool atRack()const{return active&&step==Lesson::Rack;}
     void begin(Game& g){
         *this=Training{};
         active=true;
@@ -42,6 +46,15 @@ struct Training {
         g.b.p=Anchor;g.b.face={-1,0,0};g.b.speed=0;
         g.b.block=false;g.b.parry=0;
         if(incapacitated(g)){retry(g);keys=0;return;}
+        const int shelf=keys&(One|Two|Three);
+        const int tap=shelf&~shelfHeld;
+        shelfHeld=shelf;
+        if((step==Lesson::Complete||step==Lesson::Walk||atRack())&&tap&&!(shelf&(shelf-1))){
+            const int item=tap==One?Armorer::Sword:tap==Two?Armorer::Mace:Armorer::Spear;
+            form=item==loan?(form+1)%Armorer::Forms:0;
+            loan=item;step=Lesson::Rack;misses=0;
+            latched=keys;keys=0;fresh(g);return;
+        }
         if(step==Lesson::Complete){keys=0;return;}
         // Discard held buttons on entry, not their next deliberate press.
         latched&=keys;
@@ -63,6 +76,12 @@ struct Training {
         }
         elapsed+=dt;
         const int motion=Forward|Back|Sand::Left|Sand::Right;
+        if(atRack()){
+            // No next lesson to advance into. Let the player change distance,
+            // plant a foot and return the blade exactly as in a bout.
+            keys&=motion|Creep|Light|Heavy|Focus|Guard|Dodge|PassGrip|Crouch|Jump;
+            return;
+        }
         if(step==Lesson::Walk)keys&=motion|Creep;
         else{
             g.focused=true;
@@ -152,7 +171,7 @@ private:
     bool drill()const{return step==Lesson::Block||step==Lesson::Escape;}
     static bool incapacitated(const Game& g){
         return g.phase!=Fight||g.a.hp<=0||g.b.hp<=0||g.a.headLost||g.b.headLost||
-            g.a.legLost||g.a.ankle||g.a.severed||g.b.severed||g.a.root>0||
+            g.a.legLost||g.a.ankle||g.a.severed||g.a.rightArmLost||g.b.severed||g.b.rightArmLost||g.a.root>0||
             g.a.stun>0||g.a.broken>0||g.a.prone()||g.b.prone()||g.a.knock>0;
     }
     void place(Game& g){
@@ -162,9 +181,17 @@ private:
         g.purse={};g.hits=g.parries=0;
         g.freeLook=false;g.focused=step!=Lesson::Walk;
         // Same reach and timing as the match. Only the contact response is replaced.
-        g.trainingPell=true;
+        g.trainingPell=true;g.trainingRack=atRack();
+        if(atRack()){
+            g.purse.levels[loan]=1;
+            g.purse.masks[loan]=static_cast<unsigned char>(1u<<form);
+            g.purse.wear(loan,form);
+            g.upgrades[0]=1;
+            Shop::fitPlayer(g);
+        }
         g.a.power=.16f;g.b.power=.08f;
-        const float distance=step==Lesson::Walk?Start:step!=Lesson::Spar?Reach:
+        const float distance=step==Lesson::Walk?Start:atRack()&&loan==Armorer::Spear?2.36f:
+            step!=Lesson::Spar?Reach:
             misses%3==1?1.32f:misses%3==2?1.57f:Reach;
         g.a.p=Anchor-V{distance,0,0};g.b.p=Anchor;
         g.a.face={1,0,0};g.b.face={-1,0,0};

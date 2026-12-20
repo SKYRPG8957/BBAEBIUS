@@ -54,7 +54,7 @@ public:
         fallback.right = right;
         const int index = slot(game, f);
         if (index < 0 || f.hp <= 0 || f.bleed <= 0 || f.bleedingZone != zone ||
-            (zone == Arm && f.severed) || (zone == Leg && (f.ankle || f.legLost || f.bothLegsLost)))
+            (zone == Arm && (f.severed || f.rightArmLost)) || (zone == Leg && (f.ankle || f.legLost || f.bothLegsLost)))
             return fallback;
         const auto& track = tracks[index];
         const auto& mark = track.outlet;

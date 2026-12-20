@@ -640,9 +640,10 @@ struct FArmoryScene {
         Post.AutoExposureBias=FMath::Lerp(.42f,-.78f,Night);
         Post.VignetteIntensity=FMath::Lerp(.37f,.63f,V.prone());
         Post.ColorSaturation=FVector4(1,1,1,.92f);
-        Post.DepthOfFieldFocalDistance=FMath::Lerp(255.f,140.f,V.focus());
-        Post.DepthOfFieldFstop=FMath::Lerp(6.f,3.2f,V.focus());
-        const float Lens=FMath::Lerp(81.f,69.f,V.focus());
+        const float Detail=V.detail();
+        Post.DepthOfFieldFocalDistance=FMath::Lerp(FMath::Lerp(255.f,140.f,V.focus()),75.f,Detail);
+        Post.DepthOfFieldFstop=FMath::Lerp(FMath::Lerp(6.f,3.2f,V.focus()),5.6f,Detail);
+        const float Lens=FMath::Lerp(FMath::Lerp(81.f,69.f,V.focus()),46.f,Detail);
         Camera->SetFieldOfView(2.f*FMath::RadiansToDegrees(FMath::Atan(
             FMath::Tan(FMath::DegreesToRadians(Lens*.5f))*FMath::Clamp(Aspect/1.77778f,1.f,1.48f))));
         View->GateOffset=FVector2D::ZeroVector;

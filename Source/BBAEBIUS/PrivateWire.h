@@ -14,8 +14,8 @@ enum class Fault:unsigned char {
 namespace Wire {
 using Byte=unsigned char;
 using Bytes=std::vector<Byte>;
-constexpr int Version=3, Port=27816, Discovery=27817, Header=6, MaxBody=16384, MaxBacklog=65536;
-constexpr int Buttons=Sand::Forward|Back|Left|Right|Light|Heavy|Guard|Dodge|Shove|Creep|Crouch|Jump|TurnLeft|TurnRight;
+constexpr int Version=4, Port=27816, Discovery=27817, Header=6, MaxBody=16384, MaxBacklog=65536;
+constexpr int Buttons=Sand::Forward|Back|Left|Right|Light|Heavy|Guard|Dodge|Shove|Creep|Crouch|Jump|TurnLeft|TurnRight|PassGrip;
 enum class Op:Byte {Hello=1,Action,Input,Pulse,Room,Frame,Notice,Reject};
 inline void put16(Byte* p,unsigned n){p[0]=Byte(n);p[1]=Byte(n>>8);}
 inline void put32(Byte* p,unsigned n){put16(p,n);put16(p+2,n>>16);}
@@ -101,7 +101,7 @@ struct Stream {
 };
 
 constexpr int NameBytes=Alias::Limit*2, IdentityBytes=NameBytes+1;
-constexpr int RoomBytes=16+MaxPlayers*(1+IdentityBytes), InputBytes=14;
+constexpr int RoomBytes=16+MaxPlayers*(1+IdentityBytes), InputBytes=18;
 inline void writeName(Byte* p,const Alias& name){
     for(int i=0;i<Alias::Limit;++i)put16(p+2*i,name.units[i]);
 }
@@ -156,7 +156,7 @@ inline bool readRoom(const Byte* p,int n,Room& dest,int& slot,unsigned& revision
 }
 inline Input clean(Input in){
     in.keys&=Buttons;
-    if(in.cancel)in.keys=0;
+    if(in.cancel){in.keys=0;in.returnOf=0;}
     if(in.firstPerson)in.freeLook=false;
     in.yaw=std::isfinite(in.yaw)?std::remainder(in.yaw,Tau):0;
     in.elevation=std::isfinite(in.elevation)?cap(in.elevation,-1.5f,1.5f):0;
@@ -168,6 +168,7 @@ inline void writeInput(Byte* p,const Input& in,unsigned round){
     put32(p,round);put32(p+4,unsigned(sample.keys));
     put16(p+8,unsigned(std::lround((sample.yaw+Tau*.5f)*10000.f)));
     put16(p+10,unsigned(std::lround((sample.elevation+1.5f)*10000.f)));
+    put32(p+14,sample.returnOf);
     p[12]=Byte(sample.line);p[13]=Byte((sample.freeLook?1:0)|(sample.firstPerson?2:0)|(sample.cancel?4:0));
 }
 inline bool readInput(const Byte* p,int n,Input& in){
@@ -177,6 +178,7 @@ inline bool readInput(const Byte* p,int n,Input& in){
     in.elevation=float(u16(p+10))*.0001f-1.5f;
     in.line=BladeLine(p[12]);in.freeLook=bool(p[13]&1);
     in.firstPerson=bool(p[13]&2);in.cancel=bool(p[13]&4);
+    in.returnOf=in.cancel?0:u32(p+14);
     if(in.cancel)in.keys=0;
     return true;
 }

@@ -9,7 +9,7 @@ if(R.Practice.Course.active){
     const auto Goal=Sand::Training::desired(Step);
     const bool Tracing=Goal!=Sand::BladeLine::Free;
     const bool InMotion=G.a.swing>0||G.a.dodge>0||G.a.held;
-    if(Course.success>0||InMotion)return;
+    if(Course.success>0||InMotion||G.a.passing)return;
     const C Frost=C::FromSRGBColor(FColor(255,243,211));
     const C Umber=C::FromSRGBColor(FColor(38,19,9));
     const C Shine=C::FromSRGBColor(FColor(255,211,130));
@@ -46,11 +46,26 @@ if(R.Practice.Course.active){
         }
     }
     const TCHAR* Caption=nullptr;
-    if(R.Practice.Complete())Caption=TEXT("훈련을 마쳤다.     Enter   돌아가기");
+    if(Course.atRack()){
+        if(T>7.f)return;
+        const float A=Sand::cap(T*6)*Sand::cap(7.f-T);
+        const TCHAR* Hint=Course.loan==Sand::Armorer::Mace?TEXT("X로 손을 바꾸세요. 왼손에 쥐면 방패는 등에 멥니다."):
+            Course.loan==Sand::Armorer::Spear?TEXT("오른쪽 버튼을 눌렀다 놓아 짚단을 찌르세요."):
+            G.firstView?TEXT("왼쪽 버튼을 놓고 칼이 닿는 순간 마우스를 반대로 그으세요."):
+            TEXT("휠 버튼을 누른 채 베고, 칼이 닿는 순간 반대로 그으세요.");
+        Wash(-X0/S,603,W/S,(H-Y0)/S-603,Ink.CopyWithNewOpacity(0),Ink.CopyWithNewOpacity(.8f*A),true);
+        Text(Hint,720,702,20,Frost.CopyWithNewOpacity(A));
+        Text(TEXT("1  검      2  둔기      3  창      같은 번호로 교체      Enter  돌아가기"),720,744,16,Shine.CopyWithNewOpacity(A));
+        return;
+    }
+    if(R.Practice.Complete())Caption=TEXT("훈련을 마쳤다.     1  검     2  둔기     3  창     Enter  돌아가기");
     else if(Retry&&Step!=Lesson::Walk)Caption=Tracing?TEXT("화살표를 따라 짚단을 베세요."):
         Step==Lesson::Block?TEXT("봉이 닿기 전에 F를 길게 누르세요."):
         Step==Lesson::Escape?TEXT("봉이 움직이면 옆으로 피하세요."):TEXT("칼날이 짚단에 닿아야 합니다.");
-    else if(Step==Lesson::Walk&&(Course.walked<.18f||T>3.4f))Caption=TEXT("WASD로 허수아비에 다가가세요.");
+    else if(Step==Lesson::Walk&&(Course.walked<.18f||T>3.4f)){
+        Caption=TEXT("WASD로 허수아비에 다가가세요.");
+        if(Course.walked<.05f)Text(TEXT("자유 연습     1  검     2  둔기     3  창"),720,767,16,Shine.CopyWithNewOpacity(Sand::cap(T*4)));
+    }
     else if(Step==Lesson::Right)Caption=TEXT("마우스 왼쪽 버튼을 누른 채 화살표를 따라 긋고 놓으세요.");
     else if(Step==Lesson::Block)Caption=TEXT("F를 누르고 회전봉을 막으세요.");
     else if(Step==Lesson::Escape)Caption=TEXT("회전봉이 다가오면 왼쪽 Shift와 A 또는 D로 피하세요.");

@@ -7,7 +7,11 @@ struct Practice {
     int own=0,other=0;
     float lastStrike=-9,interval=0,readAt=0,guardTime=0,answerUntil=0;
     float nextStep=0,nextFeint=0,nextEvade=0,side=1,roll=0;
-    bool replied=false;
+    bool replied=false,evadeBeat=false;
+    unsigned watched=0;
+    int chain=0;
+    BladeLine line=BladeLine::Free;
+    float predict=-1,tempo=0,recover=0;
     void reset(int yours,int theirs,unsigned seed){
         *this={};own=yours;other=theirs;
         random.seed=seed;side=random.roll()<.5f?-1.f:1.f;
@@ -36,11 +40,64 @@ bool liveDuel()const{
 }
 float ringSkill()const{
     const int tier=card.ranked()?b.rank:style()+1;
+    const float drill=longStory()?(.068f+.048f*cap((level-1)/9.f)+(storyBoss(level)?.04f:0.f))*
+        (b.school==School::Secutor&&storyBoss(level)?.44f:1.f):0.f;
     const float bonus=series==Series::Classic?.09f:
         series==Series::Infinite?.16f*cap(card.mastery()*.65f):0.f;
     const float basics=card.ranked()&&tier<3?.05f*(3-tier):0.f;
-    return cap(.19f+.13f*tier+bonus+basics+(veteran?.10f:0.f)-.17f*b.exhaustion()
+    return cap(.19f+.13f*tier+drill+bonus+basics+(veteran?.10f:0.f)-.17f*b.exhaustion()
         -.12f*b.trauma.dizzy,.13f,.975f);
+}
+// Timing is learned only from completed contacts, including a clean miss.
+// The prediction stays at the old beat if the player waits, changes the
+// line or walks away. It knows neither the next button nor its release.
+void learnCadence(const Fighter& source,int zone){
+    auto& p=practice;
+    if(!longStory()||card.teams()||source.mounted||source.throwing!=Throw::None||
+       !source.swingSerial||p.watched==source.swingSerial)return;
+    p.watched=source.swingSerial;
+    const float gap=roundTime-p.lastStrike;
+    const int move=source.contactMove();
+    const bool repeat=p.lastMove==move&&gap>.39f&&gap<1.92f&&
+        (p.lastZone==zone||(p.line!=BladeLine::Free&&p.line==source.cut));
+    p.line=source.cut;
+    p.predict=-1;
+    if(!repeat){p.chain=0;p.tempo=0;return;}
+    if(!p.tempo||fabsf(gap-p.tempo)>.18f){p.chain=1;p.tempo=gap;}
+    else{p.chain=p.chain<4?p.chain+1:4;p.tempo=.36f*p.tempo+.64f*gap;}
+    const bool expert=b.rank>=3||storyBoss(level);
+    if(p.chain<(expert?1:2)||roundTime<p.recover)return;
+    const float roll=p.random.roll(),skill=ringSkill();
+    if(roll>.40f+.49f*skill-(b.school==School::Secutor&&storyBoss(level)?.163f:0.f))return;
+    p.predict=roundTime+p.tempo+(.16f-.097f*skill)*(p.random.roll()-.5f);
+    p.evadeBeat=!b.canBlock()||b.guard<25||
+        (b.school==School::Thraex&&roll<.46f)||(b.school==School::Hoplomachus&&roll<.24f);
+}
+bool meetCadence(float distance){
+    auto& p=practice;
+    if(!longStory()||p.predict<0)return false;
+    const float remaining=p.predict-roundTime;
+    if(remaining<-.075f||a.mounted||!b.armed()||b.locked||b.root||b.breath<19){
+        p.predict=-1;return false;
+    }
+    if(remaining>.236f||distance>a.reach()+.36f||
+       dot(b.face,(a.p-b.p).unit())<.72f||study.feint)return false;
+    const float recovery=1.53f+.68f*(1-ringSkill());
+    if(p.evadeBeat){
+        if(remaining>.163f)return false;
+        p.predict=-1;p.recover=roundTime+recovery;
+        return stepAside(false);
+    }
+    if(!b.canBlock()||b.guard<20||b.cool)return false;
+    // Raise the guard first. A late or aborted sweep leaves a short recovery
+    // instead of a new parry every frame.
+    b.block=true;b.guardZone=p.lastZone;
+    think=fmaxf(think,remaining+.082f);
+    if(remaining<.078f){
+        p.predict=-1;p.recover=roundTime+recovery;
+        b.parry=.138f;b.cool=.33f;
+    }
+    return true;
 }
 void watchExchange(const Fighter& source,const Fighter& victim,float depth,bool special){
     if(!liveDuel())return;
@@ -48,6 +105,7 @@ void watchExchange(const Fighter& source,const Fighter& victim,float depth,bool 
     if(!incoming&&!(&source==&b && &victim==&a))return;
     // A measured blade can land elsewhere than its intended target.
     const int zone=depth>=0&&victim.touchSerial?victim.touch(victim.touchSerial).zone:source.target;
+    if(incoming)learnCadence(source,zone);
     practice.record(roundTime,incoming,source.contactMove(),zone,depth,special);
 }
 void turnRival(V old,float dt){
@@ -95,6 +153,7 @@ bool rivalReply(float dt,float distance){
     const bool shieldStep=coveredRetreat();
     if((nerve.withholding()&&!shieldStep)||!b.freeToAct()||b.prone()||b.trauma.falling()||think>2.f||
        opening>0||b.recoil>0||b.charging)return false;
+    if(!shieldStep&&meetCadence(distance))return true;
     if(!shieldStep&&a.mounted&&a.speed>6.5f&&distance<2.5f+.22f*a.speed&&
        dot(a.stride,b.face)<-.91f&&distance>2.f&&stepAside(true))return true;
     if(!committed||p.replied||roundTime<p.readAt||distance>a.strikeReach(b)+.32f||
@@ -142,6 +201,14 @@ bool rivalTurn(float distance){
     orbit=p.side;
     const bool emptyGuard=p.guardTime>.64f+.33f*(1-skill);
     const bool punish=hasOpening(a)||p.answerUntil>roundTime;
+    if(!b.armed()){
+        // Survive the injury on the remaining shield. A shield shove is
+        // possible at contact, never a strike with the departed weapon.
+        if(b.canBlock()&&!b.cool&&!b.locked&&distance<1.4f&&b.breath>16){
+            b.start(Bash,0,true);think=.66f;
+        }else{b.block=b.canBlock()&&distance<2.4f;think=.17f;}
+        return true;
+    }
     const bool spear=b.school==School::Retiarius||b.school==School::Hoplomachus;
     const float weapon=b.weaponBonus();
     const float reach=2.35f+weapon+.08f;
@@ -217,7 +284,9 @@ bool rivalTurn(float distance){
         p.answerUntil>roundTime&&!b.gear.weaponBroken&&distance>1.28f;
     // When the opponent binds the shaft, use the buckler to make room
     // for the next thrust. A lost guard or an injured arm removes the option.
-    if(extendedStory&&spear&&brace&&distance<1.53f&&b.move!=Bash)action=Bash;
+    if(longStory()&&spear&&!brace&&distance<1.68f&&b.move!=Trip&&
+       !a.legLost&&!a.slow&&bodyAllows(b,Trip)&&(p.repeats>=2||choice>.52f))action=Trip;
+    else if(extendedStory&&spear&&brace&&distance<1.53f&&b.move!=Bash)action=Bash;
     else if(answerPoint)action=Thrust;
     else if(brace&&close&&(emptyGuard||(choice<.19f&&!master)))action=Bash;
     else if(!spear&&!master&&distance<1.93f+weapon&&choice>.86f&&!a.legLost&&
@@ -226,7 +295,7 @@ bool rivalTurn(float distance){
     int zone=action==Trip?Leg:action==Bash?Chest:
         a.block?(a.guardZone==Leg?Head:Leg):
         punish&&choice<.62f?Head:choice<.28f?Arm:choice<.58f?Leg:Chest;
-    if((zone==Arm&&a.severed)||(zone==Leg&&a.bothLegsLost))zone=Chest;
+    if((zone==Arm&&a.severed&&a.rightArmLost)||(zone==Leg&&a.bothLegsLost))zone=Chest;
     const float force=cap(.22f+.60f*skill+.20f*p.random.roll()+(punish?.08f:0));
     const float tired=b.exhaustion();
     b.target=zone;
@@ -239,6 +308,10 @@ bool rivalTurn(float distance){
         .17f*tired+(action==Smash?.075f:0)+(p.random.roll()-.5f)*.086f;
     // A point already chambered behind the shield needs less preparation.
     if(answerPoint)b.wind=fmaxf(.27f,b.wind-.065f);
+    if(longStory()&&spear&&action==Thrust&&b.rank>=3&&p.denied>=1&&!tired)
+        b.wind+=.18f+.12f*p.random.roll();
+    if(longStory()&&punish&&!tired&&b.armed()&&!b.gear.weaponBroken)
+        b.wind=fmaxf(.263f,b.wind-.046f);
     if(b.overhandMace(action,b.cut))b.wind=fmaxf(b.wind,Fighter::MaceLift+Fighter::MaceFall);
     b.swing=b.wind+.38f;
     b.cool=b.swing+.54f-.29f*skill+.13f*p.random.roll()+.22f*tired;
@@ -262,14 +335,22 @@ V rivalTravel(V ordinary,float distance)const{
         const float press=cap((distance-1.14f)*6.f,0,3.5f+skill);
         return b.face*press+(safeStep(flank,.68f)?flank*1.42f:V{});
     }
+    if(longStory()&&b.school==School::Retiarius&&practice.denied>0&&distance<2.74f&&
+       !b.gear.weaponBroken&&!recovering&&b.breath>24){
+        const V wing=b.face.right()*practice.side;
+        if(safeStep(wing,.89f))return wing*2.84f+b.face*(distance-2.36f);
+    }
     const bool measure=b.school==School::Secutor&&expectsRepeat();
     const bool longPoint=(traceMelee||extendedStory)&&!b.gear.weaponBroken&&
         (b.school==School::Hoplomachus||b.school==School::Retiarius);
-    const float desired=longPoint?2.26f+(recovering?.20f:0.f):
+    // A net fighter needs room to turn the trident. Make an early
+    // withdrawal on the line, keeping the bridge edge out of the step.
+    const bool netter=longStory()&&longPoint&&b.school==School::Retiarius;
+    const float desired=longPoint?(netter?2.47f:2.26f)+(recovering?.20f:0.f):
         meleeSpacing(b)+study.tendency+(recovering?.43f:measure?.39f:close?-.17f:.15f);
     const float pace=2.18f+skill*1.17f;
-    float forward=cap((distance-desired)*5.f,-pace*.69f,pace);
-    const float side=practice.side*(b.school==School::Thraex?1.13f:.68f);
+    float forward=cap((distance-desired)*5.f,-pace*(netter?.91f:.69f),pace);
+    const float side=practice.side*(b.school==School::Thraex?1.13f:netter?1.17f:.68f);
     if(forward<0&&!safeStep(b.face*(-1),.67f))forward=0;
     const V flank=b.face.right()*side;
     return b.face*forward+(safeStep(flank.unit(),.60f)?flank:V{});

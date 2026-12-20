@@ -124,17 +124,21 @@ struct ImpactCadence {
                 if(!(dot(z,blade.z)>-.8f&&z.len()>.999f))return false;
                 const Frame candidate=turn(blade,z);
                 const Segment hand{off,off,0};
-                if(!a.severed&&closest({blade.origin,blade.origin+z*shape.blade.b.z,0},hand).dist2<
+                if(!a.lostArm(a.leftGrip)&&closest({blade.origin,blade.origin+z*shape.blade.b.z,0},hand).dist2<
                    sq(heavy?.079f:.075f))return false;
                 for(int i=0;i<=shape.extras+int(haft.radius>0);++i){
                     const Segment edge=world(candidate,i>shape.extras?haft:shape.edge(i));
                     if(fminf(edge.a.z,edge.b.z)<a.p.z+edge.radius+.012f)return false;
-                    if(!a.severed&&closest(edge,hand).dist2<sq(.054f+edge.radius))return false;
+                    if(!a.lostArm(a.leftGrip)&&closest(edge,hand).dist2<sq(.054f+edge.radius))return false;
                     for(const auto& s:strips)
                         if(closest(edge,s).dist2<sq(edge.radius+s.radius+.001f))return false;
                 }
                 return true;
             };
+            return around(clears,aim,last,best,approach);
+        }
+        template<class Clears>
+        static bool around(const Clears& clears,V aim,V last,V& best,bool approach){
             best=aim;
             if(!clears(aim)){
                 // Bounded search around the wrist. A point projected onto an
@@ -167,7 +171,7 @@ struct ImpactCadence {
         static bool brush(const Game& g,const Fighter& a,const Fighter& b,bool mace,V off,
                           Frame& blade,const Frame& board){
             if(!nearGuard(g,a,b)||!blade.valid()||!board.valid()||!ImpactRoute::valid(blade.origin)||
-               !ImpactRoute::valid(board.origin)||(!a.severed&&!ImpactRoute::valid(off)))return false;
+               !ImpactRoute::valid(board.origin)||(!a.lostArm(a.leftGrip)&&!ImpactRoute::valid(off)))return false;
             FallingBlade::Frame shape;
             FallingBlade::weapon(shape,a.edgeSchool(),mace,a.fittings.hand==2);
             V best{};
@@ -178,7 +182,7 @@ struct ImpactCadence {
         }
         bool solve(const Game& g,const Fighter& a,const Fighter& b,bool mace,V off,Frame& blade,Frame& board){
             if(!active(g,a,b)||!(dt>0&&dt<=.125f)||!blade.valid()||!board.valid()||!ImpactRoute::valid(blade.origin)||
-               !ImpactRoute::valid(board.origin)||(!a.severed&&!ImpactRoute::valid(off)))return false;
+               !ImpactRoute::valid(board.origin)||(!a.lostArm(a.leftGrip)&&!ImpactRoute::valid(off)))return false;
             FallingBlade::Frame shape;
             const auto kit=a.edgeSchool();
             FallingBlade::weapon(shape,kit,mace,a.fittings.hand==2);
@@ -218,6 +222,87 @@ struct ImpactCadence {
         }
     };
     Deflection guards[2]{};
+    // After a measured body impact only. Keep the grip at the live palm,
+    // swing the head back toward its entry side and search the real capsules
+    // for the closest clear angle. This never feeds a hit into the next tick.
+    struct BluntStop {
+        using Frame=GearStress::Frame;
+        using Rig=FallingBlade::Frame;
+        unsigned swing=0,owner=0;
+        int slot=-1;
+        float age=0,dt=0,energy=0;
+        V point{},outward{},entry{},last{};
+        bool active(const Game& g,const Fighter& f,const Fighter& t)const{
+            return swing&&swing==f.swingSerial&&slot==g.b.slot&&g.edgePair(f,t)&&f.weapon&&
+                f.gear.weaponId==owner&&f.school==School::Open&&!f.gear.weaponBroken&&
+                (f.move==Swing||f.move==Smash)&&f.swing>0&&f.edgeClosed&&f.edgeDriven&&
+                !f.passing&&Deflection::standing(f)&&t.hp>0&&!t.headLost&&age<.52f;
+        }
+        void begin(const Game& g,const Fighter& f,const Fighter& t,const Contact& c,float step){
+            *this={};
+            if(!c.valid()||c.shield||!(c.closing>0)||!ImpactRoute::valid(c.point)||
+               !ImpactRoute::valid(c.normal)||!ImpactRoute::valid(c.relative)||c.normal.len()<.5f)return;
+            swing=f.swingSerial;owner=f.gear.weaponId;slot=g.b.slot;
+            if(!active(g,f,t)){*this={};return;}
+            point=c.point;dt=step;energy=cap(c.closing/10.f);
+            outward=(c.normal.unit()-c.relative.unit()*.78f).unit();
+        }
+        static float gap(const Frame& f,const Rig& shape,const Rig& body){
+            float best=10;
+            for(int i=0;i<=shape.extras+1;++i){
+                const Segment part=Deflection::world(f,i>shape.extras?
+                    FallingBlade::haft(School::Open,true):shape.edge(i));
+                for(int k=0;k<body.count;++k){
+                    const Segment limb=body.body[k].axis;
+                    const float d2=closest(part,limb).dist2;
+                    if(best+limb.radius+part.radius>0&&d2<sq(best+limb.radius+part.radius))
+                        best=sqrtf(d2)-limb.radius-part.radius;
+                }
+            }
+            return best;
+        }
+        bool solve(const Fighter& f,V off,Frame& blade,const Rig& shape,const Rig& body){
+            if(!blade.valid()||!ImpactRoute::valid(blade.origin)||!body.count||
+               (!f.lostArm(f.leftGrip)&&!ImpactRoute::valid(off))||!(dt>0&&dt<=.125f))return false;
+            if(entry.len()<.5f){
+                entry=(point+outward*shape.blade.radius-blade.origin).unit();
+                if(entry.len()<.99f||dot(entry,blade.z)<.18f)return false;
+                last=entry;
+            }
+            // Increasing lateral relief, then recovery. The point is a
+            // direction at impact, never an anchor dragging a moving rival.
+            const float t=cap((age-.035f)/.185f),ease=t*t*(3-2*t);
+            const float pulse=sinf(3.141593f*cap(age/.23f));
+            const V kick=outward*((.21f+.13f*energy)*pulse);
+            V aim=(mix(entry,blade.z,ease)+kick).unit();
+            const V delta=aim-last;
+            if(delta.len()>dt*9.f)aim=(last+delta.unit()*(dt*9.f)).unit();
+            if(aim.len()<.99f)return false;
+            auto clear=[&](V z){
+                if(dot(z,blade.z)<-.88f||dot(z,f.face)<-.75f)return false;
+                const Frame trial=Deflection::turn(blade,z);
+                if(!trial.valid())return false;
+                for(int i=0;i<=shape.extras+1;++i){
+                    const auto edge=Deflection::world(trial,i>shape.extras?
+                        FallingBlade::haft(School::Open,true):shape.edge(i));
+                    if(fminf(edge.a.z,edge.b.z)<f.p.z+edge.radius+.005f)return false;
+                    if(!f.lostArm(f.leftGrip)&&closest(edge,{off,off,0}).dist2<sq(.054f+edge.radius))return false;
+                    for(int k=0;k<body.count;++k){
+                        const Segment limb=body.body[k].axis;
+                        if(closest(edge,limb).dist2<sq(edge.radius+limb.radius+.002f))return false;
+                    }
+                }
+                return true;
+            };
+            V best{};
+            if(!Deflection::around(clear,aim,last,best,false))return false;
+            blade=Deflection::turn(blade,best);
+            last=best;
+            return true;
+        }
+    };
+    BluntStop checks[2]{};
+    float headBefore[2]={9999,9999},headAfter[2]={9999,9999};
 #if defined(UE_BUILD_SHIPPING)
     // After the normal and falling edge passes. Weapons() supplies fresh
     // socket transforms before the next sample. Never rotate a loose prop.
@@ -229,11 +314,11 @@ struct ImpactCadence {
             auto* board=target.Shield;
             if(!source.Skin||!target.Skin||!sword||sword->GetAttachParent()!=source.Skin||
                !sword->IsVisible()||!sword->IsUsingAbsoluteRotation()||!Edge::ShieldVisible(target,b)||
-               !board->IsUsingAbsoluteRotation()||(!a.severed&&!source.Skin->DoesSocketExist(TEXT("hand_l")))){
+               !board->IsUsingAbsoluteRotation()||(!a.lostArm(a.leftGrip)&&!source.Skin->DoesSocketExist(a.leftGrip?TEXT("hand_r"):TEXT("hand_l")))){
                 recoil.reset();return;
             }
             auto blade=Edge::Attachment(sword),shield=Edge::Attachment(board);
-            const V off=a.severed?V{}:Edge::Point(source.Skin->GetSocketLocation(TEXT("hand_l")));
+            const V off=a.lostArm(a.leftGrip)?V{}:Edge::Point(source.Skin->GetSocketLocation(a.leftGrip?TEXT("hand_r"):TEXT("hand_l")));
             const bool mace=Grip::mace(source.Equipment,source.Style);
             if(recoil.serial&&!recoil.solve(g,a,b,mace,off,blade,shield))recoil.reset();
             if(!recoil.serial&&!Deflection::brush(g,a,b,mace,off,blade,shield))return;
@@ -244,6 +329,26 @@ struct ImpactCadence {
             orient(sword,blade);
             if(recoil.serial)orient(board,shield);
         };
+        auto stop=[&](int i,const Fighter& f,const Fighter& t,Actor& source,Actor& target){
+            headBefore[i]=headAfter[i]=9999.f;
+            auto& recoil=checks[i];
+            auto* sword=source.Sword;
+            if(!recoil.active(g,f,t)||!source.Skin||!target.Skin||!sword||
+               sword->GetAttachParent()!=source.Skin||!sword->IsVisible()||!sword->IsUsingAbsoluteRotation())return;
+            const auto hand=f.leftGrip?TEXT("hand_r"):TEXT("hand_l");
+            const V off=f.lostArm(f.leftGrip)?V{}:Edge::Point(source.Skin->GetSocketLocation(hand));
+            auto blade=Edge::Attachment(sword);
+            FallingBlade::Frame body,shape;
+            Edge::Collect(body,source,target,f,t,t.block,true);
+            FallingBlade::weapon(shape,f.edgeSchool(),true,f.fittings.hand==2);
+            headBefore[i]=headAfter[i]=1000*BluntStop::gap(blade,shape,body);
+            if(!recoil.solve(f,off,blade,shape,body))return;
+            headAfter[i]=1000*BluntStop::gap(blade,shape,body);
+            auto axis=[](V v){return FVector(v.x,v.y,v.z);};
+            sword->SetWorldRotation(FRotationMatrix::MakeFromZX(axis(blade.z),axis(blade.x)).ToQuat());
+        };
+        stop(0,g.a,g.b,hero,rival);
+        stop(1,g.b,g.a,rival,hero);
         show(guards[0],g.a,g.b,hero,rival);
         show(guards[1],g.b,g.a,rival,hero);
     }
@@ -271,6 +376,11 @@ struct ImpactCadence {
         }
         for(auto& w:wind)w.age+=dt;
         for(int i=0;i<2;++i){
+            auto& club=checks[i];
+            if(club.swing){
+                club.dt=dt;club.age+=dt;
+                if(!club.active(g,i?g.b:g.a,i?g.a:g.b))club={};
+            }
             auto& r=guards[i];
             if(!r.serial)continue;
             r.dt=dt;r.age+=dt;
@@ -292,6 +402,7 @@ struct ImpactCadence {
             if(p.serial&&measured.valid()){
                 wind[hurt?1:0].begin(actor,hurt?other:hero,p,selected==1);
                 guards[hurt?1:0].begin(g,actor,victim,p,measured,dt);
+                checks[hurt?1:0].begin(g,actor,victim,measured,dt);
             }
             const float strength=cap((p.force+.14f*p.parry+.18f*p.breaks())*(1-.4f*p.slide));
             if(strength<=strongest)continue;

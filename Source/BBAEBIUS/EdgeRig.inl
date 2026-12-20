@@ -371,25 +371,27 @@ struct FFallingWeapon {
             return Live.sample(Action,Tick,Sample,Dt,Hit);
         };
         const bool AtPost=G.trainingPell && &Victim==&G.b;
+        const FName MainHand=Owner.leftGrip?TEXT("hand_l"):TEXT("hand_r");
+        const FName FreeHand=Owner.leftGrip?TEXT("hand_r"):TEXT("hand_l");
         if(!Action.active||!G.field||G.phase!=Sand::Fight||!Sand::MeasuredStrike::swinging(Owner,Victim)||
            Cast.Fallen||Cast.Kit!=Owner.school||Other.Kit!=Victim.school||
            (Cast.Equipment&8)||(Other.Equipment&8)||!Cast.Skin||!Cast.Pose||!Other.Skin||
            !Cast.Sword||!Cast.Sword->IsVisible()||Cast.Sword->GetAttachParent()!=Cast.Skin||
            Cast.Skin->GetOwner()->IsHidden()||(!AtPost&&Other.Skin->GetOwner()->IsHidden())||
-           Cast.Sword->GetAttachSocketName()!=TEXT("hand_r")||!Cast.Skin->DoesSocketExist(TEXT("hand_r"))||
-           Cast.Skin->IsBoneHiddenByName(TEXT("upperarm_r"))||
-           Cast.Skin->IsBoneHiddenByName(TEXT("lowerarm_r"))||
-           Cast.Skin->IsBoneHiddenByName(TEXT("hand_r"))||
-           (!Owner.severed&&!Cast.Skin->DoesSocketExist(TEXT("hand_l"))))return Skip();
+           !Owner.armed()||Owner.passing||Cast.Sword->GetAttachSocketName()!=MainHand||
+           !Cast.Skin->DoesSocketExist(MainHand)||Cast.Skin->IsBoneHiddenByName(MainHand)||
+           Cast.Skin->IsBoneHiddenByName(Owner.leftGrip?TEXT("upperarm_l"):TEXT("upperarm_r"))||
+           Cast.Skin->IsBoneHiddenByName(Owner.leftGrip?TEXT("lowerarm_l"):TEXT("lowerarm_r"))||
+           (!Owner.lostArm(Owner.leftGrip)&&!Cast.Skin->DoesSocketExist(FreeHand)))return Skip();
         auto* EdgeMesh=Sand::MeasuredStrike::attachedEdge(Cast.Sword,Cast.WeaponView.GripPart(),Owner.gear.weaponBroken);
         if(!EdgeMesh)return Skip();
         Sample.remaining=Owner.swing;
         Sample.motion=Sand::BladeMount::motion(Owner,Cast.Style,Cast.Pose->Cue);
         Sample.ground=GroundZ;
-        const auto Hand=Cast.Skin->GetSocketTransform(TEXT("hand_r"));
+        const auto Hand=Cast.Skin->GetSocketTransform(MainHand);
         const auto Pivot=Point(Cast.Sword->GetComponentLocation());
-        const auto Palm=Point(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(false))));
-        const auto Off=Owner.severed?Sand::V{}:Point(Cast.Skin->GetSocketLocation(TEXT("hand_l")));
+        const auto Palm=Point(Hand.TransformPosition(WorldPoint(Sand::CourtAct::palm(Owner.leftGrip))));
+        const auto Off=Owner.lostArm(Owner.leftGrip)?Sand::V{}:Point(Cast.Skin->GetSocketLocation(FreeHand));
         const auto Grip=FitHeldBlade(Owner,Sample.motion,
             Sand::BladeMount::mace(Cast.Equipment,Cast.Style),Pivot,Off,Cast.Skin);
         // Reject an old attachment or a skipped pose instead of fabricating
@@ -419,6 +421,15 @@ struct FFallingWeapon {
         Action.slide=Owner.sliding();
         Action.air=Owner.posture.airborne();
         Action.thrust=Sample.motion.line==Sand::AttackMotion::Line::Point;
+#if !UE_BUILD_SHIPPING
+        if(AtPost&&G.trainingRack&&Action.thrust&&Sample.remaining<.54f&&Sample.remaining>.25f&&
+           FParse::Param(FCommandLine::Get(),TEXT("ArenaRackTest"))){
+            const auto& PointLine=Sample.frame.rig.blade;
+            const auto From=PointLine.a-Victim.p,To=PointLine.b-Victim.p;
+            UE_LOG(LogTemp,Display,TEXT("RACK_POINT left=%.3f dist=%.2f a=(%.3f %.3f %.3f) b=(%.3f %.3f %.3f)"),
+                Sample.remaining,G.distance(),From.x,From.y,From.z,To.x,To.y,To.z);
+        }
+#endif
         return Live.sample(Action,Tick,Sample,Dt,Hit);
     }
 

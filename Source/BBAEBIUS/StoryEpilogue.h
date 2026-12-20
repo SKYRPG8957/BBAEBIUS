@@ -102,12 +102,12 @@ struct StoryEpilogue {
             // No second chest impulse, no animation after the bodies settle.
             for(int i:{-1,1}){
                 const bool left=i<0,near=i*sign>0;
-                if(!left||!f.severed){
+                if(!f.lostArm(!left)){
                     V drop=right*(i*(near?.085f:.15f))-Up*(near?.48f:.24f);
                     apply(left?"lowerarm_l":"lowerarm_r",
                           (drop-line*(near?.11f:.26f))*gain);
                 }
-                if(f.bothLegsLost||(left&&f.legLost)||(f.ankle&&left!=f.rightFoot))continue;
+                if(f.lostLeg(!left)||(f.ankle&&left!=f.rightFoot))continue;
                 const V fold=line*(near?-.31f:.09f)+right*(i*(near?.21f:.09f));
                 apply(left?"calf_l":"calf_r",(fold-Up*(near?.06f:.16f))*gain);
             }

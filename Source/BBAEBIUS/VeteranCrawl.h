@@ -17,8 +17,9 @@ public:
 		static Input from(const Fighter& f,const Fighter& enemy,bool armed,bool shieldHeld) {
 			Input in;
 			in.left.hand=in.left.palm=!f.severed;
-			in.left.knee=in.left.sole=!(f.legLost || f.bothLegsLost);
-			in.right.knee=in.right.sole=!f.bothLegsLost;
+			in.right.hand=in.right.palm=!f.rightArmLost;
+			in.left.knee=in.left.sole=!f.lostLeg(false);
+			in.right.knee=in.right.sole=!f.lostLeg(true);
 			if(f.ankle) (f.rightFoot?in.right:in.left).sole=false;
 			in.opponent=enemy.p-f.p;
 			in.opponent.z=0;
@@ -27,7 +28,7 @@ public:
 			in.skill=f.skill; in.stamina=cap(f.breath*.01f); in.guard=cap(f.guard*.01f);
 			in.eligible=f.prone() && f.grounded && f.freeToAct() && !f.mounted && !f.root &&
 			            !f.headLost && f.trauma.ending==Condition::Active && enemy.hp>0;
-			in.blade=armed; in.shield=shieldHeld;
+			in.blade=armed&&f.armed(); in.shield=shieldHeld&&!f.slung();
 			in.ready=!f.cool && !f.held;
 			in.opening=enemy.swing>0 && enemy.swing<=.38f;
 			return in;

@@ -143,7 +143,7 @@ struct Session {
         if(!hosting){
             if(room.stage==Stage::Playing&&haveFrame){
                 inputWait+=seconds;
-                if(inputWait>=Step-.0001f||controls.keys!=lastKeys){
+                if(inputWait>=Step-.0001f||controls.keys!=lastKeys||controls.returnOf){
                     Byte p[Wire::InputBytes];Wire::writeInput(p,controls,room.round);
                     if(!links[0].send(Op::Input,p,Wire::InputBytes))failed=Fault::Overload;
                     inputWait=0;lastKeys=controls.keys;
@@ -238,14 +238,14 @@ private:
             age=0;fresh=true;
             if(in.cancel){current=in;count=0;return;}
             Input& last=count?edges[count-1]:current;
-            if(in.keys==last.keys||count==8)last=in;
+            if((in.keys==last.keys&&in.returnOf==last.returnOf)||count==8)last=in;
             else edges[count++]=in;
         }
         void expire(float dt){
             // A just-received control is fresh even if loading the previous
             // render frame took longer than the input lease.
             if(fresh){fresh=false;return;}
-            if((age+=dt)>.55f){current.keys=0;current.freeLook=false;current.cancel=true;current.line=BladeLine::Free;count=0;}
+            if((age+=dt)>.55f){current.keys=0;current.freeLook=false;current.cancel=true;current.returnOf=0;current.line=BladeLine::Free;count=0;}
         }
         Input next(){
             if(count){

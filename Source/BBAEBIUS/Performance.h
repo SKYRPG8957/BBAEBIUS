@@ -236,7 +236,7 @@ struct AttackMotion {
            f.school==School::Slinger||action==Net)return m;
         // A settled veteran can still strike with the weapon hand. Never
         // use freeToAct here: an active swing itself makes it false.
-        if(action==Bash&&!f.canBlock())return m;
+        if((action==Bash&&!f.canBlock())||(action!=Bash&&!f.armed())||f.passing)return m;
         const bool crawl=f.prone();
         if(crawl&&(!f.crawling()||f.knock||f.stun||f.broken||f.mounted||f.move==Trip))return m;
         const bool pole=f.school==School::Hoplomachus||f.school==School::Retiarius;
@@ -306,7 +306,7 @@ struct AttackMotion {
             pitch=thrust?.035f*arc*arc+.3f*kick:.045f*arc;
             m.weight*=.55f;
         }
-        const float idleYaw=pole?.3805f:.3912f,idlePitch=crawl?.055f:(pole?.4192f:-.4975f);
+        const float idleYaw=pole?.3805f:f.leftGrip?-.3912f:.3912f,idlePitch=crawl?.055f:(pole?.4192f:-.4975f);
         yaw=idleYaw+(yaw-idleYaw)*fade;
         pitch=idlePitch+(pitch-idlePitch)*fade;
         // Wind the haft over the right shoulder. Taper back into the
@@ -317,11 +317,18 @@ struct AttackMotion {
             const float set=ease(seconds/Fighter::MaceLift);
             const float before=ease((-t-.138f)/(Fighter::MaceFall-.138f));
             m.draw=set*before;
-            yaw+=(.3912f-.43f*set-yaw)*before;
+            yaw+=((.3912f-.43f*set)*(f.leftGrip?-1.f:1.f)-yaw)*before;
             pitch+=(.253f+2.30f*set-pitch)*before;
         }
         m.axis=(forward*cosf(yaw)+side*sinf(yaw))*cosf(pitch)+Up*sinf(pitch);
-        if(m.draw>0)m.axis=(m.axis+side*(.135f*m.draw)).unit();
+        if(m.draw>0)m.axis=(m.axis+side*((f.leftGrip?-.135f:.135f)*m.draw)).unit();
+        // The first pose of the return is the last evaluated exit. Finish
+        // turning the wrist before the second edge enters its live window.
+        if(f.riposte&&!f.weapon&&t<-m.lead&&f.returnRay.len()>.99f){
+            const V exit=forward*f.returnRay.x+side*f.returnRay.y+Up*f.returnRay.z;
+            const float turn=ease((t+wind)/fmaxf(.001f,wind-m.lead));
+            m.axis=(exit*(1-turn)+m.axis*turn).unit();
+        }
         // Work on the outgoing pose only, after the authored blade arc.
         // A held direction has no running swing and owns its own clock.
         if(!crawl&&!f.mounted&&!f.hop&&f.swing>0&&f.swing<ReturnSpan){
@@ -377,6 +384,35 @@ struct WristStop {
     }
 };
 
+// The captured lunge reaches extension before the pole's damage window.
+// Guide the actual grip from a chambered, bent elbow through that window,
+// then release it to the captured recovery. Coordinates are rig centimetres.
+// This uses only the attacker's clock and posture, never the target.
+struct SpearReach {
+    V wrist{};
+    float weight=0;
+    static SpearReach read(const Fighter& f,AttackMotion::Line line,float kick){
+        if(line!=AttackMotion::Line::Point||!f.armed()||f.hp<=0||f.headLost||
+           f.gear.weaponBroken||f.weapon||f.mounted||f.prone()||f.hop||f.dodge||
+           f.stun||f.knock||f.trauma.falling()||f.throwing!=Throw::None||
+           (f.school!=School::Hoplomachus&&f.school!=School::Retiarius))return {};
+        const auto& stance=f.posture.pose;
+        const float upright=1-cap(stance.duck+stance.slide+stance.jump+stance.land);
+        if(!upright||(!f.held&&!(f.swing>0&&f.wind>0&&f.move==Thrust)))return {};
+        const auto ease=[](float x){x=cap(x);return x*x*(3-2*x);};
+        const float t=f.held?-1.f:AttackMotion::ContactAt-f.swing;
+        const float release=f.held?0:ease((t+f.wind)/fminf(.15f,.63f*f.wind));
+        const float hold=release+(1-release)*ease(f.chamber);
+        const float drive=ease((t+.085f)/.124f);
+        const float withdraw=ease((t-.042f)/.202f);
+        const float effort=drive*(1-withdraw);
+        const float fatigue=cap(.56f*f.exhaustion()+.44f*f.trauma.grip);
+        const V rear{5,31,116},out{69-9*fatigue,16,124-4*fatigue};
+        const V grip=mix(rear,out,effort)+V{20,1,-9}*withdraw-V{8,0,3}*cap(kick);
+        return {grip,upright*hold*(1-ease((t-.128f)/.151f))};
+    }
+};
+
 struct PerformanceCue {
     int clip=-1;
     float phase=0,weight=0;
@@ -392,6 +428,7 @@ struct PerformanceCue {
     V maceAxis{};
     float maceDraw=0;
     WristStop stop{};
+    SpearReach spear{};
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}
@@ -500,12 +537,14 @@ struct PerformanceCue {
                 cue.poseScale=1/retain;
             }
             cue.attack=swing.line;cue.kick=cap(pulse);
+            if(!slide)cue.spear=SpearReach::read(f,swing.line,pulse);
             if(AttackMotion::maceOverhead(f)&&!slide){
                 cue.maceDraw=swing.draw;
                 const V facing=V{f.face.x,f.face.y,0}.unit();
                 cue.maceAxis={dot(swing.axis,facing),dot(swing.axis,facing.right()),swing.axis.z};
             }
-            cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
+            cue.weak=cap(.69f*(f.leftGrip?f.injury[Arm]:f.rightArmInjury)+.31f*f.trauma.grip);
+            if(f.leftGrip&&(cue.clip==10||cue.clip==11))cue.clip=21-cue.clip;
             cue.lostShieldArm=f.severed;
             // Breakage frees the arm. Only limb loss suppresses its capture.
             cue.shield=f.hasShield();
@@ -520,7 +559,7 @@ struct PerformanceCue {
         PerformanceCue cue{id,cycle,limp?.82f:f.speed<1.6f?.84f:f.speed>=3.6f?.78f:.33f,true};
         cue.running=jog*jog*(3-2*jog);
         cue.mass=f.school==School::Hoplomachus||f.school==School::Retiarius?.94f:f.weapon?.76f:.30f;
-        cue.weak=cap(.69f*f.rightArmInjury+.31f*f.trauma.grip);
+        cue.weak=cap(.69f*(f.leftGrip?f.injury[Arm]:f.rightArmInjury)+.31f*f.trauma.grip);
         cue.shield=f.hasShield();
         return cue;
     }

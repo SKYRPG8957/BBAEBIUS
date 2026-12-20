@@ -968,6 +968,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::GripAim WeaponHand,ShieldHand;
     Sand::WristStop GuardPlane;
     Sand::MaceReach Haul;
+    Sand::SpearReach Spear;
     // Multiple evaluations in one update read the same prior rotation.
     // A missing grip or hitch breaks the history. 30 rad/s allows just
     // over the measured 26 deg guard transition in one 60 Hz frame.
@@ -993,6 +994,8 @@ struct FCastProxy final : FAnimInstanceProxy {
     UAnimSequence* B=nullptr;
     UAnimSequence* GuardTake=nullptr;
     Sand::GuardStride ShieldStep;
+    Sand::LastBlow::Gesture Coda;
+    Sand::GripRelay Relay;
     float Oath=0,SealHand=0,SealLift=0;
     float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
@@ -1000,7 +1003,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
         const auto PriorShield=ShieldHand;
-        WeaponHand={};ShieldHand={};Haul={};GuardPlane={};
+        WeaponHand={};ShieldHand={};Haul={};Spear={};GuardPlane={};
         WeaponHistory.Begin(Dt);ShieldHistory.Begin(Dt);
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
@@ -1013,6 +1016,9 @@ struct FCastProxy final : FAnimInstanceProxy {
             A=B=nullptr;Hurt.clear();Steps={};return;
         }
         Body=State->Body;
+        Coda=State->Coda;
+        if(Relay.left!=State->Relay.left||State->Relay.moving)WeaponHistory=ShieldHistory={};
+        Relay=State->Relay;
         Rein=State->Rein;
         Treads=State->Drive.mounted?State->Stirrups.Read(State->GetSkelMeshComponent()):FTreadPose{};
         Treads.Adjustable=State->Stirrups.Adjustable;
@@ -1086,6 +1092,7 @@ struct FCastProxy final : FAnimInstanceProxy {
            Skin->GetSkeletalMeshAsset()->GetRefSkeleton().GetNum()!=65)return;
         // A standing chest hit still carries the board. Preserve the hurt
         // take and both wrists. The struck shield arm keeps its own recoil.
+        if(Relay.moving)return;
         const bool ElbowOnly=Body.reaction.active||Hurt.entering||Hurt.leaving||State->Current==Sand::HurtBlend::Hurt;
         if(ElbowOnly&&(Cue.recovery()||Cue.gesture()||Cue.crawlStrike||Cue.lostShieldArm||
            (Body.reaction.arm&&Body.reaction.side==0)))return;
@@ -1095,17 +1102,19 @@ struct FCastProxy final : FAnimInstanceProxy {
         for(const USceneComponent* Item:Skin->GetAttachChildren()){
             if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||!Item->IsUsingAbsoluteRotation())continue;
             const FName Socket=Item->GetAttachSocketName();
-            const bool Left=Socket==TEXT("hand_l");
-            if((!Left&&(ElbowOnly||Socket!=TEXT("hand_r")))||
+            const bool OnLeft=Socket==TEXT("hand_l");
+            const bool Left=OnLeft&&!Relay.left;
+            if((!Left&&(ElbowOnly||Socket!=(Relay.left?TEXT("hand_l"):TEXT("hand_r"))))||
                !Item->ComponentHasTag(Left?TEXT("ArenaShieldGrip"):TEXT("ArenaWeaponGrip"))||
-               (Left&&(!Body.shieldArm||Body.release>.001f))||SupportPose.side[Left?0:1].reach>.001f||
-               Skin->IsBoneHiddenByName(Socket)||Skin->IsBoneHiddenByName(Left?TEXT("lowerarm_l"):TEXT("lowerarm_r"))||
-               Skin->IsBoneHiddenByName(Left?TEXT("upperarm_l"):TEXT("upperarm_r")))continue;
+               (Left&&(!Body.shieldArm||Body.release>.001f))||SupportPose.side[OnLeft?0:1].reach>.001f||
+               Skin->IsBoneHiddenByName(Socket)||Skin->IsBoneHiddenByName(OnLeft?TEXT("lowerarm_l"):TEXT("lowerarm_r"))||
+               Skin->IsBoneHiddenByName(OnLeft?TEXT("upperarm_l"):TEXT("upperarm_r")))continue;
             const auto Along=Left?-Item->GetRightVector():Item->GetUpVector();
             const auto Axis=Skin->GetComponentTransform().InverseTransformVectorNoScale(Along);
             if(ElbowOnly)ShieldHand.offset=Point(Item->GetRelativeLocation());
             else (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
                 Left,Cue,State->Current,State->Previous,State->Mix,State->Stride);
+            if(!Left&&WeaponHand.cutting)Spear=Cue.spear;
             if(!Left&&WeaponHand.cutting&&Cue.maceAxis.len()>.99f){
                 // This frame's authored direction prevents a one-tick wrist
                 // lag. Never read or write the scene from the pose worker.
@@ -1561,6 +1570,41 @@ struct FCastProxy final : FAnimInstanceProxy {
         Local(14)=Lower.GetRelativeTransform(Upper);
         Local(15)=Hand.GetRelativeTransform(Lower);
     }
+    // Retarget the live upper-body take to the receiving arm. Work on
+    // component-space targets, leaving leg motion and root translation alone.
+    void RelayHands(FPoseContext& Out)const{
+        if((!Relay.left&&!Relay.moving)||Out.Pose.GetNumBones()!=65)return;
+        auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
+        const auto Chest=Bone(2)*Bone(1)*Bone(0);
+        auto Parent=[&](int I){return Bone(I+1)*Bone(I)*Bone(I-1)*Chest;};
+        const FTransform Right=Bone(8)*Parent(6),Left=Bone(15)*Parent(13);
+        auto Mirror=[](FVector P){return FVector(P.X,-P.Y,P.Z);};
+        auto MirrorRotation=[](FQuat Q){return FQuat(-Q.X,Q.Y,-Q.Z,Q.W);};
+        for(int I:{6,13}){
+            const bool IsLeft=I==13;
+            const auto& Hand=IsLeft?Left:Right;
+            const auto& Opposite=IsLeft?Right:Left;
+            FVector End=Relay.left?Mirror(Opposite.GetLocation()):Hand.GetLocation();
+            FQuat Facing=Relay.left?MirrorRotation(Opposite.GetRotation()):Hand.GetRotation();
+            if(Relay.moving){
+                const double Side=IsLeft?-1.:1.;
+                const auto Target=Relay.palm(IsLeft);
+                const FVector Grip(Target.x,Target.y,Target.z);
+                const FVector Shaft(Relay.axis.x,Relay.axis.y,Relay.axis.z);
+                const FQuat Closed=FRotationMatrix::MakeFromXZ(Shaft,FVector(.82,-Side*.49,-.25)).ToQuat();
+                // The two hand bones carry opposite Y offsets. Rotate the
+                // offset too, so both palm centres meet the same moving haft.
+                const FVector Palm(1.3,-Side*4.4,-7.3);
+                End=FMath::Lerp(End,Grip-Closed.RotateVector(Palm),double(Relay.meet));
+                Facing=FQuat::Slerp(Facing,Closed,Relay.meet).GetNormalized();
+            }
+            const float Weight=Relay.left?1.f:Relay.meet;
+            if(Weight<=.001f)continue;
+            // End is already blended. Preserve wrist rotation after IK.
+            Reach(Out,I,End,1,IsLeft?-1.f:1.f);
+            Bone(I+2).SetRotation((Parent(I).GetRotation().Inverse()*Facing).GetNormalized());
+        }
+    }
     virtual bool Evaluate(FPoseContext& Out) override{
         if(Branch!=INDEX_NONE){
             Out.ResetToRefPose();
@@ -1574,9 +1618,9 @@ struct FCastProxy final : FAnimInstanceProxy {
                 Out.Pose[FCompactPoseBoneIndex(Branch-1)]=FTransform::Identity;
                 Out.Pose[FCompactPoseBoneIndex(Branch-2)]=FTransform::Identity;
             }
-            if(Branch==4||Branch==13){
+            if(Branch==4||Branch==6||Branch==13){
                 Out.Pose[FCompactPoseBoneIndex(2)]=FTransform::Identity;
-                Out.Pose[FCompactPoseBoneIndex(Branch==4?3:12)]=FTransform::Identity;
+                Out.Pose[FCompactPoseBoneIndex(Branch-1)]=FTransform::Identity;
             }
             Out.Pose[FCompactPoseBoneIndex(Branch)]=FTransform(FQuat::Identity,FVector::ZeroVector,FVector(10000));
             return true;
@@ -1850,20 +1894,39 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bone(8).SetRotation(FQuat::Slerp(Bone(8).GetRotation(),Arm.GetRotation().Inverse()*Grip,
                 double(SealHand)).GetNormalized());
         }
+        // The killing take already supplied the swing. Lead the retreat with
+        // the shoulder, delay the head, then guide the hand before grip IK.
+        if((Coda.gaze>0||Coda.bow>0||Coda.reach>0)&&Out.Pose.GetNumBones()==65){
+            auto TiltBone=[&](int Id,float Pitch,float Yaw){
+                auto& Local=Out.Pose[FCompactPoseBoneIndex(Id)];
+                const FQuat Delta=FQuat(FVector::UpVector,Yaw)*FQuat(FVector::RightVector,Pitch);
+                Local.SetRotation((Delta*Local.GetRotation()).GetNormalized());
+            };
+            TiltBone(2,Coda.bow,Coda.turn);
+            TiltBone(3,Coda.gaze*.64f,Coda.look*.61f-Coda.turn*.42f);
+            TiltBone(4,Coda.gaze*.36f,Coda.look*.39f-Coda.turn*.31f);
+            Reach(Out,6,FVector(Coda.wrist.x,Coda.wrist.y,Coda.wrist.z),Coda.reach,1);
+        }
         RaiseMace(Out);
+        if(Spear.weight>0&&Coda.reach<=0){
+            const auto& P=Spear.wrist;
+            Reach(Out,6,FVector(P.x,P.y,P.z),Spear.weight,1);
+        }
+        RelayHands(Out);
+        const int MainArm=Relay.left?13:6;
         if(WeaponHand.offset.len()>7&&GuardPlane.outward.x<-.25f&&Out.Pose.GetNumBones()==65){
             // Retract the real wrist with two-bone IK. Neither the attachment
             // offset nor the edge is teleported through the other actor.
             auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
-            const auto Parent=Bone(5)*Bone(2)*Bone(1)*Bone(0);
-            const auto Hand=Bone(8)*Bone(7)*Bone(6)*Parent;
+            const auto Parent=Bone(MainArm-1)*Bone(2)*Bone(1)*Bone(0);
+            const auto Hand=Bone(MainArm+2)*Bone(MainArm+1)*Bone(MainArm)*Parent;
             const auto& O=WeaponHand.offset;
             const auto P=Hand.TransformPosition(FVector(O.x,O.y,O.z));
             const auto Shift=GuardPlane.correction({float(P.X),float(P.Y),float(P.Z)});
-            if(Shift.len()>.03f)RecoilChain(Out,6,Parent,Parent,1,nullptr,.12f,Shift);
+            if(Shift.len()>.03f)RecoilChain(Out,MainArm,Parent,Parent,Relay.left?0:1,nullptr,.12f,Shift);
         }
-        SeatGrip(Out,6,WeaponHand,WeaponHistory);
-        SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
+        SeatGrip(Out,MainArm,WeaponHand,WeaponHistory);
+        if(!Relay.left)SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
         return true;
     }
 };

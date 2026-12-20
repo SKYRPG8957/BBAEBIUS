@@ -6,8 +6,8 @@
 // A missing sample is a cut in the trajectory, never a sweep from the origin.
 namespace Sand {
 struct FootTrip {
-    static constexpr int Actors=10, Parts=4, Count=Actors*Parts;
-    enum Part { ShieldArm, LeftLeg, RightLeg, Skull };
+    static constexpr int Actors=10, Parts=5, Count=Actors*Parts;
+    enum Part { ShieldArm, LeftLeg, RightLeg, Skull, WeaponArm };
     enum class Reaction { None, Brush, Stumble, Fall };
     struct Piece {
         unsigned id=0;
@@ -40,8 +40,9 @@ struct FootTrip {
     static bool present(const Fighter& f,int part){
         switch(part){
             case ShieldArm:return f.severed;
-            case LeftLeg:return f.legLost||(f.ankle&&!f.rightFoot);
-            case RightLeg:return f.bothLegsLost||(f.ankle&&f.rightFoot);
+            case WeaponArm:return f.rightArmLost;
+            case LeftLeg:return f.lostLeg(false)||(f.ankle&&!f.rightFoot);
+            case RightLeg:return f.lostLeg(true)||(f.ankle&&f.rightFoot);
             case Skull:return f.headLost;
             default:return false;
         }

@@ -366,9 +366,9 @@ public:
         if(!Original||!Original->GetOwner()||!Original->GetWorld()||!Hand.Get()){
             Reset();Model=nullptr;return;
         }
-        if(WeaponId&&(Gear.weaponId!=WeaponId||Gear.bout!=Bout||Kit!=F.school||
+        if(WeaponId&&(Gear.weaponId!=WeaponId||Gear.bout!=Bout||Kit!=F.edgeSchool()||
            ((Active||Serial)&&!Gear.weaponBroken)))Reset();
-        if(!Gear.weaponId||F.school!=Kit||Original->GetAttachParent()!=Hand.Get())return;
+        if(!Gear.weaponId||F.edgeSchool()!=Kit||Original->GetAttachParent()!=Hand.Get())return;
         WeaponId=Gear.weaponId;Bout=Gear.bout;
         if(!Gear.weaponBroken||Bout!=RetiredBout||WeaponId!=RetiredId)RetiredBout=RetiredId=0;
         const float Dt=Original->GetWorld()->GetDeltaSeconds();

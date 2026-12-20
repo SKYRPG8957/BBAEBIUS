@@ -66,6 +66,7 @@ struct FPrivateCast {
     unsigned LoadRevision=0;
     Sand::ImpactRoute::Batch Nearby{};
     Sand::DirectionInput Mouse;
+    Sand::ReturnGesture ReturnInput;
     Sand::DirectionInput::Result Cursor{};
     unsigned Round=0;
     int Blocked=0;
@@ -162,6 +163,7 @@ struct FPrivateCast {
             R.Rival.Skin->GetOwner()->SetActorHiddenInGame(true);
             R.Rival.Skin->SetComponentTickEnabled(false);
         }
+        Mouse.reset();ReturnInput={};Cursor={};
         Blocked=ReadButtons(PC);
     }
     template<class RuntimeType> void End(RuntimeType& R){
@@ -178,7 +180,7 @@ struct FPrivateCast {
         const auto Press=[&](FKey K){return PC->WasInputKeyJustPressed(K);};
         int Keys=ReadButtons(PC);
         const bool Active=R.Lounge.Modal<0&&FApp::HasFocus()&&R.Lounge.Link->Match.room.stage==Sand::Custom::Stage::Playing;
-        if(!Active){Blocked|=Keys;Mouse.reset();Cursor={};return {0,G.yaw,G.elevation,Sand::BladeLine::Free,false,G.firstView,true};}
+        if(!Active){Blocked|=Keys;Mouse.reset();ReturnInput={};Cursor={};return {0,G.yaw,G.elevation,Sand::BladeLine::Free,false,G.firstView,true};}
         Blocked&=Keys;Keys&=~Blocked;
         R.Director.Controls(Press(EKeys::V),(Keys&Sand::Focus)?0:
             int(Press(EKeys::MouseScrollUp))-int(Press(EKeys::MouseScrollDown)));
@@ -189,13 +191,18 @@ struct FPrivateCast {
         const bool Preparing=G.a.held||((Keys&(Sand::Light|Sand::Heavy))&&G.a.cool<=.16f&&!(Keys&Sand::Guard));
         const float Ratio=(Keys&Sand::Focus)?R.Tune.tracking*.01f:1.f;
         Cursor=Mouse.drag(Dt,X*Ratio,Y*Ratio,G.firstView,(Keys&Sand::Focus)!=0,Preparing);
+        const unsigned Recut=ReturnInput.request(G,Keys,Dt,X*Ratio,Y*Ratio,Cursor.capture);
+        if(Preparing&&!G.a.swing&&(G.firstView||(Keys&Sand::Focus)))
+            ReturnInput.draw(G,Mouse.strokeLine());
         if(Cursor.capture||FMath::Abs(X)+FMath::Abs(Y)>.1f)R.Director.Manual=.17f;
         if(!Cursor.capture){
             const float Turn=float(!!(Keys&Sand::TurnRight)-!!(Keys&Sand::TurnLeft));
             G.rotateView(Sand::lookTurn(Look.yaw)+Turn*Dt*2.5f,Look.pitch);
             if(Cursor.recenter&&Other<Count)G.trackEnemy();
         }
-        return {Sand::bodyActive(G.a)?Keys:0,G.yaw,G.elevation,Preparing?Cursor.line:Sand::BladeLine::Free,G.freeLook,G.firstView,false};
+        const auto Line=Recut?Sand::DirectionInput::opposite(G.a.cut):
+            Preparing?Cursor.line:Sand::BladeLine::Free;
+        return {Sand::bodyActive(G.a)?Keys:0,G.yaw,G.elevation,Line,G.freeLook,G.firstView,false,Recut};
     }
     template<class RuntimeType> void Present(RuntimeType& R,float Dt){
         auto& M=R.Lounge.Link->Match;
@@ -236,7 +243,7 @@ struct FPrivateCast {
                 const float Weight=1.f-FMath::Exp(-(I==Self?62.f:30.f)*Dt);
                 Seat.Pose.p=Sand::mix(Old,Current.p,Weight);
             }
-            if(Current.severed&&!Seat.Drop.active&&!Current.gear.shieldBroken)
+            if(Current.severed&&!Current.slung()&&!Seat.Drop.active&&!Current.gear.shieldBroken)
                 Seat.Drop.drop(Seat.Pose,3,Current.push);
             if(Seat.Drop.active)Seat.Drop.step(Dt);
             if(Current.touchSerial!=Seat.Seen){

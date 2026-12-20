@@ -21,8 +21,9 @@ struct SupportInput {
 		in.active = f.hp>0 && !f.headLost && !f.mounted;
 		in.hopping = f.legLost && !f.bothLegsLost && f.hop>0;
 		in.usable[0].palm = !f.severed;
-		if (f.legLost || f.bothLegsLost) in.usable[0].knee = in.usable[0].sole = false;
-		if (f.bothLegsLost) in.usable[1].knee = in.usable[1].sole = false;
+		in.usable[1].palm = !f.rightArmLost;
+		if (f.lostLeg(false)) in.usable[0].knee = in.usable[0].sole = false;
+		if (f.lostLeg(true)) in.usable[1].knee = in.usable[1].sole = false;
 		if (f.ankle) in.usable[f.rightFoot ? 1 : 0].sole = false;
 		return in;
 	}

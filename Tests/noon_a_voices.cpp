@@ -51,7 +51,8 @@ int main(){
     now(Space::Fight);
     Spectacle crowd{};crowd.bout=g.boutId;
     int landed=0;
-    auto poll=[&](){s.audience(crowd,[&](const auto&){++landed;});};
+    bool hold=false;
+    auto poll=[&](){s.audience(crowd,[&](const auto&){++landed;},hold);};
     auto send=[&](R kind){
         unsigned serial=++crowd.sequence;
         crowd.events[serial%Spectacle::History]={serial,g.boutId,kind,0,-1,-1,{},"fallback",1};
@@ -69,7 +70,15 @@ int main(){
     s.voices.stop();g.b.hp=0;s.contact(g);is("");
     g.contacts=0;g.a.breath=12;s.contact(g);is("hero.spent");
     s.voices.stop();s.contact(g);is("");
-    now(Space::Result);send(R::Victory);is("result.victory");
+    // Live audience reactions continue over the killing take, but the
+    // announcer waits, speaks once and never leaks past an interrupted win.
+    now(Space::Result);hold=true;send(R::Victory);is("");
+    send(R::Landing);assert(landed==2);is("");
+    s.begin(g,Space::Result,true,false,100,100);hold=false;poll();is("");
+    now(Space::Result);poll();is("result.victory");
+    s.voices.stop();poll();is("");
+    hold=true;send(R::Victory);is("");assert(s.pendingWinner);
+    now(Space::Lodge);hold=false;poll();is("");assert(!s.pendingWinner);
     Shop::Visit v;now(Space::Lodge);
     v.stage=Shop::Visit::Approach;s.merchant(v);is("shop.greet");
     v.stage=Shop::Visit::Inspect;v.cue=Shop::Visit::Refuse;s.merchant(v);is("shop.insufficient");

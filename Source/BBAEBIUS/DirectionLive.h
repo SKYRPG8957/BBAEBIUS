@@ -2,6 +2,7 @@
 #include "DirectionInput.h"
 #include "Performance.h"
 #include "SteelContact.h"
+#include "ReturnGesture.h"
 #include <cstdint>
 
 namespace Sand {
@@ -9,13 +10,14 @@ namespace Sand {
 // sample, the contacts once per evaluated pose, never once per 90 Hz substep.
 struct DirectionLive {
     DirectionInput mouse;
+    ReturnGesture back;
     DirectionInput::Result cursor{};
     std::uint64_t poseTick=0;
     unsigned bout=0;
     StrikeFeedback::Event response[6]{}; // player, then five opposing slots
 
     void cancel(){
-        mouse.reset();cursor={};++poseTick; // break C09 sample adjacency
+        mouse.reset();cursor={};back={};++poseTick; // break C09 sample adjacency
     }
     bool input(Game& g,int& keys,float dt,float dx,float dy,bool live){
         if(bout!=g.boutId){
@@ -31,6 +33,9 @@ struct DirectionLive {
         for(auto& event:response)event.age+=dt;
         const bool preparing=g.a.held||((keys&(Light|Heavy))&&g.a.cool<=.16f&&!(keys&Guard));
         cursor=mouse.drag(dt,dx,dy,g.firstView,(keys&Focus)!=0,preparing);
+        const bool returning=back.sample(g,keys,dt,dx,dy);
+        if(preparing&&!g.a.swing&&(g.firstView||(keys&Focus)))back.draw(g,mouse.strokeLine());
+        if(returning){cursor.capture=true;cursor.recenter=false;}
         keys&=~Focus;
         if(cursor.recenter)keys|=Focus;
         if(cursor.capture)keys&=~(TurnLeft|TurnRight);

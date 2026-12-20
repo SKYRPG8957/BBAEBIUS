@@ -11,6 +11,10 @@ struct Visit {
     Cue cue=Quiet;
     V position={-3.54f,0,0};
     float yaw=0,pitch=-.115f,pace=0,bob=0;
+    // At the counter F leans over the actual tray. Pan from the pommel
+    // toward the point without turning the player or affecting purchases.
+    float inspectWeight=0,inspectPan=0;
+    float detail()const{return ease(inspectWeight);}
     float age=0,elapsed=0,blend=0,reach=0,push=0,lift=0,denial=0,drawBack=1;
     int held=0,display=0,wanted=0;
     bool sold=false,seen=false,catalog=false;
@@ -300,7 +304,11 @@ struct Visit {
         if(blend<=0)return stand;
         const auto at=View::look({-1.525f-.26f*push,0,1.655f+.12f*push},
                                  {-.25f-.43f*push,0,1.11f+(display==2?.064f:0)*reach});
-        return stand.toward(at,blend);
+        const auto normal=stand.toward(at,blend);
+        if(inspectWeight<=0)return normal;
+        const V eye={-.695f,inspectPan-.075f,1.686f};
+        const V mark={-.216f,inspectPan,1.117f};
+        return normal.toward(View::look(eye,mark),detail());
     }
     V eye()const{return view().eye;}
     V direction()const{return view().forward();}
@@ -356,6 +364,12 @@ struct Visit {
         const bool use=tap&(Shove|ContinueRun|Sand::Light);
         dt=cap(dt,0,.10f);age+=dt;elapsed+=dt;
         denial=fmaxf(0,denial-dt);
+        const bool close=stage==Inspect&&catalog&&hasProduct()&&
+            Armorer::primary(display)&&(keys&Guard)&&!use&&
+            !(tap&(Left|Right|Back|Heavy|Forward|Aim|One|Two|Three))&&!wheel;
+        inspectWeight=cap(inspectWeight+dt*(close?3.35f:-4.6f));
+        if(!inspectWeight)inspectPan=0;
+        if(close&&std::isfinite(dx))inspectPan=cap(inspectPan+.67f*dx,-.435f,.435f);
         if(stage==Explore){
             if(visitRack(g.purse,dt,tap,wheel,use))return false;
             walk(dt,keys,dx,dy);

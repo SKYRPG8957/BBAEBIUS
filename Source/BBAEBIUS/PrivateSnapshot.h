@@ -10,8 +10,8 @@ struct Snapshot {
 private:
     static constexpr int Seats=20;
     static constexpr unsigned SeatsMask=(1u<<Seats)-1u;
-    static constexpr unsigned Magic=0x32535042u; // "BPS2" on the wire
-    static constexpr int HeaderBytes=42,SeatBytes=237;
+    static constexpr unsigned Magic=0x33535042u; // "BPS3" on the wire
+    static constexpr int HeaderBytes=42,SeatBytes=240;
     static_assert(HeaderBytes+Seats*SeatBytes<=Capacity);
     static int length(unsigned mask){
         int size=HeaderBytes;
@@ -145,7 +145,8 @@ private:
             flags(f.block,f.severed,f.headLost,f.legLost,f.bothLegsLost,
                   f.ankle,f.rightFoot,f.grounded,f.mounted,f.finisher,f.bleedRight,
                   f.edgeDriven,f.edgeClosed,e.roll,p.lead,p.landed,p.pose.right,
-                  g.weaponBroken,g.shieldBroken,f.saddleAim.high);
+                  g.weaponBroken,g.shieldBroken,f.saddleAim.high,f.rightArmLost,f.rightLegFirst,
+                  f.leftGrip,f.passing);
             vector(f.p);axis(f.face);axis(f.stride);axis(f.dashDir);axis(f.push);
             fixed(f.speed,2,256,0,65535);
             fixed(f.step,4,256,0,0xffffff00u);
@@ -154,7 +155,15 @@ private:
             unit(f.skill);unit(f.armor);
             fixed(f.power,2,256,0,65535);
             fixed(f.force,1,125,0,250);
-            unit(f.chamber);unit(f.charging);unit(f.armPain);unit(f.fall);
+            // A grip transfer owns the wind-up clock until both hands part.
+            // 0..127 precedes the catch, 128..255 follows it.
+            if(f.passing){
+                unit(f.passPhase);
+                f.passFromLeft=f.leftGrip!=(f.passPhase>=Fighter::Catch);
+                require(f.weapon&&f.school==School::Open&&!f.block&&!f.severed&&!f.rightArmLost);
+            }else unit(f.chamber);
+            require(!f.leftGrip||(f.weapon&&f.school==School::Open&&!f.block));
+            unit(f.charging);unit(f.armPain);unit(f.fall);
             fixed(f.saddleAim.lateral,1,20,127,254);
             id(f.swingSerial);
             for(float* v:{&f.wind,&f.swing,&f.maceHeld,&f.parry,&f.recoil,&f.shieldDelay,
@@ -190,6 +199,14 @@ private:
             // Append, preserving every prior offset. A nearly broken plate
             // must never round up to broken on the remote presentation.
             for(auto& wear:f.armorDamage)wear=static_cast<unsigned char>(number(wear,1));
+            V exit=(f.passing||f.riposte)?f.returnRay:V{};
+            axis(exit);
+            if(src){
+                const float length=exit.len();
+                require(length==0||(length>.99f&&length<1.01f));
+                f.returnRay=exit;
+                f.riposte=!f.passing&&length>0;
+            }
         }
     };
 

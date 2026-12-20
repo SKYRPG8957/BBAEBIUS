@@ -5,8 +5,8 @@ FallStamp fallStamps[6]{}; // Minwoo and the five possible opposing slots.
 
 static bool fallPartPresent(const Fighter& victim,int zone,bool right,bool foot){
     if(zone==Head)return !victim.headLost;
-    if(zone==Arm)return right||!victim.severed;
-    if(zone==Leg)return !victim.bothLegsLost&&(right||!victim.legLost)&&
+    if(zone==Arm)return !victim.lostArm(right);
+    if(zone==Leg)return !victim.lostLeg(right)&&
         !(foot&&victim.ankle&&right==victim.rightFoot);
     return zone==Chest;
 }
@@ -14,7 +14,7 @@ bool fallWindow(const Fighter& source,const Fighter& victim)const{
     const bool pair=(&source==&a && &victim==&b)||(&source==&b && &victim==&a);
     if(!pair||b.slot<0||b.slot>=5||!field||phase!=Fight||source.hp<=0||victim.hp<=0||
        source.swing>0||victim.dodge>.08f||source.mounted||victim.mounted||
-       source.school==School::Slinger)return false;
+       !source.armed()||source.passing||source.school==School::Slinger)return false;
     const auto& body=source.trauma;
     const auto& stamp=fallStamps[&source==&a?0:1+source.slot];
     return body.contact>0&&body.fallTime<=body.contact+.065f&&

@@ -84,7 +84,8 @@ void SpectatorSound(){
             Mixer.play(0,3,.38f*Gain,Pan,1.44f,Distance/343.f,.92f,-1,132);
             Mixer.play(6,3,.25f*Gain,Pan,1.35f,Distance/343.f+.027f,.72f,-1,114);
         }else Mixer.bed.gravel(Gain,0);
-    });
+    },Closing.defer(Duel));
+    Closing.speech(Duel,Track.voices.caption().duration);
 }
 void SceneSound(){
     SyncTrack();
