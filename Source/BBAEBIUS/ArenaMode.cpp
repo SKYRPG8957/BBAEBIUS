@@ -1586,22 +1586,28 @@ struct FArenaRuntime
             }
         };
         int Keys=Dailies.Active()?0:ReadButtons(PC);
-        // Handle the two title pages before the legacy keyboard-only verification route.
+        // Handle the title pages before the legacy keyboard-only verification route.
         using Start=Folio::StartBook;
         const bool UserTitle=Title&&!Paused&&!Confirm&&!Help&&!Verify&&!InputTest&&!TeamTest&&
             !Reel&&!Meter.Run&&Probe.Frame<0&&!Dailies.Active()&&!Practice.Reviewing;
         bool Learn=Press(EKeys::Five);
         if(UserTitle){
-            StartMenu.point(Lounge.MouseX,Lounge.MouseY,CanContinue);
+            StartMenu.point(Lounge.MouseX,Lounge.MouseY,CanContinue,PC->WasInputKeyJustPressed(EKeys::LeftMouseButton));
             if(Press(EKeys::Down)||Press(EKeys::Up)||Press(EKeys::Right)||Press(EKeys::Left))
                 StartMenu.move(Press(EKeys::Down)||Press(EKeys::Right)?1:-1,CanContinue);
             auto Chosen=StartMenu.action(PC->WasInputKeyJustPressed(EKeys::LeftMouseButton),PC->WasInputKeyJustPressed(EKeys::Enter),CanContinue);
-            if((StartMenu.open||StartMenu.loading)&&(PC->WasInputKeyJustPressed(EKeys::Escape)||Press(EKeys::BackSpace)))Chosen=Start::Back;
-            if(Press(EKeys::One)&&StartMenu.open)Chosen=Start::Story;
-            if(Press(EKeys::Two))Chosen=Start::Infinite;
-            if(Press(EKeys::Three))Chosen=Start::Classic;
+            if((StartMenu.open||StartMenu.loading||StartMenu.choosing)&&(PC->WasInputKeyJustPressed(EKeys::Escape)||Press(EKeys::BackSpace)))Chosen=Start::Back;
+            if(StartMenu.choosing){
+                if(Press(EKeys::One))Chosen=Start::Easy;
+                if(Press(EKeys::Two))Chosen=Start::Normal;
+                if(Press(EKeys::Three))Chosen=Start::Hard;
+            }else if(!StartMenu.loading){
+                if(Press(EKeys::One)&&StartMenu.open)Chosen=Start::Story;
+                if(Press(EKeys::Two))Chosen=Start::Infinite;
+                if(Press(EKeys::Three))Chosen=Start::Classic;
+            }
             if(Chosen!=Start::Nothing)BlockedButtons=Keys;
-            if(Chosen==Start::NewRun||Chosen==Start::Back){StartMenu.flip(Chosen==Start::NewRun);return;}
+            if(Chosen==Start::NewRun||Chosen==Start::Back){StartMenu.flip(Chosen==Start::NewRun||StartMenu.choosing);return;}
             if(Chosen==Start::ContinueSave&&CanContinue){
                 if(Journal.Has(0)&&Journal.Has(1)){
                     StartMenu.flip(false);StartMenu.loading=true;StartMenu.selected=Journal.Latest();
@@ -1613,7 +1619,11 @@ struct FArenaRuntime
             }
             if(Chosen==Start::Multiplayer){OpenRoom=true;return;}
             if(Chosen==Start::Training)Learn=true;
-            if(Chosen==Start::Story){
+            if(Chosen==Start::Story){StartMenu.pickDifficulty();return;}
+            if(Chosen>=Start::Easy&&Chosen<=Start::Hard){
+                Duel.difficulty=Chosen==Start::Hard?Sand::StoryDifficulty::Hard:
+                    Chosen==Start::Easy?Sand::StoryDifficulty::Easy:Sand::StoryDifficulty::Normal;
+                StartMenu.flip(false);
                 Duel.selectSeries(Sand::Series::Story);
                 Practice.Start(*this,Keys,true);
                 return;
@@ -1727,7 +1737,7 @@ struct FArenaRuntime
                 if(Press(EKeys::Two))Duel.selectSeries(Sand::Series::Infinite);
                 if(Press(EKeys::Three))Duel.selectSeries(Sand::Series::Classic);
             }
-            if(Title && !Confirm && !Help && Press(EKeys::Tab)){
+            if(Title && !UserTitle && !Confirm && !Help && Press(EKeys::Tab)){
                 Duel.veteran=!Duel.veteran;Duel.restart();Transition=true;
             }
             if(Press(EKeys::M))SoundToggle();
@@ -2726,6 +2736,9 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // Do not feed the visible guard rebound back through either melee sweep.
     Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
     if(Runtime->Dailies.Active()){
+#if !UE_BUILD_SHIPPING
+        Runtime->Dailies.ObserveGrip(Hero,Game);
+#endif
         Runtime->Dailies.Clearance[0]=FArenaTake::Gap(Hero,Rival,Game.a,Game.b);
         Runtime->Dailies.Clearance[1]=FArenaTake::Gap(Rival,Hero,Game.b,Game.a);
     }

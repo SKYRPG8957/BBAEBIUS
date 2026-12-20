@@ -89,7 +89,7 @@ struct DirectionLive {
             Fighter& f=index?game.b:game.a;
             Fighter& t=index?game.a:game.b;
             if(h.owner!=id(game,f)||h.victim!=id(game,t)||
-               !game.measuredHit(f,t,h.bout,h.swing,h.touch))continue;
+               !game.measuredHit(f,t,h.bout,h.swing,h.touch,h.haft&&f.intactPole()))continue;
             accepted|=1u<<index;
             // Game::resolveMelee owns the sound and damage. C07 supplies
             // the wrist impulse and a tiny translation, never another hit.

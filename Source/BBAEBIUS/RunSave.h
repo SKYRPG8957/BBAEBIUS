@@ -12,12 +12,13 @@ namespace Sand {
 struct RunSave {
     using Bytes=std::vector<std::uint8_t>;
     using Visit=Shop::Visit;
-    static constexpr unsigned Version=1,MaxBytes=256*1024;
+    static constexpr unsigned Version=2,MaxBytes=256*1024;
     struct Info {
         std::uint64_t sequence=0;
         Series series=Series::Story;
         int level=0,gold=0;
         bool room=false;
+        StoryDifficulty difficulty=StoryDifficulty::Normal;
     };
 
     template<bool Reading> struct Archive {
@@ -27,6 +28,7 @@ struct RunSave {
         bool ok=true;
 
         // Fixed-width, little-endian scalars. Range check before enum conversion.
+        static constexpr StoryDifficulty last(StoryDifficulty){return StoryDifficulty::Hard;}
         static constexpr Series last(Series){return Series::Infinite;}
         static constexpr School last(School){return School::Slinger;}
         static constexpr Venue last(Venue){return Venue::Bridge;}
@@ -103,6 +105,8 @@ struct RunSave {
         return true;
     }
     static bool valid(const Game& g,const Visit& v){
+        if(g.difficulty>StoryDifficulty::Hard||g.practice.links<0||g.practice.links>2||
+           g.practice.linkUntil<0||g.practice.resetUntil<0)return false;
         if(!g.boutId||g.boutId>=0xfffffff0u||g.level<1||g.level>100000000||
            g.trainingPell||g.trainingRack||g.scriptedOpponent||g.a.hp<=0||!RunFields::sane(g)||
            (g.phase!=Fight&&g.phase!=Reward)||g.climate.sky<0||g.climate.sky>Climate::Winter||
@@ -138,13 +142,17 @@ struct RunSave {
         Archive<false> writer{&out};
         writer(serial,g);
         if(g.phase==Reward)writer(v);
+        // Append after the optional shop. The original fight and shop layouts
+        // stay byte-for-byte readable, including in-progress 1.1.4 saves.
+        auto& p=g.practice;
+        writer(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
         if(!writer.ok||out.size()+4>MaxBytes)return {};
         auto hash=digest(out.data(),out.size());
         writer(hash);
         return out;
     }
     static bool decode(const std::uint8_t* data,std::size_t size,Game& game,Visit& visit,Info& info){
-        if(!data||size<18||size>MaxBytes||std::memcmp(data,"BBRS",4)||data[4]!=Version)return false;
+        if(!data||size<18||size>MaxBytes||std::memcmp(data,"BBRS",4)||(data[4]!=1&&data[4]!=Version))return false;
         std::uint32_t expected=0;
         Archive<true> footer{nullptr,data+size-4,4};
         footer(expected);
@@ -156,6 +164,11 @@ struct RunSave {
         Archive<true> reader{nullptr,data+5,size-9};
         reader(serial,g);
         if(g.phase==Reward)reader(v);
+        if(data[4]>=2){
+            auto& p=g.practice;
+            reader(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
+        }
+        g.restoreStoryRules();
         if(!reader.ok||reader.left||!serial||!valid(g,v))return false;
         // New input edges and world references belong to the receiving session.
         g.posts=game.posts;g.horsePairContact=game.horsePairContact;g.mountedContact=game.mountedContact;
@@ -165,7 +178,7 @@ struct RunSave {
             v.rackMask=0;
             for(int id:Visit::slots)if(g.purse.tier(id))v.rackMask|=1u<<id;
         }
-        game=g;visit=v;info={serial,g.series,g.level,g.purse.gold,g.phase==Reward};
+        game=g;visit=v;info={serial,g.series,g.level,g.purse.gold,g.phase==Reward,g.difficulty};
         return true;
     }
 };

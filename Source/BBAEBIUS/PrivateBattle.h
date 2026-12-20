@@ -235,7 +235,7 @@ private:
         const V camera=std::isfinite(in.yaw)?dir(in.yaw):f.face;
         const V view=c.turn.axes(f.face,camera,in.freeLook&&!in.firstPerson,ahead||across);
         V wish=(view*float(ahead)+view.right()*float(across)).unit();
-        const bool moving=game.stepAction(dt,keys,wish);
+        const bool moving=game.stepAction(dt,keys,wish,!in.firstPerson&&ahead<0);
         if(moving){keys&=~(Dodge|Guard|Shove);tap&=~(Dodge|Guard|Shove);}
         const bool aiming=f.held||(keys&(Light|Heavy|Guard|Shove));
         if(!in.firstPerson&&f.freeToAct()&&!f.root&&!moving&&!(tap&Dodge))c.turn.steer(f,wish,view,aiming,dt);
@@ -266,7 +266,12 @@ private:
                 c.returnOf=0;
             }
         }
-        actions(f,c,keys,tap,view,wish,line,dt);
+        bool crowded=false;
+        if(f.intactPole()&&!f.held&&((tap&Light)||c.pending==Light)){
+            for(int j=0;j<MaxPlayers;++j)if(active(room,j)&&room.seats[j].team!=room.seats[i].team&&
+                f.boundBy(before[j]-f.p)){crowded=true;break;}
+        }
+        actions(f,c,keys,tap,view,wish,line,dt,crowded);
         if(!moving){
             const bool running=!f.posture.duck&&wish.len()>.1f&&!f.block&&!f.swing&&!f.held&&
                 !(keys&Creep)&&f.freeToAct()&&!f.root;
@@ -286,7 +291,7 @@ private:
         if(f.lung&&int(time*2)!=int((time-dt)*2))sounds[i]|=Gasp;
     }
 
-    static void actions(Fighter& f,Controls& c,int keys,int tap,V view,V wish,BladeLine line,float dt){
+    static void actions(Fighter& f,Controls& c,int keys,int tap,V view,V wish,BladeLine line,float dt,bool crowded=false){
         if((tap&Guard)&&f.freeToAct()&&f.canBlock()&&!f.held&&!f.cool){
             f.parry=.145f;f.cool=.33f;
         }
@@ -305,17 +310,20 @@ private:
         }
         if(f.block||f.cool)return;
         if((tap&Shove)&&bodyAllows(f,Bash)){f.target=Chest;f.start(Bash,0,false);return;}
-        if(!f.held&&c.pending){f.held=c.pending;c.pending=0;f.cut=c.line;f.chamber=0;}
+        if(!f.held&&c.pending){
+            f.held=c.pending;c.pending=0;
+            f.cut=f.intactPole()?f.poleLine(crowded,c.line):c.line;f.chamber=0;
+        }
         if(!f.held)return;
-        const int move=f.school==School::Hoplomachus?Thrust:
-            f.weapon?(f.held==Light?Swing:Smash):(f.held==Light?Slash:Thrust);
+        const int move=f.heldMove();
         if(!bodyAllows(f,move)){f.interrupt();return;}
         const bool low=f.lowStrike()||((keys&Crouch)&&Game::canLower(f)&&!f.posture.airborne());
-        const auto next=low?BladeLine::LowLeft:f.posture.airborne()?BladeLine::High:
+        const auto next=f.intactPole()&&move==Thrust?BladeLine::Point:
+            low?BladeLine::LowLeft:f.posture.airborne()?BladeLine::High:
             move==Thrust?BladeLine::Point:line==BladeLine::Free?f.cut:line;
         if(next!=f.cut)f.chamber=0;
         f.cut=next;f.chamber=cap(f.chamber+dt/.15f);
-        f.target=f.prone()||next==BladeLine::LowLeft||next==BladeLine::LowRight?Leg:
+        f.target=f.prone()||low||next==BladeLine::LowLeft||next==BladeLine::LowRight?Leg:
             next==BladeLine::High?Head:next==BladeLine::FromLeft||next==BladeLine::FromRight?Arm:Chest;
         f.charging=cap(f.charging+dt*1.4f);
         if(!(keys&f.held)||f.charging>=1)f.start(move,f.charging,false,f.cut);

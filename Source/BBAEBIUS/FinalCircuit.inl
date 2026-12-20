@@ -87,26 +87,24 @@ bool wonBounty()const{
 void tuneCard(){
     if(!extendedStory||!field||!card.ranked())return;
     if(longStory()){
-        // Fixed budgets, independent of player purchases. Give the first
-        // two wounds breathing room, then scale the guards between bosses.
-        struct Budget {float life,damage,ward;};
+        // Opponents keep their own equipment and constitution at all three difficulties.
+        struct Budget {float life,ward;};
         constexpr Budget plan[]={
-            {.98f,.932f,.12f},{1.04f,.955f,.13f},{1.13f,1.085f,.11f},{1.11f,.99f,.14f},
-            {1.25f,1.17f,.13f},{1.09f,1.01f,.16f},{1.00f,.91f,.08f},{1.03f,.96f,.12f},
-            {1.16f,1.04f,.14f},{1.15f,1.06f,.16f},{1.21f,1.09f,.19f},{1.13f,1.02f,.13f},
-            {1.24f,1.11f,.16f},{1.29f,1.17f,.19f},{1.20f,1.13f,.17f},{1.21f,1.12f,.21f},
-            {1.26f,1.16f,.215f},{1.32f,1.185f,.26f}};
+            {.98f,.12f},{1.04f,.13f},{1.13f,.11f},{1.11f,.14f},
+            {1.25f,.13f},{1.09f,.16f},{1.00f,.08f},{1.03f,.12f},
+            {1.16f,.14f},{1.15f,.16f},{1.21f,.19f},{1.13f,.13f},
+            {1.24f,.16f},{1.29f,.19f},{1.20f,.17f},{1.21f,.21f},
+            {1.26f,.215f},{1.32f,.26f}};
         static_assert(sizeof(plan)/sizeof(*plan)==NoonLength);
         const auto& p=plan[level<1?0:level>NoonLength?NoonLength-1:level-1];
-        b.hp=b.maxHp*=p.life;b.power*=p.damage;b.armor=p.ward;
+        b.hp=b.maxHp*=p.life;b.armor=p.ward;
         if(!circuit.rider&&b.rank<5){
             // Equipment gains start to compound after the fifth purse.
             // Grow pressure there without scaling against the player's kit.
             const float later=cap((level-3)/7.f);
             if(b.school==School::Secutor&&storyBoss(level)){
-                b.power*=1.055f;b.armor+=.024f;
+                b.armor+=.024f;
             }else{
-                b.power*=1.055f+.116f*later;
                 b.armor+=.022f+.042f*later;
             }
         }

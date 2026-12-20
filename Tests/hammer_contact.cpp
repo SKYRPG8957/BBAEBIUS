@@ -24,6 +24,28 @@ void poll(){
         assert(dot(cross(hold.z,hold.x),direction)>.95f);
     }
 }
+void release(){
+    for(bool left:{false,true})for(int form:{0,1,2,3})
+    for(int button:{int(Light),int(Heavy)})for(float hold:{.04f,.18f,.30f,.62f,.95f}){
+        Fighter f;f.face=dir(.3f);f.weapon=1;f.fittings.hand=form;
+        f.leftGrip=left;f.rightArmLost=left;f.held=button;f.charging=hold;
+        const V off={-1,-1,0};
+        auto sample=[&](){
+            const auto move=AttackMotion::pose(f,0);
+            const auto arm=PerformanceCue::actor(f,0,false,0);
+            const V predicted=f.face*arm.maceAxis.x+f.face.right()*arm.maceAxis.y+Up*arm.maceAxis.z;
+            assert(move.line!=AttackMotion::Line::None&&dot(move.axis,predicted)>.999f);
+            auto h=BladeMount::solve(f,move,true,Up*1.28f,off);
+            assert(h.ready);
+            return h;
+        };
+        const auto before=sample();
+        f.start(f.heldMove(),hold,false);
+        const auto after=sample();
+        assert(dot(before.z,after.z)>.999f);
+        assert(dot(cross(before.z,before.x),cross(after.z,after.x))>.999f);
+    }
+}
 void contact(int hz,bool hammer,bool left){
     Game g;
     g.playerView=g.traceMelee=g.field=true;g.restart();
@@ -71,7 +93,7 @@ void contact(int hz,bool hammer,bool left){
 }
 }
 int main(){
-    poll();
+    poll();release();
     for(auto hz:{24,30,60,90,120,240})for(bool hammer:{false,true})
         for(bool left:{false,true})contact(hz,hammer,left);
     puts("16 oriented hammer faces, 24 live-grip deflections. One hit, no overlap or loose handle.");

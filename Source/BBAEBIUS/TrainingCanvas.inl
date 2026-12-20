@@ -54,7 +54,7 @@ if(R.Practice.Course.active){
         if(T>7.f)return;
         const float A=Sand::cap(T*6)*Sand::cap(7.f-T);
         const TCHAR* Hint=Course.loan==Sand::Armorer::Mace?TEXT("X로 손을 바꾸세요. 왼손에 쥐면 방패는 등에 멥니다."):
-            Course.loan==Sand::Armorer::Spear?TEXT("오른쪽 버튼을 눌렀다 놓아 짚단을 찌르세요."):
+            Course.loan==Sand::Armorer::Spear?TEXT("왼쪽 버튼으로 찌르세요. 가까이 붙으면 자루로 칩니다."):
             G.firstView?TEXT("왼쪽 버튼을 놓고 칼이 닿는 순간 마우스를 반대로 그으세요."):
             TEXT("휠 버튼을 누른 채 베고, 칼이 닿는 순간 반대로 그으세요.");
         Wash(-X0/S,603,W/S,(H-Y0)/S-603,Ink.CopyWithNewOpacity(0),Ink.CopyWithNewOpacity(.8f*A),true);

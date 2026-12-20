@@ -127,7 +127,7 @@ struct FSurfaceScenario {
         }
         const int step=setup.advance&&age>=Ready+Hold-setup.advance&&age<Ready+Hold+20?
             Sand::Forward:0;
-        const int attack=age>=Ready&&age<Ready+Hold?Sand::Heavy:0;
+        const int attack=age>=Ready&&age<Ready+Hold?Sand::Light:0;
         return step|attack;
     }
     float mouseX()const{return 0;}

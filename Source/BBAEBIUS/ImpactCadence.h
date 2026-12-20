@@ -264,10 +264,12 @@ struct ImpactCadence {
         int slot=-1;
         float age=0,dt=0,energy=0;
         V point{},outward{},entry{},last{};
+        bool shaft=false;
         bool active(const Game& g,const Fighter& f,const Fighter& t)const{
-            return swing&&swing==f.swingSerial&&slot==g.b.slot&&g.edgePair(f,t)&&f.weapon&&
-                f.gear.weaponId==owner&&f.school==School::Open&&!f.gear.weaponBroken&&
-                (f.move==Swing||f.move==Smash)&&f.swing>0&&f.edgeClosed&&f.edgeDriven&&
+            const bool eligible=shaft?f.intactPole()&&(f.move==Thrust||f.move==Slash):
+                f.weapon&&f.school==School::Open&&(f.move==Swing||f.move==Smash);
+            return swing&&swing==f.swingSerial&&slot==g.b.slot&&g.edgePair(f,t)&&eligible&&
+                f.gear.weaponId==owner&&!f.gear.weaponBroken&&f.swing>0&&f.edgeClosed&&f.edgeDriven&&
                 !f.passing&&Deflection::standing(f)&&t.hp>0&&!t.headLost&&age<.52f;
         }
         void begin(const Game& g,const Fighter& f,const Fighter& t,const Contact& c,float step){
@@ -275,15 +277,16 @@ struct ImpactCadence {
             if(!c.valid()||c.shield||!(c.closing>0)||!ImpactRoute::valid(c.point)||
                !ImpactRoute::valid(c.normal)||!ImpactRoute::valid(c.relative)||c.normal.len()<.5f)return;
             swing=f.swingSerial;owner=f.gear.weaponId;slot=g.b.slot;
+            shaft=f.intactPole()&&t.touchSerial&&t.touch(t.touchSerial).action==Swing;
             if(!active(g,f,t)){*this={};return;}
             point=c.point;dt=step;energy=cap(c.closing/10.f);
             outward=(c.normal.unit()-c.relative.unit()*.78f).unit();
         }
-        static float gap(const Frame& f,const Rig& shape,const Rig& body){
+        static float gap(const Frame& f,const Rig& shape,const Rig& body,School kit=School::Open){
             float best=10;
             for(int i=0;i<=shape.extras+1;++i){
                 const Segment part=Deflection::world(f,i>shape.extras?
-                    FallingBlade::haft(School::Open,true):shape.edge(i));
+                    FallingBlade::haft(kit,true):shape.edge(i));
                 for(int k=0;k<body.count;++k){
                     const Segment limb=body.body[k].axis;
                     const float d2=closest(part,limb).dist2;
@@ -297,7 +300,8 @@ struct ImpactCadence {
             if(!blade.valid()||!ImpactRoute::valid(blade.origin)||!body.count||
                (!f.lostArm(f.leftGrip)&&!ImpactRoute::valid(off))||!(dt>0&&dt<=.125f))return false;
             if(entry.len()<.5f){
-                entry=(point+outward*shape.blade.radius-blade.origin).unit();
+                const float radius=shaft?FallingBlade::haft(f.edgeSchool(),false).radius:shape.blade.radius;
+                entry=(point+outward*radius-blade.origin).unit();
                 if(entry.len()<.99f||dot(entry,blade.z)<.18f)return false;
                 last=entry;
             }
@@ -316,7 +320,7 @@ struct ImpactCadence {
                 if(!trial.valid())return false;
                 for(int i=0;i<=shape.extras+1;++i){
                     const auto edge=Deflection::world(trial,i>shape.extras?
-                        FallingBlade::haft(School::Open,true):shape.edge(i));
+                        FallingBlade::haft(f.edgeSchool(),true):shape.edge(i));
                     if(fminf(edge.a.z,edge.b.z)<f.p.z+edge.radius+.005f)return false;
                     if(!f.lostArm(f.leftGrip)&&closest(edge,{off,off,0}).dist2<sq(.054f+edge.radius))return false;
                     for(int k=0;k<body.count;++k){
@@ -373,9 +377,9 @@ struct ImpactCadence {
             FallingBlade::Frame body,shape;
             Edge::Collect(body,source,target,f,t,t.block,true);
             FallingBlade::weapon(shape,f.edgeSchool(),true,f.fittings.hand==2);
-            headBefore[i]=headAfter[i]=1000*BluntStop::gap(blade,shape,body);
+            headBefore[i]=headAfter[i]=1000*BluntStop::gap(blade,shape,body,f.edgeSchool());
             if(!recoil.solve(f,off,blade,shape,body))return;
-            headAfter[i]=1000*BluntStop::gap(blade,shape,body);
+            headAfter[i]=1000*BluntStop::gap(blade,shape,body,f.edgeSchool());
             auto axis=[](V v){return FVector(v.x,v.y,v.z);};
             sword->SetWorldRotation(FRotationMatrix::MakeFromZX(axis(blade.z),axis(blade.x)).ToQuat());
         };

@@ -29,7 +29,7 @@ struct GripRelay {
         const float arc=4*t*(1-t);
         r.centre={39.f+6.f*arc,sign*travel*19.f,120.f+12.f*arc};
         const V upright=V{.48f,.14f*sign*travel,.865f}.unit();
-        const V resting=V{.8f,.33f*sign*travel,-.47f}.unit();
+        const V resting=V{.8f,.33f*sign*travel,.224f}.unit();
         V entry=resting;
         if(f.returnRay.len()>.99f&&t<.36f){
             // Lift out of the previous arc, even for an overhead return.

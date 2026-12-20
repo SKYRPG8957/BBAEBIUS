@@ -203,10 +203,16 @@ static void motion(){
     assert(!m.at(0).sliding()&&m.at(0).speed<1.3f);
     m.in[0].keys=Forward;m.run(65);assert(m.at(0).speed>6);
     m.in[0].keys=Back;m.run();assert(m.at(0).face.x>.99f);
-    m.run(35);assert(m.at(0).face.x<-.95f);
+    m.run(35);
+    assert(m.at(0).face.x>.999f&&m.at(0).stride.x<-.99f);
+    m.in[0].keys=Back|Right;m.run(35);
+    assert(m.at(0).face.x>.999f&&m.at(0).stride.x<-.69f&&m.at(0).stride.y>.69f);
+    m.in[0].keys=Back|Creep;
+    for(int i=0;i<30;++i){m.run();assert(!m.at(0).sliding());}
+    assert(m.at(0).speed<1.3f&&m.at(0).stride.x<-.99f);
     m.in[0].keys=0;m.run(30);assert(m.at(0).speed<.01f);
     m.in[0].freeLook=true;m.in[0].keys=Forward;m.in[0].yaw=.25f*Tau;
-    m.run(24);assert(m.at(0).stride.x<-.95f);
+    m.run(24);assert(m.at(0).stride.x>.95f);
     m.in[0].freeLook=false;m.in[0].keys=0;m.run(30);
     m.at(0).p={Game::FieldRadius-.02f,0,0};
     m.in[0].keys=Forward;m.in[0].yaw=0;m.run(100);
@@ -303,7 +309,28 @@ static void cameraAndCancel(){
     q.in[0].cancel=true;q.run(2);assert(q.at(0).swing>0&&q.at(0).swingSerial>before);
 }
 
+void shaftActions(){
+    for(float range:{1.22f,2.37f})for(int key:{int(Light),int(Heavy)}){
+        Match m(1,2);m.pair(range);
+        assert(m.at(0).school==School::Hoplomachus);
+        assert(m.hit(key)&Hit);
+        const auto& victim=m.at(1);
+        assert(victim.touchSerial==1);
+        const auto& contact=victim.touch(1);
+        assert(contact.action==(range<1.65f?Swing:key==Light?Thrust:Slash));
+        assert(!contact.measured.valid()&&contact.depth>0);
+    }
+    Match low(1,2);low.pair(2.23f);low.in[0].keys=Crouch;low.run(21);
+    low.in[0].keys|=Light;low.run(10);
+    assert(low.at(0).cut==BladeLine::Point&&low.at(0).target==Leg);
+    low.in[0].keys=Crouch;low.run(45);
+    assert(low.at(1).touchSerial==1&&low.at(1).touch(1).action==Thrust);
+    Match m(1,2);m.pair(-1.21f);assert(!(m.hit()&Hit));
+    assert(m.at(0).move==Thrust&&!m.at(1).touchSerial);
+}
+
 int main(){
+    shaftActions();
     cameraAndCancel();
     duel();weapons();squad();outcomes();motion();integrity();stanceAndCost();
     std::puts("PrivateBattle 1v1 / 10v10 passed");

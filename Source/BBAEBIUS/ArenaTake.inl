@@ -1,5 +1,6 @@
 // Offline capture mode for repeatable native play and editorial camera coverage.
-// No input files, save imports, external paths, authored hits or forced results.
+// No input files, save imports or external paths. Shipping slates never
+// author hits or force results. Development-only rehearsals are marked below.
 // Disabled for normal sessions, including interactive & network gameplay.
 struct FArenaTake {
     int32 Scene=0,Angle=0,First=1,Last=270,Stride=1,Number=-60,Rate=30,Plan=0;
@@ -8,6 +9,31 @@ struct FArenaTake {
     bool HUD=false;
 #if !UE_BUILD_SHIPPING
     int32 Drill=0;
+    // Scene 11, input 19, drills 5..8. Order each blunt form at the smith
+    // and repeat the same retreat, plain attacks, drag, handoff and smash.
+    bool GripCheck()const{return Scene==11&&Plan==19&&Drill>=5&&Drill<=8;}
+    bool PoleCheck()const{return Scene==12&&Plan==19&&Drill>=10&&Drill<=29;}
+    void ObserveGrip(const FPerformer& Actor,const Sand::Game& G)const{
+        if(PoleCheck()&&DuelAt&&G.a.swingSerial){
+            const auto& B=G.b;
+            const auto& H=B.touch(B.touchSerial);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE f=%d form=%d range=%.3f move=%d cut=%d swing=%.4f serial=%u touch=%u action=%d zone=%d bone=%d speed=%.3f closing=%.3f depth=%.3f damage=%.3f"),
+                Number,G.a.fittings.hand,G.distance(),G.a.move,int(G.a.cut),G.a.swing,G.a.swingSerial,
+                B.touchSerial,H.action,H.zone,H.measured.bone,H.measured.velocity,H.measured.closing,H.depth,B.maxHp-B.hp);
+            return;
+        }
+        if(!GripCheck()||!DuelAt||!Actor.Skin||!Actor.Sword||!Actor.Sword->IsVisible())return;
+        const auto& F=G.a;
+        const FVector Haft=Actor.Sword->GetUpVector(),Poll=Actor.Sword->GetRightVector();
+        const FName Hand=F.leftGrip?TEXT("hand_l"):TEXT("hand_r");
+        const auto Socket=Actor.Skin->GetSocketTransform(Hand);
+        const FVector Palm=Socket.TransformPosition(WorldPoint(Sand::CourtAct::palm(F.leftGrip)));
+        UE_LOG(LogTemp,Display,TEXT("ARENA_GRIP %d %d %d %d %d %d %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f %.5f"),
+            Number,(Number-DuelAt)*30/Rate,F.fittings.hand,int(F.leftGrip),int(F.cut),F.held,
+            F.swing,F.charging,Sand::dot(F.face,G.forward()),Sand::dot(F.stride,G.forward()),
+            Haft.X,Haft.Y,Haft.Z,Poll.X,Poll.Y,Poll.Z,
+            FVector::Distance(Palm,Actor.Sword->GetComponentLocation()),FVector::DotProduct(Socket.GetUnitAxis(EAxis::X),Haft));
+    }
 #endif
     FVector Pivot=FVector::ZeroVector;
     bool Cut=true;
@@ -56,7 +82,12 @@ struct FArenaTake {
             G.purse.settle(G.boutId,I,G.card.teams());
             const int Order=I==1?A::Cuirass:I==2?A::Shield:I==3?Tools[N]:
                 (I%3==1?A::Cuirass:I%3==2&&G.purse.tier(A::Shield)<3?A::Shield:Tools[N]);
-            const int Form=Order==A::Cuirass?(I==1?(Scene%2):Scene==13?2:0):
+            const int Form=
+#if !UE_BUILD_SHIPPING
+                PoleCheck()&&Order==A::Spear?(Drill-10)%4:
+                GripCheck()&&Order==A::Mace?Drill-5:
+#endif
+                Order==A::Cuirass?(I==1?(Scene%2):Scene==13?2:0):
                 Order==A::Shield?(Scene+1)%3:Forms[N];
             if(G.purse.gold>=G.purse.quote(Order,Form))
                 G.purse.order(G.boutId,Order,G.purse.tier(Order)+1,G.upgrades,Form);
@@ -70,6 +101,14 @@ struct FArenaTake {
             Prepare(R.Duel);
             R.EnterDuel(0);R.Director.Fresh=true;R.Paused=false;
             if(Scene==1)R.Arrival.begin(R.Duel);
+#if !UE_BUILD_SHIPPING
+            // Rehearse the post-victory sequence without playing the campaign.
+            // This slate is for cinematic QA only, never for combat evidence.
+            if(Scene==13&&Drill==50){
+                R.Duel.b.finish(Sand::Condition::Incapacitated);
+                UE_LOG(LogTemp,Display,TEXT("ARENA_ENDING_REHEARSAL bout=%u"),R.Duel.boutId);
+            }
+#endif
         }
         if(Number>Last+2){
             const bool Ok=FFileHelper::SaveArrayToFile(Track,*(Directory/TEXT("sound.s16")))&&
@@ -102,6 +141,38 @@ struct FArenaTake {
             return 0;
         }
         if(G.phase!=Fight)return 0;
+#if !UE_BUILD_SHIPPING
+        if(Scene==13&&Drill==50)return 0;
+        if(PoleCheck()){
+            G.scriptedOpponent=true;
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;
+                // Preset the sparring distance once, then use live controls,
+                // wrist poses, forward movement, defence and impact arbitration.
+                constexpr float Range[]={1.19f,1.54f,2.36f,1.89f,1.30f};
+                G.a.p={0,0,0};G.b.p={Range[(Drill-10)/4],0,0};G.drift={};
+                G.b.root=2.1f;
+            }
+            const int F=(Number-DuelAt)*30/Rate;
+            if(F>=11&&F<22)return Drill>=26?Heavy:Light;
+            return 0;
+        }
+        if(GripCheck()){
+            G.scriptedOpponent=true;
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt)DuelAt=Number;
+            const int F=(Number-DuelAt)*30/Rate;
+            if(F<30)return Back;
+            if(F<45)return Back|Right;
+            if(F>=60&&F<76)return Light;
+            if(F>=105&&F<124)return Heavy;
+            if((F>=155&&F<170)||(F>=200&&F<216))return Light|Focus;
+            if(F==246)return PassGrip;
+            if(F>=276&&F<291)return Heavy;
+            return 0;
+        }
+#endif
         const auto& A=G.a;const auto& B=G.b;
         const float D=G.distance();
         const V To=(B.p-A.p).unit();
@@ -187,6 +258,14 @@ struct FArenaTake {
     void Drag(const Sand::Game& G,float& X,float& Y)const{
         X=Y=0;
         if(!(Keys&Sand::Focus))return;
+#if !UE_BUILD_SHIPPING
+        if(GripCheck()){
+            const int F=(Number-DuelAt)*30/Rate;
+            if(F==155)X=-29;
+            if(F==200)Y=-29;
+            return;
+        }
+#endif
         if(Plan>=16){
             const auto& A=G.a;
             if(A.swing>0){

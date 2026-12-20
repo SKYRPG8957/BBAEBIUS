@@ -119,11 +119,19 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         Paint(Art::Pin,329,95,22,22);
         Lit(TEXT("BBAEBIUS"),Mid,210,60,GoldLeaf,484);
         Lit(TEXT("배 비 우 스 의    콜 로 세 움"),Mid,278,18,Ivory,380);
-        Rule(339,241,0);
+        Rule(334,241,R.StartMenu.choosing?82.f:0.f);
         using Start=Folio::StartBook;
         const auto& Book=R.StartMenu;
         const TCHAR* Names[]={TEXT("게임 시작"),TEXT("이어하기"),TEXT("스토리"),TEXT("멀티플레이"),TEXT("훈련장"),
-            TEXT("무한 도전"),TEXT("고전 결투"),TEXT("돌아가기"),TEXT("수동 저장"),TEXT("자동 저장")};
+            TEXT("무한 도전"),TEXT("고전 결투"),TEXT("돌아가기"),TEXT("수동 저장"),TEXT("자동 저장"),TEXT("쉬움"),TEXT("중간"),TEXT("어려움")};
+        if(Book.choosing){
+            Lit(TEXT("스토리 난이도"),Mid,334,17,GoldLeaf,370);
+            const auto Pick=Book.over==Start::Nothing?Book.row(Book.selected):Book.over;
+            const TCHAR* Hint=Pick==Start::Easy?TEXT("상대가 천천히 공격하고 빈틈을 오래 보입니다."):
+                Pick==Start::Hard?TEXT("옆으로 파고들어 박자를 바꾸며 연달아 칩니다."):
+                Pick==Start::Normal?TEXT("상대가 거리를 재며 반격할 때를 노립니다."):TEXT("");
+            Lit(Hint,Mid,588,16,Smoke,465);
+        }
         for(int I=0;I<Book.count(R.CanContinue);++I){
             const auto Entry=Book.row(I);
             const auto A=Start::area(Entry);
@@ -138,9 +146,9 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             if(Book.loading&&Entry!=Start::Back)Lit(R.Journal.Label(Entry==Start::Manual?0:1),A.x,A.y+34,16,Smoke,430);
             Lit(Names[Entry],A.x,A.y-1,Minor?17:Hot?25:22,Hot?Gold:Smoke,Minor?122:192);
         }
-        if(!Book.loading&&!Book.open&&R.CanContinue)Lit(R.SaveLabel,Mid,563,15,Smoke,430);
+        if(!Book.loading&&!Book.open&&!Book.choosing&&R.CanContinue)Lit(R.SaveLabel,Mid,563,15,Smoke,430);
         Lit(TEXT("환경 설정"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
-        if(G.veteran)Lit(TEXT("상급"),Mid,331,14,GoldLeaf);
+        if(G.veteran&&!Book.choosing)Lit(TEXT("상급"),Mid,331,14,GoldLeaf);
         Lit(TEXT("종료"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);
 #if ARENA_DLSS
         if(R.Clock<3.f)Lit(TEXT("NVIDIA RTX™    ·    NVIDIA DLSS Super Resolution"),1382,760,12,
@@ -202,7 +210,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         if(Page==View::Root){
             const FString Context=R.Arrival.active()?(R.Arrival.court()?TEXT("서 막    ·    왕과의 계약"):TEXT("서 막    ·    콜로세움")):
                 R.InArmory()?TEXT("대 장 간"):
-                G.series==Sand::Series::Story?FString::Printf(TEXT("스 토 리    ·    %d – %d"),G.card.stage,G.card.bout):
+                G.series==Sand::Series::Story?FString::Printf(TEXT("스 토 리    ·    %d – %d    ·    %s"),G.card.stage,G.card.bout,R.Journal.Difficulty(G.difficulty)):
                 FString::Printf(TEXT("%s    ·    %d전"),G.series==Sand::Series::Infinite?TEXT("무 한"):TEXT("고 전"),G.level);
             Head(Context,TEXT("일시 정지"),115,155,354);
             Choice(Task::Resume,TEXT("계속하기"),115,332,350);
@@ -323,8 +331,8 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Row(A,4,TEXT("Shift  /  Ctrl"),TEXT("회피  /  걷기 · 달리다 Ctrl로 슬라이딩"));
             Row(A,5,TEXT("C 유지  /  Space"),TEXT("앉기  /  점프"));
             Row(A,6,TEXT("H  /  G"),TEXT("승하마  /  단체전 상대 전환"));
-            Row(B,0,TEXT("좌클릭  /  J"),G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
-            Row(B,1,TEXT("우클릭  /  K"),G.purse.mace?TEXT("강타"):TEXT("찌르기"));
+            Row(B,0,TEXT("좌클릭  /  J"),G.a.intactPole()?TEXT("찌르기  ·  근접 시 자루치기"):G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
+            Row(B,1,TEXT("우클릭  /  K"),G.a.intactPole()?TEXT("창 휘두르기"):G.purse.mace?TEXT("강타"):TEXT("찌르기"));
             Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기  ·  방향 바꾸기"));
             Row(B,3,TEXT("F"),TEXT("방어  ·  타격 직전 받아치기"));
             Row(B,4,TEXT("E"),TEXT("방패 밀기  /  상점 상호작용"));

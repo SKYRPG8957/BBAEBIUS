@@ -12,11 +12,12 @@ public:
         unsigned bout=0,swing=0,owner=0,victim=0;
         bool active=false,slide=false,air=false,thrust=false,guarding=false,parry=false;
         float power=0; // charge, 0..1
+        bool pole=false; // only intact polearms can deliver a blunt body hit with the shaft
     };
     struct Frame {
         V hand{};
         FallingBlade::Frame rig{};
-        Segment haft{}; // optional shield-only segment in the same evaluated pose
+        Segment haft{}; // exposed grip-to-head wood, in the same evaluated pose
     };
     struct Hit {
         Contact touch{};
@@ -53,7 +54,7 @@ public:
         }
         // Compare the haft with the edges on the same time line. A late
         // shaft contact cannot undo an earlier hit on an exposed limb.
-        const bool checkHaft=a.guarding&&now.haft.radius>0&&before.haft.radius>0;
+        const bool checkHaft=(a.guarding||a.pole)&&now.haft.radius>0&&before.haft.radius>0;
         for(int part=0;part<=now.rig.extras+int(checkHaft);part++){
             const bool haft=part>now.rig.extras;
             const int piece=haft?0:part;
@@ -79,7 +80,7 @@ public:
                 for(int j=0;j<now.rig.count;++j){
                     const auto& b=now.rig.body[j];
                     const auto* old=previous[j];
-                    if(!old||(haft&&!b.shield))continue;
+                    if(!old||(haft&&!b.shield&&!a.pole))continue;
                     const auto first=b.axis.blend(old->axis,u),last=b.axis.blend(old->axis,v);
                     consider(a,b,first,last,start,end,piece,haft,u,v,dt,out);
                 }
@@ -161,6 +162,13 @@ private:
         const V bodyVelocity=mix(body.a-prior.a,body.b-prior.b,along)*(1/span);
         const V bladeVelocity=hit.relative+bodyVelocity;
         if(bladeVelocity.len()<.12f)return;
+        // Sliding along the handle is not a blow. Require a transverse
+        // stroke, not just someone walking into an almost still shaft.
+        if(haft&&!part.shield){
+            const V axis=edge.unit();
+            if(closing<.39f||cross(axis,bladeVelocity).len()<.72f||
+               -dot(bladeVelocity,normal)<.23f)return;
+        }
         c.time=time;c.point=surface;c.normal=normal;c.relative=hit.relative;
         c.velocity=hit.speed;c.closing=closing;c.section(target,edge);
         c.blade=cap(dot(hit.point+normal*to.radius-base,edge)/dot(edge,edge));
@@ -168,7 +176,7 @@ private:
         out.seconds=time*dt;out.angle=acosf(cap(closing/hit.speed));
         out.force=cap(contactWeight(c)*(.42f+.58f*cap(a.power))*cap(closing/2.5f));
         out.bladeVelocity=bladeVelocity;out.bodyVelocity=bodyVelocity;
-        out.kind=classify(a,c,edge.unit(),bladeVelocity);
+        out.kind=haft&&!c.shield?Kind::SideCut:classify(a,c,edge.unit(),bladeVelocity);
         out.owner=a.owner;out.victim=a.victim;out.bout=a.bout;out.swing=a.swing;
         out.piece=piece;out.airborne=a.air;out.haft=haft;
     }

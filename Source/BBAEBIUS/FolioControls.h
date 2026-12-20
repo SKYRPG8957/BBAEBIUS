@@ -32,12 +32,18 @@ struct Area {
 // The title and its second page share a single layout for drawing and hit tests.
 // This avoids inactive game modes intercepting the first click on the title.
 struct StartBook {
-    enum Choice { Nothing=-1, NewRun, ContinueSave, Story, Multiplayer, Training, Infinite, Classic, Back, Manual, Automatic };
-    bool open=false,loading=false;
+    enum Choice { Nothing=-1, NewRun, ContinueSave, Story, Multiplayer, Training, Infinite, Classic, Back, Manual, Automatic, Easy, Normal, Hard };
+    bool open=false,loading=false,choosing=false;
+    bool keyboard=false;
+    float lastX=-1,lastY=-1;
     int selected=0;
     Choice over=Nothing;
-    constexpr int count(bool saved)const{return loading?3:open?6:saved?2:1;}
-    constexpr Choice row(int i)const{return loading?(i==2?Back:Choice(int(Manual)+i)):Choice((open?int(Story):int(NewRun))+i);}
+    constexpr int count(bool saved)const{return choosing?4:loading?3:open?6:saved?2:1;}
+    constexpr Choice row(int i)const{
+        if(choosing)return i==3?Back:Choice(int(Easy)+i);
+        if(loading)return i==2?Back:Choice(int(Manual)+i);
+        return Choice((open?int(Story):int(NewRun))+i);
+    }
     static constexpr Area area(Choice entry){
         switch(entry){
             case NewRun:return {340,431,388,72};
@@ -47,6 +53,9 @@ struct StartBook {
             case Training:return {340,525,382,63};
             case Infinite:return {227,594,202,51};
             case Classic:return {453,594,202,51};
+            case Easy:return {340,392,382,58};
+            case Normal:return {340,460,382,58};
+            case Hard:return {340,528,382,58};
             case Manual:return {340,398,445,90};
             case Automatic:return {340,514,445,90};
             case Back:return {340,645,200,41};
@@ -54,12 +63,16 @@ struct StartBook {
         }
     }
     void move(int delta,bool saved){
+        keyboard=true;over=Nothing;
         const int n=count(saved);
         selected=(selected+n+delta)%n;
     }
-    void flip(bool value){open=value;loading=false;selected=0;over=Nothing;}
-    void point(float x,float y,bool saved){
-        over=Nothing;
+    void flip(bool value){open=value;loading=choosing=false;selected=0;over=Nothing;keyboard=true;}
+    void pickDifficulty(){flip(false);choosing=true;selected=1;}
+    void point(float x,float y,bool saved,bool click=false){
+        if(click||lastX!=x||lastY!=y)keyboard=false;
+        lastX=x;lastY=y;over=Nothing;
+        if(keyboard)return;
         for(int i=0;i<count(saved);++i)if(area(row(i)).contains(x,y))over=row(i);
     }
     Choice action(bool mouse,bool enter,bool saved)const{

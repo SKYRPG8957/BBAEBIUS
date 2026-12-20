@@ -93,28 +93,29 @@ void rideRival(float dt){
     const float approachSpeed=fmaxf(0,dot(drift-a.stride*a.speed,aim));
     const bool longPoint=b.school==School::Hoplomachus||b.school==School::Retiarius;
     const float reach=(a.mounted?3.04f:2.05f)+b.weaponBonus();
-    const float wind=.51f-.033f*b.rank+.11f*b.exhaustion();
+    const float timing=easyStory()?1.25f:hardStory()?.86f:1.f;
+    const float wind=(.51f-.033f*b.rank)*timing+.11f*b.exhaustion();
     const auto ground=mountGround(climate.water,climate.ice,0,1,false);
     // Commit before reaching the shoulder. Passing a missed blow carries
     // the horse forward, leaving a visible opening before it can wheel back.
     passTime=fmaxf(0,passTime-dt);
     if(!scriptedOpponent&&b.freeToAct()&&think<=0&&passTime==0){
         b.block=false;
-        if(alignment>.46f&&d<reach+fminf(8.f,.64f*wind*approachSpeed)&&!b.cool){
+        if(alignment>.46f&&d<reach+fminf(8.f,(easyStory()?.40f:hardStory()?.81f:.64f)*wind*approachSpeed)&&!b.cool){
             b.target=b.rank>=4&&rng.roll()<.36f?Head:Chest;
-            b.start(longPoint&&alignment>.81f?Thrust:Slash,.32f+.082f*b.rank,true);
-            b.wind=wind;b.swing=wind+.38f;b.cool=b.swing+1.04f-.083f*b.rank;
+            b.start(longPoint&&alignment>.81f?Thrust:Slash,storyCharge(.32f+.082f*b.rank),true);
+            b.wind=wind;b.swing=wind+.38f;b.cool=b.swing+timing*(1.04f-.083f*b.rank);
             think=b.swing+.16f;
         }else if(a.swing>.38f&&d<4.1f&&b.canBlock()&&b.guard>18&&
-                 rng.roll()<rankRules(b.rank).guardChance){
+                 rng.roll()<rankRules(b.rank).guardChance/timing){
             b.block=true;think=.28f;
         }else think=.085f;
     }
     if(!b.freeToAct())b.block=false;
     if(d<3.8f&&alignment<-.14f&&passTime==0&&b.speed>3.9f){
-        passTime=.58f;passSide=-passSide;
+        passTime=.58f*timing;passSide=-passSide;
     }
-    const V lead=a.stride*(fminf(a.speed,8.f)*cap((d-3.f)*.032f,0,.34f));
+    const V lead=a.stride*(fminf(a.speed,8.f)*cap((d-3.f)*.032f,0,.34f)/timing);
     const float shoulder=(a.mounted?1.75f:.78f)*cap((d-1.85f)/2.4f);
     V want=(line+lead+aim.right()*(passSide*shoulder)).unit();
     const float speed=8.8f+.93f*b.rank;

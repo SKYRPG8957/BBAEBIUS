@@ -15,7 +15,7 @@ static Game enter(){
 }
 
 int main(){
-    for(int hz:{30,60,120}){
+    for(int hz:{30,60,90,120,144}){
         const float dt=1.f/hz;
         {
             Game g=enter();
@@ -66,7 +66,26 @@ int main(){
             assert(g.a.swing>0&&g.a.p.x>=start.x-.001f);
             assert(dot(g.a.face,g.forward())>.98f);
             for(int i=0;i<hz;++i)g.tick(dt,Back);
-            assert(!g.a.swing&&g.a.p.x<start.x-.50f&&dot(g.a.face,g.forward())<-.97f);
+            assert(!g.a.swing&&g.a.p.x<start.x-.50f&&dot(g.a.face,g.forward())>.99f);
+        }
+        for(int lateral:{0,int(Left),int(Right)}){
+            auto g=enter();
+            g.scriptedOpponent=true;
+            g.rotateView(.91f,0);
+            const V front=g.forward(),start=g.a.p;
+            const V path=(front*(-1)+front.right()*float((lateral==Right)-(lateral==Left))).unit();
+            for(int k=0;k<hz;++k)g.tick(dt,Back|lateral);
+            assert(dot(g.a.face,front)>.999f&&dot(g.a.stride,path)>.999f);
+            assert(dot(g.a.p-start,path)>3.f&&g.a.speed>5.f);
+            g.freeLook=true;
+            for(int k=0;k<hz/2;++k){g.rotateView(.95f*dt,0);g.tick(dt,Back|lateral);}
+            assert(dot(g.a.face,front)>.999f&&dot(g.a.stride,path)>.999f);
+            g.freeLook=false;
+            for(int k=0;k<hz/2;++k){
+                g.tick(dt,Back|Creep);
+                assert(!g.a.sliding());
+            }
+            assert(dot(g.a.face,g.forward())>.999f&&dot(g.a.stride,g.forward())<-.99f&&g.a.speed<1.3f);
         }
         std::printf("player controls at %d Hz passed\n",hz);
     }

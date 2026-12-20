@@ -197,6 +197,13 @@ struct AttackMotion {
         const int motion=f.swing?f.move:((f.held&Light)?Swing:Smash);
         return f.overhandMace(motion,f.cut);
     }
+    static bool maceReady(const Fighter& f){
+        return f.weapon&&f.school==School::Open&&!f.gear.weaponBroken&&!f.mounted&&!f.prone()&&
+               !f.hop&&!f.posture.airborne()&&!f.lowStrike();
+    }
+    static bool maceCharge(const Fighter& f){
+        return !f.swing&&f.held&&f.charging>0&&maceReady(f);
+    }
     // Subinterval of the current tick. Do not promote the entire tick to active.
     Window window(float previous,float current)const{
         if(line==Line::None||line==Line::Shield||!(previous>current&&current>=0))return {};
@@ -229,8 +236,8 @@ struct AttackMotion {
     static AttackMotion pose(const Fighter& f,int variant,bool slide=false,float pulse=0){
         AttackMotion m;
         const bool overhead=maceOverhead(f)&&!slide;
-        const bool preparing=!f.swing&&f.held&&f.charging>0&&(f.cut!=BladeLine::Free||overhead)&&!f.prone();
-        const int action=preparing?(f.weapon?(f.held==Light?Swing:Smash):(f.held==Light?Slash:Thrust)):f.move;
+        const bool preparing=!f.swing&&f.held&&f.charging>0&&(f.cut!=BladeLine::Free||maceCharge(f))&&!f.prone();
+        const int action=preparing?f.heldMove():f.move;
         if(!(f.hp>0&&(preparing||(f.swing>0&&f.wind>0)))||f.throwing!=Throw::None||f.headLost||
            f.dodge||f.trauma.falling()||f.trauma.ending!=Condition::Active||
            f.school==School::Slinger||action==Net)return m;
@@ -263,7 +270,9 @@ struct AttackMotion {
         const float t=preparing?-wind:ContactAt-f.swing;
         m.lead=fminf(wind*.54f,thrust?.087f:pole?.115f:.101f);
         m.follow=thrust?.072f:heavy||pole?.122f:.097f;
-        const float lift=ease(f.chamber);
+        const bool club=maceReady(f)&&!slide&&(action==Swing||action==Smash);
+        const float lift=ease(club&&preparing&&f.cut==BladeLine::Free&&action==Swing?
+                              f.charging/.28f:f.chamber);
         const float fromReady=lift*ease(-t/wind);
         m.phase=clockAt(t,wind,anchor)+.15f*fromReady;
         m.take=clockAt(t,wind,thrust||m.line==Line::Shield?2.f/11:.5f);
@@ -277,7 +286,12 @@ struct AttackMotion {
         // Use a bounded angular speed at contact, independent of wind-up.
         // Recoil turns against travel, with a shorter lever for a polearm.
         const float kick=cap(pulse)*(pole?.084f:.145f);
-        const float arc=1.22f*tanhf(t*(pole?6.4f:heavy?7.f:8.4f))-kick;
+        // A held sweep has one set angle for every blunt head. A faster or
+        // heavier fitting changes the time to contact, not the entry angle.
+        // Join the authored arc before any part of the live contact window.
+        const float arcTime=club&&t<-m.lead&&!overhead?
+            t+(-.205f-t)*ease((-m.lead-t)/fmaxf(.001f,wind-m.lead)):t;
+        const float arc=1.22f*tanhf(arcTime*(pole?6.4f:heavy?7.f:8.4f))-kick;
         float yaw=0,pitch=0;
         switch(m.line){
             case Line::RightCut: yaw=-arc;pitch=.12f*arc;break;
@@ -306,7 +320,7 @@ struct AttackMotion {
             pitch=thrust?.035f*arc*arc+.3f*kick:.045f*arc;
             m.weight*=.55f;
         }
-        const float idleYaw=pole?.3805f:f.leftGrip?-.3912f:.3912f,idlePitch=crawl?.055f:(pole?.4192f:-.4975f);
+        const float idleYaw=pole?.3805f:f.leftGrip?-.3912f:.3912f,idlePitch=crawl?.055f:club?.253f:(pole?.4192f:-.4975f);
         yaw=idleYaw+(yaw-idleYaw)*fade;
         pitch=idlePitch+(pitch-idlePitch)*fade;
         // Wind the haft over the right shoulder. Taper back into the
@@ -521,7 +535,7 @@ struct PerformanceCue {
             const float leave=f.prone()?1-rise:1-sq(sq(rise));
             return {id,f.prone()?0:rise,blend*leave*.96f};
         }
-        if((f.swing>0||(f.held&&f.charging>0&&(f.cut!=BladeLine::Free||AttackMotion::maceOverhead(f))))&&f.throwing==Throw::None){
+        if((f.swing>0||(f.held&&f.charging>0&&(f.cut!=BladeLine::Free||AttackMotion::maceCharge(f))))&&f.throwing==Throw::None){
             const auto swing=AttackMotion::pose(f,variant,slide,pulse);
             if(swing.clip<0||(f.prone()&&swing.line==AttackMotion::Line::Shield))return {};
             PerformanceCue cue{swing.clip,swing.phase,swing.weight};
@@ -538,7 +552,7 @@ struct PerformanceCue {
             }
             cue.attack=swing.line;cue.kick=cap(pulse);
             if(!slide)cue.spear=SpearReach::read(f,swing.line,pulse);
-            if(AttackMotion::maceOverhead(f)&&!slide){
+            if(AttackMotion::maceReady(f)&&!slide&&swing.line!=AttackMotion::Line::Shield){
                 cue.maceDraw=swing.draw;
                 const V facing=V{f.face.x,f.face.y,0}.unit();
                 cue.maceAxis={dot(swing.axis,facing),dot(swing.axis,facing.right()),swing.axis.z};

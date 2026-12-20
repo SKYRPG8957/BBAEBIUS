@@ -4,6 +4,7 @@
 namespace Sand {
 
 enum class Series { Classic, Story, Infinite };
+enum class StoryDifficulty : unsigned char { Easy, Normal, Hard };
 enum class School { Open, Murmillo, Thraex, Hoplomachus, Retiarius, Secutor, Slinger };
 enum class Venue { Arena, Teams, Bridge };
 enum class Throw { None, CastNet, Stone };

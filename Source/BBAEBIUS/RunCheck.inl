@@ -38,7 +38,14 @@ void CheckJournal(APlayerController* PC){
         case 1:if(JournalWait>=6){Press(EKeys::Enter);Next();}break;
         case 2:if(StartMenu.open&&JournalWait>=12){Capture(TEXT("Modes"));Next();}break;
         case 3:if(JournalWait>=6){Press(EKeys::Enter);Next();}break;
-        case 4:if(Practice.BeforeStory&&Practice.Course.active&&!Title&&JournalWait>=60){
+        case 4:
+            if(StartMenu.choosing){
+                if(JournalWait==12&&StartMenu.selected==1)Capture(TEXT("Difficulty"));
+                if(JournalWait==20)Press(EKeys::Down);
+                if(JournalWait==30&&StartMenu.selected==2)Press(EKeys::Enter);
+                break;
+            }
+            if(Practice.BeforeStory&&Practice.Course.active&&!Title&&JournalWait>=60){
             Capture(TEXT("Lesson"));Next();
         }break;
         case 5:if(JournalWait>=12){Press(EKeys::SpaceBar);Next();}break;
@@ -60,7 +67,8 @@ void CheckJournal(APlayerController* PC){
         case 9:if(JournalWait>=9){Press(EKeys::Escape);Next();}break;
         case 10:if(Paused&&JournalWait>=10){Capture(TEXT("Pause"));Next();}break;
         case 11:if(JournalWait>=10)End(JournalFilm&&JournalGate&&Journal.Entry[0].gold==173&&
-            Journal.Entry[1].gold!=173&&Journal.Latest()==0&&!Practice.Course.active);break;
+            Journal.Entry[1].gold!=173&&Journal.Entry[0].difficulty==Sand::StoryDifficulty::Hard&&
+            Journal.Entry[1].difficulty==Sand::StoryDifficulty::Hard&&Journal.Latest()==0&&!Practice.Course.active);break;
         }
     }else switch(JournalStep){
         case 0:if(Title&&CanContinue&&Journal.Has(0)&&Journal.Has(1)&&JournalWait>=93){
@@ -74,6 +82,6 @@ void CheckJournal(APlayerController* PC){
             Capture(TEXT("Resumed"));Next();
         }break;
         case 6:if(JournalWait>=12)End(!Title&&!Story.active()&&!Arrival.active()&&!Practice.Course.active&&
-            !Paused&&Duel.a.hp<=79.01f&&Duel.a.hp>0&&Duel.purse.gold==173&&Duel.roundTime>.1f);break;
+            !Paused&&Duel.difficulty==Sand::StoryDifficulty::Hard&&Duel.a.hp<=79.01f&&Duel.a.hp>0&&Duel.purse.gold==173&&Duel.roundTime>.1f);break;
     }
 }

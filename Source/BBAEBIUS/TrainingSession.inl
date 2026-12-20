@@ -34,7 +34,7 @@ struct FTrainingSession {
         if(Mace&&Time>=.55f&&Time<.64f)Keys=Sand::PassGrip;
         const float T=Time-(Mace?1.34f:.74f);
         if(T>=0&&T<.35f){
-            Keys=Pole?Sand::Heavy:Sand::Light;
+            Keys=Sand::Light;
             if(!G.firstView)Keys|=Sand::Focus;
             if(!Pole)X=-6;
         }else if(T>=.35f&&T<2.35f&&!Pole){

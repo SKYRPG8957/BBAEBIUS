@@ -340,6 +340,24 @@ struct Fighter {
     bool usingRemnant()const{
         return gear.weaponBroken&&move!=Bash&&move!=Net&&throwing==Throw::None;
     }
+    bool intactPole()const{
+        return !gear.weaponBroken&&(school==School::Hoplomachus||school==School::Retiarius);
+    }
+    // Choose a short lateral stroke when the forward grip is crowded.
+    // This only selects the windup. The actual hit still needs a sweep.
+    bool boundBy(V to)const{
+        const float d=to.len();
+        return !mounted&&!prone()&&d>.12f&&d<1.78f&&dot(face,to)>.59f*d;
+    }
+    BladeLine poleLine(bool inside,BladeLine request)const{
+        if(!inside&&((held&Light)||lowStrike()))return BladeLine::Point;
+        if(request!=BladeLine::Free&&request!=BladeLine::Point)return request;
+        return leftGrip?BladeLine::FromLeft:BladeLine::FromRight;
+    }
+    int heldMove()const{
+        if(intactPole())return cut==BladeLine::Point||cut==BladeLine::Free?Thrust:Slash;
+        return weapon?((held&Light)?Swing:Smash):((held&Light)?Slash:Thrust);
+    }
     int contactMove()const{
         if(usingRemnant()&&WeaponRemnant::profile(school,weapon!=0).blunt&&
            (move==Slash||move==Thrust))return Swing;
@@ -378,7 +396,9 @@ struct Fighter {
         riposte=returnDenied=false;
         ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
-        if(cut==BladeLine::Free)chamber=0;
+        if(cut==BladeLine::Free)
+            chamber=!npc&&action==Swing&&weapon&&school==School::Open&&!gear.weaponBroken&&
+                !mounted&&!prone()?cap(charging/.28f):0;
         finisher=false;throwing=Throw::None;
         const bool overhead=overhandMace(action,cut);
         // Measure actual preparation time before releasing the buttons.
@@ -706,15 +726,15 @@ struct Game {
             else if(basis.len()<.5f)basis=facing;
             return orbiting?basis:camera;
         }
-        void step(Fighter& f,V& wish,float dt){
-            const bool moving=wish.len()>.1f;
+        void step(Fighter& f,V heading,float dt){
+            const bool moving=heading.len()>.1f;
             const float sprint=cap(f.speed/6.44f);
             const float support=1-.26f*f.trauma.limp-.12f*f.exhaustion()-.34f*cap(f.flash/.19f);
             const float limit=(10.6f-2.5f*sprint)*support;
             const float brake=104.f*support;
             float error=0;
             if(moving){
-                const float side=dot(f.face.right(),wish),along=dot(f.face,wish);
+                const float side=dot(f.face.right(),heading),along=dot(f.face,heading);
                 error=atan2f(side,along);
                 // At exactly 180 degrees do not let rounding choose a new
                 // shoulder every frame. Keep the last turning impulse.
@@ -730,13 +750,15 @@ struct Game {
                 turn=error;rate=0;
             }
             if(turn!=0)f.face=(f.face*cosf(turn)+f.face.right()*sinf(turn)).unit();
-            // Brake on the old leg before pushing off in the new direction.
-            // The existing ground-specific acceleration still limits travel.
-            if(moving)wish=wish*cap(.32f+.86f*dot(f.face,wish));
         }
         void steer(Fighter& f,V& wish,V camera,bool aiming,float dt){
             if(wish.len()>.1f){
-                step(f,wish,dt);
+                // Back and both rear diagonals retreat along the input vector
+                // while the torso stays on the view axis. Alt freezes that axis.
+                // Brake against the new heading, not against the backwards stride.
+                const V heading=dot(wish,camera)<-.001f?camera:wish;
+                step(f,heading,dt);
+                wish=wish*cap(.32f+.86f*dot(f.face,heading));
             }else if(aiming){
                 // A stationary guard or quick cut must point at the reticle
                 // immediately, even after dragging the camera through 180 degrees.
@@ -1086,15 +1108,16 @@ struct Game {
         const int move=thrust?Thrust:(b.canBlock()&&dist<1.41f&&b.move!=Bash?Bash:
             b.weapon?(b.move==Swing?Smash:Swing):(b.move==Slash?Thrust:Slash));
         const auto& rules=rankRules(nerve.rank);
-        const float charge=cap(rules.charge+(nerve.burst==1?.08f:-.07f));
+        const float charge=cap(storyCharge(rules.charge)+(nerve.burst==1?.08f:-.07f));
         b.target=b.rank==5||nerve.burst==1?Head:nerve.burst==2&&!a.legLost?Leg:Chest;
         if(!bodyAllows(b,move))return true;
         b.start(move,charge,true);
         b.finisher=b.rank==5;
         if(card.ranked()){
-            b.wind=fmaxf(.24f,rules.windup/(1+.13f*card.mastery()))+.075f*charge+
+            const float timing=easyStory()?1.32f:hardStory()?.81f:1.f;
+            b.wind=fmaxf(.24f,timing*rules.windup/(1+.13f*card.mastery()))+.075f*charge+
                 .16f*b.trauma.grip+.08f*b.trauma.dizzy;
-            b.swing=b.wind+.38f;b.cool=b.swing+rules.recovery/(1+.2f*card.mastery());
+            b.swing=b.wind+.38f;b.cool=b.swing+timing*rules.recovery/(1+.2f*card.mastery());
         }
         think=b.wind+.12f;nerve.attacked();return true;
     }
@@ -1161,7 +1184,7 @@ struct Game {
         phase=Fight;wait=0;think=.7f;shake=0;cheer=0;impact=0;
         for(auto& p:dust)p={};
         for(auto& item:debris)item={};
-        prepareCard();tuneCard();
+        prepareCard();tuneCard();restoreStoryRules();
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
         scriptedOpponent=trainingPell=trainingRack=false;resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
@@ -1217,7 +1240,8 @@ struct Game {
         return traceMelee&&field&&phase==Fight&&pair&&f.armed()&&!f.passing&&!f.mounted&&!t.mounted&&
                f.throwing==Throw::None&&f.move!=Bash&&f.move!=Net&&f.school!=School::Slinger;
     }
-    bool measuredHit(Fighter& f,Fighter& t,unsigned bout,unsigned serial,const Contact& edge){
+    bool measuredHit(Fighter& f,Fighter& t,unsigned bout,unsigned serial,const Contact& edge,bool haft=false){
+        if(haft&&!f.intactPole())return false;
         if(!edgePair(f,t)||bout!=boutId||serial!=f.swingSerial||!f.swing||!f.edgeDriven||
            f.edgeClosed||!edge.valid()||!(edge.closing>0&&edge.velocity>0)||
            !bodyAllows(f,f.move)||f.stun||t.hp<=0||t.headLost||t.trauma.ending!=Condition::Active||
@@ -1232,7 +1256,7 @@ struct Game {
         if(trainingPell && &t==&b){
             // Retain the sweep and its timing, without running injury,
             // dismemberment, blood, scored kills or human voice reactions.
-            auto& contact=t.note(edge.zone,f.contactMove(),edge.right,false,contactWeight(edge));
+            auto& contact=t.note(edge.zone,haft?Swing:f.contactMove(),edge.right,false,contactWeight(edge));
             contact.measured=edge;contact.straw=true;contact.protection=0;
             contact.depth=cap(.17f+.53f*edge.closing/fmaxf(.01f,edge.velocity)+.22f*f.force);
             t.lastZone=edge.zone;t.hp=fmaxf(1.f,t.hp-contact.depth*12.f);
@@ -1240,7 +1264,7 @@ struct Game {
             contacts|=2;strikeSpeed[1]=edge.velocity;shake=.08f+.05f*contact.depth;
             return true;
         }
-        resolveMelee(f,t,line.unit(),edge.zone,edge.shield,&edge);
+        resolveMelee(f,t,line.unit(),edge.zone,edge.shield,&edge,haft);
         return true;
     }
     void strike(Fighter& f,Fighter& requested,float dt){
@@ -1265,13 +1289,7 @@ struct Game {
             if(f.edgeDriven)return;
             f.edgeClosed=true;
             V line=t.p-f.p;
-            // Without a skeletal sweep the abstract reach test has no inner
-            // boundary. A planted spear point starts 1.4 m beyond the grip.
-            // Leave space for the victim's front shoulder and a drawn wrist.
-            const bool insidePoint=extendedStory&&field&&!f.mounted&&!t.mounted&&
-                f.school==School::Hoplomachus&&f.move==Thrust&&!f.gear.weaponBroken&&
-                !f.lowStrike()&&!f.prone()&&line.len()<1.36f;
-            if(insidePoint||line.len()>f.strikeReach(t)){observeMelee(f,t,-1.f);return;}
+            if(line.len()>f.strikeReach(t)){observeMelee(f,t,-1.f);return;}
             V toward=line.unit();
             if(dot(toward,f.face)<(f.move==Thrust?.74f:.39f)){observeMelee(f,t,-1.f);return;}
             bool frontal=dot(t.face,toward)<-.25f;
@@ -1290,18 +1308,23 @@ struct Game {
             resolveMelee(f,t,toward,zone,frontal,nullptr);
         }
     }
-    void resolveMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
+    void resolveMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge,bool haft=false){
         if(f.hp<=0||f.headLost||f.trauma.ending!=Condition::Active)return;
-        resolveCommittedMelee(f,t,toward,zone,frontal,edge);
+        resolveCommittedMelee(f,t,toward,zone,frontal,edge,haft);
     }
     // The host validates all attackers together at contact time. An earlier
     // seat may land a simultaneous lethal attack before this one is applied.
-    void resolveCommittedMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge){
+    void resolveCommittedMelee(Fighter& f,Fighter& t,V toward,int zone,bool frontal,const Contact* edge,bool haft=false){
             if(&f==&t||t.hp<=0||t.headLost||t.trauma.ending!=Condition::Active||
                (f.swingSerial&&f.resolvedSwing==f.swingSerial))return;
             f.resolvedSwing=f.swingSerial;
             const bool timed=t.parry>0&&t.guarding(frontal);
-            const int action=f.contactMove();
+            // Host stance estimates have no swept blade coordinates. At short
+            // range the target meets wood. Never override a measured point hit.
+            const bool measured=edge&&edge->valid();
+            const bool wood=f.intactPole()&&(f.move==Thrust||f.move==Slash)&&
+                (measured?haft:!f.mounted&&!t.mounted&&(t.p-f.p).len()<1.65f);
+            const int action=wood?Swing:f.contactMove();
             const bool rightArm=zone==Arm&&(edge?edge->right:t.severed);
             const bool rightLeg=zone==Leg&&(edge?edge->right:t.lostLeg(false));
             const bool separated=zone==Arm?t.lostArm(rightArm):zone==Leg?t.lostLeg(rightLeg)||t.ankle:t.headLost;
@@ -1313,7 +1336,6 @@ struct Game {
             }
             t.push=toward;
             t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,action==Smash||action==Swing);
-            const bool measured=edge&&edge->valid();
             const float square=measured?cap(edge->closing/fmaxf(.01f,edge->velocity)):
                 cap(dot(f.face,toward))*(.72f+.28f*fabsf(dot(t.face,toward)));
             // A thrust crowded against the shaft has no room to extend.
@@ -1323,7 +1345,10 @@ struct Game {
                 !f.gear.weaponBroken&&action==Thrust&&f.fittings.hand?
                 .26f+.74f*cap(((t.p-f.p).len()-1.36f)/.8f):1.f;
             const float bonus=laurel(f,t,action,zone);
-            const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):extension)*bonus;
+            // A short lever transfers a smaller blunt impulse. It must not
+            // inherit the piercing point's injury, bleed or sever response.
+            const float lever=wood?(measured?.38f+.23f*cap(edge->blade):.51f):1.f;
+            const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):extension)*bonus*lever;
             const unsigned prior=t.touchSerial;
             const float d=t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
             if(d<=0||(edge&&edge->shield))f.returnDenied=true;
@@ -1493,7 +1518,7 @@ struct Game {
         if(card.teams())for(const auto& l:lanes){avoid(l.ally);avoid(l.rival);}
         return s.hit;
     }
-    bool stepAction(float dt,int keys,V wish){
+    bool stepAction(float dt,int keys,V wish,bool retreating){
         auto& pose=a.posture;
         if(!field||!playerView||entry.holding()||a.mounted||a.hp<=0){
             pose={};return false;
@@ -1517,6 +1542,9 @@ struct Game {
         // Never start travel halfway through a held action. Continue feeding
         // the held state, so recovery is not treated as a fresh key press.
         if(!pose.busy()&&(a.swing||a.held||a.locked||(keys&(Guard|Shove))))in.grounded=false;
+        // Ctrl during a third-person retreat is a change to a walk.
+        // Consume the press so releasing S cannot start a delayed slide.
+        if(retreating&&in.control&&!in.jump&&!pose.busy())in.grounded=false;
         const auto out=pose.advance(in,dt,floor,(keys&Crouch)!=0,
             [&](auto from,auto to){return sweepStep(from,to);});
         if(!out.owns)return false;
@@ -1697,7 +1725,7 @@ struct Game {
             V view=onFoot?footTurn.axes(a.face,forward(),freeLook,ahead||across):
                 playerView&&freeLook&&!firstView?a.face:forward();
             V wish=(view*float(ahead)+view.right()*float(across)).unit();
-            const bool traveling=stepAction(dt,keys,wish);
+            const bool traveling=stepAction(dt,keys,wish,onFoot&&ahead<0);
             if(traveling){
                 keys&=~(Dodge|Guard|Shove|Ride);tap&=~(Dodge|Guard|Shove|Ride);
             }
@@ -1707,7 +1735,7 @@ struct Game {
             }else{
                 footTurn.rate=0;
                 // Keep contact orientation fixed through the active swing.
-                // Rearward input brakes until the next plant can turn.
+                // Rearward input brakes until the weapon has cleared.
                 if(onFoot&&a.swing)wish=wish*cap(dot(a.face,wish));
                 else if(focused)a.face=view;
                 else if(a.freeToAct()){
@@ -1750,10 +1778,11 @@ struct Game {
                     else{
                         if(!a.held && pendingAttack){
                             a.held=pendingAttack;pendingAttack=0;
-                            a.cut=bufferedCut;a.chamber=0;
+                            a.cut=a.intactPole()?a.poleLine(a.boundBy(b.p-a.p),bufferedCut):bufferedCut;
+                            a.chamber=0;
                         }
                         if(a.held){
-                            const int action=a.weapon?((a.held&Light)?Swing:Smash):((a.held&Light)?Slash:Thrust);
+                            const int action=a.heldMove();
                             if(traceMelee&&!a.prone()){
                                 const auto next=action==Thrust?BladeLine::Point:
                                     (a.lowStrike()||((keys&Crouch)&&canLower(a)&&!a.posture.airborne()))?BladeLine::LowLeft:

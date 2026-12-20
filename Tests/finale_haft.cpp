@@ -43,7 +43,7 @@ struct Pass {
             frame.body[frame.count++]={Rebound::world(p.shield,FallingBlade::guard(p.guardKit,i)),
                 -2-i,Arm,false,false,true};
         // Include a near forearm under the handle and a separate, exposed
-        // target in the head's path. Only the latter can take actual damage.
+        // target in the head's path. Pole shafts can also bruise a forearm.
         const float x=underShaft?.32f:mace?.83f:1.60f;
         frame.body[frame.count++]={{{x,bodyY,1.20f},{x,bodyY,1.46f},.046f},3,Chest};
         return p;
@@ -51,7 +51,7 @@ struct Pass {
     Result strike(int hz)const{
         StrikePath::Action a;
         a.active=true;a.bout=7;a.owner=1;a.victim=2;a.swing=4;a.power=.7f;
-        a.guarding=raised;a.parry=parry;
+        a.guarding=raised;a.parry=parry;a.pole=kit==School::Hoplomachus||kit==School::Retiarius;
         const float dt=1.f/hz;
         MeasuredStrike track;
         Result hit{};
@@ -72,6 +72,32 @@ struct Pass {
         return {};
     }
 };
+void poleStrike(int hz,int form,int range){
+    Game g;g.field=g.playerView=g.traceMelee=true;g.restart();g.traceMelee=true;
+    auto& f=g.a;auto& t=g.b;
+    f.school=School::Hoplomachus;f.fittings.hand=form;
+    f.face={1,0,0};t.face={-1,0,0};f.p={};t.p={range==0?1.25f:2.36f,0,0};
+    f.held=Light;f.cut=f.poleLine(f.boundBy(t.p-f.p),BladeLine::Free);f.charging=.54f;
+    assert(f.heldMove()==(range==0?Slash:Thrust));
+    const auto pre=AttackMotion::pose(f,0);
+    f.start(f.heldMove(),f.charging,false,f.cut);f.swing=.38f;f.edgeDriven=true;
+    assert(pre.line==AttackMotion::pose(f,0).line);
+    Pass p;p.kit=f.edgeSchool();p.raised=false;p.underShaft=!range;p.bodyY=.125f;
+    const auto hit=p.strike(hz);
+    assert(hit.haft==!range&&hit.touch.valid());
+    auto rejected=g;rejected.b.dodge=.23f;
+    assert(!rejected.measuredHit(rejected.a,rejected.b,g.boutId,f.swingSerial,hit.touch,hit.haft));
+    assert(!rejected.b.touchSerial);
+    assert(g.measuredHit(f,t,g.boutId,f.swingSerial,hit.touch,hit.haft));
+    assert(t.touchSerial==1&&t.touch(1).action==(range?Thrust:Swing));
+    assert(t.touch(1).measured.bone==hit.touch.bone&&g.hits==1);
+    ImpactCadence::BluntStop stop;
+    stop.begin(g,f,t,hit.touch,1.f/hz);
+    assert(stop.active(g,f,t)==!range&&stop.shaft==!range);
+    if(!range)assert(!t.locked&&!t.lung&&t.stun&&!t.severed&&!t.legLost);
+    assert(!g.measuredHit(f,t,g.boutId,f.swingSerial,hit.touch,hit.haft));
+    assert(t.touchSerial==1);
+}
 void compare(int hz,School kit,bool hammer){
     Pass p;
     p.kit=kit;p.hammer=hammer;
@@ -85,10 +111,18 @@ void compare(int hz,School kit,bool hammer){
     const auto unguarded=p.strike(hz);
     assert(unguarded.touch.valid()&&!unguarded.touch.shield&&!unguarded.haft);
     p.underShaft=true;p.bodyY=.125f;
-    assert(!p.strike(hz).touch.valid());
+    const auto body=p.strike(hz);
+    if(kit==School::Open)assert(!body.touch.valid());
+    else{
+        assert(body.touch.valid()&&body.haft&&!body.touch.shield&&body.kind==StrikePath::Kind::SideCut);
+        assert(body.touch.velocity>5&&body.touch.closing>4.f);
+    }
     p.raised=true;
+    const auto first=p.strike(hz);
+    assert(kit==School::Open?first.touch.shield:!first.touch.shield&&first.haft);
+    p.bodyY=-.235f;
     assert(p.strike(hz).touch.shield);
-    p.underShaft=false;
+    p.underShaft=false;p.bodyY=.125f;
     const auto early=p.strike(hz);
     assert(early.touch.valid()&&!early.touch.shield&&!early.haft);
     p.shaft=false;p.bodyY=-.235f;
@@ -229,6 +263,7 @@ int main(){
     for(int hz:{30,60,90,120,144,240}){
         compare(hz,School::Open,false);
         compare(hz,School::Open,true);
+        for(int form=0;form<4;++form)for(int far=0;far<2;++far)poleStrike(hz,form,far);
         compare(hz,School::Hoplomachus,false);
         compare(hz,School::Retiarius,false);
     }
@@ -244,5 +279,5 @@ int main(){
     assert(ImpactRoute::surface(actor,tap,{})==ImpactRoute::Surface::Flesh);
     actor.bareHead=false;actor.school=School::Open;actor.fittings.coat=3;
     assert(ImpactRoute::surface(actor,tap,{})==ImpactRoute::Surface::Armor);
-    std::puts("Shield-only haft contacts 30-240 Hz, ordered blocks, parries, fitted shield response and helmet sounds passed");
+    std::puts("Ordered shaft, shield and body contacts 30-240 Hz, ordered blocks, parries, fitted shield response and helmet sounds passed");
 }

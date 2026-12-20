@@ -254,17 +254,19 @@ struct BladeMount {
         if(footwork)out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
         if(!out.align(front))return {};
         if(club&&f.fittings.hand==2){
-            // The broad poll is +Y in the forging. Turn it into the
-            // stroke as the grip closes, then roll it home on recovery.
+            // The flat poll (+Y) is carried face down. An overhead blow
+            // stays in this plane from ready through recovery. Roll only
+            // as far as the chosen cut needs; the beak follows behind.
             const auto ray=DirectionInput::startAxis(f.cut);
-            const bool straight=fabsf(ray.x)<.001f;
-            const float roll=straight?(ray.y>0||f.move==Smash?(f.leftGrip?-1:1)*.5f*Tau:0.f)
-                                     :atan2f(ray.x,-ray.y);
-            const float wind=cap((f.wind+.38f-f.swing)/fmaxf(.06f,f.wind*.76f));
-            const float enter=f.swing?fmaxf(wind,f.chamber):f.chamber;
-            const float leave=f.swing?cap(f.swing/.185f):1.f;
+            const bool rise=f.cut==BladeLine::Free&&motion.line==AttackMotion::Line::Rise;
+            const float roll=rise?atan2f(-.71f,-.78f):fabsf(ray.x)>.001f?atan2f(-ray.x,ray.y):
+                ray.y<0?(f.leftGrip?1.f:-1.f)*.5f*Tau:0.f;
+            const float wind=cap((f.wind+.38f-f.swing)/fmaxf(.04f,f.wind-motion.lead));
+            const float hold=rise&&!f.swing?cap(f.charging/.28f):f.chamber;
+            const float enter=f.swing?fmaxf(wind,hold):hold;
+            const float leave=f.swing?cap(f.swing/.235f):1.f;
             const float u=cap(enter*leave),angle=roll*u*u*(3.f-2.f*u);
-            out.x=(out.x*cosf(angle)+cross(out.z,out.x)*sinf(angle)).unit();
+            out.x=(out.x*(-cosf(angle))-cross(out.z,out.x)*sinf(angle)).unit();
         }
         if(!f.lostArm(f.leftGrip)&&!out.clear(local,other))return {};
         out.ready=true;
@@ -1590,7 +1592,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         const auto Shaft=Front*Relay.axis.x+Side*Relay.axis.y+Up*Relay.axis.z;
         SetHeldAxes(Sword);
         Sword->SetWorldLocationAndRotation(FMath::Lerp(RightPalm,LeftPalm,Alpha),
-            FRotationMatrix::MakeFromZX(Shaft,Side).Rotator());
+            FRotationMatrix::MakeFromZX(Shaft,F.fittings.hand==2&&!F.gear.weaponBroken?Side*(-1.):Side).Rotator());
         return;
     }
     if(F.leftGrip)Axis-=Side*(2.*FVector::DotProduct(Axis,Side));
@@ -1610,7 +1612,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     const float Show=(Extra||(Equipment&8))?0.f:Sand::BladeMount::showcase(F,Style,*Pose);
     // Carry ignores charging. Use the same palm pivot and solve as release,
     // even when free aim has no separate directional preview.
-    const bool RaisingMace=!F.swing&&F.charging>0&&Sand::AttackMotion::maceOverhead(F);
+    const bool RaisingMace=Sand::AttackMotion::maceCharge(F);
     if(!F.swing&&!RaisingMace&&!Extra&&!(Equipment&8)&&!F.severed&&!F.leftGrip&&
        Skin->DoesSocketExist(TEXT("hand_r"))&&Skin->DoesSocketExist(TEXT("hand_l"))){
         const auto Hand=Skin->GetSocketTransform(TEXT("hand_r")).TransformVectorNoScale(FVector::ForwardVector);
@@ -1634,6 +1636,8 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Lateral=WorldPoint(Grip.x)*.01;
         }
     }
+    if(!F.swing&&!RaisingMace&&F.weapon&&F.school==Sand::School::Open&&
+       F.fittings.hand==2&&!F.gear.weaponBroken)Lateral=Lateral*(-1.);
     if(!F.swing&&(F.trauma.falling()||F.posture.pose.drop()>0)){
         if(F.trauma.falling()){
             double U=F.trauma.low;

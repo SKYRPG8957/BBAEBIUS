@@ -71,9 +71,10 @@ int main(){
             Game g;g.field=g.playerView=true;g.round();g.think=10;
             g.b.p={30,0,0};g.focused=true;
             for(int i=0;i<hz*6/10;++i)g.tick(1.f/hz,Back|block);
-            assert(dot(g.a.face,g.forward())<-.97f&&g.a.p.x<-1.65f);
+            assert(dot(g.a.face,g.forward())>.999f&&g.a.p.x<-1.65f);
+            assert(dot(g.a.stride,g.a.face)<-.99f);
         }
     }
     assert(chargeLook(true,true)>0&&chargeLook(true,false)==0&&chargeLook(false,false)==1);
-    puts("21 products x 5 viewports, head-only protection, menus, third-person turn, charge look OK");
+    puts("21 products x 5 viewports, head-only protection, menus, third-person retreat, charge look OK");
 }

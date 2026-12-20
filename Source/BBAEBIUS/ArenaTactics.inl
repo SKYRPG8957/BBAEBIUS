@@ -90,6 +90,17 @@ void selectSeries(Series kind){
 }
 // The ten-bout fixture is retained for existing saves and replay tests.
 bool extendedStory=false;
+StoryDifficulty difficulty=StoryDifficulty::Normal;
+bool easyStory()const{return longStory()&&difficulty==StoryDifficulty::Easy;}
+bool hardStory()const{return longStory()&&difficulty==StoryDifficulty::Hard;}
+// Change decisions, never the damage of an identical contact. The same
+// reference charge applies to every tier and difficulty in the campaign.
+float storyCharge(float ranked)const{return longStory()?.60f:ranked;}
+void restoreStoryRules(){
+    if(!longStory())return;
+    b.power=1;veteran=false;
+    if(card.teams())for(auto& lane:lanes)lane.rival.power=lane.ally.power=1;
+}
 #include "EndlessTrials.inl"
 #include "RivalPractice.inl"
 bool longStory()const{return extendedStory&&series==Series::Story;}
@@ -118,7 +129,7 @@ Relic& shieldFor(const Fighter& f){
 void train(Fighter& f,int rank,School school,int slot){
     f.rank=rank;f.school=school;f.slot=slot;f.skill=rankRules(rank).skill;
     f.maxHp=f.hp=(72+rank*12.f+(school==School::Murmillo?15:0)+14*card.mastery());
-    f.power=.65f+.12f*rank+.14f*card.mastery();
+    f.power=longStory()?1.f:.65f+.12f*rank+.14f*card.mastery();
     f.armor=school==School::Secutor?.15f:school==School::Murmillo?.13f:.025f*rank;
     f.weapon=0;
 }
@@ -129,7 +140,7 @@ void prepareCard(){
     if(!card.ranked()){study={};return;}
     train(b,card.rank,card.school,0);
     resetStudy();
-    if(veteran){b.power+=.13f;b.maxHp+=20;b.hp=b.maxHp;}
+    if(veteran&&!longStory()){b.power+=.13f;b.maxHp+=20;b.hp=b.maxHp;}
     yaw=0;a.face={1,0,0};b.face={-1,0,0};horseYaw=0;
     const float gap=card.bridge()?15.f:card.teams()?58.f:field?18.f+2*card.stage:3.3f;
     a.p={-gap*.5f,0,card.bridge()?DeckZ:0};b.p={gap*.5f,0,a.p.z};parked=a.p;
@@ -222,7 +233,9 @@ static float meleeSpacing(const Fighter& f){
 void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primary){
     const Discipline& rules=rankRules(f.rank);
     const float extra=card.mastery();
-    delay=(rules.think+.18f*rng.roll())/(1+.13f*extra);
+    const bool rival=f.slot<=4;
+    const float timing=rival?(easyStory()?1.32f:hardStory()?.73f:1.f):1.f;
+    delay=timing*(rules.think+.18f*rng.roll())/(1+.13f*extra);
     const bool hurt=f.prone();
     const bool alert=target.swing>.38f&&dist<target.reach()+.45f;
     const bool gap=primary&&f.rank==5&&hasOpening(target);
@@ -289,7 +302,7 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     if(awaitingOpening||f.cool>0||f.block||rng.roll()>rules.initiative)return;
     const bool canThrow=primary&&!hurt&&!missile.flying()&&f.throwWait<=0;
     const bool masterTrident=f.rank==5&&f.school==School::Retiarius;
-    const float leastCharge=cap(rules.charge-.4f*.23f);
+    const float leastCharge=cap(storyCharge(rules.charge)-.4f*.23f);
     const bool point=punish&&(reenter||dist>1.70f+f.weaponBonus());
     const float melee=f.weaponBonus()+(masterTrident||point?
         2.35f+.24f*leastCharge-(hurt?.34f:0):2.12f-(hurt?.3f:0));
@@ -308,7 +321,7 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     if(target.severed&&target.rightArmLost&&f.target==Arm)f.target=Chest;
     if(net||rock){act=net?Net:Swing;f.target=Chest;}
     if(observer)feet.cancel();
-    const float charge=cap(rules.charge+(rng.roll()-.4f)*.23f);
+    const float charge=cap(storyCharge(rules.charge)+(rng.roll()-.4f)*.23f);
     // start spends breath. The ranked windup below replaces its base
     // duration, so retain the same pre-attack exhaustion penalty once.
     const float tired=f.exhaustion();
@@ -316,9 +329,9 @@ void choose(Fighter& f,const Fighter& target,float dist,float& delay,bool primar
     f.start(act,charge,true);
     f.throwing=net?Throw::CastNet:rock?Throw::Stone:Throw::None;
     f.finisher=f.rank==5&&!net;
-    f.wind=fmaxf(.24f,rules.windup/(1+.13f*extra))+.075f*charge+.16f*f.trauma.grip+
+    f.wind=fmaxf(.24f,timing*rules.windup/(1+.13f*extra))+.075f*charge+.16f*f.trauma.grip+
         .08f*f.trauma.dizzy+(hurt?.12f:0)+(net||rock?.16f:0)+.17f*tired;
-    f.swing=f.wind+.38f;f.cool=f.swing+rules.recovery/(1+.2f*extra)+.22f*tired;
+    f.swing=f.wind+.38f;f.cool=f.swing+timing*rules.recovery/(1+.2f*extra)+.22f*tired;
     delay=f.wind+.12f;
 }
 float pace(const Fighter& f,float dist)const{

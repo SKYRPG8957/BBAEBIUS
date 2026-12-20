@@ -14,12 +14,17 @@ struct FRunJournal {
     }
     bool Has(int Slot)const{return Slot>=0&&Slot<=1&&Copy[Slot]>=0;}
     int Latest()const{return Entry[Manual].sequence>=Entry[Auto].sequence?Manual:Auto;}
+    static const TCHAR* Difficulty(Sand::StoryDifficulty Level){
+        return Level==Sand::StoryDifficulty::Hard?TEXT("어려움"):
+            Level==Sand::StoryDifficulty::Easy?TEXT("쉬움"):TEXT("중간");
+    }
     FString Label(int Slot)const{
         if(!Has(Slot))return {};
         const auto& Stamp=Entry[Slot];
-        const TCHAR* Mode=Stamp.series==Sand::Series::Story?TEXT("스토리"):
+        const FString Mode=Stamp.series==Sand::Series::Story?
+            FString::Printf(TEXT("스토리 %s"),Difficulty(Stamp.difficulty)):
             Stamp.series==Sand::Series::Infinite?TEXT("무한 도전"):TEXT("고전 결투");
-        return FString::Printf(TEXT("%s  ·  %d전  ·  %s  ·  %d 금화"),Mode,Stamp.level,
+        return FString::Printf(TEXT("%s  ·  %d전  ·  %s  ·  %d 금화"),*Mode,Stamp.level,
             Stamp.room?TEXT("대장간"):TEXT("경기장"),Stamp.gold);
     }
     void Notify(const TCHAR* Message){Toast=Message;Until=FPlatformTime::Seconds()+2.7;}

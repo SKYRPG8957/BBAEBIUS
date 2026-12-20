@@ -49,8 +49,8 @@ public:
         }else if(kit==School::Slinger)frame.blade={};
         else frame.blade={Up*.115f,Up*1.14f,.033f};
     }
-    // The exposed haft can catch a raised board, but it is never a cutting
-    // edge. Keep it out of both injury sweeps and the loose-weapon sweep.
+    // The exposed haft can catch a raised board. A committed polearm
+    // sweep can also bruise the body. It is never a cutting edge.
     static Segment haft(School kit,bool mace){
         if(kit==School::Open&&mace)return {Up*.113f,Up*.69f,.023f};
         if(kit==School::Hoplomachus||kit==School::Retiarius)

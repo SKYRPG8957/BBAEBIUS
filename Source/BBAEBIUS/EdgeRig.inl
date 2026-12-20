@@ -219,7 +219,7 @@ private:
             (i?a.rig.extra[i-1]:a.rig.blade)=slice(span.from);
             (i?b.rig.extra[i-1]:b.rig.blade)=slice(span.to);
         }
-        if(action.guarding&&(prior.frame.haft.radius>0||now.frame.haft.radius>0)){
+        if((action.guarding||action.pole)&&(prior.frame.haft.radius>0||now.frame.haft.radius>0)){
             const Segment old=prior.frame.haft,cur=now.frame.haft;
             Arc base,tip;
             if(!usable(old)||!usable(cur)||!consecutive(old,cur,3.05f)||
@@ -410,10 +410,11 @@ struct FFallingWeapon {
             Sample.grip=Attachment(Cast.Sword);
             Sample.shield=Attachment(Other.Shield);
             Sample.guardKit=Victim.boardSchool();
-            if(!Owner.gear.weaponBroken){
-                const auto Shaft=Sand::FallingBlade::haft(Owner.edgeSchool(),Sample.weapon==Sand::GearStress::Weapon::Mace);
-                if(Shaft.radius>0)Sample.frame.haft=Transform(Cast.Sword->GetComponentTransform(),Shaft);
-            }
+        }
+        Action.pole=Owner.intactPole()&&(Owner.move==Sand::Slash||Owner.move==Sand::Thrust);
+        if(Action.pole||(Held&&!Owner.gear.weaponBroken)){
+            const auto Shaft=Sand::FallingBlade::haft(Owner.edgeSchool(),Sample.weapon==Sand::GearStress::Weapon::Mace);
+            if(Shaft.radius>0)Sample.frame.haft=Transform(Cast.Sword->GetComponentTransform(),Shaft);
         }
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true,AtPost?&Victim.p:nullptr);
         Action.guarding=Held&&G.fallGuard(Victim);
@@ -428,6 +429,24 @@ struct FFallingWeapon {
             const auto From=PointLine.a-Victim.p,To=PointLine.b-Victim.p;
             UE_LOG(LogTemp,Display,TEXT("RACK_POINT left=%.3f dist=%.2f a=(%.3f %.3f %.3f) b=(%.3f %.3f %.3f)"),
                 Sample.remaining,G.distance(),From.x,From.y,From.z,To.x,To.y,To.z);
+        }
+#endif
+#if !UE_BUILD_SHIPPING
+        if(Action.pole&&Sample.remaining>.21f&&Sample.remaining<.58f&&
+           FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleDistances"))){
+            float Wood=50.f,Metal=50.f;
+            const auto& Shape=Sample.frame.rig;
+            for(int I=0;I<Shape.count;++I){
+                const auto& Region=Shape.body[I];
+                if(Region.shield)continue;
+                auto Gap=[&](Sand::Segment Edge){
+                    return sqrtf(Sand::closest(Edge,Region.axis).dist2)-Edge.radius-Region.axis.radius;
+                };
+                Wood=FMath::Min(Wood,Gap(Sample.frame.haft));
+                Metal=FMath::Min(Metal,Gap(Shape.blade));
+            }
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SHAFT t=%.4f wood=%.4f metal=%.4f x=%.3f y=%.3f z=%.3f"),
+                Sample.remaining,Wood,Metal,Sample.frame.haft.a.x,Sample.frame.haft.a.y,Sample.frame.haft.a.z);
         }
 #endif
         if(!Live.sample(Action,Tick,Sample,Dt,Hit))return false;
