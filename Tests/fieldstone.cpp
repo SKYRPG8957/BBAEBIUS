@@ -17,7 +17,27 @@ static Rock run(int hz,Surface material={},float radius=.052f,bool hoof=false){
     assert(r.v.len()==0&&r.spin.len()==0);
     return r;
 }
+static void shapedSupport(){
+    Footing::Terrain arena;
+    arena.shapeSand();
+    for(float x:{-30.f,30.f}){
+        const float bed=arena.sand(x,0);
+        assert(fabsf(bed)>.1f);
+        const float radius=.05f;
+        Field field;
+        const V centre={x*.01f,0,bed*.01f+radius};
+        field.add(centre,radius);
+        auto patch=arena.nearby(x,0);
+        field.support(patch,{centre.x,0,0});
+        assert(patch.count==1);
+        // A rolling stone's centre is already in world space, with sand
+        // elevation included. Its upper pole must meet the rendered top.
+        assert(fabsf(patch.height(x,0)-100*(centre.z+radius))<.0001f);
+        assert(fabsf(patch.height(x,7)-arena.sand(x,7))<.0001f);
+    }
+}
 int main(){
+    shapedSupport();
     Surface wet,ice;
     wet.water=1;ice.ice=1;
     auto dry=run(60),mud=run(60,wet),snow=run(60,ice),heavy=run(60,{},.084f),hoof=run(60,{},.052f,true);

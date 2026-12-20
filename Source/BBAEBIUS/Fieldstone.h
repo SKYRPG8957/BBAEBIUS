@@ -206,9 +206,13 @@ struct Field {
         for(const auto& s:stones){
             V d=s.p-feet;
             if(dot(d,d)>1.25f||!s.grounded||s.v.len()>1.55f||d.z<0||d.z>.23f)continue;
-            const float r=s.radius*100;
+            const float r=s.radius*100,x=100*s.p.x,y=100*s.p.y;
+            // A loose body's centre already includes its support elevation.
+            // The patch adds the sand surface once for all contact samples.
+            const float top=100*(d.z+s.radius)-patch.sand(x,y);
+            if(!(top>0))continue;
             int pos=patch.count<Footing::Patch::Limit?patch.count++:Footing::Patch::Limit-1;
-            patch.stones[pos]={100*s.p.x,100*s.p.y,1,0,r,r,100*(d.z+s.radius)};
+            patch.stones[pos]={x,y,1,0,r,r,top};
         }
     }
 };

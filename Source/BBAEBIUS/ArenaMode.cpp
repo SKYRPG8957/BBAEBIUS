@@ -626,7 +626,9 @@ struct FArenaRuntime
     float ReturnFade=0;
     float VictorySpan() const {
 #if !UE_BUILD_SHIPPING
-        if(StandEncore)return 2.65f;
+        // Keep the live camera on the full collapse. The accelerated shop
+        // transition otherwise skips the end of the technical capture.
+        if(StandEncore||Technical)return 2.65f;
         if(Verify||NoonCheck||Reel||InputTest||TeamTest||Meter.Run||Probe.Frame>=0)return .85f;
 #endif
         return Closing.owns(Duel)?Closing.span:2.65f;

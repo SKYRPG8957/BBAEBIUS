@@ -66,6 +66,8 @@ bool Film=RideFilm||FParse::Param(FCommandLine::Get(),TEXT("ArenaTechFilm"));
 struct FTrial {
     float Bend=0,Other=0,Lean=0,Recovered=0,Speed=0,Drop=1000;
     int Poses=0,Failed=0,Loose=-1,Miss=-1;
+    int Simulated=0;
+    bool Fell=false;
     FVector Origin=FVector::ZeroVector;
     int KickFrame=0;
     FVector Rock=FVector::ZeroVector;
@@ -86,6 +88,9 @@ struct FTrial {
     }
 } Trial;
 static constexpr int LastTrial=1950;
+// The kneeling take hands off to Chaos around tick 1381. Keep the fall
+// on screen through the first ground contact before staging the sandal.
+static constexpr int SoleStart=1431,PlantStone=SoleStart+24;
 
 
 // Run the unmodified Game::tick and real character updates at 60 Hz. Keep
@@ -264,7 +269,7 @@ int TrialKeys(){
         G.climate.season(1);G.climate.thunder=90;
     }
     if(Survey)return 0;
-    if(N==301||N==601||N==836||N==1160||N==1391||N==1491)StagePair(1.79f);
+    if(N==301||N==601||N==836||N==1160||N==SoleStart||N==1491)StagePair(1.79f);
     if(N==318){B.target=Chest;B.start(Slash,.88f,true);}
     if(N==414){A.target=Chest;A.start(Thrust,.55f,false);}
     if(N==495){B.target=Leg;B.start(Slash,.8f,true);}
@@ -272,12 +277,13 @@ int TrialKeys(){
     if(N==845||N==901){A.target=Leg;A.start(Slash,.84f,false);}
     if(N==1160)B.breath=16;
     if(N==1172){A.target=Chest;A.start(Thrust,1,false);}
-    if(N==1391){
+    if(N==SoleStart){
         A.p={};A.face={1,0,0};G.yaw=0;B.p={30,20,0};
     }
-    if(N==1425){
+    if(N==PlantStone){
         const auto& Pose=Hero.Pose->GroundResult;
-        Trial.Rock=Pose.Forefoot[1];Trial.Rock.Z=0;
+        Trial.Rock=Pose.Forefoot[1];
+        Trial.Rock.Z=Terrain.sand(float(Trial.Rock.X),float(Trial.Rock.Y));
         auto* Model=Island<UStaticMesh>(TEXT("Sculptures/SM_Fieldstone1"));
         auto* Pebble=NewObject<UStaticMeshComponent>(Hero.Skin->GetOwner());
         Pebble->SetStaticMesh(Model);
@@ -391,13 +397,25 @@ void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,
     }else if(N<1160){
         Aim=Q+FVector(0,-13,N<=1040?84.:58.);
         Eye=Aim+FVector(304,-155,-16);Lens=57;
-    }else if(N<1391){
+    }else if(N<SoleStart){
         Aim=Q+FVector(0,-26,86);Eye=Aim+FVector(310,-212,17);Lens=53;
-        if(Opponent.Fallen)Trial.Drop=FMath::Min(Trial.Drop,float(Opponent.Skin->GetSocketLocation("pelvis").Z));
+        if(Opponent.Fallen&&Opponent.Skin->IsSimulatingPhysics("pelvis")){
+            const float Height=float(Opponent.Skin->GetSocketLocation("pelvis").Z);
+            Trial.Drop=FMath::Min(Trial.Drop,Height);
+            if((Trial.Simulated++%8)==0||N==SoleStart-2){
+                UE_LOG(LogTemp,Display,TEXT("TECH_FALL frame=%d hip=%.3f vz=%.2f"),N,Height,
+                    Opponent.Skin->GetPhysicsLinearVelocity("pelvis").Z);
+            }
+        }
     }else if(N<1491){
-        Aim=(N<1425?Pose.Forefoot[1]:Trial.Rock)+FVector(-4,0,4.2);
+        Aim=(N<PlantStone?Pose.Forefoot[1]:Trial.Rock)+FVector(-4,0,4.2);
         Eye=Aim+FVector(18,53,5);Lens=41;
-        if(N>=1425){
+        if(N>=PlantStone){
+            if(N==1460||N==1480){
+                UE_LOG(LogTemp,Display,TEXT("TECH_SOLE frame=%d fore=%s %s stone=%s dent=%.4f/%.4f"),N,
+                    *Pose.Forefoot[0].ToCompactString(),*Pose.Forefoot[1].ToCompactString(),
+                    *Trial.Rock.ToCompactString(),Pose.Dent[0],Pose.Dent[1]);
+            }
             Trial.Bend=FMath::Max(Trial.Bend,Pose.Dent[1]);
             Trial.Other=FMath::Max(Trial.Other,Pose.Dent[0]);
         }
@@ -437,7 +455,7 @@ void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,
         }
     }
     Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
-    Post.DepthOfFieldFstop=N>=1391&&N<1491?12:6.3;
+    Post.DepthOfFieldFstop=N>=SoleStart&&N<1491?12:6.3;
     if(N==89)Trial.Expect(Weather.Ground&&G.climate.water==0&&G.climate.ice==0,TEXT("sand"));
     if(N==195)Trial.Expect(G.climate.water>.6f&&G.climate.rain>.95f,TEXT("rain"));
     if(N==295)Trial.Expect(G.climate.snow>.95f&&G.climate.ice>.56f,TEXT("snow"));
@@ -450,10 +468,10 @@ void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,
     if(N==995)Trial.Expect(G.b.legLost&&G.b.hop>0&&Opponent.Leg,TEXT("balance"));
     if(N==1150)Trial.Expect(G.b.crawling(),TEXT("crawl"));
     if(N==1230)Trial.Expect(G.b.lung>0&&G.b.breath<21,TEXT("breath"));
-    if(N==1389)Trial.Expect(!G.b.hp&&Opponent.Fallen&&Trial.Drop<60,TEXT("chaos"));
+    if(N==SoleStart-2)Trial.Fell=!G.b.hp&&Opponent.Fallen&&Trial.Simulated>=20&&Trial.Drop<60;
     if(N==1485)Trial.Expect(Trial.Bend>.035f&&Trial.Other<.03f,TEXT("sole"));
     for(int Frame:{42,89,195,295,355,374,429,440,534,577,652,732,776,827,919,960,1040,1152,1230,1378,
-                   1423,1460,1546,1555,1564,1577,1642,1686,1701,1706,1709,1712,1715,1718,1721,1725,1732,1744,1772,1810,1901}){
+                   1423,PlantStone-2,1460,1483,1546,1555,1564,1577,1642,1686,1701,1706,1709,1712,1715,1718,1721,1725,1732,1744,1772,1810,1901}){
         if(Frame!=N)continue;
         UE_LOG(LogTemp,Display,TEXT("TECH frame=%d rain=%.2f wet=%.2f snow=%.2f ice=%.2f cheer=%.2f boo=%.2f petals=%d zone=%d drops=%d speed=%.2f temp=%.1f breath=%.1f foot=%.3f/%.3f side=%.3f"),
             N,G.climate.rain,G.climate.water,G.climate.snow,G.climate.ice,Spectators.cheer,Spectators.boo,
@@ -473,6 +491,8 @@ void TrialView(const FPerformer& Opponent,FVector& Eye,FVector& Aim,float& Lens,
         if(N==LastTrial)FFileHelper::SaveArrayToFile(Soundtrack,*(Dir/TEXT("Soundtrack.pcm")));
     }
     if(N==LastTrial){
+        // A premature switch to the shop must fail even if it skips the check frame.
+        if(!Pebbles)Trial.Expect(Trial.Fell,TEXT("chaos"));
         UE_LOG(LogTemp,Display,TEXT("ARENA_TRIAL_END failures=%d poses=%d speed=%.3f hip=%.1f dent=%.3f opposite=%.3f side=%.3f recovery=%.4f"),
             Trial.Failed,Trial.Poses,Trial.Speed,Trial.Drop,Trial.Bend,Trial.Other,Trial.Lean,Trial.Recovered);
         FPlatformMisc::RequestExitWithStatus(false,Trial.Failed?1:0);

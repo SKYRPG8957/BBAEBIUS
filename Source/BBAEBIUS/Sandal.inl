@@ -18,7 +18,7 @@ struct FLeatherSole {
             int I=R*Shape::Cols+C;
             const float X=Shape::x(R);
             FVector W=Bottom.TransformPosition({X,Shape::y(R,C,Outside),Shape::curve(X)});
-            float D=Patch.count?Shape::dent(Patch.height(float(W.X),float(W.Y)),float(W.Z-Floor),Weight):0;
+            const float D=Shape::dentAt(Patch,float(W.X),float(W.Y),float(W.Z-Floor),Weight);
             Compressed|=D>.001f;
             if(FMath::Abs(D-Dent[I])>.005f || (D==0&&Dent[I]!=0)){
                 Dent[I]=D;Changed=true;

@@ -27,11 +27,15 @@ struct Patch {
     Stone stones[Limit]{};
     int count=0;
     bool shaped=false;
-    float height(float x,float y)const{
+    float sand(float x,float y)const{return shaped?Harena::bed(x,y):0.f;}
+    // Pebbles protrude from the sand. A stone elsewhere in this neighbourhood
+    // must not turn the entire dune into a hard contact on the other shoe.
+    float stone(float x,float y)const{
         float high=0;
         for(int i=0;i<count;++i)high=std::fmax(high,stones[i].height(x,y));
-        return high+(shaped?Harena::bed(x,y):0.f);
+        return high;
     }
+    float height(float x,float y)const{return sand(x,y)+stone(x,y);}
 };
 class Terrain {
     static constexpr int Width=164;
@@ -97,13 +101,22 @@ struct Sole {
         if(!(terrain>0))return 0;
         return clamp(terrain-soleHeight,0,MaxDent)*clamp(load);
     }
+    static float dentAt(const Patch& patch,float x,float y,float soleHeight,float load){
+        const float top=patch.stone(x,y);
+        if(!(top>0))return 0;
+        // Both operands are relative to the local sand surface. Never bend
+        // the tread further than the exposed height, even along a bank.
+        return dent(top,std::fmax(0.f,soleHeight-patch.sand(x,y)),load);
+    }
 };
 struct Contact {
     float x=0,y=0,z=0; // bottom beneath the ankle, relative to the current floor
     float c=1,s=0,rise=0,bank=0; // horizontal heading and animated sole slopes
     float outside=1;
-    float ground(const Patch& patch,float along,float across)const{
-        return patch.height(x+c*along-s*across,y+s*along+c*across);
+    float ground(const Patch& patch,float along,float across,float& stone)const{
+        const float px=x+c*along-s*across,py=y+s*along+c*across;
+        stone=patch.stone(px,py);
+        return patch.sand(px,py)+stone;
     }
     float height(float along,float across)const{
         return z+along*rise+across*bank+Sole::curve(along);
@@ -121,10 +134,11 @@ struct Foot {
         // Sense the heel and ball separately so a toe-off retains its authored rotation.
         for(int i=0;i<Sole::Rows;i+=2)for(int j=0;j<Sole::Cols;j+=2){
             const float u=Sole::x(i),v=Sole::y(i,j,foot.outside);
-            const float floor=foot.ground(patch,u,v);
+            float stone;
+            const float floor=foot.ground(patch,u,v,stone);
             const float d=foot.height(u,v)-floor;
             gap=std::fmin(gap,d);
-            const float pressure=std::fmin(floor,-d);
+            const float pressure=std::fmin(std::fmax(floor,stone),-d);
             if(pressure>high){high=pressure;side=v;along=u;}
         }
         const float weight=smooth((4.5f-gap)/4.f);
@@ -150,8 +164,9 @@ struct Foot {
             required=-1000;
             for(int i=0;i<Sole::Rows;i+=2)for(int j=0;j<Sole::Cols;j+=2){
                 const float u=Sole::x(i),v=Sole::y(i,j,foot.outside);
-                const float floor=foot.ground(patch,u,v);
-                const float flex=std::fmin(Sole::MaxDent,floor*.42f);
+                float stone;
+                const float floor=foot.ground(patch,u,v,stone);
+                const float flex=std::fmin(Sole::MaxDent,stone*.42f);
                 required=std::fmax(required,floor-flex-foot.height(u,v)-roll*v-pitch*u);
             }
         }

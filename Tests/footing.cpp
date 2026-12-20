@@ -55,6 +55,41 @@ static void footfall(int hz){
     std::printf("%d Hz, outer forefoot compression %.2f cm, off-foot lift %.2f cm\n",hz,dent,left.lift);
 }
 
+static void separateSoles(int hz){
+    // Positive and negative sand elevations, with a pebble under either
+    // foot. Compare the entire other shoe to the same patch without it.
+    for(float x:{-30.f,30.f})for(float sign:{-1.f,1.f}){
+        Terrain terrain;
+        terrain.shapeSand();
+        const float dt=1.f/hz,y=19*sign;
+        const auto plain=terrain.nearby(x,0);
+        terrain.add({x+11,y,1,0,6.6f,5,2.17f});
+        const auto patch=terrain.nearby(x,0);
+        CHECK(patch.count==1);
+        const float base=patch.sand(x+11,y);
+        CHECK(std::fabs(base)>.1f);
+        CHECK(close(Sole::dentAt(patch,x+11,y,base+1.9f,1),.27f));
+        CHECK(close(Sole::dentAt(patch,x+11,y,base+1.9f,.5f),.135f));
+        CHECK(Sole::dentAt(patch,x+11,y,base+2.18f,1)==0);
+        CHECK(Sole::dentAt(patch,x+11,y,base,0)==0);
+        CHECK(Sole::dentAt(patch,x+11,y,base-1,1)==Sole::MaxDent);
+        CHECK(Sole::dentAt(plain,x+11,y,base-1,1)==0);
+        Contact other;
+        other.x=x;other.y=-y;other.outside=-sign;
+        Foot before,after;
+        for(int i=0;i<hz/2;++i){
+            before.step(other,plain,dt);
+            after.step(other,patch,dt);
+        }
+        CHECK(close(before.lift,after.lift)&&close(before.load,after.load));
+        CHECK(close(before.pitch,after.pitch)&&close(before.roll,after.roll));
+        for(int i=0;i<Sole::Rows;++i)for(int j=0;j<Sole::Cols;++j){
+            const float px=x+Sole::x(i),py=-y+Sole::y(i,j,-sign);
+            CHECK(Sole::dentAt(patch,px,py,patch.sand(px,py)-.1f,1)==0);
+        }
+    }
+}
+
 static Balance shoulder(int hz,float side){
     Balance b;
     CHECK(!b.hit(side,-side,0,.4f)); // grazing
@@ -79,6 +114,7 @@ int main(){
     auto ref=shoulder(60,1);
     for(int hz:{30,60,120}){
         footfall(hz);
+        separateSoles(hz);
         auto r=shoulder(hz,1),l=shoulder(hz,-1);
         CHECK(close(r.side,ref.side)&&close(r.step,ref.step)&&close(r.twist,ref.twist));
         CHECK(close(r.side,-l.side)&&close(r.twist,-l.twist)&&close(r.step,-l.step)&&close(r.back,l.back));
