@@ -7,21 +7,15 @@ using System.Text;
 using System.Threading;
 
 namespace Bbaebius {
-    // The public build has no TeamPass resource. A newer, verified launcher
-    // may receive the capability in memory from the original team bootstrap.
-    internal static class TeamPass {
-        internal static byte[] Key { get; private set; }
-        internal static void Init() {
-            using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("TeamPass")) {
-                if (resource != null) {
-                    Check.Index(resource.Length==32);
-                    using (var r=new BinaryReader(resource)) Key=r.ReadBytes(32);
-                } else if(Array.IndexOf(Environment.GetCommandLineArgs(),"--team-session")>=0 &&
-                          Console.IsInputRedirected) {
-                    using(var reader=new BinaryReader(Console.OpenStandardInput())) Key=reader.ReadBytes(32);
-                }
+    // The signed launcher includes the public data key. It grants no access
+    // to archives from older, restricted releases.
+    internal static class PublicPack {
+        internal static readonly byte[] Key=Read();
+        static byte[] Read() {
+            using(var resource=Assembly.GetExecutingAssembly().GetManifestResourceStream("PublicPack")) {
+                Check.Index(resource!=null && resource.Length==32);
+                using (var r=new BinaryReader(resource)) return r.ReadBytes(32);
             }
-            if (Key!=null && Key.Length!=32) throw new AccessNeeded();
         }
     }
 
@@ -59,7 +53,7 @@ namespace Bbaebius {
 
         IntPtr alg, key;
         internal Gcm(byte[] secret) {
-            if(secret==null||secret.Length!=32)throw new AccessNeeded();
+            Check.Index(secret!=null && secret.Length==32);
             try{
                 Check.Index(BCryptOpenAlgorithmProvider(out alg,"AES",null,0)==0);
                 var mode=Encoding.Unicode.GetBytes("ChainingModeGCM\0");
@@ -87,32 +81,29 @@ namespace Bbaebius {
                 int result=BCryptDecrypt(key,IntPtr.Add(src,28),size,ref info,IntPtr.Zero,0,
                     output,size,out n,0);
                 Check.Require(result==0 && n==size,
-                    "팀용 파일 인증에 실패했습니다. 전용 런처와 버전을 확인하세요.");
+                    "설치 파일 검증에 실패했습니다. 업데이트를 다시 시도하세요.");
             } finally {
                 bytes.Free();context.Free();
             }
         }
     }
 
-    internal sealed class TeamGitHub : ISource {
+    internal sealed class PackSource : ISource {
         internal const int Chunk=1048576, Overhead=28;
         readonly Feed feed;
         readonly ISource remote;
         internal static long Stored(long bytes) {
             return bytes+((bytes+Chunk-1)/Chunk)*Overhead;
         }
-        internal TeamGitHub(Feed index) : this(index, new PublicGitHub(
-            PublicGitHub.Api+index.GameAsset.ToString(CultureInfo.InvariantCulture),Stored(index.ZipSize))) {}
-        internal TeamGitHub(Feed index, ISource source) { feed=index;remote=source; }
+        internal PackSource(Feed index) : this(index, new PublicGitHub(
+            PublicGitHub.Repo+"/releases/download/game-v"+index.Label+"/BBAEBIUS-Win64.bbpack",Stored(index.ZipSize))) {}
+        internal PackSource(Feed index, ISource source) { feed=index;remote=source; }
         public void Transfer(long offset,long count,Stream output,Action<int> progress,CancellationToken stop) {
-            if (TeamPass.Key==null) throw new AccessNeeded();
             Check.Index(offset>=0 && count>0 && count<=feed.ZipSize-offset);
             long aligned=offset-offset%Chunk;
             long start=aligned+aligned/Chunk*Overhead;
             long end=Stored(Math.Min(feed.ZipSize, ((offset+count+Chunk-1)/Chunk)*Chunk));
-            // Feed 1000 used a private, unencrypted ZIP. Never pass plaintext
-            // or require GitHub credentials if a stale listing is cached.
-            Check.Require(feed.Serial>1000, "새 배포 정보가 도착하지 않았습니다. 잠시 후 다시 확인하세요.");
+            Check.Require(!feed.Legacy && feed.AppBuild>=3, "새 배포 정보가 도착하지 않았습니다. 잠시 후 다시 확인하세요.");
             using(var stream=new Blocks(feed,aligned,offset,count,output,progress,stop)) {
                 remote.Transfer(start,end-start,stream,null,stop);
                 Check.Require(stream.Complete,"본편의 마지막 파일 구간을 확인할 수 없습니다.");
@@ -130,7 +121,7 @@ namespace Bbaebius {
             readonly byte[] packet=new byte[Chunk+Overhead], plain=new byte[Chunk];
             internal Blocks(Feed index,long start,long from,long count,Stream dest,Action<int> report,CancellationToken token){
                 feed=index;offset=start;first=from;end=from+count;dst=dest;progress=report;stop=token;
-                cipher=new Gcm(TeamPass.Key);
+                cipher=new Gcm(PublicPack.Key);
             }
             internal bool Complete { get{return used==0 && offset>=end;} }
             public override void Write(byte[] buffer,int index,int count) {

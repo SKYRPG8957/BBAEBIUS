@@ -1,25 +1,19 @@
-# BBAEBIUS · Windows 런처 1.1
+# 배비우스 Windows 런처
 
-팀원은 **팀에서 직접 받은 BBAEBIUS-Team.exe**를 실행한다. GitHub 로그인이나 별도 프로그램 설치 없이 최신 게임을 내려받는다. **게임 시작**을 누르면 배비우스 본편으로 들어간다. 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전이 모두 들어 있다.
+[**BBAEBIUS-Launcher.exe 다운로드**](https://github.com/SKYRPG8957/BBAEBIUS/releases/latest/download/BBAEBIUS-Launcher.exe)
 
-**팀 EXE 소지자가 설치 권한을 가진다.** 신뢰하는 팀원에게만 전달한다. 공개 게시물, 공개 릴리스나 저장소에 올리지 않는다. 공개용 BBAEBIUS-Launcher.exe에는 접근 키가 없다. 공개용은 이미 설치된 게임을 시작하거나 보유한 팀 ZIP을 가져오는 용도다. 두 버전 모두 이전 GitHub 로그인 기능과 CLI 설치를 제거했다.
+처음 설치할 때도, 업데이트할 때도 위 파일 하나를 실행하세요. GitHub 로그인이나 Unreal Engine 설치는 필요 없습니다. Windows 10/11 x64, .NET Framework 4.8, 처음 설치할 때 여유 공간 4GB 이상을 권장합니다.
 
-Windows 10·11 x64, .NET Framework 4.8 이상이 필요하다. 기본 설치 위치는 `%LOCALAPPDATA%\BBAEBIUS\Game`이다. 1.0.0은 다운로드 1.33 GB, 설치 후 1.54 GB다. 새로 설치할 때 3.1 GB 이상 여유 공간을 확보한다. Unreal Editor는 필요 없다.
+1. 런처를 열면 공개 배포본을 확인하고 본편을 설치합니다. 이전 런처가 이미 열려 있으면 **F5**를 누르거나 창을 닫고 다시 엽니다.
+2. **게임 시작**을 누르면 버전을 다시 확인합니다. 새 버전이 있으면 설치한 뒤 같은 게임에서 스토리, 무한 도전, 고전 결투, 훈련장과 사설 대전을 즐길 수 있습니다.
+3. **업데이트 확인**은 게임을 실행하지 않고 새 버전을 설치합니다. 일시 정지하면 중단한 다운로드를 이어받을 수 있습니다. 연결할 수 없을 때는 설치된 버전을 확인하고 오프라인으로 실행할 수 있습니다.
+4. 오른쪽 위 설정에서 실행 옵션과 설치 위치를 확인합니다. 파일 복구와 직전 설치본 실행도 여기서 선택합니다.
 
-실행할 때마다 최신 서명 목록을 확인한다. 끊겼을 때 다시 실행하면 검증한 지점부터 이어받는다. 네트워크가 끊기면 설치된 버전을 실행할 수 있다. 우측 상단 설정에서 설치 위치를 확인하고 파일을 검사·복구하거나 직전 버전을 실행한다. 설치한 버전이 있으면 다음 업데이트 때 그대로 둔 뒤 새 버전 검증을 마치고 전환한다.
+기본 설치 위치는 `%LOCALAPPDATA%\BBAEBIUS\Game`입니다. 업데이트는 임시 폴더에서 검증한 뒤 활성 버전을 바꿉니다. 게임이 실행 중이면 종료 후 다시 시도하세요. 이전 버전이 필요하면 설치 폴더를 직접 지우지 마세요.
 
-## 검증과 배포
+## Windows 배포 점검
 
-- Git LFS로 `Art/Gate.png`를 받는다. 런처 전용으로 생성한 일러스트다. Windows에서 PowerShell 7.4 이상을 쓴다.
-- 원본 팀 ZIP은 비공개로 보관한다. 검토를 마친 ZIP과 예상 SHA-256을 `Publisher/Protect.ps1 -Zip <ZIP> -Sha256 <해시> -Output <경로>.bbpack`에 전달한다. 최초 배포자가 처음 한 번만 `-Initialize`를 추가한다. 같은 Windows 계정의 DPAPI 보호 파일을 이후 빌드에서 재사용한다. 접근 키를 프로젝트에 넣지 않는다.
-- `pwsh -File Tools/Launcher/Build.ps1`은 `Saved/Delivery/Launcher-1.1/BBAEBIUS-Launcher.exe`를 만든다. `-Team`을 추가하면 별도 `Saved/Delivery/Team-1.1/BBAEBIUS-Team.exe`에 팀 권한을 포함한다. 10,000,000바이트 이상이면 빌드가 실패한다.
-- 공개용 새 초안에는 공개 EXE와 .bbpack만 먼저 올린다. `Publisher/index.py --help`를 확인하고 검토한 원본 ZIP, 공개 EXE, 암호화한 팩과 공개 EXE의 GitHub 에셋 ID로 배포 목록을 만든다. 원본 ZIP의 SHA-256, 내부 파일 경로, 크기와 해시를 검토한다. `--serial`은 이전보다 큰 정수다. 런처 자체를 교체하면 `Launcher.Build`와 `--launcher-build`를 함께 올린다. 현재 배포에는 `--public-game`을 쓰지 않는다.
-- 원래 서명자의 Windows 프로필에서 `Publisher/Sign.ps1 -Unsigned <목록> -Output <폴더>/BBAEBIUS-Win64.feed`를 실행한다. 공개 키는 `PublisherKey.txt`다. 서명 키는 Windows 키 저장소에만 있다. 업데이트 서명은 Windows Authenticode와 별개다.
-- `Build.ps1 -Check`는 `Saved/Perf/Launcher`에 검사용 EXE를 만든다. 공개용에 `public` 인자를 주면 팀 권한이 없는지 확인한다. `-Team -Check`로 테스트용 팀 EXE를 만들고 인자로 서명된 피드 경로, .bbpack 경로, 존재하지 않는 시험 폴더를 차례대로 전달한다. 무결성 및 이어받기를 확인한다.
-- 공개 EXE, 서명 목록, 암호화한 .bbpack 세 파일만 있는 릴리스를 최신으로 게시한다. 팀 검사용 EXE에 `online team <새 시험 폴더> play`를 주면 실제 네트워크로 내려받고 설치해 게임 첫 화면을 검증한다. 검사용 EXE는 배포하지 않는다.
-
-## 보호 범위
-
-AES-256-GCM을 1 MiB씩 적용한다. 각 레코드는 12바이트 무작위 nonce, 16바이트 인증 태그, 암호문 순서다. 원본 ZIP 해시, 구간 시작 위치, 원본 길이를 추가 인증 데이터에 묶는다. 인증을 통과한 구간만 저장한다. 전체 설치와 차등 설치 모두 각 출력 파일의 SHA-256을 대조한다. 새 런처가 필요한 경우 서명된 목록과 일치하는 실행 파일에만 표준 입력 파이프로 세션 권한을 넘긴다.
-
-팀 EXE는 재배포 방지 장치가 아니다. EXE를 가진 사람이 파일이나 키를 추출할 수 있다. 유출되면 기존 팩의 접근 권한을 소급해 회수할 수 없다. 이후 배포는 새 키로 다시 암호화하고 새 팀 EXE를 별도로 배부한다.
+- `./Tools/Launcher/Build.ps1`은 일반 런처 한 종류만 만듭니다. `-Check`로 별도의 로컬 검증 프로그램을 빌드합니다. 로컬 빌드는 Windows 배포자 계정에서 새로운 공개 패키지용 키를 최초 한 번 생성합니다. 공개 파일을 읽는 데 필요한 값은 모든 배포용 EXE에 포함됩니다. 공개 게임은 누구나 설치할 수 있습니다. 비공개 자료 보호 용도로 이 방식을 사용하지 마세요.
+- 게시자는 검토한 게임 실행용 ZIP만 `Publisher/Protect.ps1`로 포장합니다. 공개할 파일은 `BBAEBIUS-Launcher.exe`, `BBAEBIUS-Win64.bbpack`, `BBAEBIUS-Win64.feed` 세 개입니다. 태그는 `game-v<게임 버전>`입니다. 소스 에셋, ZIP 원본, 개인 키, 로컬 서명 자료와 테스트 프로그램은 올리지 않습니다.
+- `Publisher/index.py`로 ZIP, 런처 해시와 실제 두 자산 ID를 기록한 뒤 `Publisher/Sign.ps1`로 서명합니다. 앱 파일을 바꾸면 런처 빌드 번호를 올립니다. 런처는 시작 전에 서명과 해시를 검사하며 이전 배포 번호로 자동 전환하지 않습니다. 이전 설치 기록은 읽기만 지원합니다.
+- 검증 프로그램은 `public`으로 리소스 분리를 검사합니다. `<feed> <bbpack> <빈 경로> verify`로 모든 블록을 검증하고 `online pack <빈 경로> probe`로 공개 다운로드의 앞뒤를 확인합니다. 마지막 인자를 `play`로 바꾸면 새 설치와 실제 게임 타이틀 실행을 검사합니다.

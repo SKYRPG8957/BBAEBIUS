@@ -1,8 +1,8 @@
 # BBAEBIUS | 배비우스의 콜로세움
 
-[본편 설치와 업데이트](Tools/Launcher/README.md) · [기존 설치용 공개 런처](https://github.com/SKYRPG8957/BBAEBIUS/releases/latest/download/BBAEBIUS-Launcher.exe)
+[본편 설치와 업데이트](Tools/Launcher/README.md) · [Windows 런처 다운로드](https://github.com/SKYRPG8957/BBAEBIUS/releases/latest/download/BBAEBIUS-Launcher.exe)
 
-**게임 시작**으로 본편을 열고 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전 중 하나를 고른다. 처음 설치할 때는 팀에서 직접 받은 **BBAEBIUS-Team.exe**를 실행한다. GitHub 로그인 없이 본편을 자동으로 받는다. 팀 전용 EXE를 공개하지 않는다.
+**게임 시작**으로 본편을 열고 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전 중 하나를 고른다. 처음 설치할 때도 업데이트할 때도 **BBAEBIUS-Launcher.exe** 하나만 실행한다. GitHub 로그인 없이 본편을 자동으로 받는다. 이전 런처가 이미 열려 있으면 **F5**로 업데이트를 확인한다.
 
 ## CP01 플레이 점검
 

@@ -2,7 +2,7 @@
 # Encrypt reviewed Windows ZIPs locally. Only the *.bbpack file is a release asset.
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$Zip,[Parameter(Mandatory)][string]$Sha256,
-      [Parameter(Mandatory)][string]$Output,[switch]$Initialize)
+      [Parameter(Mandatory)][string]$Output)
 Set-StrictMode -Version Latest
 $ErrorActionPreference='Stop'
 if(!$IsWindows){throw 'Run on the Windows publisher PC'}
@@ -12,17 +12,7 @@ if($source.Name -notmatch '^BBAEBIUS-MP[0-9]+-Win64\.zip$' -or
    (Get-FileHash -LiteralPath $source.FullName).Hash -ne $Sha256){throw 'Check the approved release ZIP and SHA-256'}
 $target=[IO.Path]::GetFullPath($Output,(Get-Location).Path)
 if([IO.Path]::GetExtension($target) -ne '.bbpack' -or (Test-Path -LiteralPath $target)){throw 'Choose a new .bbpack output'}
-$store=Join-Path $env:LOCALAPPDATA 'BBAEBIUS-Publisher'
-$secret=Join-Path $store 'windows-team-v1.dpapi'
-$entropy=[Text.Encoding]::ASCII.GetBytes('BBAEBIUS team distribution v1')
-if($Initialize) {
-    [void][IO.Directory]::CreateDirectory($store)
-    $key=[Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
-    $protected=[Security.Cryptography.ProtectedData]::Protect($key,$entropy,[Security.Cryptography.DataProtectionScope]::CurrentUser)
-    $outKey=[IO.File]::Open($secret,[IO.FileMode]::CreateNew)
-    try{$outKey.Write($protected,0,$protected.Length)} finally {$outKey.Dispose();[Array]::Clear($key,0,$key.Length)}
-}
-$key=[Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret),$entropy,[Security.Cryptography.DataProtectionScope]::CurrentUser)
+$key=& (Join-Path $PSScriptRoot 'PublicPackKey.ps1')
 try {
     $aes=[Security.Cryptography.AesGcm]::new($key,16)
     $inputZip=$source.OpenRead()

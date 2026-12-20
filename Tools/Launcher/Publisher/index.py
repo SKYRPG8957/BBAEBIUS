@@ -1,4 +1,4 @@
-"""Describe an already verified team's ZIP and a standalone launcher.
+"""Describe an already verified public game ZIP and a standalone launcher.
 
 The output is unsigned. Inspect it, then sign it with Sign.ps1 on the
 publisher's computer. Never copy source archives or credentials to the feed.
@@ -24,6 +24,7 @@ def digest(path):
 def create(a):
     for n in (a.serial, a.game_id, a.launcher_build, a.launcher_id):
         check(0 < n < 2**63, "Expected positive integer")
+    check(a.launcher_build >= 3, "Use the standard launcher with public packages")
     check(0 < a.launcher.stat().st_size < 10_000_000, "Launcher size")
     check(a.launcher.name == "BBAEBIUS-Launcher.exe", "Unexpected launcher filename")
     m = re.fullmatch(r"BBAEBIUS-(MP[1-9][0-9]{1,6})-Win64\.zip", a.zip.name)
@@ -33,7 +34,7 @@ def create(a):
     check(sha == a.sha256 and digest(a.launcher) == a.launcher_sha256, "Asset digest mismatch")
     lines = ["BBAEBIUS-WIN64/1",
              "\t".join(map(str, [a.serial, a.version, a.game_id, a.zip.stat().st_size,
-                                  sha, "public" if a.public_game else "team"])),
+                                  sha, "public"])),
              "\t".join(map(str, [a.launcher_build, a.launcher_id,
                                   a.launcher.stat().st_size, a.launcher_sha256]))]
     seen = set()
@@ -80,6 +81,4 @@ if __name__ == "__main__":
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--launcher-sha256", required=True)
     parser.add_argument("--version", required=True, type=str)
-    parser.add_argument("--public-game", action="store_true",
-                        help="Only for separately cleared public game builds.")
     create(parser.parse_args())

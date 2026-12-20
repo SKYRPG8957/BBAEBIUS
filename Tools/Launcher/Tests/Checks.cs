@@ -54,10 +54,9 @@ namespace Bbaebius {
         public static int Main(string[] args) {
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             try {
-                TeamPass.Init();
                 if (args.Length==1 && args[0]=="public") {
-                    Ensure(TeamPass.Key==null);
-                    Console.WriteLine("TeamPass absent");
+                    Ensure(PublicPack.Key.Length==32 && typeof(Launcher).Assembly.GetManifestResourceInfo("TeamPass")==null);
+                    Console.WriteLine("Standard launcher, no private resource");
                     return 0;
                 }
                 if(args.Length==0){Screens(AppDomain.CurrentDomain.BaseDirectory);return 0;}
@@ -88,31 +87,49 @@ namespace Bbaebius {
                 string root=Path.GetFullPath(args[2]);
                 Ensure(!Directory.Exists(root));
                 var lib=new Library(root);
-                if(args[1]=="team" || args[1].EndsWith(".bbpack")) {
-                    bool localPack=args[1]!="team";
-                    var team=localPack ? new TeamGitHub(feed,new FromDisk {Zip=args[1]}) : new TeamGitHub(feed);
+                if(args[1]=="pack" || args[1].EndsWith(".bbpack")) {
+                    bool localPack=args[1]!="pack";
+                    var pack=localPack ? new PackSource(feed,new FromDisk {Zip=args[1]}) : new PackSource(feed);
                     if(localPack) {
                         using(var src=File.OpenRead(args[1]))
-                        using(var gcm=new Gcm(TeamPass.Key)) {
-                            var packet=new byte[TeamGitHub.Chunk+TeamGitHub.Overhead];
-                            var plain=new byte[TeamGitHub.Chunk];
+                        using(var gcm=new Gcm(PublicPack.Key)) {
+                            var packet=new byte[PackSource.Chunk+PackSource.Overhead];
+                            var plain=new byte[PackSource.Chunk];
                             Ensure(src.Read(packet,0,packet.Length)==packet.Length);
                             gcm.Open(packet,plain,plain.Length,feed.ZipHash,0);
                             Ensure(plain[0]==80 && plain[1]==75);
-                            Reject(delegate{gcm.Open(packet,plain,plain.Length,feed.ZipHash,TeamGitHub.Chunk);});
+                            Reject(delegate{gcm.Open(packet,plain,plain.Length,feed.ZipHash,PackSource.Chunk);});
                             packet[137]^=1;
                             Reject(delegate{gcm.Open(packet,plain,plain.Length,feed.ZipHash,0);});
                             Console.WriteLine("Altered ciphertext and reordered chunks rejected");
                         }
                     }
+                    if(args.Length>3 && args[3]=="verify") {
+                        using(var hash=System.Security.Cryptography.SHA256.Create())
+                        using(var sink=new System.Security.Cryptography.CryptoStream(Stream.Null,hash,System.Security.Cryptography.CryptoStreamMode.Write)) {
+                            pack.Transfer(0,feed.ZipSize,sink,null,CancellationToken.None);
+                            sink.FlushFinalBlock();
+                            Ensure(BitConverter.ToString(hash.Hash).Replace("-","").ToLowerInvariant()==feed.ZipHash);
+                        }
+                        Console.WriteLine("All public package blocks and complete ZIP verified");
+                        return 0;
+                    }
                     using (var first=new MemoryStream()) {
-                        team.Transfer(0,32768,first,delegate(int n){},CancellationToken.None);
+                        pack.Transfer(0,32768,first,delegate(int n){},CancellationToken.None);
                         Ensure(first.Length==32768&&first.GetBuffer()[0]==80&&first.GetBuffer()[1]==75);
                         Console.WriteLine(localPack?"Encrypted package range read OK":"Anonymous GitHub archive range read OK");
+                        if(args.Length>3 && args[3]=="probe"){
+                            using(var tail=new MemoryStream()){
+                                pack.Transfer(feed.ZipSize-128,128,tail,null,CancellationToken.None);
+                                Ensure(tail.Length==128);
+                            }
+                            Console.WriteLine("Last public archive range OK");
+                            return 0;
+                        }
                         var resumeFile=Path.Combine(lib.Cache,feed.ZipHash.Substring(0,16)+".zip.part");
                         File.WriteAllBytes(resumeFile,first.ToArray());
                     }
-                    var install=new Installer(lib,feed,team,delegate{},CancellationToken.None).Run(null,null,false);
+                    var install=new Installer(lib,feed,pack,delegate{},CancellationToken.None).Run(null,null,false);
                     Ensure(install.Matches(true,CancellationToken.None));
                     Console.WriteLine("Fresh no-login install, resume and every installed file verified");
                     if(args.Length>3 && args[3]=="play"){

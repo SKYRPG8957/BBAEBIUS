@@ -76,7 +76,7 @@ namespace Bbaebius {
         internal long Serial, GameAsset, ZipSize, InstalledSize;
         internal string Label, ZipHash, AppHash;
         internal long AppBuild, AppAsset, AppSize;
-        internal bool Team;
+        internal bool Legacy;
         internal byte[] Signed;
         internal readonly List<GameFile> Files = new List<GameFile>();
 
@@ -127,7 +127,7 @@ namespace Bbaebius {
                 && (game[5] == "team" || game[5] == "public"));
             var f = new Feed {
                 Serial = Number(game[0], long.MaxValue), Label = game[1], GameAsset = Number(game[2], long.MaxValue),
-                ZipSize = Number(game[3], 2147483648L), ZipHash = Sha(game[4]), Team = game[5] == "team",
+                ZipSize = Number(game[3], 2147483648L), ZipHash = Sha(game[4]), Legacy = game[5] == "team",
                 AppBuild = Number(app[0], int.MaxValue), AppAsset = Number(app[1], long.MaxValue),
                 AppSize = Number(app[2], 9999999), AppHash = Sha(app[3])
             };

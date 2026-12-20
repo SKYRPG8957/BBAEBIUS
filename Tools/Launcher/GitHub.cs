@@ -7,7 +7,6 @@ using System.Net;
 using System.Threading;
 
 namespace Bbaebius {
-    internal sealed class AccessNeeded : Exception {}
     internal sealed class RangeUnavailable : Exception {}
     internal interface ISource {
         void Transfer(long offset, long count, Stream output, Action<int> progress, CancellationToken stop);
@@ -36,7 +35,7 @@ namespace Bbaebius {
                 stop.ThrowIfCancellationRequested();
                 var req = (HttpWebRequest)WebRequest.Create(current);
                 req.Method = "GET";
-                req.UserAgent = "BBAEBIUS-Win64-Launcher/1.0";
+                req.UserAgent = "BBAEBIUS-Win64-Launcher/1.2";
                 req.AllowAutoRedirect = false;
                 req.AutomaticDecompression = DecompressionMethods.None;
                 req.Timeout = feed ? 12000 : 30000;
