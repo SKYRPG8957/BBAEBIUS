@@ -117,7 +117,13 @@ int ChapterKeys(){
                 C.Current().Label,Lose?TEXT("hero"):TEXT("opponent"),Lose?TEXT("await_ai"):TEXT("heavy"));
         }
         if(C.Outcome()!=Defeat&&T<=9)return Heavy|(T==1?Focus:0);
-        return 0;
+        // A blocked opening is a valid defence. Keep using ordinary inputs
+        // until an exchange finishes instead of waiting forever on a miss.
+        if(G.phase!=Fight||C.Outcome()==Defeat)return 0;
+        int Keys=G.distance()>1.47f?Sand::Forward:0;
+        if(T%12==3)Keys|=Focus;
+        if(G.distance()<1.82f&&G.a.freeToAct()&&!G.a.cool&&G.a.charging<.34f)Keys|=Light;
+        return Keys;
     }
     if(C.Index==6)return Sand::Forward;
     if(C.Current().Kit==School::Slinger||C.Index==12)return 0;
@@ -145,7 +151,13 @@ void ChapterObserve(const FPerformer& Opponent){
         if(C.Index+1==C.Count&&C.Pending.IsEmpty())Finish();
         return;
     }
-    if(C.Age>240){
+    // The mounted defeat must survive three horse contacts, a fall, the
+    // next strike on foot, and the normal result delay. All milestones
+    // below remain mandatory, including freshly rendered result frames.
+    const int Budget=C.Outcome()==Defeat?780:C.Outcome()==Fight?240:540;
+    if(C.Age>Budget){
+        UE_LOG(LogTemp,Display,TEXT("CHAPTER_TIMEOUT phase=%d hp=%.1f/%.1f hits=%d horse=%d gap=%.2f"),
+            G.phase,G.a.hp,G.b.hp,G.hits,G.mount.hits,G.distance());
         C.Require(false,TEXT("encounter_timeout"));
         C.Next=true;return;
     }
@@ -162,6 +174,7 @@ void ChapterObserve(const FPerformer& Opponent){
     if(C.CombatFrame){
         if(G.phase==Fight||G.wait<=(G.phase==Reward?1.46f:.96f)||!C.Pending.IsEmpty())return;
         const bool Lose=C.Outcome()==Defeat;
+        if(Lose)C.Require(G.mount.hits==3&&G.mount.fled&&!G.a.mounted,TEXT("horse_then_rider"));
         C.Require(G.phase==C.Outcome()&&(Lose?G.a.hp<=0&&G.b.hp>0&&G.hurtHero>0:
             G.b.hp<=0&&G.a.hp>0&&G.hits>C.PreviousHits&&G.hurtRival>0),TEXT("combat_result"));
         UE_LOG(LogTemp,Display,TEXT("CHAPTER_RESULT case=%s phase=%d wait=%.3f hero=%.1f foe=%.1f hits=%d"),

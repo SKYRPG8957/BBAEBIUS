@@ -1637,7 +1637,9 @@ struct FArenaRuntime
             BlockedButtons=Keys;
             if(Press(EKeys::M))SoundToggle();
             if(Press(EKeys::P)||Press(EKeys::Escape))Paused=!Paused;
-            if(!TeamTest&&!NoonCheck&&Probe.Frame<0&&!Dailies.Active()&&!FApp::HasFocus())Paused=true;
+            // The offscreen shop check has no focused window during the
+            // morning walk back to the gate. Interactive play still pauses.
+            if(!ShopTest&&!TeamTest&&!NoonCheck&&Probe.Frame<0&&!Dailies.Active()&&!FApp::HasFocus())Paused=true;
             if(Paused)return;
             Clock+=Dt;
             Arrival.advance(Duel,FMath::Clamp(Dt,0.f,.12f),Press(EKeys::Enter));
@@ -1645,7 +1647,7 @@ struct FArenaRuntime
             if(Arrival.seal&&Mixer.ready)Mixer.play(31,1,.26f,0,.80f);
             if(!Arrival.active()){
                 if(!Arrival.returning)Boss.bout=Duel.boutId;
-                else Boss.present(Duel); // No intervening Fight frame before the rival card.
+                else if(!Verify)Boss.present(Duel); // The verification loop never advances rival cards.
                 Director.Fresh=true;Intro=Arrival.returning?0.f:2.4f;
                 Mixer.bed.callFrame=-1;
             }

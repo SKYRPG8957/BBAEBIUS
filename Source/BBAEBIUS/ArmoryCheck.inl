@@ -37,7 +37,7 @@ static bool ShopExpired(int Frame,int Level,int N,bool Inside){
 bool ShopTest=FParse::Param(FCommandLine::Get(),TEXT("ArenaShopTest"));
 bool ShopFilm=FParse::Param(FCommandLine::Get(),TEXT("ArenaShopFilm"));
 int ShopFrame=0,ShopFailures=0,ShopShots=0,ShopMovieFrames=0,ShopFights=0,ShopSaved=0;
-bool ShopDone=false;
+bool ShopDone=false,ShopMorningSeen=false;
 float ShopTurn=0;
 FString ShopPending;
 FDateTime ShopStamp;
@@ -108,12 +108,14 @@ void ShopObserve(){
     const auto& G=Duel;
     const auto& P=G.purse;
     if(G.phase==Sand::Fight){
-        if(ShopFights==0&&G.level==2){
+        // The gate cinematic holds the same simulation frame for many draws.
+        if(ShopFights==0&&G.level==2&&!ShopMorningSeen){
+            ShopMorningSeen=true;
             ShopRequire(ShopFrame==1136&&CheckFrame==1264&&!Store.Room&&Visit.departed&&Visit.rested&&
                 P.gold==15&&G.upgrades[0]==1,TEXT("morning_exit"));
         }
         if(ShopFights==21&&G.level==2){
-            ShopRequire(!Store.Room&&P.gold==15&&G.upgrades[0]==1&&G.a.power>1.18f&&
+            ShopRequire(ShopMorningSeen&&!Store.Room&&P.gold==15&&G.upgrades[0]==1&&G.a.power>1.18f&&
                 !G.a.weapon&&Hero.Sword&&Hero.Sword->IsVisible(),TEXT("second_bout"));
             ShopShot(TEXT("Equipped"));
         }else if(ShopFights==26&&G.level==3){
