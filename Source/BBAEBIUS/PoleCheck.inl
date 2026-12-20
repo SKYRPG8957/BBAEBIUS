@@ -140,7 +140,7 @@ struct FPoleScenario {
         const int start=Ready+(run.ground()?Delay:0);
         const int release=start+charge;
         const int strafe=profile==2?Sand::Left:profile==3?Sand::Right:0;
-        int keys=run.age>=start&&run.age<release?Sand::Heavy:0;
+        int keys=run.age>=start&&run.age<release?Sand::Light:0;
         if(run.ground()&&run.age>Delay&&run.age<release+50)keys|=Sand::Crouch;
         if(run.age>=release-16&&run.age<release+20)keys|=Sand::Forward|strafe;
         return keys;
