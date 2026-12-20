@@ -32,7 +32,8 @@ void route(float height){
             int keys=trial.keys(g);
             if(mode==S::GroundDry)reference[n]=keys;
             else assert(reference[n]==keys);
-            assert(bool(keys&Heavy)==(n>=S::GroundReady&&n<S::GroundReady+S::Hold));
+            assert(!(keys&Heavy));
+            assert(bool(keys&Light)==(n>=S::GroundReady&&n<S::GroundReady+S::Hold));
             assert(bool(keys&Crouch)==(n>S::Delay&&n<S::GroundReady+S::Hold+50));
             input.input(g,keys,dt,0,0,true);g.tick(dt,keys);
             if(n>=S::Fixture)t.id=arm.id;

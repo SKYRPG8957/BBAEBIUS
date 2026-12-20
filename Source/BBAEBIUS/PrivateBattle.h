@@ -267,7 +267,7 @@ private:
             }
         }
         bool crowded=false;
-        if(f.intactPole()&&!f.held&&((tap&Light)||c.pending==Light)){
+        if(f.intactPole()&&(f.held==Light||(tap&Light)||c.pending==Light)){
             for(int j=0;j<MaxPlayers;++j)if(active(room,j)&&room.seats[j].team!=room.seats[i].team&&
                 f.boundBy(before[j]-f.p)){crowded=true;break;}
         }
@@ -315,6 +315,7 @@ private:
             f.cut=f.intactPole()?f.poleLine(crowded,c.line):c.line;f.chamber=0;
         }
         if(!f.held)return;
+        f.shortenPole(crowded,line);
         const int move=f.heldMove();
         if(!bodyAllows(f,move)){f.interrupt();return;}
         const bool low=f.lowStrike()||((keys&Crouch)&&Game::canLower(f)&&!f.posture.airborne());

@@ -345,14 +345,22 @@ struct Fighter {
     }
     // Choose a short lateral stroke when the forward grip is crowded.
     // This only selects the windup. The actual hit still needs a sweep.
+    static constexpr float ShaftRange=1.78f;
     bool boundBy(V to)const{
         const float d=to.len();
-        return !mounted&&!prone()&&d>.12f&&d<1.78f&&dot(face,to)>.59f*d;
+        return !mounted&&!prone()&&d>.12f&&d<ShaftRange&&dot(face,to)>.59f*d;
     }
     BladeLine poleLine(bool inside,BladeLine request)const{
         if(!inside&&((held&Light)||lowStrike()))return BladeLine::Point;
         if(request!=BladeLine::Free&&request!=BladeLine::Point)return request;
         return leftGrip?BladeLine::FromLeft:BladeLine::FromRight;
+    }
+    // A closing opponent can bind a charged point. Switch once before
+    // release, never during the swing or on a target behind the user.
+    void shortenPole(bool crowded,BladeLine request){
+        if(!crowded||held!=Light||!intactPole()||cut!=BladeLine::Point)return;
+        cut=poleLine(true,request);
+        chamber=0;
     }
     int heldMove()const{
         if(intactPole())return cut==BladeLine::Point||cut==BladeLine::Free?Thrust:Slash;
@@ -1330,7 +1338,7 @@ struct Game {
             // range the target meets wood. Never override a measured point hit.
             const bool measured=edge&&edge->valid();
             const bool wood=f.intactPole()&&(f.move==Thrust||f.move==Slash)&&
-                (measured?haft:!f.mounted&&!t.mounted&&(t.p-f.p).len()<1.65f);
+                (measured?haft:!f.mounted&&!t.mounted&&(t.p-f.p).len()<Fighter::ShaftRange);
             const int action=wood?Swing:f.contactMove();
             const bool rightArm=zone==Arm&&(edge?edge->right:t.severed);
             const bool rightLeg=zone==Leg&&(edge?edge->right:t.lostLeg(false));
@@ -1788,6 +1796,7 @@ struct Game {
                             a.chamber=0;
                         }
                         if(a.held){
+                            if(a.intactPole())a.shortenPole(a.boundBy(b.p-a.p),requestedCut);
                             const int action=a.heldMove();
                             if(traceMelee&&!a.prone()){
                                 const auto next=action==Thrust?BladeLine::Point:

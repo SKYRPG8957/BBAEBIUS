@@ -310,16 +310,24 @@ static void cameraAndCancel(){
 }
 
 void shaftActions(){
-    for(float range:{1.22f,2.37f})for(int key:{int(Light),int(Heavy)}){
+    for(float range:{1.22f,1.71f,2.37f})for(int key:{int(Light),int(Heavy)}){
         Match m(1,2);m.pair(range);
         assert(m.at(0).school==School::Hoplomachus);
         assert(m.hit(key)&Hit);
         const auto& victim=m.at(1);
         assert(victim.touchSerial==1);
         const auto& contact=victim.touch(1);
-        assert(contact.action==(range<1.65f?Swing:key==Light?Thrust:Slash));
+        assert(contact.action==(range<1.78f?Swing:key==Light?Thrust:Slash));
         assert(!contact.measured.valid()&&contact.depth>0);
     }
+    Match closing(1,2);closing.pair(2.44f);
+    closing.in[0].keys=Light;closing.run(7);
+    assert(closing.at(0).cut==BladeLine::Point);
+    closing.pair(1.28f);closing.run(8);
+    assert(closing.at(0).cut==BladeLine::FromRight&&!closing.at(0).swingSerial);
+    closing.in[0].keys=0;closing.run(47);
+    assert(closing.at(0).move==Slash&&closing.at(1).touchSerial==1);
+    assert(closing.at(1).touch(1).action==Swing);
     Match low(1,2);low.pair(2.23f);low.in[0].keys=Crouch;low.run(21);
     low.in[0].keys|=Light;low.run(10);
     assert(low.at(0).cut==BladeLine::Point&&low.at(0).target==Leg);

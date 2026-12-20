@@ -72,6 +72,21 @@ struct Pass {
         return {};
     }
 };
+void rushPoint(int hz){
+    Game g;g.field=g.playerView=true;g.restart();g.traceMelee=true;
+    g.b.root=g.think=9;g.a.school=School::Hoplomachus;
+    g.a.p={};g.a.face={1,0,0};g.b.p={2.6f,0,0};g.yaw=0;
+    for(int i=0;i<hz/8;++i)g.tick(1.f/hz,Light);
+    assert(g.a.held==Light&&g.a.cut==BladeLine::Point);
+    g.b.p={-1.3f,0,0};g.tick(1.f/hz,Light);
+    assert(g.a.cut==BladeLine::Point);
+    g.b.p={1.33f,0,0};g.tick(1.f/hz,Light);
+    assert(g.a.heldMove()==Slash&&g.a.cut==BladeLine::FromRight);
+    g.b.p={1.91f,0,0};g.tick(1.f/hz,Light);
+    assert(g.a.heldMove()==Slash&&!g.a.swingSerial);
+    g.tick(1.f/hz,0);
+    assert(g.a.swingSerial==1&&g.a.swing&&g.a.move==Slash);
+}
 void poleStrike(int hz,int form,int range){
     Game g;g.field=g.playerView=g.traceMelee=true;g.restart();g.traceMelee=true;
     auto& f=g.a;auto& t=g.b;
@@ -261,6 +276,7 @@ void shieldClearance(int pick,bool pole){
 }
 int main(){
     for(int hz:{30,60,90,120,144,240}){
+        rushPoint(hz);
         compare(hz,School::Open,false);
         compare(hz,School::Open,true);
         for(int form=0;form<4;++form)for(int far=0;far<2;++far)poleStrike(hz,form,far);
