@@ -55,8 +55,10 @@ if(R.InArmory()){
         return false;
     };
     using Stock=Sand::Armorer;
-    const TCHAR* Goods[Stock::Count]={TEXT("글라디우스"),TEXT("군용 철퇴"),TEXT("흉갑"),
-        TEXT(""),TEXT("장방패"),TEXT("장창")};
+    const TCHAR* Goods[Stock::Forms][Stock::Count]={
+        {TEXT("글라디우스"),TEXT("군용 철퇴"),TEXT("청동 흉갑"),TEXT(""),TEXT("장방패"),TEXT("장창")},
+        {TEXT("잎날검"),TEXT("가시 철퇴"),TEXT("경갑"),TEXT(""),TEXT("파르마"),TEXT("송곳창")},
+        {TEXT("시카"),TEXT("전투 망치"),TEXT("근위병 갑주"),TEXT(""),TEXT("원형 철방패"),TEXT("삼지창")}};
     if(Visit.stage==State::Explore&&Visit.rack){
         Text(TEXT("무 기 고"),720,71,25,Candle);
         const int Pick=Visit.rackId;
@@ -65,10 +67,13 @@ if(R.InArmory()){
             for(int Id:State::slots)if(Visit.stored(Id)){
                 ++Total;if(Id==Pick)Index=Total;
             }
-            const bool Wearing=!Stock::primary(Pick)||Pick==Wallet.weapon;
-            Text(FString::Printf(TEXT("%s     ·     %d단계"),Goods[Pick],Wallet.tier(Pick)),720,646,25,Paper);
+            const int Form=Visit.shown[Pick];
+            const bool Wearing=Visit.wearing(Wallet,Pick,Form);
+            const unsigned Owned=Wallet.owned(Pick);
+            Text(FString::Printf(TEXT("%s     ·     %d단계"),Goods[Form][Pick],Wallet.tier(Pick)),720,646,25,Paper);
             Text(Wearing?TEXT("장착 중"):TEXT("E    장착"),720,692,19,Candle);
-            if(Total>1)Text(FString::Printf(TEXT("A   ‹    %d / %d    ›   D"),Index,Total),720,749,16,Paper);
+            if(Total>1||(Owned&(Owned-1)))Text(FString::Printf(TEXT("A   ‹    %d / %d    ›   D%s"),Index,Total,
+                (Owned&(Owned-1))?TEXT("          W   다른 장비"):TEXT("")),720,749,16,Paper);
         }else{
             Text(TEXT("상인에게 산 장비를 여기에 보관합니다."),720,689,20,Paper);
         }
@@ -82,7 +87,7 @@ if(R.InArmory()){
     if(Visit.age<3.8f&&!Visit.seen){
         const float T=1-Sand::Shop::Visit::ease((Visit.age-2.8f)/1.f);
         Text(FString::Printf(TEXT("승리 보상   +%d"),Wallet.earned),CoinX-68,96,14,C(.97f,.84f,.59f,T));
-        if(G.trialBonus>0)Text(FString::Printf(TEXT("추가 상금   +%d"),G.trialBonus),CoinX-68,120,14,C(.97f,.84f,.59f,T));
+        if(G.trialBonus+G.circuit.paid>0)Text(FString::Printf(TEXT("추가 상금   +%d"),G.trialBonus+G.circuit.paid),CoinX-68,120,14,C(.97f,.84f,.59f,T));
     }
     if(Visit.stage==State::Explore){
         if(Visit.rackPan>0)return;
@@ -115,28 +120,35 @@ if(R.InArmory()){
         if(!MerchantLine(709,true))Text(TEXT("뭘 찾나?"),720,700,22,Paper);
     }else if(Trading){
         if(!Stock::item(Item))return;
-        const TCHAR* Pitch[Stock::Count]={TEXT("베고 찌르기엔 이게 제격이지."),TEXT("방패 너머까지 충격이 전해질 걸세."),
-            TEXT("가슴을 지키려면 이걸 걸치게."),TEXT(""),TEXT("검을 들면 막기가 편해지고, 어느 무기든 방어력이 오르지."),
-            TEXT("한 걸음 밖에서 먼저 찌르게. 실물은 견본보다 길어.")};
+        const TCHAR* Pitch[Stock::Forms][Stock::Count]={
+            {TEXT("베기도 찌르기도 수월하지."),TEXT("방패를 든 놈한테 써 봐."),TEXT("청동판이 가슴을 지켜 줄 걸세."),TEXT(""),
+             TEXT("묵직하지만 막을 때 힘이 덜 들어."),TEXT("한 걸음 밖에서 먼저 찌르게.")},
+            {TEXT("날 끝이 넓어 크게 베기 좋지."),TEXT("조금 느려도 한 방이 묵직해."),TEXT("얇은 가죽이라 발이 가벼울 게야."),TEXT(""),
+             TEXT("맞서기보다 빠져나갈 때 쓰게."),TEXT("휘두르지 말고 빈틈을 찔러.")},
+            {TEXT("바짝 붙어서 굽은 날로 베게."),TEXT("머리 위까지 들어서 내리치게."),TEXT("투구까지 갖췄어. 달리기는 좀 버겁지."),TEXT(""),
+             TEXT("넓은 테로 받아 흘리게."),TEXT("양쪽 날까지 써서 옆으로 쓸어 버려.")}};
+        const int Form=Visit.form;
+        const TCHAR* Name=Goods[Form][Item];
         const int Tier=Wallet.tier(Item);
-        const bool Worn=Tier&&(!Stock::primary(Item)||Wallet.weapon==Item);
-        const bool Limit=State::atLimit(Wallet,Item);
-        const int Price=Wallet.price(Item);
+        const bool Owned=Wallet.has(Item,Form);
+        const bool Worn=Visit.wearing(Wallet,Item,Form);
+        const bool Limit=Owned&&State::atLimit(Wallet,Item);
+        const int Price=Wallet.quote(Item,Form);
         const bool Short=!Limit&&Wallet.gold<Price;
         const bool Refused=Visit.denial>0&&Short;
-        const FString Offer=Limit?FString::Printf(TEXT("%s     ·     %d단계   최대"),Goods[Item],Tier):
-            Tier?FString::Printf(TEXT("%s     ·     %d단계 강화     %d 금화"),Goods[Item],Tier+1,Price):
-                 FString::Printf(TEXT("%s     ·     %d 금화"),Goods[Item],Price);
+        const FString Offer=Limit?FString::Printf(TEXT("%s     ·     %d단계   최대"),Name,Tier):
+            Owned?FString::Printf(TEXT("%s     ·     %d단계 강화     %d 금화"),Name,Tier+1,Price):
+                 FString::Printf(TEXT("%s     ·     %d 금화"),Name,Price);
         Text(Offer,720,616,24,Refused?C(1,.57f,.38f,1):Candle);
         if(!MerchantLine(690,false)){
             if(Refused)Text(FString::Printf(TEXT("그 돈으론 안 돼.  금화 %d개가 더 있어야 해."),Price-Wallet.gold),720,677,20,Paper);
-            else Text(Pitch[Item],720,677,20,Paper);
+            else Text(Pitch[Form][Item],720,677,20,Paper);
         }
         if(Visit.stage==State::Inspect){
-            const TCHAR* Action=!Tier?TEXT("E   구매"):Worn?TEXT("장착 중"):TEXT("E   무료 장착");
-            const TCHAR* Improve=Tier&&!Limit?TEXT("      Shift + E   강화"):TEXT("");
-            Text(FString::Printf(TEXT("A   ‹      ›   D         %s%s         Q   진열대 전환         S   물러서기"),
-                Action,Improve),720,749,16,Paper);
+            const TCHAR* Action=!Owned?TEXT("E   구매"):Worn?TEXT("장착 중"):TEXT("E   무료 장착");
+            const TCHAR* Improve=Owned&&!Limit?TEXT("      Shift + E   강화"):TEXT("");
+            Text(FString::Printf(TEXT("A D   품목        W   형태  %d/3        %s%s        Q   진열대        S   뒤로"),
+                Form+1,Action,Improve),720,749,16,Paper);
         }
     }
     if(Visit.fade()>0)DrawRect(C(0,0,0,Visit.fade()),0,0,W,H);

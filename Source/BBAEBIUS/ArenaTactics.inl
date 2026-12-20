@@ -359,7 +359,7 @@ void swapFocus(Pair& lane){
     countered=opening=readCooldown=0;exposedFor=0;focusChanges++;resetStudy();
 }
 void pickRival(bool request){
-    if(!card.teams()||a.hp<=0)return;
+    if(!card.teams()||a.hp<=0||b.mounted)return;
     if(b.hp>0&&(!request||handOver>0||a.swing||a.held))return;
     Pair* best=nullptr;
     float score=1e6f;

@@ -132,13 +132,17 @@ struct FWarHorse{
             Metres(Horse->GetSocketTransform(TEXT("Neck3"),RTS_Component).GetLocation()),
             float(FMath::Atan2(Nose.Y,Nose.X)));
     }
-    float Update(UWorld* W,const Sand::Game& G,float Dt){
-        if(LastBout!=G.boutId||!G.horseVisible()){
+    float Update(UWorld* W,const Sand::Game& G,float Dt,bool Other=false){
+        const bool Visible=Other?G.enemyHorseVisible():G.horseVisible();
+        const auto& Animal=Other?G.opposing:G.mount;
+        const auto& Opponent=Other?G.a:G.b;
+        const bool Resting=Other?G.enemyRest:G.parkedHorse;
+        if(LastBout!=G.boutId||!Visible){
             LastBout=G.boutId;
             Balance={};Reins={};Presentation.reset();Bob=DepartureBob=0;
             if(Move)Move->Rein.Tension=0;
         }
-        if(!G.horseVisible()){
+        if(!Visible){
             if(Horse){
                 Horse->SetVisibility(false);
                 Barrel->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -151,28 +155,28 @@ struct FWarHorse{
             LastWet=G.climate.water;
             for(auto* Part:{Leather,Tread})Part->SetScalarParameterValue(TEXT("Wetness"),LastWet);
         }
-        const auto& Rider=G.a;
+        const auto& Rider=Other?G.b:G.a;
         const bool Ridden=Rider.mounted;
-        const bool Running=G.mount.fled&&!G.parkedHorse;
+        const bool Running=Animal.fled&&!Resting;
         Horse->SetVisibility(true);
-        const float Speed=G.horseSpeed();
+        const float Speed=Other?G.enemyHorseSpeed():G.horseSpeed();
         // Wait for the thrown rider to clear the barrel before the horse
         // can push a simulated body. It cannot deal further combat damage.
-        const bool Obstacle=G.horseObstacle();
+        const bool Obstacle=Other?(Ridden||Resting||(Animal.fled&&Animal.escapeAge>.55f)):G.horseObstacle();
         for(auto* Shape:{Barrel,Neck}){
             auto Wanted=Obstacle?ECollisionEnabled::PhysicsOnly:ECollisionEnabled::NoCollision;
             if(Shape->GetCollisionEnabled()!=Wanted)Shape->SetCollisionEnabled(Wanted);
         }
-        float FacingEnemy=Sand::dot((G.b.p-Rider.p).unit(),Rider.face);
-        const bool Steering=Ridden&&Rider.hp>0&&G.b.hp>0;
+        float FacingEnemy=Sand::dot((Opponent.p-Rider.p).unit(),Rider.face);
+        const bool Steering=Ridden&&Rider.hp>0&&Opponent.hp>0;
         const float Range=Steering&&G.distance()<4.4f&&FacingEnemy>.44f&&Speed<13.f?ReinAllowance():1.f;
         Move->Rein.Tension=Reins.update(Dt,G.distance(),FacingEnemy,Speed,Steering,Range);
-        if(Ridden)Move->Rein.Tension=FMath::Max(Move->Rein.Tension,Sand::cap(G.mount.startled*2.f));
-        const auto Heading=Ridden?Rider.face:Sand::dir(G.horseYaw);
+        if(Ridden)Move->Rein.Tension=FMath::Max(Move->Rein.Tension,Sand::cap(Animal.startled*2.f));
+        const auto Heading=Ridden?Rider.face:Sand::dir(Other?G.enemyYaw:G.horseYaw);
         Presentation.advance(G.climate,Heading,Speed,Dt);
         FRotator Angle=WorldPoint(Heading).Rotation();Angle.Yaw-=Facing;
-        Horse->SetWorldLocationAndRotation(WorldPoint(Ridden?Rider.p:G.parked),Angle);
-        const float Startle=Ridden?FMath::Max(Rider.recoil,G.mount.startled):0.f;
+        Horse->SetWorldLocationAndRotation(WorldPoint(Ridden?Rider.p:(Other?G.enemyPark:G.parked)),Angle);
+        const float Startle=Ridden?FMath::Max(Rider.recoil,Animal.startled):0.f;
         const int Next=Presentation.clip(Ridden||Running,Startle);
         if(Move->Current!=Next){
             Move->From=Move->At;Move->Previous=Move->Current;
@@ -183,12 +187,12 @@ struct FWarHorse{
         float Duration=Move->Takes[Next]->GetPlayLength();
         const float Phase=Presentation.sample(Next,Dt,Duration);
         Move->At=Duration*Phase;
-        Balance.step(G,Dt,Phase);
+        Balance.step(G,Dt,Phase,Other);
         float Offset=Horse->GetSocketLocation(Back).Z-Rest.Z;
         Bob=FMath::FInterpTo(Bob,FMath::Clamp(Offset,-12.f,12.f),Dt,19);
         // The pelvis and camera descend from the final supported height,
         // independently of the saddle now moving away from the player.
         if(Ridden)DepartureBob=Bob;
-        return G.saddleWeight()*(Sand::SaddleFit::Origin+DepartureBob);
+        return Sand::Game::seatWeight(Rider,Animal)*(Sand::SaddleFit::Origin+DepartureBob);
     }
 };

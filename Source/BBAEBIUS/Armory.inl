@@ -16,7 +16,7 @@ struct BladeMount {
         // The shop keeps the upgrade bit on the selected weapon. A spear
         // already has its own gilt ferrules. The straight blade detailing
         // must not add a second crossguard or float beside another shape.
-        if(!(gear&1)||!(kit==School::Murmillo||kit==School::Secutor||
+        if(CampaignKit::read(gear).hand||!(gear&1)||!(kit==School::Murmillo||kit==School::Secutor||
            (kit==School::Open&&!mace(gear,style))))return;
         ArenaForge::straight(m,true);
     }
@@ -53,7 +53,7 @@ struct BladeMount {
     }
     static BladeMount present(const Fighter& f,V pivot,V hand,V other,float weight,float stride){
         V front=f.face;
-        const School kit=f.school;
+        const School kit=f.edgeSchool();
         if(!(weight>0&&weight<=1)||!std::isfinite(stride)||!finite(f.p)||!finite(pivot)||!finite(other)||
            !(hand.len()>.99f&&hand.len()<1.01f)||!(front.len()>.99f&&front.len()<1.01f)||
            fabsf(front.z)>.001f)return {};
@@ -152,8 +152,8 @@ struct BladeMount {
         const V lateral=mix(out.x,side,lift);
         out.x=(lateral-out.z*dot(lateral,out.z)).unit();
         FallingBlade::Frame blade;
-        FallingBlade::weapon(blade,f.school,f.weapon!=0);
-        WeaponRemnant::trim(blade,f.school,f.weapon!=0,f.gear.weaponBroken);
+        FallingBlade::weapon(blade,f.edgeSchool(),f.weapon!=0);
+        WeaponRemnant::trim(blade,f.edgeSchool(),f.weapon!=0,f.gear.weaponBroken);
         if(!(out.x.len()>.99f&&out.z.len()>.99f)||!out.clear(blade,other))return {};
         return out;
     }
@@ -204,6 +204,32 @@ struct BladeMount {
         }
         return axis;
     }
+    // Only a live socket supplies the translation of the animation's palm.
+    // A standalone authored pose keeps its own axis.
+    static AttackMotion fromPalm(const Fighter& f,AttackMotion motion,V pivot){
+        if(motion.line!=AttackMotion::Line::Point||f.mounted||f.prone()||
+           !(f.swing>0&&f.wind>0)||f.gear.weaponBroken||
+           (f.school!=School::Hoplomachus&&f.school!=School::Retiarius))return motion;
+        const auto& stance=f.posture.pose;
+        if(stance.duck+stance.slide+stance.jump+stance.land>0)return motion;
+        const V front=V{f.face.x,f.face.y,0}.unit();
+        if(!finite(pivot)||!finite(front)||front.len()<.99f)return motion;
+        // A pole launched straight from the right palm runs past a narrow
+        // torso. Roll the wrist inward until the centre of the actual head
+        // crosses the fighter's sagittal plane. No victim or target bone
+        // enters this solve. The point can still miss sideways or in close.
+        const V side=front.right(),grip=pivot-f.p;
+        const float shaft=f.edgeSchool()==School::Retiarius?1.60f:1.68f;
+        // Leave a low hand on its authored line. Fade into a level
+        // thrust only as the palm rises from hip to chest height.
+        const float weight=CombatStep::ease((grip.z-.82f)/.24f)*
+                           CombatStep::ease((f.wind+.38f-f.swing)/(.76f*f.wind))*
+                           CombatStep::ease((f.swing-.11f)/.185f);
+        const V offset=side*cap(-dot(grip,side)/shaft,-.36f,.36f)+Up*cap((1.24f-grip.z)/shaft,-.21f,.21f);
+        const V line=front*sqrtf(1-dot(offset,offset))+offset;
+        motion.axis=mix(motion.axis,line,weight*.96f).unit();
+        return motion;
+    }
     static BladeMount solve(const Fighter& f,const AttackMotion& motion,bool blunt,V pivot,V other,
                             const Segment* legs=nullptr){
         if(motion.line==AttackMotion::Line::None||motion.line==AttackMotion::Line::Shield||
@@ -212,8 +238,8 @@ struct BladeMount {
         const V look{f.face.x,f.face.y,0};
         const V front=look.len()>.001f?look.unit():V{1,0,0};
         FallingBlade::Frame local;
-        FallingBlade::weapon(local,f.school,blunt);
-        WeaponRemnant::trim(local,f.school,blunt,f.gear.weaponBroken);
+        FallingBlade::weapon(local,f.edgeSchool(),blunt);
+        WeaponRemnant::trim(local,f.edgeSchool(),blunt,f.gear.weaponBroken);
         if(!(local.blade.radius>0))return {};
         BladeMount out;
         out.origin=pivot;out.z=motion.axis.unit();
@@ -324,8 +350,8 @@ struct BladeMount {
     // Do not drive the point through the floor while the owner stands up.
     static V clearTip(const Fighter& f,bool blunt,float height,V axis){
         FallingBlade::Frame shape;
-        FallingBlade::weapon(shape,f.school,blunt);
-        WeaponRemnant::trim(shape,f.school,blunt,f.gear.weaponBroken);
+        FallingBlade::weapon(shape,f.edgeSchool(),blunt);
+        WeaponRemnant::trim(shape,f.edgeSchool(),blunt,f.gear.weaponBroken);
         if(!(shape.blade.radius>0))return axis;
         axis=axis.unit();
         float minimum=-1.f;
@@ -1457,7 +1483,9 @@ struct ArenaHelm {
             h.crest();
             if(issued&&ArenaKit::type(gear)==5)h.plume(1);
         }
-        if(issued&&style<0)fitLocal(mesh,first);
+        // The campaign cuirass also wears a helmet on the skinned hero.
+        // Use the same eye line for the intact and damaged crown.
+        if(style<0&&(issued||(gear&4)))fitLocal(mesh,first);
         if(start)*start=h.fringe;
         return count;
     }
@@ -1671,8 +1699,11 @@ void FPerformer::Equip(){
         Cord->SetAbsolute(false,true,false);
     }else if(!Extra&&Kit!=Sand::School::Slinger)Sword->ComponentTags.Add(TEXT("ArenaWeaponGrip"));
     M.size=0;
+    const auto Fitted=Sand::CampaignKit::read(Equipment);
+    const auto GuardKit=Fitted.shield(Kit);
     if(Issued)Sand::ArenaForge::board(M,Kit,Equipment,Ally);
-    else Sand::secondaryGear(M,Kit,Style,Extra);
+    else if(Fitted.board>=2)Sand::ArenaForge::board(M,GuardKit,Sand::ArenaKit::pack(Fitted.board==2?2:3,0),false);
+    else Sand::secondaryGear(M,GuardKit,Style,Extra);
     if(Ally){
         for(int I=0;I<M.size;++I){
             auto& Color=M.data[I].color;
@@ -1681,15 +1712,15 @@ void FPerformer::Equip(){
     }
     // Reserve a distinct hull-cache key for each fitted board. A portrait
     // is no longer a sufficient identifier when players can change kit.
-    const int BoardShape=Issued?8192+Sand::ArenaKit::type(Equipment):Style;
-    if(Sand::usesShield(Kit))GroundShield.Fit(M,Kit,BoardShape,Extra);
+    const int BoardShape=Issued?8192+Sand::ArenaKit::type(Equipment):Fitted.board?8224+Fitted.board:Style;
+    if(Sand::usesShield(Kit))GroundShield.Fit(M,GuardKit,BoardShape,Extra);
     Shield=ForgePiece(Skin,"hand_l",M);
     // Both the tower and round meshes have their transverse grip at zero.
     // Set the palm before the first Hold, even when FitHand is unavailable.
     const bool HandGrip=!Extra&&Sand::usesShield(Kit);
     if(HandGrip)Shield->ComponentTags.Add(TEXT("ArenaShieldGrip"));
     Shield->SetRelativeLocation(HandGrip?WorldPoint(Sand::CourtAct::palm(true)):FVector(4,0,-5));
-    if(HandGrip)ShieldView.Capture(M,Shield,Kit);
+    if(HandGrip)ShieldView.Capture(M,Shield,GuardKit);
     if(Equipment&4){
         // The campaign helmet upgrade now includes an actual bowl and
         // articulated cheek guards. Keep the player's own head and sockets.
@@ -1856,7 +1887,7 @@ static Sand::BladeMount FitHeldBlade(const Sand::Fighter& F,const Sand::AttackMo
                                     bool Blunt,Sand::V Grip,Sand::V Other,const USkeletalMeshComponent* Mesh){
     if(!Mesh||Motion.line!=Sand::AttackMotion::Line::Low||F.mounted||F.prone()||F.legLost||
        !(F.posture.pose.duck+F.posture.pose.slide>0))
-        return Sand::BladeMount::solve(F,Motion,Blunt,Grip,Other);
+        return Sand::BladeMount::solve(F,Mesh?Sand::BladeMount::fromPalm(F,Motion,Grip):Motion,Blunt,Grip,Other);
     auto Read=[&](FName Name){
         const FVector P=Mesh->GetSocketLocation(Name);
         return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};
@@ -1923,7 +1954,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         };
         if(!WeaponView.OwnsRelease())
             Release(Sword,Pole?FVector(5,10,126):FVector(4,7,65),Pole?64:47,1);
-        const bool Large=Kit==Sand::School::Murmillo||Kit==Sand::School::Secutor;
+        const bool Large=F.boardSchool()==Sand::School::Murmillo||F.boardSchool()==Sand::School::Secutor;
         if(!GroundShield.Released&&Shield->IsVisible())Release(Shield,Large?FVector(56,34,11):FVector(32,32,9),10,-1);
         return;
     }

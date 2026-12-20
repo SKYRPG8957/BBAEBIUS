@@ -19,10 +19,12 @@ def build():
     if points != sorted(points) or weapons.count("Release(Sword,") != 1:
         raise ValueError("death and fracture must have exactly one release owner")
     primary = between(equip, "    if(!Extra&&Kit!=Sand::School::Slinger)", "    if(Line.size)")
+    guard = between(equip, "    const auto Fitted=Sand::CampaignKit::read(Equipment);", "    if(Ally)")
     secondary = between(equip, "    if(HandGrip)ShieldView.Capture", "    if(Equipment&4)")
     step = between(weapons, "    if(!Extra&&!(Equipment&8)){", "    if(Fallen){")
     release = between(weapons, "        if(!WeaponView.OwnsRelease())", "        const bool Large=")
-    return TEST.replace("// CAPTURE PRIMARY", primary).replace("// CAPTURE SECONDARY", secondary).replace(
+    return TEST.replace("// FIT GUARD", guard).replace("// CAPTURE PRIMARY", primary).replace(
+        "// CAPTURE SECONDARY", secondary).replace(
         "// UPDATE", step).replace("// DEFAULT RELEASE", release)
 
 
@@ -47,7 +49,9 @@ struct Stage:Rig {
         Mesh M;primaryGear(M,Kit,BladeMount::mace(Equipment,Style));
         BladeMount::inlay(M,Kit,Equipment,Style);
         // CAPTURE PRIMARY
-        M.size=0;secondaryGear(M,Kit,Style,Extra);
+        M.size=0;
+        constexpr bool Issued=false,Ally=false;
+        // FIT GUARD
         const bool HandGrip=!Extra&&usesShield(Kit);
         if(HandGrip){
             ShieldHull hull;hull.fit(M);
@@ -74,11 +78,11 @@ struct Stage:Rig {
     }
 };
 
-void run(School kit,bool mace){
+void run(School kit,bool mace,int board=0){
     Fixture f(kit,mace);
     complete();f.View.Reset();
     Stage actor;
-    actor.Equipment=mace?16:0;actor.equip(f);
+    actor.Equipment=(mace?16:0)|CampaignKit{0,0,board}.flags();actor.equip(f);
     FighterState body;
     body.school=kit;body.gear=f.Attacker;
     actor.run(body);
@@ -114,6 +118,7 @@ void run(School kit,bool mace){
 int main(){
     run(School::Open,false);run(School::Open,true);run(School::Thraex,false);
     run(School::Hoplomachus,false);run(School::Retiarius,false);
+    for(int board=1;board<=3;++board)run(School::Hoplomachus,false,board);
     for(bool extra:{false,true}){
         Fixture f(School::Open);
         complete();f.View.Reset();

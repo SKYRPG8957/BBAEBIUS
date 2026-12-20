@@ -287,7 +287,12 @@ struct FFallingWeapon {
                         FPerformer& Target,const Sand::Fighter& Source,const Sand::Fighter& Victim,
                         bool ShieldHeld,bool Equipped=false,const Sand::V* Post=nullptr){
         const bool Mace=Equipped?Sand::BladeMount::mace(Attacker.Equipment,Attacker.Style):Source.weapon!=0;
-        Sand::MeasuredStrike::handShape(Frame,Attacker.Kit,Mace,Source.gear.weaponBroken);
+        Sand::MeasuredStrike::handShape(Frame,Source.edgeSchool(),Mace,Source.gear.weaponBroken);
+        if(!Source.gear.weaponBroken&&Source.fittings.hand==1&&!Mace&&Source.school!=Sand::School::Hoplomachus)
+            Frame.blade.b.z=1.14f;
+        if(!Source.gear.weaponBroken&&Source.fittings.hand==2&&Mace){
+            Frame.extra[0]={{0,-.155f,.84f},{0,.164f,.84f},.055f};Frame.extras=1;
+        }
         const auto& Weapon=Attacker.Sword->GetComponentTransform();
         Frame.blade=Transform(Weapon,Frame.blade);
         for(int I=0;I<Frame.extras;++I)Frame.extra[I]=Transform(Weapon,Frame.extra[I]);
@@ -297,7 +302,7 @@ struct FFallingWeapon {
         if(ShieldHeld&&ShieldVisible(Target,Victim)){
             const auto& Shield=Target.Shield->GetComponentTransform();
             for(int I=0;I<9;++I){
-                const auto Strip=Transform(Shield,Sand::FallingBlade::guard(Target.Kit,I));
+                const auto Strip=Transform(Shield,Sand::FallingBlade::guard(Victim.boardSchool(),I));
                 Frame.body[Frame.count++]={Strip,-2-I,Sand::Arm,false,false,true};
             }
         }
@@ -380,7 +385,7 @@ struct FFallingWeapon {
             Sample.weapon=Sand::GearStress::weaponFor(Cast.Kit,Sand::BladeMount::mace(Cast.Equipment,Cast.Style));
             Sample.grip=Attachment(Cast.Sword);
             Sample.shield=Attachment(Other.Shield);
-            Sample.guardKit=Other.Kit;
+            Sample.guardKit=Victim.boardSchool();
         }
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true,AtPost?&Victim.p:nullptr);
         Action.guarding=Held&&G.fallGuard(Victim);

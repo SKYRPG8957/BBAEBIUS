@@ -88,7 +88,45 @@ inline void towerShield(Mesh& m,bool heavy){
     m.rod(Up*.133f,Up*.154f,.14f,.138f,Brass,36);
     m.rod(Up*.154f,Up*.212f,.112f,.042f,Steel,36);
 }
+// Forged, through-hafted hammer with a hardened striking face and tapered
+// beak. The live edge rig follows the cross-head as well as its centre.
+inline void fieldHammer(Mesh& m){
+    const V x{1,0},y{0,1};
+    ArenaForge::grip(m,Brass,false);
+    ArenaForge::turn(m,20,{{-.185f,0,Brass},{-.18f,.036f,Steel},{-.164f,.042f,Brass},
+        {-.14f,.032f,Iron},{-.126f,.021f,Leather},{.105f,.021f,Leather},
+        {.123f,.025f,Brass},{.137f,.021f,Iron},{.613f,.022f,0x713822},
+        {.624f,.026f,Brass},{.646f,.027f,Iron},{.756f,.030f,Steel},
+        {.771f,.042f,Brass},{.897f,.038f,Iron},{.913f,.032f,Brass},{.922f,0,Steel}});
+    const V c=Up*.84f;
+    m.rod(c-y*.075f,c+y*.093f,.073f,.061f,Iron,8);
+    for(float side:{-1.f,1.f}){
+        const V u=c+y*(side*.053f);
+        m.rod(u,u+y*(side*.012f),.074f,.072f,Brass,8);
+        const V stud=c+x*(side*.065f);
+        m.rod(stud,stud+x*(side*.009f),.034f,.031f,Brass,12);
+        m.rod(stud+x*(side*.008f),stud+x*(side*.016f),.023f,.014f,Steel,8);
+        for(int j=0;j<5;++j){
+            V p=x*(.023f*side)+Up*(.66f+.024f*j);
+            m.rod(p,p+x*side*.006f,.005f,.004f,Gold,8);
+        }
+    }
+    m.rod(c+y*.076f,c+y*.122f,.056f,.041f,Steel,8);
+    m.rod(c+y*.122f,c+y*.156f,.041f,.068f,Iron,8);
+    m.rod(c+y*.156f,c+y*.173f,.068f,.065f,Silver,8);
+    const V kink=c-y*.119f+Up*.003f;
+    m.rod(c-y*.063f,kink,.057f,.036f,Steel,8);
+    m.rod(kink,c-y*.203f-Up*.021f,.036f,.002f,Edge,8);
+}
 inline void primaryGear(Mesh& m,School school,bool mace,int gear=0){
+    const int model=CampaignKit::read(gear).hand;
+    if(model==2&&mace){fieldHammer(m);return;}
+    if(model==2&&school==School::Hoplomachus){polearm(m,true);return;}
+    if(model==1){
+        const int index=school==School::Hoplomachus?2:mace?1:0;
+        ArenaForge::primary(m,school,mace,ArenaKit::pack(ArenaKit::Minwoo,index,1));
+        return;
+    }
     switch(school){
         case School::Thraex:sica(m);break;
         case School::Retiarius:polearm(m,true);break;

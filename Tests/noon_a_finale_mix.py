@@ -15,10 +15,20 @@ def ordered(source, *calls):
         at = pos + len(call)
 
 
-ordered(film, 'if(!Film.active()){Stop(Wave);return false;', 'Wave->ResetAudio()',
-        'Cursor=Now', 'Film.render(Samples,Count,Cursor', 'if(!Paused){',
-        'Bus.finale(Film.won,double(Cursor)/Story::Rate)', 'Bus.mix(Samples,Count,Muted)',
+render, pump = film.split('bool Pump(', 1)
+ordered(render, 'void Render(', 'Film.render(Samples,Count,FirstSample', 'if(!Paused){',
+        'Bus.finale(Film.won,double(FirstSample)/Story::Rate)', 'Bus.mix(Samples,Count,Muted)')
+ordered(pump, 'if(!Film.active()){Stop(Wave);return false;', 'Wave->ResetAudio()',
+        'Cursor=Now', 'Render(Samples,Count,Cursor,Film,Paused,Muted,Bus);',
         'Wave->QueueAudio(', 'if(!Paused)Cursor+=Count;')
+assert pump.count('Render(') == 1 and film.count('Film.render(') == 1
+record = (root / 'ArenaTake.inl').read_text('utf-8-sig')
+ordered(record, 'if(R.Curtain.active())', 'R.EndingAudio.Render(Buffer,N,At,',
+        '}else{', 'R.Mixer.render(', 'R.MixVoices(', 'Track.Append(')
+assert record.count('R.EndingAudio.Render(') == 1
+device = (root / 'ArenaMode.cpp').read_text('utf-8-sig')
+ordered(device, 'if(Dailies.Active()&&Curtain.active()){Dailies.Audio(*this);return;}',
+        'if(EndingAudio.Pump(Wave,Curtain,Paused,Muted,Track))return;')
 assert 'Bus.voices.mix(' not in film and film.count('Bus.mix(') == 1
 assert 'struct SceneVoices : ArenaBus' in stage
 assert 'voices.resetScene(initialized);' in bus

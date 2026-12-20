@@ -3,6 +3,7 @@
 #include "Arms.h"
 #include "ShellCorslet.h"
 #include "GladiatorGear.h"
+#include "Harness.h"
 
 namespace Sand::Shop {
 // The width of the tray, the merchant's grip, and the size of the actual
@@ -37,12 +38,20 @@ inline void bench(Mesh& m){
         }
     }
 }
-inline void product(Mesh& m,int index){
+inline void product(Mesh& m,int index,int form=0){
     m.size=0;
     if(!Armorer::item(index))return;
     const bool coat=index==Armorer::Cuirass, shield=index==Armorer::Shield;
     const float scale=shield?.48f:index==Armorer::Spear?.42f:1.f;
-    if(shield)secondaryGear(m,School::Murmillo,-1);
+    if(form&&shield)ArenaForge::board(m,form==1?School::Thraex:School::Open,ArenaKit::pack(form==1?2:3,0),false);
+    else if(form&&coat){
+        if(form==1)Harness::leather(m,false);
+        else shellCorslet(m,3);
+    }else if(form){
+        const School type=index==Armorer::Spear?School::Hoplomachus:
+            index==Armorer::Sword&&form==2?School::Thraex:School::Open;
+        primaryGear(m,type,index==Armorer::Mace,CampaignKit{form,0,0}.flags());
+    }else if(shield)secondaryGear(m,School::Murmillo,-1);
     else if(index==Armorer::Spear)primaryGear(m,School::Hoplomachus,false);
     else if(coat)shellCorslet(m,-1);
     else blade(m,index==Armorer::Mace);
@@ -68,23 +77,25 @@ inline void product(Mesh& m,int index){
     // support the tip side of the lighter sword.
     for(int j=0;j<(index==0?2:1);++j){
         const float z=anchor.z-(j?.0084f:.019f);
-        const float y=anchor.y+(j?.78f:-.04f);
+        const float y=anchor.y+(j?(form==2?.40f:.78f):-.04f);
         if(z>Pad+.001f)
             m.box({0,y,(z+Pad)*.5f},{.065f,0,0},{0,.017f,0},Up*((z-Pad)*.5f),Leather);
     }
 }
 // Apply once at round setup, before spawning the two weapon meshes.
-// A tower shield uses the Murmillo guard with a sword. A mace or spear
-// keeps its own grip and the purchased reinforcement on its buckler.
+// Keep the main-hand grip separate from the purchased shield geometry.
 inline void fitPlayer(Game& g){
     const Armorer& p=g.purse;
     const int guard=p.tier(Armorer::Shield);
     const bool spear=p.weapon==Armorer::Spear&&p.tier(Armorer::Spear);
     g.a.weapon=p.mace?1:0;
+    g.a.fittings=CampaignKit::worn(p);
+    if(g.extendedStory)g.a.bareHead=(g.a.fittings.outfit(g.upgrades[2]>0?4:0)&4)==0;
     g.a.school=spear?School::Hoplomachus:
-        guard&&!p.mace?School::Murmillo:School::Open;
+        !p.mace&&g.a.fittings.hand==2?School::Thraex:
+        g.a.fittings.board==1&&!p.mace?School::Murmillo:School::Open;
     // The final shop selection can change after round() issues the loaner.
     g.equipGear(g.a,1);
-    g.a.armor=cap(.10f*g.upgrades[1],0,.58f)+cap(.04f*guard,0,.16f);
+    g.a.armor=cap(cap(.10f*g.upgrades[1],0,.58f)+cap(.04f*guard,0,.16f)+g.a.fittings.protection(),0,.79f);
 }
 } // namespace Sand::Shop

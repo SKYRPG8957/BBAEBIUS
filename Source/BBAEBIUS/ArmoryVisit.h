@@ -23,7 +23,20 @@ struct Visit {
     }
     bool rack=false;
     unsigned rackMask=0;
-    int rackId=-1;
+    int rackId=-1,form=0,pendingForm=0;
+    Armorer::Index shown{};
+    int sample()const{return Armorer::shelf(display,form);}
+    bool wearing(const Armorer& p,int id,int model)const{
+        return p.has(id,model)&&p.model(id)==model&&(!Armorer::primary(id)||p.weapon==id);
+    }
+    void cycleRack(const Armorer& p){
+        if(!stored(rackId))return;
+        const int current=shown[rackId];
+        for(int step=1;step<Armorer::Forms;++step){
+            const int next=(current+step)%Armorer::Forms;
+            if(p.has(rackId,next)){shown[rackId]=static_cast<unsigned char>(next);cue=Slide;return;}
+        }
+    }
     float rackPan=0,rackX=peg(-1);
     bool atRack()const{
         return position.y<-.94f&&position.x>-3.82f&&dir(yaw).y<-.43f&&
@@ -31,7 +44,7 @@ struct Visit {
     }
     bool stored(int id)const{return Armorer::item(id)&&(rackMask&(1u<<id));}
     void stock(const Armorer& purse){
-        rackMask=0;
+        rackMask=0;shown=purse.models;
         for(int id:slots)if(purse.tier(id))rackMask|=1u<<id;
     }
     void browseRack(int step){
@@ -50,7 +63,9 @@ struct Visit {
             else{
                 const int step=!!(tap&(Right|TurnRight))-!!(tap&(Left|TurnLeft))+wheel;
                 if(step){const int was=rackId;browseRack(step);if(was!=rackId)cue=Slide;}
-                else if(use&&stored(rackId)&&rackId!=purse.weapon&&purse.equip(rackId)){
+                else if(catalog&&(tap&Forward))cycleRack(purse);
+                else if(use&&stored(rackId)&&!wearing(purse,rackId,shown[rackId])&&
+                        purse.wear(rackId,shown[rackId])){
                     cue=Take;
                 }
             }
@@ -68,6 +83,7 @@ struct Visit {
         if(catalog)return;
         catalog=true;
         if(stage==Explore&&g.purse.weapon==Armorer::Spear)display=wanted=Armorer::Spear;
+        form=pendingForm=g.purse.model(display);
     }
     static bool atLimit(const Armorer& p,int id){
         return p.tier(id)>=(id==Armorer::Shield?4:Armorer::MaxTier);
@@ -369,21 +385,24 @@ struct Visit {
         }else if(stage==Inspect||stage==Exchange){
             const int step=!!(tap&(Right|TurnRight))-!!(tap&(Left|TurnLeft))+wheel;
             if(tap&(Heavy|Back)){
-                if(stage==Exchange)wanted=display;
+                if(stage==Exchange){wanted=display;pendingForm=form;}
                 g.purse.cancel();drawBack=reach;
                 next(Withdraw);cue=Slide;
-            }else if(step||(tap&(One|Two|Three))||(catalog&&(tap&Aim))){
-                browse(tap,step);
-                if(stage==Inspect&&display!=wanted){next(Exchange);cue=Slide;}
+            }else if(step||(tap&(One|Two|Three))||(catalog&&(tap&(Aim|Forward)))){
+                if(catalog&&(tap&Forward))pendingForm=(pendingForm+1)%Armorer::Forms;
+                else {browse(tap,step);pendingForm=g.purse.model(wanted);}
+                denial=0;
+                if(stage==Inspect&&(display!=wanted||pendingForm!=form)){next(Exchange);cue=Slide;}
             }else if(stage==Inspect&&use){
                 auto& p=g.purse;
                 p.selected=display;
                 const int tier=p.tier(display);
-                if(tier&&!(keys&Dodge)){
-                    // Owned armour is already worn. Equipping a weapon
-                    // neither spends gold nor consumes today's purchase.
-                    if(p.weapon!=display&&p.equip(display)){denial=p.denied=0;cue=Slide;}
-                }else if(!atLimit(p,display)&&p.order(bout,display,tier+1,g.upgrades)){
+                const bool owned=p.has(display,form);
+                if(owned&&!(keys&Dodge)){
+                    if(!wearing(p,display,form)&&p.wear(display,form)){
+                        denial=p.denied=0;cue=Slide;stock(p);
+                    }
+                }else if((!atLimit(p,display)||!owned)&&p.order(bout,display,tier+1,g.upgrades,form)){
                     sold=true;cue=Coins;next(Handover);
                 }else{denial=1.65f;cue=Refuse;}
             }
@@ -391,9 +410,9 @@ struct Visit {
                 // Swap behind the wall. Queued browsing never substitutes
                 // a product out in the open or accepts a trailing click.
                 reach=ease(fabsf(elapsed-.34f)/.34f);
-                if(elapsed>=.30f&&elapsed<=.4f)display=wanted;
+                if(elapsed>=.30f&&elapsed<=.4f){display=wanted;form=pendingForm;}
                 if(elapsed>=.68f){
-                    if(display==wanted)next(Inspect);
+                    if(display==wanted&&form==pendingForm)next(Inspect);
                     else elapsed=0;
                 }
             }

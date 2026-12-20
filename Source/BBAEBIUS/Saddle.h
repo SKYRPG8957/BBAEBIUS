@@ -10,9 +10,9 @@ struct Saddle {
     unsigned lastBout=0;
     float lastClock=0;
 
-    void step(const Game& game,float dt,float phase){
-        const Fighter& rider=game.a;
-        if(!rider.mounted||!game.horseUnlocked()||rider.hp<=0||rider.ankle||rider.legLost||rider.bothLegsLost){
+    void step(const Game& game,float dt,float phase,bool other=false){
+        const Fighter& rider=other?game.b:game.a;
+        if(!rider.mounted||(other?!game.enemyHorseVisible():!game.horseUnlocked())||rider.hp<=0||rider.ankle||rider.legLost||rider.bothLegsLost){
             *this=Saddle{};
             return;
         }

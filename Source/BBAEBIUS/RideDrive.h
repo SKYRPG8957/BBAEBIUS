@@ -141,6 +141,41 @@ public:
                     return Stop::Walker;
         return Stop::None;
     }
+    // Live actors have already moved by one 90 Hz substep. Project the
+    // actual three capsules instead of giving both horses a second stride.
+    static void clearance(Game& game){
+        auto& a=game.a;auto& b=game.b;
+        if(!game.enemyHorseVisible())return;
+        V& center=b.mounted?b.p:game.enemyPark;
+        const V front=b.mounted?b.face:dir(game.enemyYaw);
+        if(!b.mounted&&game.opposing.escapeAge<.55f)return;
+        for(int i=0;i<5;++i){
+            const V before=center;
+            if(game.card.teams())for(auto& lane:game.lanes)
+                for(Fighter* walker:{&lane.ally,&lane.rival})if(walker->hp>0&&!walker->prone())
+                    center=center-Mounted::separate(center,front,walker->p,Mounted::walker,true);
+            if(!a.mounted&&game.horseObstacle()){
+                V axis;
+                const float gap=separate({game.parked,dir(game.horseYaw),0,true},{center,front,0,true},axis);
+                if(gap<0)center=center-axis*gap;
+            }
+            if(!b.mounted&&b.hp>0&&!b.prone())
+                b.p=b.p+Mounted::separate(center,front,b.p,Mounted::walker,false);
+            if(a.hp>0&&!a.prone()&&!a.trauma.falling()){
+                V axis;
+                const float room=separate(body(a),{center,front,0,true},axis);
+                if(room<0){
+                    if(axis.len()<.1f)axis=front.right();
+                    const float carry=b.mounted?.5f:1.f;
+                    a.p=a.p+axis*(room*carry);
+                    center=center-axis*(room*(1-carry));
+                    game.limitArena(a);
+                }
+            }
+            Mounted::perimeter(game,center,front,b.mounted);
+            if((center-before).len()<.00001f)break;
+        }
+    }
     static float gap(const Fighter& a,const Fighter& b){
         V axis;return separate(body(a),body(b),axis);
     }

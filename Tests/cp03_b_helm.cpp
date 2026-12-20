@@ -125,6 +125,24 @@ int main(){
     CHECK(wrap.high+40<spear.high&&wrap.half<broad.half-25);
     const auto friendKit=inspect(School::Murmillo,5,0,true);
     CHECK(friendKit.high==broad.high&&friendKit.half==broad.half);
+    // Campaign helmets and replacement damage sections are built from
+    // the same shell but fit the skinned hero at a lower socket.
+    for(auto kit:{School::Open,School::Murmillo,School::Thraex,School::Hoplomachus}){
+        for(int stage=0;stage<=3;++stage){
+            Mesh portrait,hero;
+            int gear=CampaignKit{1,3,2}.outfit(0);
+            ArenaHelm::make(portrait,kit,0,gear,false,nullptr,stage);
+            ArenaHelm::make(hero,kit,-1,gear,false,nullptr,stage);
+            CHECK(hero.size==portrait.size&&hero.size>0);
+            float crown=0,top=0;
+            for(int i=0;i<hero.size&&i<portrait.size;++i){
+                crown=fmaxf(crown,hero.data[i].p.z);
+                top=fmaxf(top,portrait.data[i].p.z);
+                CHECK(std::isfinite(hero.data[i].n.len()));
+            }
+            CHECK(fabsf(crown-top-.067f)<.00001f);
+        }
+    }
     contact(0);contact(32);
     return errors?EXIT_FAILURE:EXIT_SUCCESS;
 }

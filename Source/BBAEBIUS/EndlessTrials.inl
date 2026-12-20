@@ -3,6 +3,10 @@
 struct TrialState {
     int pending=-1,active=-1;
     bool answered=false;
+    // A champion trains one discipline for the next ten fights. Scope the
+    // lifetime to the 64-bit ordinal so a replay or rollover cannot extend it.
+    int discipline=0;
+    unsigned long long through=0;
 } trials;
 int trialBonus=0;
 unsigned long long circuitBase=0;
@@ -15,6 +19,7 @@ int trialOffer()const{
     if(series!=Series::Infinite||phase!=Reward||level<1||trials.answered||
        purse.paidBout!=boutId)return -1;
     const auto n=boutNumber();
+    if(extendedStory&&n%10==0)return 5;
     if(n%5!=1&&n%5!=3)return -1;
     const auto visit=(n/5)*2+(n%5==3);
     // Change the first event of each new circuit without consecutive repeats.
@@ -30,6 +35,11 @@ bool chooseTrial(int choice){
     const int offer=trialOffer();
     if(offer<0||choice<0||choice>2)return false;
     trials.answered=true;
+    if(offer==5){
+        trials.discipline=choice==2?0:1+choice;
+        trials.through=boutNumber()+10;
+        return true;
+    }
     if(choice==2)return true;
     trials.pending=2*offer+choice;
     if(trials.pending==4)addPrize(45);
@@ -37,6 +47,7 @@ bool chooseTrial(int choice){
 }
 void beginTrial(){
     trialBonus=0;
+    if(series!=Series::Infinite||boutNumber()>trials.through)trials.discipline=0;
     trials.active=series==Series::Infinite?trials.pending:-1;
     trials.pending=-1;
     trials.answered=false;
@@ -50,6 +61,7 @@ void beginTrial(){
 }
 void seasonTrial(){
     const int setting=climate.forced;
+    if(circuit.bill==Bill::Tempest&&setting<0)climate.forced=Climate::Storm;
     if(trials.active==6)climate.forced=Climate::Clear;
     if(trials.active==7)climate.forced=Climate::Storm;
     climate.season(level);
@@ -70,6 +82,7 @@ void settleVictory(){
     // contact does not count as a wound, but actual HP loss does.
     if(trials.active==5&&hurtHero==0&&a.hp>=a.maxHp)trialBonus=addPrize(120);
     if(trials.active==8)trialBonus=addPrize(65);
+    if(wonBounty())circuit.paid=addPrize(circuit.bounty);
 }
 float weaponMultiplier(int tier)const{
     // Keep the first five upgrades intact. The next eight add one more

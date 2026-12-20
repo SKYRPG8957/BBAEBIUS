@@ -3,6 +3,7 @@
 #include "../Studio/Prologue/Entry.h"
 #include "ArenaRun.h"
 #include "Armorer.h"
+#include "CampaignKit.h"
 #include "ReadOpponent.h"
 #include "Hemorrhage.h"
 #include "HeadImpactClock.h"
@@ -53,6 +54,13 @@ constexpr Career opponents[5]={{0,0,.13f},{3,3,.31f},{13,0,.72f},{14,14,.87f},{3
 #include "Response.h"
 struct Fighter {
     School school=School::Open;
+    CampaignKit fittings{};
+    School boardSchool()const{return fittings.shield(school);}
+    School edgeSchool()const{return school==School::Hoplomachus&&fittings.hand==2?School::Retiarius:school;}
+    float bladeLength()const{
+        const bool leaf=fittings.hand==1&&!weapon&&(school==School::Open||school==School::Murmillo);
+        return weaponLength(edgeSchool())+(leaf?.125f:0.f);
+    }
     int rank=0,slot=0;
     Throw throwing=Throw::None;
     float throwWait=0;
@@ -126,7 +134,8 @@ struct Fighter {
         armorDamage[i]=static_cast<unsigned char>(wear<maximum?wear:maximum);
     }
     WeaponRemnant::Kind issuedPrimary=WeaponRemnant::Kind::None;
-    School issuedBoard=School::Open;
+    School issuedBoard=School::Open,issuedGrip=School::Open;
+    int issuedForm=0,issuedShield=0;
     bool shieldIntact()const{
         return usesShield(school)&&!gear.shieldBroken&&(!gear.bout||gear.shieldId!=0);
     }
@@ -301,7 +310,7 @@ struct Fighter {
     float weaponLoss()const{
         return gear.weaponBroken?WeaponRemnant::profile(school,weapon!=0).loss():0.f;
     }
-    float weaponBonus()const{return weaponLength(school)-weaponLoss();}
+    float weaponBonus()const{return bladeLength()-weaponLoss();}
     float classicPace(float range)const{
         const float lost=weaponLoss();
         return range>fmaxf(1.20f,1.72f-lost)?2.12f:range<fmaxf(1.05f,1.36f-lost)?-1.f:0;
@@ -315,7 +324,7 @@ struct Fighter {
         return move;
     }
     float reach()const{
-        const float blade=(move==Thrust?2.35f:2.06f)+weaponLength(school)-(usingRemnant()?weaponLoss():0.f);
+        const float blade=(move==Thrust?2.35f:2.06f)+bladeLength()-(usingRemnant()?weaponLoss():0.f);
         return (prone()?-.34f:0.f)+(mounted?1.03f:0.f)+(move==Bash?1.48f:blade)+force*.24f;
     }
     // The mounted-vs-mounted allowance includes both horses. Against a
@@ -323,7 +332,7 @@ struct Fighter {
     float strikeReach(const Fighter& victim)const{
         if(!mounted||victim.mounted||move==Bash||move==Net)return reach();
         const float hand=move==Thrust?2.31f:2.19f;
-        const float bonus=usingRemnant()?weaponBonus():weaponLength(school);
+        const float bonus=usingRemnant()?weaponBonus():bladeLength();
         return fminf(reach(),hand+bonus+.19f*cap(force));
     }
     // Snapshot at release. The displayed primary opponent may be elsewhere
@@ -363,6 +372,8 @@ struct Fighter {
         }
         // Finish lifting after a tap. A held attack pays only for time
         // still needed, and always keeps room for the forward stroke.
+        if(!npc&&!gear.weaponBroken&&action!=Bash&&action!=Trip)
+            wind=fmaxf(.095f,wind+fittings.wind(weapon!=0,school==School::Hoplomachus));
         if(overhead)wind=fmaxf(wind,MaceFall+(MaceLift-maceHeld));
         wind+=.17f*tired;
         swing=wind+.38f;cool=swing+(npc?.55f:.06f)+.22f*tired;
@@ -388,7 +399,7 @@ struct Fighter {
             hit.guarded=true;hit.parried=parry>0;
             recoil=.18f;
             if(parry>0){parry=0;guard=cap(guard+12,0,100);return 0;}
-            guard=fmaxf(0,guard-rule.guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*blockCost(school));
+            guard=fmaxf(0,guard-rule.guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*blockCost(boardSchool())*fittings.guardScale());
             if(!guard){broken=1.5f;block=false;}
             return 0;
         }
@@ -718,7 +729,9 @@ struct Game {
         float startled=0,snare=0,brake=0,escapeAge=0,escapeSpeed=0;
         V intent{},refuge{};
     } mount;
-    bool horseUnlocked()const{return field&&!mount.fled&&(card.ranked()?card.mounted():level>=4);}
+    #include "RivalCavalry.inl"
+    #include "FinalCircuit.inl"
+    bool horseUnlocked()const{return field&&!mount.fled&&(card.ranked()?((extendedStory&&series==Series::Infinite)?circuit.rider:(card.mounted()||circuit.rider)):level>=4);}
     bool horseVisible()const{return field&&!card.bridge()&&(a.mounted||parkedHorse||mount.fled);}
     float horseSpeed()const{return a.mounted?a.speed:mount.fled?mount.escapeSpeed:0;}
     bool horseMoving()const{return a.mounted||(mount.fled&&!parkedHorse);}
@@ -726,12 +739,7 @@ struct Game {
     float audibleHorse()const{
         return horseSpeed()*(mount.fled?cap((27.f-(parked-a.p).len())/18.f):1.f);
     }
-    float saddleWeight()const{
-        if(a.mounted)return 1;
-        if(!mount.fled)return 0;
-        const float u=cap(mount.escapeAge/.42f);
-        return 1-u*u*(3-2*u);
-    }
+    float saddleWeight()const{return seatWeight(a,mount);}
     void ride(V wish,float pace,float dt){
         const V front=dir(horseYaw);
         if(!a.swing||mount.intent.len()<.5f)mount.intent=a.face;
@@ -775,96 +783,42 @@ struct Game {
         return best?*best:b;
     }
     float mountedPower(const Fighter& f,V axis)const{
-        if(!f.mounted)return f.power;
+        const float power=f.power*(f.gear.weaponBroken||f.move==Bash||f.move==Trip?1.f:
+            f.fittings.load(f.weapon!=0,f.school==School::Hoplomachus,f.move==Thrust,f.move==Smash));
+        if(!f.mounted)return power;
         const float advance=cap(dot(f.stride,axis)*f.speed/Gallop);
-        return f.power*(1.17f+.68f*advance);
-    }
-    // A net is one contact, a shield catch is none. Do not create a human
-    // wound, residual bleed, delayed injury or severance before the rider lands.
-    bool mountHit(Fighter& victim,V incoming,bool frontal,int action){
-        if(&victim!=&a||a.hp<=0)return false;
-        if(mount.fled)return mount.escapeAge==0;
-        if(!a.mounted||a.guarding(frontal)||a.dodge>.08f)return false;
-        ++mount.hits;
-        mount.startled=.46f;
-        if(action==Net)mount.snare=1.f;
-        travel=travel*.69f;
-        sounds|=Hit;shake=.15f;impact=.38f;
-        burst(a.p-incoming*.39f+Up*.95f,0,9);
-        if(mount.hits<3)return true;
-        mount.fled=true;
-        parked=a.p;parkedHorse=false;
-        mount.escapeSpeed=fminf(10,fmaxf(0,dot(travel,a.face)));
-        const V side=a.face.right()*(dot(incoming,a.face.right())<0?-1.f:1.f);
-        // Pick open ground on the perimeter, away from the ejected rider.
-        const V away=(a.face-side*.65f).unit();
-        const V exit=(away-a.p*(1.14f/radius())).unit();
-        mount.refuge=(exit.len()>.5f?exit:away*(-1.f))*(radius()-5.f);
-        a.mounted=false;travel={};pendingAttack=0;bufferTime=dashBuild=0;
-        a.push=(side+a.face*cap(a.speed/Gallop)*.5f).unit();
-        a.topple(.52f);a.trauma.impulse=a.push*5.1f;
-        a.speed=0;mountDelay=.9f;
-        return true;
-    }
-    void advanceHorse(float dt){
-        mount.startled=fmaxf(0,mount.startled-dt);
-        mount.brake=fmaxf(0,mount.brake-dt);
-        mount.snare=fmaxf(0,mount.snare-dt);
-        if(!mount.fled)return;
-        mount.escapeAge+=dt;
-        if(parkedHorse)return;
-        const V path=mount.refuge-parked;
-        const float gap=path.len();
-        V want=path.unit();
-        // Steer before making contact. The fleeing horse cannot score hits.
-        auto avoid=[&](const Fighter& f){
-            V to=f.p-parked;
-            const float forward=dot(to,want),side=dot(to,want.right());
-            if(f.hp>0&&forward>0&&forward<6&&fabsf(side)<1.65f)
-                want=(want+want.right()*((side<0?1.f:-1.f)*(1-fabsf(side)/1.65f)*(1-forward/6))).unit();
-        };
-        if(mount.escapeAge>.5f)avoid(a);
-        avoid(b);
-        if(card.teams())for(const auto& lane:lanes){avoid(lane.ally);avoid(lane.rival);}
-        const V front=dir(horseYaw);
-        const float turn=atan2f(dot(want,front.right()),dot(want,front));
-        horseYaw+=cap(turn,-dt*3.6f,dt*3.6f);
-        const float goal=fminf(12.f,sqrtf(16*gap))*cap(dot(front,want));
-        mount.escapeSpeed+=cap(goal-mount.escapeSpeed,-20*dt,13*dt);
-        const V next=parked+dir(horseYaw)*fminf(gap,mount.escapeSpeed*dt);
-        if(next.len()<radius()-2.f||next.len()<parked.len())parked=next;
-        else mount.escapeSpeed=0;
-        if(gap<.06f){mount.escapeSpeed=0;parkedHorse=true;}
+        return power*(1.17f+.68f*advance);
     }
     // Measure the advancing jaw and shoulders of the Studio War Horse.
     // The tick is bounded to 1/90 s, below a jaw radius at top speed.
-    void rideContact(Fighter& foe){
-        if(foe.slot<0||foe.slot>=5||!a.mounted||foe.hp<=0||foe.mounted)return;
-        const V line=foe.p-a.p;
-        bool& seen=mount.touching[foe.slot];
+    void rideContact(Fighter& foe){chargeContact(a,foe,mount,travel,foe.slot);}
+    void chargeContact(Fighter& rider,Fighter& foe,MountState& animal,V& velocity,int slot){
+        if(slot<0||slot>=5||!rider.mounted||foe.hp<=0||foe.mounted)return;
+        const V line=foe.p-rider.p;
+        bool& seen=animal.touching[slot];
         if(line.len()>2.45f){seen=false;return;}
         if(seen||foe.prone()||foe.trauma.falling()||foe.dodge>.08f)return;
-        const float ahead=dot(line,a.face);
+        const float ahead=dot(line,rider.face);
         if(ahead<.6f)return;
-        const V contactAxis=line-a.face*cap(ahead,.67f,1.44f);
+        const V contactAxis=line-rider.face*cap(ahead,.67f,1.44f);
         const float width=ahead>1.1f?.484f:.604f;
         if(contactAxis.len()>width)return;
         seen=true;
-        const float forward=dot(a.stride,a.face)*a.speed;
+        const float forward=dot(rider.stride,rider.face)*rider.speed;
         if(forward<4)return;
-        const float closing=forward-dot(foe.stride,a.face)*foe.speed;
-        const float direct=cap(1-sq(dot(line,a.face.right())/width));
+        const float closing=forward-dot(foe.stride,rider.face)*foe.speed;
+        const float direct=cap(1-sq(dot(line,rider.face.right())/width));
         if(closing<3)return;
         if(forward<8||closing*direct<6.5f){
             foe.recoil=fmaxf(foe.recoil,.18f);
-            travel=travel*.84f;
+            velocity=velocity*.84f;
             burst(foe.p,0,7);return;
         }
         const float energy=cap((closing*direct-5)/11);
-        const V side=a.face.right()*(dot(line,a.face.right())<0?-1.f:1.f);
-        const V push=(a.face+side*.54f).unit();
+        const V side=rider.face.right()*(dot(line,rider.face.right())<0?-1.f:1.f);
+        const V push=(rider.face+side*.54f).unit();
         foe.push=push;
-        foe.trauma.transfer(push,a.face,a.stride*a.speed,foe.stride*foe.speed,energy,true);
+        foe.trauma.transfer(push,rider.face,rider.stride*rider.speed,foe.stride*foe.speed,energy,true);
         const float depth=foe.receive(Bash,Chest,.83f+energy,energy,false);
         if(depth<=0)return;
         if(foe.hp>0){
@@ -876,8 +830,8 @@ struct Game {
         }
         // Leave a short braking stride after impact instead of snapping
         // from gallop to an idle stance in a tenth of a second.
-        travel=travel*.55f;mount.brake=.43f;
-        impact=depth;contact(foe);++hits;
+        velocity=velocity*.55f;animal.brake=.43f;
+        impact=depth;contact(foe);if(&rider==&a)++hits;
         sounds|=Gasp|Hit;shake=.15f+.12f*energy;cheer=.7f+depth;
         lastContact=impactLook(Bash,Chest,depth,false,foe.injury[Chest]);
         burst(foe.p,0,21);
@@ -955,12 +909,13 @@ struct Game {
     void equipGear(Fighter& f,unsigned actor){
         const bool same=f.gear.bout==boutId&&f.gear.owner==actor;
         const auto kind=WeaponRemnant::profile(f.school,f.weapon!=0).kind;
-        const unsigned primary=same&&kind==f.issuedPrimary&&f.gear.weaponId?
+        const unsigned primary=same&&kind==f.issuedPrimary&&f.issuedForm==f.fittings.hand&&f.gear.weaponId?
             f.gear.weaponId:issueGear();
         const unsigned board=!usesShield(f.school)?0u:
-            same&&f.issuedBoard==f.school&&f.gear.shieldId?f.gear.shieldId:issueGear();
+            same&&f.issuedGrip==f.school&&f.issuedBoard==f.boardSchool()&&f.issuedShield==f.fittings.board&&f.gear.shieldId?f.gear.shieldId:issueGear();
         f.gear.equip(boutId,actor,primary,board);
-        f.issuedPrimary=kind;f.issuedBoard=f.school;
+        f.issuedPrimary=kind;f.issuedBoard=f.boardSchool();f.issuedGrip=f.school;
+        f.issuedForm=f.fittings.hand;f.issuedShield=f.fittings.board;
         f.applyGearDamage();
     }
     // Temper belongs to the visible duellist. Keep observation independent
@@ -1112,14 +1067,15 @@ struct Game {
         hurtHero=hurtRival=roundParries=0;lastContact={};
         if(series==Series::Infinite)endless=true;
         card=longStory()?storyFixture(level):fixture(series,level);
-        beginTrial();
+        arrangeCard();beginTrial();reconcileContract();
         entry.reset(series==Series::Classic&&requestEntry&&playerView&&field&&level==1&&!endless);
         a=Fighter{}; b=Fighter{};
         requestedCut=bufferedCut=BladeLine::Free;
         yaw=elevation=0;focused=false;
         a.p={-1.65f,0,0}; b.p={1.65f,0,0}; a.face={1,0,0};b.face={-1,0,0};
         footTurn={};travel={};dashBuild=engage=roundTime=mountDelay=0;
-        mount={};parkedHorse=false;a.mounted=horseUnlocked();
+        mount={};opposing={};enemyRest=false;enemyPark={};enemyYaw=passTime=0;
+        parkedHorse=false;a.mounted=horseUnlocked();
         if(field){
             seasonTrial();drift={};
             constexpr float bearings[]={0,-.97f,.68f,2.08f,-.31f};
@@ -1151,7 +1107,7 @@ struct Game {
         phase=Fight;wait=0;think=.7f;shake=0;cheer=0;impact=0;
         for(auto& p:dust)p={};
         for(auto& item:debris)item={};
-        prepareCard();
+        prepareCard();tuneCard();
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
         scriptedOpponent=trainingPell=false;resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
@@ -1254,7 +1210,13 @@ struct Game {
             if(f.edgeDriven)return;
             f.edgeClosed=true;
             V line=t.p-f.p;
-            if(line.len()>f.strikeReach(t)){observeMelee(f,t,-1.f);return;}
+            // Without a skeletal sweep the abstract reach test has no inner
+            // boundary. A planted spear point starts 1.4 m beyond the grip.
+            // Leave space for the victim's front shoulder and a drawn wrist.
+            const bool insidePoint=extendedStory&&field&&!f.mounted&&!t.mounted&&
+                f.school==School::Hoplomachus&&f.move==Thrust&&!f.gear.weaponBroken&&
+                !f.lowStrike()&&!f.prone()&&line.len()<1.36f;
+            if(insidePoint||line.len()>f.strikeReach(t)){observeMelee(f,t,-1.f);return;}
             V toward=line.unit();
             if(dot(toward,f.face)<(f.move==Thrust?.74f:.39f)){observeMelee(f,t,-1.f);return;}
             bool frontal=dot(t.face,toward)<-.25f;
@@ -1288,13 +1250,24 @@ struct Game {
             const bool separated=zone==Arm?t.severed:zone==Leg?t.legLost||t.ankle:t.headLost;
             const bool rightLeg=zone==Leg&&(edge?edge->right:t.legLost);
             const int side=edge&&(zone==Arm||zone==Leg)?int(edge->right):-1;
-            if(mountHit(t,toward,frontal,action))return;
+            const bool onHorse=t.mounted;
+            if(mountHit(t,toward,frontal,action)){
+                if(onHorse&& &f==&a){++hits;++circuit.hits;}
+                return;
+            }
             t.push=toward;
             t.trauma.transfer(toward,f.face,f.stride*f.speed,t.stride*t.speed,f.force,action==Smash||action==Swing);
             const bool measured=edge&&edge->valid();
             const float square=measured?cap(edge->closing/fmaxf(.01f,edge->velocity)):
                 cap(dot(f.face,toward))*(.72f+.28f*fabsf(dot(t.face,toward)));
-            const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):1.f);
+            // A thrust crowded against the shaft has no room to extend.
+            // Socket sweeps already require actual point contact, so never
+            // apply the distance correction to a measured edge a second time.
+            const float extension=!measured&&!f.mounted&&f.school==School::Hoplomachus&&
+                !f.gear.weaponBroken&&action==Thrust&&f.fittings.hand?
+                .26f+.74f*cap(((t.p-f.p).len()-1.36f)/.8f):1.f;
+            const float bonus=laurel(f,t,action,zone);
+            const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):extension)*bonus;
             const unsigned prior=t.touchSerial;
             const float d=t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
             if(edge&&t.touchSerial!=prior)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
@@ -1315,11 +1288,14 @@ struct Game {
             if(d>0 && t.trauma.descending())t.trauma.impulse=t.trauma.impulse*t.trauma.kick;
             if(timed && d==0){
                 f.interrupt();f.stun=.84f;f.cool=.9f;
-                if(&t==&a){perfect=.78f;parries++;roundParries++;opening=1.4f;}
+                if(&t==&a){
+                    perfect=.78f;parries++;roundParries++;opening=1.4f;
+                    if(trials.discipline==1&&!a.lung)a.breath=fminf(100,a.breath+18);
+                }
                 else if(&t==&b){countered=.88f;think=.08f;b.cool=0;}
             }
             if(d>0 && &f==&a){
-                hits++;
+                hits++;++circuit.hits;recordLaurel(t,action,zone,bonus);
                 exposed=zone;
                 opening=0;
             }
@@ -1499,7 +1475,14 @@ struct Game {
         if(f.lung)v=v*(.55f+.004f*f.breath);
         if(f.swing&&!f.mounted&&!f.prone()){
             if(playerView && &f==&a)v=v*(f.swing>.38f?.44f:.57f);
-            else v=f.face*(f.swing>.38f && f.swing<.53f?2.7f:0);
+            else{
+                const bool pole=(traceMelee||extendedStory)&&f.move==Thrust&&!f.gear.weaponBroken&&
+                    (f.school==School::Retiarius||f.school==School::Hoplomachus);
+                // Keep the point in front of the target. The wrist already
+                // travels through the lunge; a full extra step buries the head.
+                const float advance=pole?cap((distance()-2.15f)*6.f,0,2.7f):2.7f;
+                v=f.face*(f.swing>.38f && f.swing<.53f?advance:0.f);
+            }
         }
         if(f.knock)v=f.trauma.contact?f.trauma.impulse*sq(1-f.trauma.low)*(f.trauma.descending()?1.f:0.f):f.face*(-3.3f);
         // The AI issues a .29 s dodge directly. It uses the same motion
@@ -1619,8 +1602,7 @@ struct Game {
             V line=b.p-a.p;
             float dist=line.len();
             const V facingBefore=b.face;
-            readNerve(dt,line.unit()*(-1),dist);
-            turnRival(facingBefore,dt);
+            if(!b.mounted){readNerve(dt,line.unit()*(-1),dist);turnRival(facingBefore,dt);}
             if(tap&Focus){
                 if(playerView){trackEnemy();focused=false;}
                 else focused=!focused;
@@ -1707,7 +1689,7 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.block=false;
-            const bool deliberate=scriptedOpponent||rivalReply(dt,dist)||nerveDecision(dist)||rivalTurn(dist);
+            const bool deliberate=scriptedOpponent||b.mounted||rivalReply(dt,dist)||nerveDecision(dist)||rivalTurn(dist);
             if(!deliberate&&!liveDuel()&&!card.ranked() && reading() && !opening){
                 b.block=true;b.parry=.16f;think=.29f;readCooldown=2.35f;
             }
@@ -1750,6 +1732,7 @@ struct Game {
                     if(focused)Pace=fminf(Pace,3.9f+Clear*12.37f);
                     ride(wish,Pace,dt);
                 }else if(!traveling){
+                    Pace*=a.fittings.pace();
                     V Change=wish*Pace-travel;
                     float Accel=(wish.len()<.1f||a.swing||dist<3.8f)?32:16;
                     Accel*=climate.traction();
@@ -1757,6 +1740,8 @@ struct Game {
                     if(!a.freeToAct()&&!(playerView&&a.swing))travel={};
                     walk(a,travel*(1-.162f*climate.water-.04f*climate.ice),dt);
                 }
+                if(b.mounted)rideRival(dt);
+                else{
                 float Rush=cap((dist-3.8f)/7);
                 float Enemy=b.classicPace(dist);
                 if(b.prone())Enemy=dist>fmaxf(1.10f,1.42f-b.weaponLoss())?1.f:0.f;
@@ -1768,19 +1753,21 @@ struct Game {
                 drift=drift+Delta.unit()*fminf(Delta.len(),dt*19*climate.traction());
                 if(entry.holding())drift={};
                 walk(b,drift*(1-.162f*climate.water-.04f*climate.ice),dt);
+                }
                 engage=cap(engage+dt*(dist<5?2.3f:-.96f));
             }else{
                 walk(a,wish*3.55f,dt);
                 walk(b,b.face*(card.ranked()?pace(b,dist):(b.classicPace(dist)))+b.face.right()*(orbit*(style()==3?1.05f:.52f)),dt);
             }
+            if(b.mounted)separateRiders();
             if(a.mounted){
                 rideContact(b);
-                clearSaddle(b,true);
+                if(!b.mounted)clearSaddle(b,true);
                 if(card.teams())for(auto& lane:lanes){
                     rideContact(lane.rival);
                     if(lane.challengesRider)clearSaddle(lane.rival,false);
                 }
-            }else{
+            }else if(!b.mounted){
                 V separation=b.p-a.p;
                 const float overlap=1.04f-separation.len();
                 if(overlap>0){
@@ -1796,6 +1783,7 @@ struct Game {
                 dripFrom(*f,dt);
                 if(f->lung && int(time*2)!=int((time-dt)*2))sounds|=Gasp;
             }
+            if(horsePairContact&&enemyHorseVisible())horsePairContact(*this);
             if(focused)trackEnemy();
             strike(a,b,dt);
             if(b.hp)strike(b,a,dt);
@@ -1804,6 +1792,7 @@ struct Game {
                 a.mounted=false;parkedHorse=true;travel={};mountDelay=.9f;
             }
         }
+        if(b.mounted&&(!b.hp||b.legLost||b.ankle||b.knock))unseat(b,opposing,b.face.right());
         if(!b.hp)pickRival(false);
         if(!a.hp||!b.hp){
             if(a.hp>0)settleVictory();

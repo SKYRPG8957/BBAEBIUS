@@ -116,8 +116,8 @@ inline void rails(Mesh& m){
 // The sword and mace include padded cross rests in their display mesh.
 // Keep the rests on the tray when the purchaser lifts the weapon.
 // Identify the two 65 mm half-width faces of each pad in any triangle order.
-inline void displayPiece(Mesh& item,Mesh& pads,int id){
-    product(item,id);
+inline void displayPiece(Mesh& item,Mesh& pads,int id,int form=0){
+    product(item,id,form);
     pads.size=0;
     if(id!=Armorer::Sword&&id!=Armorer::Mace)return;
     // Offset the wide mace head inboard so it cannot mask the left hand.
@@ -140,8 +140,8 @@ inline void displayPiece(Mesh& item,Mesh& pads,int id){
 
 // The rack reuses the smith's actual stock. Remove the tray pads and
 // rotate each piece into a wall mount, keeping winding and normals intact.
-inline void wallPiece(Mesh& m,Mesh& pads,int id){
-    displayPiece(m,pads,id);
+inline void wallPiece(Mesh& m,Mesh& pads,int id,int form=0){
+    displayPiece(m,pads,id,form);
     if(!m.size)return;
     auto rotate=[id](V v){
         return id==Armorer::Cuirass?V{v.y,-v.x,v.z}:V{-v.x,v.z,v.y};
@@ -370,14 +370,18 @@ struct FCounterRests {
 struct FArmoryScene {
     AActor* Room=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
-    UProceduralMeshComponent* Stored[Sand::Armorer::Count]={};
+    UProceduralMeshComponent* Stored[Sand::Armorer::StockSize]={};
     UPointLightComponent* RackLight=nullptr;
     TWeakObjectPtr<UCameraComponent> CounterCamera;
     bool SavedCrop=false,SavedOverride=false;
     EAspectRatioAxisConstraint SavedAxis=AspectRatio_MaintainXFOV;
 #endif
     UProceduralMeshComponent *Tray=nullptr,*Goods[Sand::Armorer::Count]={};
-    FCounterRests Pads[Sand::Armorer::Count];
+    UProceduralMeshComponent* Alternatives[Sand::Armorer::StockSize-Sand::Armorer::Count]={};
+    UProceduralMeshComponent*& SampleAt(int I){
+        return I<Sand::Armorer::Count?Goods[I]:Alternatives[I-Sand::Armorer::Count];
+    }
+    FCounterRests Pads[Sand::Armorer::StockSize];
     UPointLightComponent *Lamp[2]={};
     UPointLightComponent *DoorLight=nullptr,*CounterLight=nullptr,*Clerestory=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
@@ -518,6 +522,7 @@ struct FArmoryScene {
         for(auto& Sleeve:Sleeves)Sleeve=FArmorerSleeve{};
 #endif
         for(auto& Item:Goods)Item=nullptr;
+        for(auto& Item:Alternatives)Item=nullptr;
         for(auto& Rest:Pads)Rest=FCounterRests{};
         for(auto& Wick:Lamp)Wick=nullptr;
         DoorLight=CounterLight=Clerestory=nullptr;
@@ -540,13 +545,14 @@ struct FArmoryScene {
         ForumPiece(Root,M);
 #endif
         Sand::Mesh Supports;
-        for(int I=0;I<Sand::Armorer::Count;++I){
-            if(!Sand::Armorer::item(I))continue;
-            Sand::Shop::Merchant::displayPiece(M,Supports,I);
+        for(int I=0;I<Sand::Armorer::StockSize;++I){
+            const int Id=I%Sand::Armorer::Count,Form=I/Sand::Armorer::Count;
+            if(!Sand::Armorer::item(Id))continue;
+            Sand::Shop::Merchant::displayPiece(M,Supports,Id,Form);
             Pads[I].Fit(Tray,M,Supports);
-            Goods[I]=ForumPiece(Tray,M);
+            SampleAt(I)=ForumPiece(Tray,M);
 #if defined(WITH_ENGINE) && WITH_ENGINE
-            Sand::Shop::Merchant::wallPiece(M,Supports,I);
+            Sand::Shop::Merchant::wallPiece(M,Supports,Id,Form);
             Stored[I]=ForumPiece(Root,M);
 #endif
         }
@@ -590,17 +596,18 @@ struct FArmoryScene {
         }
         const bool Visible=Sand::Shop::Merchant::serving(V);
 #if defined(WITH_ENGINE) && WITH_ENGINE
-        for(int Id:Sand::Shop::Visit::slots)Stored[Id]->SetVisibility(V.stored(Id),false);
+        for(int Id:Sand::Shop::Visit::slots)for(int Form=0;Form<Sand::Armorer::Forms;++Form)
+            Stored[Sand::Armorer::shelf(Id,Form)]->SetVisibility(V.stored(Id)&&V.shown[Id]==Form,false);
         RackLight->SetRelativeLocation(FVector(V.rackX*100,-168,261));
         RackLight->SetIntensity(98.f*V.rackPan);
         Serve(V,Visible);
 #endif
         Tray->SetVisibility(Visible,false);
-        auto* Active=Sand::Armorer::item(V.display)?Goods[V.display]:nullptr;
-        for(auto* Item:Goods)if(Item)
-            Item->SetVisibility(Visible&&Item==Active&&V.hasProduct(),false);
-        for(int I=0;I<Sand::Armorer::Count;++I)if(Pads[I].Empty)
-            Pads[I].Empty->SetVisibility(Visible&&I==V.display&&!V.hasProduct(),false);
+        auto* Active=Sand::Armorer::item(V.display)?SampleAt(V.sample()):nullptr;
+        for(int I=0;I<Sand::Armorer::StockSize;++I){
+            if(auto* Item=SampleAt(I))Item->SetVisibility(Visible&&Item==Active&&V.hasProduct(),false);
+            if(Pads[I].Empty)Pads[I].Empty->SetVisibility(Visible&&I==V.sample()&&!V.hasProduct(),false);
+        }
         if(Visible){
             const float X=Sand::Shop::trayX(V.reach,V.push);
             Tray->SetRelativeLocation(FVector(100*X,0,0));
@@ -612,7 +619,7 @@ struct FArmoryScene {
                 const float Rise=14*FMath::Sin(V.lift*3.141593f);
                 const FVector Offset(-86*Draw,0,Rise-52*Drop);
                 Active->SetRelativeLocation(Offset);
-                if(V.hasProduct())Pads[V.display].Lift(Active,Offset,V.lift>0);
+                if(V.hasProduct())Pads[V.sample()].Lift(Active,Offset,V.lift>0);
             }
         }
         auto* Camera=View->GetCameraComponent();

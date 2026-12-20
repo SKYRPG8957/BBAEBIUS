@@ -14,6 +14,7 @@ struct ArenaWear {
         return f.armorStage(zones[part],part==RightArm||part==RightLeg);
     }
     static int outfit(int style,int gear){
+        if(CampaignKit::read(gear).coat==3)return 3;
         if(!ArenaKit::active(gear))return style;
         const int type=ArenaKit::type(gear);
         return type<5?type:-1; // the rider and the protagonist share the eagle die

@@ -100,18 +100,21 @@ bool rivalReply(float dt,float distance){
     if(!committed||p.replied||roundTime<p.readAt||distance>a.strikeReach(b)+.32f||
        dot(a.face,b.face)>-.24f)return false;
     p.replied=true;
-    const bool learned=p.repeats>=2&&p.lastMove==a.contactMove();
+    const bool poleAnswer=extendedStory&&b.rank>=3&&!a.mounted&&a.school==School::Hoplomachus&&
+        !a.gear.weaponBroken&&p.lastMove==Thrust&&a.contactMove()==Thrust;
+    const bool learned=(p.repeats>=2&&p.lastMove==a.contactMove())||poleAnswer;
     const float chance=.20f+.63f*skill+(learned?.16f:0);
     if(p.roll>fminf(.94f,chance))return false;
     // Keep the trained shield available for a timed catch. Slip around
     // a repeated cut instead when the shield arm is nearly spent.
-    const bool slip=(b.school==School::Thraex&&p.roll<.23f)||
+    const bool slip=(poleAnswer&&p.roll<.32f&&distance>2.14f)||
+        (b.school==School::Thraex&&p.roll<.23f)||
         (learned&&p.roll<.32f&&(b.school!=School::Secutor||b.guard<45));
     if(!shieldStep&&(!b.canBlock()||b.guard<20||slip)&&stepAside(false))return true;
     if(!b.canBlock()||b.guard<12)return false;
     b.block=true;b.guardZone=learned?p.lastZone:Chest;
     const float remaining=a.swing-.38f;
-    const float catchRate=learned?(shieldStep?1.15f:.76f):.37f;
+    const float catchRate=poleAnswer?.93f:learned?(shieldStep?1.15f:.76f):.37f;
     if(remaining<=.14f&&!b.cool&&p.roll<fminf(.78f,skill*catchRate)){
         b.parry=.145f;b.cool=.33f;
     }
@@ -164,11 +167,13 @@ bool rivalTurn(float distance){
     // Secutors train to keep a shield up through an incoming strike.
     // Cover an expected beat, not an uncommitted input. If the opponent
     // pauses or changes rhythm they can catch the reply instead.
-    if(!follow&&brace&&b.school==School::Secutor){
+    const bool pointDrill=extendedStory&&b.rank>=4&&a.school==School::Hoplomachus&&
+        !a.mounted&&!a.gear.weaponBroken&&p.lastMove==Thrust&&p.repeats>=2;
+    if(!follow&&brace&&(b.school==School::Secutor||pointDrill)){
         if(b.block&&a.swing>.38f&&!a.edgeClosed&&distance<a.strikeReach(b)+.27f){
             think=a.swing-.38f+.055f;return true;
         }
-        if(expectsRepeat()&&!a.cool&&b.breath>21.f){
+        if(expectsRepeat()&&(pointDrill||!a.cool)&&b.breath>21.f){
             b.block=true;b.guardZone=p.lastZone;think=.15f;return true;
         }
     }
@@ -208,9 +213,12 @@ bool rivalTurn(float distance){
     const bool close=distance<1.49f;
     int action=spear||distance>2.05f+weapon?Thrust:b.weapon?(choice<.48f?Swing:Smash):
         b.school==School::Thraex||choice<.51f?Slash:Thrust;
-    const bool answerPoint=b.school==School::Secutor&&brace&&b.block&&p.repeats>=2&&
+    const bool answerPoint=(b.school==School::Secutor||pointDrill)&&brace&&b.block&&p.repeats>=2&&
         p.answerUntil>roundTime&&!b.gear.weaponBroken&&distance>1.28f;
-    if(answerPoint)action=Thrust;
+    // When the opponent binds the shaft, use the buckler to make room
+    // for the next thrust. A lost guard or an injured arm removes the option.
+    if(extendedStory&&spear&&brace&&distance<1.53f&&b.move!=Bash)action=Bash;
+    else if(answerPoint)action=Thrust;
     else if(brace&&close&&(emptyGuard||(choice<.19f&&!master)))action=Bash;
     else if(!spear&&!master&&distance<1.93f+weapon&&choice>.86f&&!a.legLost&&
             (b.school!=School::Secutor||(!a.slow&&b.move!=Trip)))action=Trip;
@@ -244,8 +252,21 @@ V rivalTravel(V ordinary,float distance)const{
     const float skill=ringSkill();
     const bool close=practice.answerUntil>roundTime||practice.guardTime>.75f||hasOpening(a);
     const bool recovering=b.breath<23||b.guard<16||study.feint;
+    // Close inside a spear after seeing the point. Attacking from the
+    // flank or varying the line defeats this response. Never read input.
+    if(extendedStory&&b.rank>=3&&!recovering&&b.school!=School::Hoplomachus&&
+        b.school!=School::Retiarius&&a.school==School::Hoplomachus&&
+        !a.mounted&&!a.gear.weaponBroken&&practice.lastMove==Thrust&&
+        roundTime-practice.lastStrike<1.86f&&distance<3.4f){
+        const V flank=b.face.right()*practice.side;
+        const float press=cap((distance-1.14f)*6.f,0,3.5f+skill);
+        return b.face*press+(safeStep(flank,.68f)?flank*1.42f:V{});
+    }
     const bool measure=b.school==School::Secutor&&expectsRepeat();
-    const float desired=meleeSpacing(b)+study.tendency+(recovering?.43f:measure?.39f:close?-.17f:.15f);
+    const bool longPoint=(traceMelee||extendedStory)&&!b.gear.weaponBroken&&
+        (b.school==School::Hoplomachus||b.school==School::Retiarius);
+    const float desired=longPoint?2.26f+(recovering?.20f:0.f):
+        meleeSpacing(b)+study.tendency+(recovering?.43f:measure?.39f:close?-.17f:.15f);
     const float pace=2.18f+skill*1.17f;
     float forward=cap((distance-desired)*5.f,-pace*.69f,pace);
     const float side=practice.side*(b.school==School::Thraex?1.13f:.68f);

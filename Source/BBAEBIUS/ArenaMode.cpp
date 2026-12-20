@@ -484,8 +484,10 @@ struct FArenaPauseProbe {
 #if !UE_BUILD_SHIPPING
 #include "PrivateCheck.inl"
 #endif
+#include "ArenaTake.inl"
 struct FArenaRuntime
 {
+    FArenaTake Dailies;
     FPrivateLobby Lounge;
     FTrainingSession Practice;
     FTrialScene TrialScene;
@@ -566,8 +568,8 @@ struct FArenaRuntime
     FFrontRow FrontRow;
     FGallery Gallery;
     FAfterglow FX;
-    FWarHorse Steed;
-    FHorseCoat Coat;
+    FWarHorse Steed,ChallengerSteed;
+    FHorseCoat Coat,ChallengerCoat;
     FFieldCamera Director;
     FWestGate Passage;
     FSquall Weather;
@@ -1563,7 +1565,7 @@ struct FArenaRuntime
                 default:return false;
             }
         };
-        int Keys=ReadButtons(PC);
+        int Keys=Dailies.Active()?0:ReadButtons(PC);
         Practice.Hover=Title&&!Paused&&!Confirm&&!Help&&Lounge.Point(FTrainingSession::Button);
         bool Learn=Press(EKeys::Five)||(Practice.Hover&&Press(EKeys::LeftMouseButton));
         bool EndPractice=Practice.Course.active&&(Press(EKeys::Escape)||Press(EKeys::P)||
@@ -1611,7 +1613,7 @@ struct FArenaRuntime
             if((Curtain.active()||Boss.active())&&!Paused){
                 BlockedButtons=Keys;Duel.clearAudioEvents();
                 if(Press(EKeys::M))SoundToggle();
-                if(Press(EKeys::Escape)||Press(EKeys::P)||(!NoonCheck&&!FApp::HasFocus())){
+                if(Press(EKeys::Escape)||Press(EKeys::P)||(!NoonCheck&&!Dailies.Active()&&!FApp::HasFocus())){
                     Paused=true;return;
                 }
                 Clock+=Dt;
@@ -1632,7 +1634,7 @@ struct FArenaRuntime
             BlockedButtons=Keys;
             if(Press(EKeys::M))SoundToggle();
             if(Press(EKeys::P)||Press(EKeys::Escape))Paused=!Paused;
-            if(!TeamTest&&!NoonCheck&&Probe.Frame<0&&!FApp::HasFocus())Paused=true;
+            if(!TeamTest&&!NoonCheck&&Probe.Frame<0&&!Dailies.Active()&&!FApp::HasFocus())Paused=true;
             if(Paused)return;
             Clock+=Dt;
             Arrival.advance(Duel,FMath::Clamp(Dt,0.f,.12f),Press(EKeys::Enter));
@@ -1675,7 +1677,7 @@ struct FArenaRuntime
                 else if(Title)Confirm=true;
                 else Paused=!Paused;
             }
-            if(!Title&&!InputTest&&!TeamTest&&Probe.Frame<0&&!NoonCheck&&!FApp::HasFocus()&&!Practice.Course.active&&!TrialReview)Paused=true;
+            if(!Title&&!InputTest&&!TeamTest&&Probe.Frame<0&&!NoonCheck&&!Dailies.Active()&&!FApp::HasFocus()&&!Practice.Course.active&&!TrialReview)Paused=true;
             if(Practice.Course.active&&!Practice.Reviewing&&!FApp::HasFocus()){
                 Duel.clearAudioEvents();Blade.cancel();BlockedButtons=Keys;return;
             }
@@ -1704,6 +1706,7 @@ struct FArenaRuntime
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
+        if(Dailies.Active())Keys=Dailies.Keys=Dailies.Buttons(Duel,Dt,InArmory());
         Duel.clearAudioEvents();
         if(Paused||Curtain.active()||Boss.active()){Blade.cancel();return;}
         Clock+=Dt;
@@ -1745,6 +1748,7 @@ struct FArenaRuntime
 #endif
         }
         if(Practice.Course.active)Practice.Before(*this,Dt,Keys,MouseX,MouseY);
+        if(Dailies.Active())Dailies.Drag(Duel,MouseX,MouseY);
         const auto Look=Tune.look(MouseX,MouseY,Duel.phase==Sand::Fight&&!!(Keys&Sand::Focus));
         const bool LiveBlade=(!Verify||FractureCheck||SurfaceCheck||PoleCheck)&&!Reel&&!Meter.Run&&(!InputTest||DirectionTest)&&
             !TeamTest&&!NoonCheck&&Probe.Frame<0;
@@ -1859,7 +1863,7 @@ struct FArenaRuntime
         if(Duel.phase!=Before){
             Transition=true;
             if(Duel.phase==Sand::Fight){Intro=1.5f;Entrance=Reel?2.35f:0;Director.Fresh=true;}
-            if(!Practice.Course.active&&!TrialReview&&!Verify&&!InputTest&&!TeamTest&&!Reel&&!Meter.Run&&!NoonCheck&&Probe.Frame<0&&Duel.totalWins()>Best[RecordIndex()]){
+            if(!Dailies.Active()&&!Practice.Course.active&&!TrialReview&&!Verify&&!InputTest&&!TeamTest&&!Reel&&!Meter.Run&&!NoonCheck&&Probe.Frame<0&&Duel.totalWins()>Best[RecordIndex()]){
                 Best[RecordIndex()]=Duel.totalWins();
                 FFileHelper::SaveStringToFile(FString::Printf(TEXT("%llu"),Best[RecordIndex()]),*Record[RecordIndex()]);
             }
@@ -1896,6 +1900,7 @@ struct FArenaRuntime
     void Audio(USoundWaveProcedural* Wave)
     {
         SceneSound();
+        if(Dailies.Active()&&Curtain.active()){Dailies.Audio(*this);return;}
         if(EndingAudio.Pump(Wave,Curtain,Paused,Muted,Track))return;
         Mixer.bed.scene(Mixer.ready,Arrival.active()?Arrival.age():-1.f);
         if(InArmory()){
@@ -1926,6 +1931,7 @@ struct FArenaRuntime
             }
         }
         Transition=false;
+        if(Dailies.Active()){Dailies.Audio(*this);return;}
 #if !UE_BUILD_SHIPPING
         if(Reel){CaptureSound();return;}
         if(StandMix())return;
@@ -2002,6 +2008,7 @@ void AArenaHUD::BeginPlay()
     Super::BeginPlay();
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
+    Runtime->Dailies.Open();
 #if !UE_BUILD_SHIPPING
     // The network regression harness also runs with -nullrhi. Cooked static
     // meshes cannot initialize render resources without an RHI.
@@ -2010,7 +2017,8 @@ void AArenaHUD::BeginPlay()
     Runtime->Meter.Run&=!Runtime->InputTest&&!Runtime->TeamTest&&!Runtime->Verify&&!Runtime->Reel;
     const bool Test=Runtime->NoonCheck||Runtime->Verify||Runtime->InputTest||Runtime->Reel||Runtime->TeamTest||Runtime->Meter.Run;
     if(Test)Runtime->Probe.Frame=-1;
-    Runtime->Graphics.Start(Test||Runtime->Probe.Frame>=0,Runtime->Tune,Runtime->Muted);
+    Runtime->Graphics.Start(Test||Runtime->Probe.Frame>=0||Runtime->Dailies.Active(),Runtime->Tune,Runtime->Muted);
+    if(Runtime->Dailies.Active())Runtime->Tune.score=0;
     BookCanvasFont=NewObject<UFont>(this);
     BookCanvasFont->FontCacheType=EFontCacheType::Runtime;
     const FString Pages=FPaths::ProjectContentDir()/TEXT("Manuscript");
@@ -2092,6 +2100,7 @@ void AArenaHUD::BeginPlay()
         Runtime->Gallery.Build(Stage);Sand::battlefield(Stands,Runtime->Standards);
         Runtime->Duel.posts=Runtime->Standards;
         Runtime->Duel.mountedContact=&Sand::resolveMounted;
+        Runtime->Duel.horsePairContact=&Sand::RidePair::clearance;
         Runtime->Gravel.Build(Stage,Runtime->Terrain,Runtime->Standards);
         for(const auto& Pole:Runtime->Standards){
             auto* Contact=NewObject<UBoxComponent>(Stage);
@@ -2303,9 +2312,13 @@ void AArenaHUD::Tick(float DeltaSeconds)
 #if !UE_BUILD_SHIPPING
     if(Runtime->Practice.Reviewing)DeltaSeconds=1.f/60;
 #endif
+    if(Runtime->Dailies.Active()){
+        DeltaSeconds=1.f/Runtime->Dailies.Rate;
+        if(!Runtime->Dailies.Begin(*Runtime))return;
+    }
     Runtime->FrameStep=FMath::Clamp(DeltaSeconds,0.f,.12f);
-    if(!TickPrivateRoom(*Runtime,PlayerOwner,GetWorld(),DeltaSeconds)){
-        if(TickPrologue(DeltaSeconds))return;
+    if(Runtime->Dailies.Active()||!TickPrivateRoom(*Runtime,PlayerOwner,GetWorld(),DeltaSeconds)){
+        if(!Runtime->Dailies.Active()&&TickPrologue(DeltaSeconds))return;
         if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
     }
 #if !UE_BUILD_SHIPPING
@@ -2405,10 +2418,14 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
     const auto& ShownHero=Dressing?Portrait:Game.a;
     const int Gear=Choice?FPrivateCast::Gear(*Choice):Runtime->Title?Sand::ArenaKit::pack(Sand::ArenaKit::Minwoo,0):
-        (Game.purse.mace?16:Game.upgrades[0]>0?1:0)|(Game.upgrades[1]>0?2:0)|(Game.upgrades[2]>0?4:0);
+        Game.a.fittings.outfit((Game.purse.mace?16:Game.upgrades[0]>0?1:0)|(Game.upgrades[1]>0?2:0)|(Game.upgrades[2]>0?4:0));
     Runtime->Passage.Pose(Game.entry.enabled,Game.entry.lift,Runtime->Clock);
     Hero.Saddle=Runtime->Steed.Update(GetWorld(),Game,Dt);
     Runtime->Coat.Animate(Runtime->Steed.Horse,Runtime->Steed.Facing,Runtime->Clock,Game.climate.water,Game.horseSpeed(),Runtime->Steed.Coat());
+    auto& OtherHorse=Runtime->ChallengerSteed;
+    Rival.Saddle=OtherHorse.Update(GetWorld(),Game,Dt,true);
+    Runtime->ChallengerCoat.Animate(OtherHorse.Horse,OtherHorse.Facing,Runtime->Clock,Game.climate.water,
+        Game.enemyHorseSpeed(),OtherHorse.Coat());
     Runtime->Team.Update(GetWorld(),Game,Runtime->Terrain,Runtime->Clock,Dt);
     const bool AtCourt=Runtime->Arrival.court();
     const bool ShowingBoss=Runtime->Boss.active();
@@ -2432,7 +2449,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }else{
         Rival.Update(GetWorld(),ShownRival,Game.card.teams()?Runtime->Team.Costume(Game.b.slot):Game.style(),
             Runtime->Clock,Dt,Runtime->Title,
-            Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0);
+            Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0,OtherHorse.Pose());
+        if(Rival.Pose)Rival.Pose->Stirrups.Set(Rival.Skin,Game.b.mounted&&Game.b.hp>0?OtherHorse.Horse:nullptr,OtherHorse.Facing);
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
     // A mesh can finish its parallel pose after TG_DuringPhysics. Wait on the
@@ -3019,10 +3037,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();Post.DepthOfFieldFstop=13;
     }
 #endif
+    if(Runtime->Dailies.Active())Runtime->Dailies.Camera(*Runtime,Eye,Aim,Lens,Post);
     Runtime->FX.Frame(Geometry,Game,Eye,Aim,Runtime->Clock,Runtime->Impacts.panels);
     Runtime->Weather.Render(Geometry,Game,Eye,Aim,Runtime->Clock,Dt,AtCourt);
     FRotator Angle=(Aim-Eye).Rotation();
     if(!Runtime->Title&&!Runtime->Arrival.active()&&Game.phase==Sand::Fight&&Runtime->Entrance<=0)Angle.Roll=Runtime->Director.Bank;
+    if(Runtime->Dailies.Active()&&Runtime->Dailies.Angle>0)Angle.Roll=0;
     bool ShotChange=false;
 #if !UE_BUILD_SHIPPING
     ShotChange=Runtime->SurfaceCheck&&Runtime->SurfaceRun.capture()==3;
@@ -3078,6 +3098,7 @@ void AArenaHUD::DrawHUD()
 {
     Super::DrawHUD();
     if(!Canvas || !Runtime)return;
+    if(Runtime->Dailies.Active()&&!Runtime->Dailies.HUD)return;
 #if WITH_EDITOR
     if(Runtime->Lab)return;
 #endif
@@ -3319,6 +3340,7 @@ void AArenaHUD::DrawHUD()
             }
             if(!G.entry.holding()){
                 R.Vitals.read(G);
+#include "CircuitCanvas.inl"
                 using Paint=Sand::DuelVitals::Paint;
                 const bool ChampionBout=G.longStory()&&Sand::storyBoss(G.level);
                 auto& Plate=R.Vitals.plate;
@@ -3326,7 +3348,7 @@ void AArenaHUD::DrawHUD()
                 if(G.distance()>7){
                     FVector2D Mark,Feet;
                     const FVector RivalBase=WorldPoint(G.b.p);
-                    if(PlayerOwner->ProjectWorldLocationToScreen(RivalBase+FVector(0,0,211),Mark)){
+                    if(PlayerOwner->ProjectWorldLocationToScreen(RivalBase+FVector(0,0,G.b.mounted?301:211),Mark)){
                         const float X=float((Mark.X-X0)/S),Y=float((Mark.Y-Y0)/S);
                         for(int D:{-1,1})Line(X+6*D,Y-6,X,Y,Gold,1.8f);
                         if(Y<246.f&&PlayerOwner->ProjectWorldLocationToScreen(RivalBase,Feet)){
@@ -3347,7 +3369,8 @@ void AArenaHUD::DrawHUD()
                     if(RivalPlan.level==G.level){Name=RivalPlan.name;break;}
                 }
                 Text(FString(Name),Plate.center(),37,ChampionBout?21:18,Paper);
-                const TCHAR* Condition=Rival.broken&&!Rival.lost?TEXT("방패 파손"):
+                const TCHAR* Condition=G.opposing.fled&&G.opposing.escapeAge<2.f?TEXT("적 기수 낙마"):
+                    Rival.broken&&!Rival.lost?TEXT("방패 파손"):
                     G.b.gear.weaponBroken?TEXT("무기 파손"):G.b.broken?TEXT("방어 무너짐"):
                     Rival.shield&&Rival.integrity<.32f?TEXT("방패 균열"):nullptr;
                 if(Condition)Text(Condition,Plate.center(),96,14,Gold);

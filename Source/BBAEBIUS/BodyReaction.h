@@ -192,7 +192,7 @@ struct BodyReaction {
         if(f.swing||f.held||f.charging||f.throwing!=Throw::None)out.support.usable[1].palm=false;
         // A broken or absent board leaves the palm free. Guard cooldown
         // alone never removes the grip, and severed arms have no support.
-        if(f.hasShield())out.leftHeight=f.school==School::Murmillo||f.school==School::Secutor?40.f:28.f;
+        if(f.hasShield())out.leftHeight=f.boardSchool()==School::Murmillo||f.boardSchool()==School::Secutor?40.f:28.f;
         if(out.oneLeg){
             // Same phase as Game::walk. The right leg is the only remaining support.
             out.hop=cap(sinf(f.hop*8.38f));
