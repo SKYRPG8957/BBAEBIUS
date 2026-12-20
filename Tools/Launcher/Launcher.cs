@@ -14,11 +14,11 @@ using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("BBAEBIUS")]
 [assembly: AssemblyProduct("BBAEBIUS Launcher")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 namespace Bbaebius {
     internal sealed class Launcher : Window {
-        internal const int Build = 1;
+        internal const int Build = 2;
         static readonly string[] Modes = {"Default","Quality","Fast","Laptop"};
         static readonly string[] Flags = {"","-fullscreen -ArenaMax -NoSplash",
             "-ArenaFast -windowed -ForceRes -ResX=1920 -ResY=1080 -NoSplash",
@@ -30,7 +30,7 @@ namespace Bbaebius {
         Action primary, secondary;
         int mode;
         CancellationTokenSource job;
-        bool closing, resume, login;
+        bool closing, resume;
         long doneBefore;
         readonly Stopwatch speed=new Stopwatch();
         readonly Button main,other;
@@ -48,6 +48,7 @@ namespace Bbaebius {
                     catch(AbandonedMutexException) { locked=true; }
                     if (!locked) { MessageBox.Show("이미 런처가 열려 있습니다.","BBAEBIUS"); return 0; }
                     try {
+                        TeamPass.Init();
                         var app=new Application();
                         var window=new Launcher();
                         window.ContentRendered+=delegate { window.StartOnce(); };
@@ -149,7 +150,7 @@ namespace Bbaebius {
             main.IsDefault=!open;
             if(!open)return;
             Item<TextBlock>("Location").Text=library.Root;
-            Item<TextBlock>("Info").Text="런처 1.0    ·    "+(active==null?"설치 전":active.Index.Label)
+            Item<TextBlock>("Info").Text="런처 1.1    ·    "+(active==null?"설치 전":active.Index.Label)
                 +"\n시작할 때마다 GitHub에서 새 버전을 확인합니다.";
             for(int i=0;i<Modes.Length;i++)
                 Btn(Modes[i]).Background=i==mode?new SolidColorBrush(Color.FromRgb(119,33,23)):Brushes.Transparent;
@@ -258,7 +259,23 @@ namespace Bbaebius {
             }
             Check.Require(!String.Equals(Assembly.GetExecutingAssembly().Location,exe,StringComparison.OrdinalIgnoreCase),
                 "런처 버전을 확인할 수 없습니다.");
-            Process.Start(new ProcessStartInfo(exe){WorkingDirectory=dir,UseShellExecute=false});
+            // Hold the verified file open against replacement until the OS
+            // has created the child. No key material on the command line.
+            using(var verified=File.OpenRead(exe)) {
+                Check.Index(verified.Length==latest.AppSize &&
+                    Check.Digest(verified,stop,null)==latest.AppHash);
+                bool inherit=TeamPass.Key!=null;
+                var start=new ProcessStartInfo(exe,inherit?"--team-session":"") {
+                    WorkingDirectory=dir, UseShellExecute=false, RedirectStandardInput=inherit
+                };
+                using(var child=Process.Start(start)) {
+                    if(inherit) {
+                        child.StandardInput.BaseStream.Write(TeamPass.Key,0,TeamPass.Key.Length);
+                        child.StandardInput.BaseStream.Flush();
+                        child.StandardInput.Close();
+                    }
+                }
+            }
             NextBuild=1;
         }
         void Install(CancellationToken stop,string zip,bool repair) {
@@ -269,12 +286,6 @@ namespace Bbaebius {
                 new PublicGitHub(PublicGitHub.Api+feed.GameAsset,feed.ZipSize);
             var installer=new Installer(library,feed,from,Progress,stop);
             active=installer.Run(active,zip,repair);
-        }
-        void Login() {
-            Run(delegate(CancellationToken stop){
-                TeamGitHub.SignIn(delegate(string s){Progress(s,0,0,false);},stop);
-                Install(stop,null,false);
-            });
         }
         internal static Process OpenGame(Installation launch,int preset) {
             var start=new ProcessStartInfo(launch.StartFile,Flags[preset]) {
@@ -300,7 +311,7 @@ namespace Bbaebius {
         }
         void PlayNow(){Play(active);}
         void Ready(){
-            login=false;resume=false;
+            resume=false;
             Display("최신 버전입니다.","게임 시작",PlayNow,"실행 설정",delegate{Panel(true);});
         }
         void Retry(string message) {
@@ -311,10 +322,13 @@ namespace Bbaebius {
         void Fail(Exception ex) {
             Panel(false);
             if(ex is AccessNeeded) {
-                Display(login?"팀원 권한을 확인하거나 ZIP을 가져오세요.":"본편 설치에 팀 계정이 필요합니다.\n로그인 시 GitHub CLI를 준비합니다.",
-                    "GitHub 로그인",Login,active!=null?"설치된 버전 실행":"ZIP 가져오기",
-                    active!=null?(Action)PlayNow:Import);
-                login=true;
+                if(active!=null) {
+                    Display("본편이 설치되어 있습니다. 새 배포 파일을 확인하세요.",
+                        "게임 시작",PlayNow,"ZIP 가져오기",Import);
+                } else {
+                    Display("팀에서 받은 전용 런처를 열거나\n보유한 본편 ZIP을 선택하세요.",
+                        "ZIP 가져오기",Import,"다시 확인",delegate{ Run(Refresh); });
+                }
                 return;
             }
             if(ex is UpdateError)Retry(ex.Message);

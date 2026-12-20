@@ -1,24 +1,25 @@
-# BBAEBIUS · Windows 런처
+# BBAEBIUS · Windows 런처 1.1
 
-[런처 내려받기](https://github.com/SKYRPG8957/BBAEBIUS/releases/latest/download/BBAEBIUS-Launcher.exe)
+팀원은 **팀에서 직접 받은 BBAEBIUS-Team.exe**를 실행한다. GitHub 로그인이나 별도 프로그램 설치 없이 최신 게임을 내려받는다. **게임 시작**을 누르면 배비우스 본편으로 들어간다. 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전이 모두 들어 있다.
 
-Windows 10·11 x64와 .NET Framework 4.8 이상에서 실행한다. 첫 설치 시 기본 위치는 `%LOCALAPPDATA%\BBAEBIUS\Game`이다. 1.0.0의 경우 약 3.1GB의 여유 공간이 필요하다. Unreal Editor는 필요 없다.
+**팀 EXE 소지자가 설치 권한을 가진다.** 신뢰하는 팀원에게만 전달한다. 공개 게시물, 공개 릴리스나 저장소에 올리지 않는다. 공개용 BBAEBIUS-Launcher.exe에는 접근 키가 없다. 공개용은 이미 설치된 게임을 시작하거나 보유한 팀 ZIP을 가져오는 용도다. 두 버전 모두 이전 GitHub 로그인 기능과 CLI 설치를 제거했다.
 
-1. **BBAEBIUS-Launcher.exe**를 연다. 기본으로 GitHub에서 최신 배포 정보를 확인한다.
-2. 현재 본편은 팀 전용이다. 저장소에 쓰기 권한이 있는 GitHub 계정으로 로그인한다. 공식 GitHub CLI가 없으면 로그인 버튼을 눌렀을 때만 15.4MB짜리 배포 파일을 받아 SHA-256을 대조한 후 로컬에 준비한다. 브라우저에서 본인의 계정과 요청 권한을 확인한다. 런처는 인증 정보를 수집하지 않는다.
-3. 이미 팀 ZIP을 받았다면 런처와 같은 폴더에 두거나 **ZIP 가져오기**로 선택한다. 최신 배포 정보와 일치하는 ZIP만 사용할 수 있다.
-4. 설치가 끝나면 **게임 시작**을 누른다. 배비우스 본편에서 스토리, 무한 도전, 고전 결투, 훈련장, 사설 대전을 고른다. 별도의 멀티 실행 파일을 선택할 필요가 없다.
+Windows 10·11 x64, .NET Framework 4.8 이상이 필요하다. 기본 설치 위치는 `%LOCALAPPDATA%\BBAEBIUS\Game`이다. 1.0.0은 다운로드 1.33 GB, 설치 후 1.54 GB다. 새로 설치할 때 3.1 GB 이상 여유 공간을 확보한다. Unreal Editor는 필요 없다.
 
-설정에서 실행 모드와 설치 위치를 확인하고 파일을 검사·복구할 수 있다. 처음 설치하기 전에 드라이브를 선택할 수 있다. 기존 게임을 종료한 상태에서 업데이트한다. 새 버전을 확인할 수 없으면 설치된 버전을 실행할 수 있다. 업데이트 도중에는 현재 설치를 유지하고 교체가 끝나도 직전 버전은 남겨 둔다. 사용자 설정과 전적은 유지한다.
+실행할 때마다 최신 서명 목록을 확인한다. 끊겼을 때 다시 실행하면 검증한 지점부터 이어받는다. 네트워크가 끊기면 설치된 버전을 실행할 수 있다. 우측 상단 설정에서 설치 위치를 확인하고 파일을 검사·복구하거나 직전 버전을 실행한다. 설치한 버전이 있으면 다음 업데이트 때 그대로 둔 뒤 새 버전 검증을 마치고 전환한다.
 
-## 빌드와 검증
+## 검증과 배포
 
-- Git LFS로 `Art/Gate.png`를 받고 저장소 루트에서 `pwsh -File Tools/Launcher/Build.ps1`을 실행한다. 산출물은 `Saved/Delivery/BBAEBIUS-Launcher.exe`다. 10,000,000바이트 이상이면 실패한다. 배경은 런처를 위해 생성한 일러스트다.
-- `-Check`를 추가하면 별도 테스트 프로그램이 `Saved/Perf/Launcher`에 생긴다. 인자 없이 호출하면 세 가지 화면을 렌더링한다. `online`을 전달하면 GitHub 최신 배포 서명과 공개 런처 해시를 확인한다.
-- 테스트 프로그램에 서명된 피드 경로, ZIP 경로, 존재하지 않는 임시 검증 폴더를 순서대로 넘기면 설치, 복구, 구간 이어받기, 이전 버전, 저장 기록과 취소를 확인한다. 마지막 인자로 `play`를 더하면 설치된 게임의 첫 화면을 렌더링한다. 테스트용 실행 파일은 배포하지 않는다.
+- Git LFS로 `Art/Gate.png`를 받는다. 런처 전용으로 생성한 일러스트다. Windows에서 PowerShell 7.4 이상을 쓴다.
+- 원본 팀 ZIP은 비공개로 보관한다. 검토를 마친 ZIP과 예상 SHA-256을 `Publisher/Protect.ps1 -Zip <ZIP> -Sha256 <해시> -Output <경로>.bbpack`에 전달한다. 최초 배포자가 처음 한 번만 `-Initialize`를 추가한다. 같은 Windows 계정의 DPAPI 보호 파일을 이후 빌드에서 재사용한다. 접근 키를 프로젝트에 넣지 않는다.
+- `pwsh -File Tools/Launcher/Build.ps1`은 `Saved/Delivery/Launcher-1.1/BBAEBIUS-Launcher.exe`를 만든다. `-Team`을 추가하면 별도 `Saved/Delivery/Team-1.1/BBAEBIUS-Team.exe`에 팀 권한을 포함한다. 10,000,000바이트 이상이면 빌드가 실패한다.
+- 공개용 새 초안에는 공개 EXE와 .bbpack만 먼저 올린다. `Publisher/index.py --help`를 확인하고 검토한 원본 ZIP, 공개 EXE, 암호화한 팩과 공개 EXE의 GitHub 에셋 ID로 배포 목록을 만든다. 원본 ZIP의 SHA-256, 내부 파일 경로, 크기와 해시를 검토한다. `--serial`은 이전보다 큰 정수다. 런처 자체를 교체하면 `Launcher.Build`와 `--launcher-build`를 함께 올린다. 현재 배포에는 `--public-game`을 쓰지 않는다.
+- 원래 서명자의 Windows 프로필에서 `Publisher/Sign.ps1 -Unsigned <목록> -Output <폴더>/BBAEBIUS-Win64.feed`를 실행한다. 공개 키는 `PublisherKey.txt`다. 서명 키는 Windows 키 저장소에만 있다. 업데이트 서명은 Windows Authenticode와 별개다.
+- `Build.ps1 -Check`는 `Saved/Perf/Launcher`에 검사용 EXE를 만든다. 공개용에 `public` 인자를 주면 팀 권한이 없는지 확인한다. `-Team -Check`로 테스트용 팀 EXE를 만들고 인자로 서명된 피드 경로, .bbpack 경로, 존재하지 않는 시험 폴더를 차례대로 전달한다. 무결성 및 이어받기를 확인한다.
+- 공개 EXE, 서명 목록, 암호화한 .bbpack 세 파일만 있는 릴리스를 최신으로 게시한다. 팀 검사용 EXE에 `online team <새 시험 폴더> play`를 주면 실제 네트워크로 내려받고 설치해 게임 첫 화면을 검증한다. 검사용 EXE는 배포하지 않는다.
 
-## 배포 절차
+## 보호 범위
 
-팀 전용 본편과 공개 런처는 별도 릴리스다. Windows 빌드와 권한을 먼저 검토한 뒤 본편 ZIP을 비공개 초안에 업로드한다. ZIP과 런처의 GitHub 에셋 ID와 해시를 확인한다. 공개용 새 초안에는 런처 EXE를 올리고, `Publisher/index.py --help`에 나온 인자로 새 목록을 만든다. 게임의 `--version`은 화면에 표시할 버전이고 `--serial`은 이전 배포보다 큰 정수다. 런처 자체가 바뀌면 `Launcher.Build` 상수와 `--launcher-build`를 함께 올린다. 본편에 공개 제한이 남아 있으면 `--public-game`을 사용하지 않는다.
+AES-256-GCM을 1 MiB씩 적용한다. 각 레코드는 12바이트 무작위 nonce, 16바이트 인증 태그, 암호문 순서다. 원본 ZIP 해시, 구간 시작 위치, 원본 길이를 추가 인증 데이터에 묶는다. 인증을 통과한 구간만 저장한다. 전체 설치와 차등 설치 모두 각 출력 파일의 SHA-256을 대조한다. 새 런처가 필요한 경우 서명된 목록과 일치하는 실행 파일에만 표준 입력 파이프로 세션 권한을 넘긴다.
 
-목록을 검토한 다음 원래 배포자의 Windows 프로필에서 `Publisher/Sign.ps1 -Unsigned <목록> -Output <폴더>/BBAEBIUS-Win64.feed`를 실행한다. 서명된 목록으로 테스트하고 런처와 이 목록만 있는 공개 릴리스를 최신으로 지정한다. 게임 변경 때도 최신 릴리스에 두 파일이 모두 있어야 한다. 공개 배포 키는 `PublisherKey.txt`다. 개인 서명 키는 해당 PC의 Windows 키 저장소에만 있다. 해당 프로필을 잃으면 새 키로 다시 만든 런처를 수동으로 배포해야 한다. 이 서명은 게임 파일과 업데이트를 검증한다. Windows Authenticode 코드 서명과는 별개다.
+팀 EXE는 재배포 방지 장치가 아니다. EXE를 가진 사람이 파일이나 키를 추출할 수 있다. 유출되면 기존 팩의 접근 권한을 소급해 회수할 수 없다. 이후 배포는 새 키로 다시 암호화하고 새 팀 EXE를 별도로 배부한다.

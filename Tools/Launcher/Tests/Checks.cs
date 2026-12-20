@@ -26,7 +26,7 @@ namespace Bbaebius {
                         int n=input.Read(b,0,(int)Math.Min(bytes,b.Length));
                         if(n==0)throw new EndOfStreamException();
                         output.Write(b,0,n);
-                        progress(n);
+                        if(progress!=null)progress(n);
                         Moved+=n;
                         bytes-=n;
                     }
@@ -54,6 +54,12 @@ namespace Bbaebius {
         public static int Main(string[] args) {
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             try {
+                TeamPass.Init();
+                if (args.Length==1 && args[0]=="public") {
+                    Ensure(TeamPass.Key==null);
+                    Console.WriteLine("TeamPass absent");
+                    return 0;
+                }
                 if(args.Length==0){Screens(AppDomain.CurrentDomain.BaseDirectory);return 0;}
                 foreach(string path in new[]{"/bad","../bad","c:foo","a/./bad","a\\..\\b","a/.","a/COM2.dat","Saved/x","a/PRN","a/aux .exe","a/b."})
                     Reject(delegate{Check.Relative(path);});
@@ -82,6 +88,41 @@ namespace Bbaebius {
                 string root=Path.GetFullPath(args[2]);
                 Ensure(!Directory.Exists(root));
                 var lib=new Library(root);
+                if(args[1]=="team" || args[1].EndsWith(".bbpack")) {
+                    bool localPack=args[1]!="team";
+                    var team=localPack ? new TeamGitHub(feed,new FromDisk {Zip=args[1]}) : new TeamGitHub(feed);
+                    if(localPack) {
+                        using(var src=File.OpenRead(args[1]))
+                        using(var gcm=new Gcm(TeamPass.Key)) {
+                            var packet=new byte[TeamGitHub.Chunk+TeamGitHub.Overhead];
+                            var plain=new byte[TeamGitHub.Chunk];
+                            Ensure(src.Read(packet,0,packet.Length)==packet.Length);
+                            gcm.Open(packet,plain,plain.Length,feed.ZipHash,0);
+                            Ensure(plain[0]==80 && plain[1]==75);
+                            Reject(delegate{gcm.Open(packet,plain,plain.Length,feed.ZipHash,TeamGitHub.Chunk);});
+                            packet[137]^=1;
+                            Reject(delegate{gcm.Open(packet,plain,plain.Length,feed.ZipHash,0);});
+                            Console.WriteLine("Altered ciphertext and reordered chunks rejected");
+                        }
+                    }
+                    using (var first=new MemoryStream()) {
+                        team.Transfer(0,32768,first,delegate(int n){},CancellationToken.None);
+                        Ensure(first.Length==32768&&first.GetBuffer()[0]==80&&first.GetBuffer()[1]==75);
+                        Console.WriteLine(localPack?"Encrypted package range read OK":"Anonymous GitHub archive range read OK");
+                        var resumeFile=Path.Combine(lib.Cache,feed.ZipHash.Substring(0,16)+".zip.part");
+                        File.WriteAllBytes(resumeFile,first.ToArray());
+                    }
+                    var install=new Installer(lib,feed,team,delegate{},CancellationToken.None).Run(null,null,false);
+                    Ensure(install.Matches(true,CancellationToken.None));
+                    Console.WriteLine("Fresh no-login install, resume and every installed file verified");
+                    if(args.Length>3 && args[3]=="play"){
+                        using(var game=Launcher.OpenGame(install,0)) {
+                            Ensure(game.WaitForExit(180000) && game.ExitCode==0);
+                            Console.WriteLine("Live game title rendered.");
+                        }
+                    }
+                    return 0;
+                }
                 var source=new FromDisk { Zip=Path.GetFullPath(args[1]) };
                 var runner=new Installer(lib,feed,source,delegate{},CancellationToken.None);
                 var local=runner.Run(null,source.Zip,false);
