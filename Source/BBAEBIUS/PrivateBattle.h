@@ -241,7 +241,7 @@ private:
         if(!in.firstPerson&&f.freeToAct()&&!f.root&&!moving&&!(tap&Dodge))c.turn.steer(f,wish,view,aiming,dt);
         else{
             c.turn.rate=0;
-            if(!in.firstPerson&&f.swing)wish=wish*cap(dot(f.face,wish));
+            if(!in.firstPerson&&f.swing)wish=c.turn.duringSwing(f,wish,c.travel);
             else if(f.freeToAct()&&(aiming||in.firstPerson))f.face=view;
         }
         f.guardZone=f.lowStrike()||in.elevation>.34f?Leg:in.elevation<-.09f?Head:Chest;

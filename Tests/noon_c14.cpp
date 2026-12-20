@@ -105,6 +105,10 @@ void field(int hz,int direction,int attack,bool wall){
             assert(g.a.move==(attack==Thrust?Thrust:Slash));
             assert((g.a.force>.48f)==(attack==Smash));
         }
+        if(direction==Back){
+            assert(dot(g.a.face,Facing)>.99f&&dot(g.a.p-last,Facing)<=.0001f);
+            if(g.a.swing&&n<86)assert(travel>.001f);
+        }
         metres+=travel;
         if(travel>.002f&&view.legs.travel.live)assert(view.legs.weight>0);
         if(travel<.000001f&&g.a.speed>.2f){

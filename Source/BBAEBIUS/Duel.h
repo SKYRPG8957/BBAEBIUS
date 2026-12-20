@@ -765,6 +765,13 @@ struct Game {
                 rate=0;f.face=camera;
             }else step(f,wish,dt);
         }
+        // A fighter already stepping out may finish a strike on the back
+        // foot. Don't turn a stationary swing into an instant reverse dash.
+        static V duringSwing(const Fighter& f,V wish,V velocity){
+            const float along=dot(f.face,wish);
+            if(along<-.25f&&dot(velocity,wish)>1.1f)return wish*.68f;
+            return wish*cap(along);
+        }
     } footTurn;
     const V* posts=nullptr; // Owned by the level. XY is base, Z is height.
     float dashBuild=0,engage=0,roundTime=0;
@@ -1735,8 +1742,7 @@ struct Game {
             }else{
                 footTurn.rate=0;
                 // Keep contact orientation fixed through the active swing.
-                // Rearward input brakes until the weapon has cleared.
-                if(onFoot&&a.swing)wish=wish*cap(dot(a.face,wish));
+                if(onFoot&&a.swing)wish=footTurn.duringSwing(a,wish,travel);
                 else if(focused)a.face=view;
                 else if(a.freeToAct()){
                     if((playerView&&firstView&&!a.mounted)||facingAttack)a.face=view;

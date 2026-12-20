@@ -82,7 +82,9 @@ static void guardChecks(){
         float cycle=.15f;
         for(int sign:{1,-1}){
             float turns=0;
-            const int phase=first?sign:1;
+            // Guarded retreats keep the view-facing shield in either camera.
+            // The back step therefore runs the leg cadence in reverse.
+            const int phase=sign;
             for(int i=0;i<2*hz;i++){
                 game.tick(dt,Guard|(sign>0?Forward:Back));
                 const auto& f=game.a;
@@ -102,7 +104,7 @@ static void guardChecks(){
                 cycle=next;
             }
             assert(phase*turns>1.5f);
-            assert(game.a.face.x*(first?1:sign)>.99f);
+            assert(game.a.face.x>.99f&&dot(game.a.stride,game.a.face)*sign>.99f);
             if(hz==60)printf("guard movement %.3f m/s phase travel %+.3f cycles\n",game.a.speed,turns);
         }
         for(int i=0;i<hz/3;++i){
