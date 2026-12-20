@@ -84,12 +84,15 @@ struct ImpactCadence {
         int slot=-1;
         float age=0,dt=0,force=0,bounce=0,slide=0,ring=0;
         V point{},normal{},tangent{},last{},start{},arm{};
-        bool parry=false;
+        bool parry=false,shaft=false;
         static bool standing(const Fighter& f){
             return f.hp>0&&!f.headLost&&!f.mounted&&!f.prone()&&!f.evading()&&!f.trauma.falling();
         }
         bool active(const Game& g,const Fighter& a,const Fighter& b)const{
-            return serial&&age<.29f&&a.swingSerial==serial&&a.edgeDriven&&a.edgeClosed&&
+            // The pressure pulse fades before the wrist has finished the
+            // recovery. Keep the pole on its entry side until that swing ends.
+            const bool returning=a.intactPole()&&a.swing>0&&age<.56f;
+            return serial&&(age<.29f||returning)&&a.swingSerial==serial&&a.edgeDriven&&a.edgeClosed&&
                 (a.swing>0||(parry&&a.stun>0))&&g.b.slot==slot&&g.edgePair(a,b)&&
                 a.gear.weaponId==weapon&&b.gear.shieldId==shield&&
                 !a.gear.weaponBroken&&b.hasShield()&&standing(a)&&standing(b);
@@ -106,8 +109,11 @@ struct ImpactCadence {
             using Material=SteelContact::Surface;
             const bool metal=p.surface==ImpactRoute::Surface::Metal;
             const bool pole=a.school==School::Hoplomachus||a.school==School::Retiarius;
+            // The routed contact describes this blow, even if another
+            // impact has already advanced the defender's touch serial.
+            shaft=pole&&p.action==Swing;
             const auto r=SteelContact{}.touch(seconds,c.point,c.normal,
-                {pole?Part::Spear:Part::Sword,Material::Steel,c.relative},
+                {pole?Part::Spear:Part::Sword,shaft?Material::Wood:Material::Steel,c.relative},
                 {Part::Rim,metal?Material::Bronze:Material::Wood,{}},g.climate.rain);
             dt=seconds;point=c.point;normal=c.normal.unit();tangent=r.slideDirection;
             force=cap(.72f*p.force+.23f*p.gear.recoil+.18f*parry);
@@ -134,7 +140,8 @@ struct ImpactCadence {
         // a guard, wear or a second hit from this cosmetic adjustment.
         static bool nearGuard(const Game& g,const Fighter& a,const Fighter& b){
             return !g.trainingPell&&g.edgePair(a,b)&&a.swing>0&&a.edgeDriven&&
-                !a.gear.weaponBroken&&b.guarding(true)&&standing(a)&&standing(b)&&g.distance()<3.3f;
+                !a.gear.weaponBroken&&(b.guarding(true)||(a.intactPole()&&b.hasShield()))&&
+                standing(a)&&standing(b)&&g.distance()<3.3f;
         }
         static bool nearest(const Fighter& a,const Fighter& b,bool mace,V off,const Frame& blade,
                             const Frame& tilted,const FallingBlade::Frame& shape,V aim,V last,
@@ -226,7 +233,8 @@ struct ImpactCadence {
                 const V offset=point-board.origin;
                 if(offset.len()>.83f)return false;
                 arm=(offset-board.z*dot(offset,board.z))*(1.f/.35f);
-                start=(point+normal*shape.blade.radius-blade.origin).unit();
+                const float radius=shaft?FallingBlade::haft(kit,false).radius:shape.blade.radius;
+                start=(point+normal*radius-blade.origin).unit();
                 if(start.len()<.99f)return false;
                 last=start;
             }
@@ -248,7 +256,7 @@ struct ImpactCadence {
             if(aim.len()<.99f)return false;
             V best{};
             if(!nearest(a,b,mace,off,blade,tilted,shape,aim,last,best,false))return false;
-            if(age>=.175f&&dot(best,blade.z)>.999999f)return false;
+            if(!a.intactPole()&&age>=.175f&&dot(best,blade.z)>.999999f)return false;
             blade=turn(blade,best);board=tilted;last=best;
             return true;
         }
@@ -268,8 +276,13 @@ struct ImpactCadence {
         bool active(const Game& g,const Fighter& f,const Fighter& t)const{
             const bool eligible=shaft?f.intactPole()&&(f.move==Thrust||f.move==Slash):
                 f.weapon&&f.school==School::Open&&(f.move==Swing||f.move==Smash);
+            // A hand can still be returning around the opponent's forearm
+            // after damage has stopped. Carry only the rendered angle, never
+            // the strike window, into idle. Any new input takes precedence.
+            const bool returning=shaft&&f.resolvedSwing==swing&&!f.held&&!f.block&&
+                !f.returnDenied&&!f.stun&&!f.knock&&entry.len()>.5f;
             return swing&&swing==f.swingSerial&&slot==g.b.slot&&g.edgePair(f,t)&&eligible&&
-                f.gear.weaponId==owner&&!f.gear.weaponBroken&&f.swing>0&&f.edgeClosed&&f.edgeDriven&&
+                f.gear.weaponId==owner&&!f.gear.weaponBroken&&(f.swing>0||returning)&&f.edgeClosed&&f.edgeDriven&&
                 !f.passing&&Deflection::standing(f)&&t.hp>0&&!t.headLost&&age<.52f;
         }
         void begin(const Game& g,const Fighter& f,const Fighter& t,const Contact& c,float step){
@@ -312,7 +325,8 @@ struct ImpactCadence {
             const V kick=outward*((.21f+.13f*energy)*pulse);
             V aim=(mix(entry,blade.z,ease)+kick).unit();
             const V delta=aim-last;
-            if(delta.len()>dt*9.f)aim=(last+delta.unit()*(dt*9.f)).unit();
+            const float limit=dt*(shaft&&f.swing<=0?12.f:9.f);
+            if(delta.len()>limit)aim=(last+delta.unit()*limit).unit();
             if(aim.len()<.99f)return false;
             auto clear=[&](V z){
                 if(dot(z,blade.z)<-.88f||dot(z,f.face)<-.75f)return false;
@@ -430,7 +444,7 @@ struct ImpactCadence {
             const V off=f.lostArm(f.leftGrip)?V{}:Edge::Point(source.Skin->GetSocketLocation(hand));
             auto blade=Edge::Attachment(sword);
             FallingBlade::Frame body,shape;
-            Edge::Collect(body,source,target,f,t,t.block,true);
+            Edge::Collect(body,source,target,f,t,t.block||recoil.shaft,true);
             FallingBlade::weapon(shape,f.edgeSchool(),true,f.fittings.hand==2);
             headBefore[i]=headAfter[i]=1000*BluntStop::gap(blade,shape,body,f.edgeSchool());
             if(!recoil.solve(f,off,blade,shape,body))return;

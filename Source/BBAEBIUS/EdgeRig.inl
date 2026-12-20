@@ -251,7 +251,12 @@ private:
         }
         if(action.guarding&&!guard)return false;
         const float duration=dt*(span.to-span.from);
-        const bool found=path.sample(action,a,b,duration,hit);
+        // On a tap the evaluated hand may still be drawing back during
+        // the first live sample. Keep pose history and test the floor,
+        // but don't spend the thrust on the back of a rim.
+        const V edge=b.rig.blade.b-b.rig.blade.a;
+        const bool drawing=action.pole&&action.thrust&&dot(b.hand-a.hand,edge.unit())<-.12f*duration;
+        const bool found=!drawing&&path.sample(action,a,b,duration,hit);
         const float end=found?cap(span.from+hit.seconds/dt,span.from,span.to):span.to;
         for(int i=0;i<2*(1+first.extras);++i){
             if(arcs[i].floor(span.from,end)){
@@ -419,6 +424,9 @@ struct FFallingWeapon {
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true,AtPost?&Victim.p:nullptr);
         Action.guarding=Held&&G.fallGuard(Victim);
         Action.parry=Action.guarding&&Victim.parry>0;
+        // An idle board still occupies space. Test it on the same time
+        // line as the limbs, without granting a timed block.
+        if(Held&&Action.pole&&G.polePanel(Owner,Victim))Action.guarding=true;
         Action.slide=Owner.sliding();
         Action.air=Owner.posture.airborne();
         Action.thrust=Sample.motion.line==Sand::AttackMotion::Line::Point;

@@ -431,6 +431,26 @@ struct Fighter {
         swing=wind+.38f;cool=swing+(npc?.55f:.06f)+.22f*tired;
     }
     bool guarding(bool frontal)const{return frontal&&block&&canBlock()&&!broken;}
+    // Only a measured collision can load a shield hanging off the wrist.
+    // It costs more to recover than a brace and cannot earn a parry.
+    float shieldImpact(int action,int zone,float strength,float charge,bool right,bool foot,bool loose){
+        const float load=(.34f+charge*.66f)*strength;
+        auto& hit=note(zone,action,right,foot,load);
+        hit.guarded=true;hit.parried=!loose&&parry>0;
+        recoil=loose?.26f:.18f;
+        if(hit.parried){parry=0;guard=cap(guard+12,0,100);return 0;}
+        const float cost=Rules[action][0].guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*
+            blockCost(boardSchool())*fittings.guardScale();
+        if(loose){
+            if(evade.duration)stopEvade();
+            block=false;parry=0;returnDenied=true;
+            shieldDelay=fmaxf(shieldDelay,.10f+.12f*cap(load));
+            breath=fmaxf(0,breath-8.f*cap(load));
+        }
+        guard=fmaxf(0,guard-cost*(loose?1.65f:1.f));
+        if(!guard){broken=1.5f;block=false;}
+        return 0;
+    }
     // Fictional, normalized gameplay depth. Not a medical model.
     float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false,
                   float square=1.f){
@@ -445,19 +465,10 @@ struct Fighter {
             else side=1;
         }
         if(zone==Leg && bothLegsLost)zone=Chest;
-        bool guarded=guarding(frontal);
-        auto rule=Rules[action][guarded?0:broken>0?2:1];
         const bool right=side==1||(zone==Leg&&legLost&&!rightLegFirst&&side<0);
+        if(guarding(frontal))return shieldImpact(action,zone,strength,charge,right,foot,false);
+        auto rule=Rules[action][broken>0?2:1];
         const float incomingLoad=(.34f+charge*.66f)*strength;
-        if(guarded){
-            auto& hit=note(zone,action,right,foot,incomingLoad);
-            hit.guarded=true;hit.parried=parry>0;
-            recoil=.18f;
-            if(parry>0){parry=0;guard=cap(guard+12,0,100);return 0;}
-            guard=fmaxf(0,guard-rule.guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*blockCost(boardSchool())*fittings.guardScale());
-            if(!guard){broken=1.5f;block=false;}
-            return 0;
-        }
         square=cap(square);
         const float support=zone==Head&&bareHead?0.f:plateSupport(armorStage(zone,right));
         const float protection=cap(armor+(zone==Head?(1-cap(armor))*fittings.headProtection():0.f))*support;
@@ -1255,12 +1266,20 @@ struct Game {
         return traceMelee&&field&&phase==Fight&&pair&&f.armed()&&!f.passing&&!f.mounted&&!t.mounted&&
                f.throwing==Throw::None&&f.move!=Bash&&f.move!=Net&&f.school!=School::Slinger;
     }
+    bool polePanel(const Fighter& f,const Fighter& t){
+        return !trainingPell&&b.slot>=0&&b.slot<5&&edgePair(f,t)&&f.intactPole()&&(f.move==Thrust||f.move==Slash)&&
+               t.hasShield()&&!t.prone()&&!t.trauma.falling()&&!shieldFor(t).active;
+    }
     bool measuredHit(Fighter& f,Fighter& t,unsigned bout,unsigned serial,const Contact& edge,bool haft=false){
         if(haft&&!f.intactPole())return false;
         if(!edgePair(f,t)||bout!=boutId||serial!=f.swingSerial||!f.swing||!f.edgeDriven||
            f.edgeClosed||!edge.valid()||!(edge.closing>0&&edge.velocity>0)||
            !bodyAllows(f,f.move)||f.stun||t.hp<=0||t.headLost||t.trauma.ending!=Condition::Active||
-           !fallPartPresent(t,edge.zone,edge.right,edge.foot)||(edge.shield&&!fallGuard(t)))return false;
+           !fallPartPresent(t,edge.zone,edge.right,edge.foot))return false;
+        // Only the nine swept strips on the attached panel can intercept
+        // an unguarded pole. Never promote a nearby forearm to a shield.
+        if(edge.shield&&!fallGuard(t)&&!(edge.zone==Arm&&!edge.right&&!edge.foot&&
+           edge.bone>=-10&&edge.bone<=-2&&polePanel(f,t)))return false;
         const V line=t.p-f.p;
         if(line.len()>f.reach()+.2f||dot(line,f.face)<=0)return false;
         f.edgeClosed=true;
@@ -1365,7 +1384,9 @@ struct Game {
             const float lever=wood?(measured?.38f+.23f*cap(edge->blade):.51f):1.f;
             const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):extension)*bonus*lever;
             const unsigned prior=t.touchSerial;
-            const float d=t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
+            const bool loose=measured&&edge->shield&&!t.guarding(true)&&polePanel(f,t);
+            const float d=loose?t.shieldImpact(action,Arm,strength,f.force,false,false,true):
+                t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
             if(d<=0||(edge&&edge->shield))f.returnDenied=true;
             if(edge&&t.touchSerial!=prior)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
             // The UE sweep passes the actual shield frame to GearStress::strike

@@ -406,23 +406,52 @@ struct SpearReach {
     V wrist{};
     float weight=0;
     static SpearReach read(const Fighter& f,AttackMotion::Line line,float kick){
-        if(line!=AttackMotion::Line::Point||!f.armed()||f.hp<=0||f.headLost||
+        if(!f.armed()||f.hp<=0||f.headLost||
            f.gear.weaponBroken||f.weapon||f.mounted||f.prone()||f.hop||f.dodge||
            f.stun||f.knock||f.trauma.falling()||f.throwing!=Throw::None||
            (f.school!=School::Hoplomachus&&f.school!=School::Retiarius))return {};
         const auto& stance=f.posture.pose;
         const float upright=1-cap(stance.duck+stance.slide+stance.jump+stance.land);
-        if(!upright||(!f.held&&!(f.swing>0&&f.wind>0&&f.move==Thrust)))return {};
         const auto ease=[](float x){x=cap(x);return x*x*(3-2*x);};
+        if(!upright)return {};
+        // A full-size point already overlaps a chest at 1.89 m if the
+        // palm starts in front of the hip. Draw the actual arm back before
+        // the live window. Never authorize damage from an initial overlap.
+        const V rear{-34.f,36.f,116.f};
+        if(line!=AttackMotion::Line::Point){
+            // The sword clip throws the fist forward almost to the target.
+            // Keep a bent elbow on a pole sweep, so the middle of the shaft
+            // arrives first. Apply the same rig cue to the sweep and the mesh.
+            if(f.leftGrip||(!f.held&&(f.move!=Slash||!(f.swing>0&&f.wind>0))))return {};
+            const bool right=line==AttackMotion::Line::RightCut&&f.cut==BladeLine::FromRight;
+            const bool left=line==AttackMotion::Line::LeftCut&&f.cut==BladeLine::FromLeft;
+            if(!right&&!left)return {};
+            // Closing during a hold changes the intended line, not the
+            // palm position. Grip pressure carries across the new chamber.
+            const float ready=f.chamber>0?ease((f.held?f.charging:f.force)/.21f):0;
+            if(f.held)return {rear,upright*ready};
+            const float t=AttackMotion::ContactAt-f.swing;
+            const float lead=fminf(.132f,f.wind);
+            const float enter=ease((t+lead)/(.70f*lead));
+            const float carry=ready*(1-enter),weight=enter+carry;
+            if(weight<=0)return {};
+            const float across=ease((t+.091f)/.186f),push=4*across*(1-across);
+            const float y=21.f+(right?1.f:-1.f)*(26.f-52.f*across);
+            const V sweep{32.f+12.f*push-6.f*cap(kick),y,108.f+4.f*push};
+            const float back=carry/weight;
+            return {mix(sweep,rear,back)+V{0,36*back*(1-back),0},
+                    weight*upright*(1-ease((t-.044f)/.156f))};
+        }
+        if(!f.held&&!(f.swing>0&&f.wind>0&&f.move==Thrust))return {};
         const float t=f.held?-1.f:AttackMotion::ContactAt-f.swing;
-        const float release=f.held?0:ease((t+f.wind)/fminf(.15f,.63f*f.wind));
+        const float release=f.held?0:ease((t+f.wind)/fminf(.132f,.50f*f.wind));
         const float hold=release+(1-release)*ease(f.chamber);
-        const float drive=ease((t+.085f)/.124f);
-        const float withdraw=ease((t-.042f)/.202f);
-        const float effort=drive*(1-withdraw);
+        const float lead=fminf(.091f,.54f*f.wind);
+        const float drive=ease((t+lead)/(lead+.058f));
+        const float withdraw=ease((t-.058f)/.190f);
         const float fatigue=cap(.56f*f.exhaustion()+.44f*f.trauma.grip);
-        const V rear{5,31,116},out{69-9*fatigue,16,124-4*fatigue};
-        const V grip=mix(rear,out,effort)+V{20,1,-9}*withdraw-V{8,0,3}*cap(kick);
+        const V out{69-9*fatigue,16,124-4*fatigue};
+        const V grip=mix(mix(rear,out,drive),V{25,32,107},withdraw)-V{8,0,3}*cap(kick);
         return {grip,upright*hold*(1-ease((t-.128f)/.151f))};
     }
 };

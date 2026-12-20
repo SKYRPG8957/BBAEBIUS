@@ -17,9 +17,11 @@ struct FArenaTake {
         if(PoleCheck()&&DuelAt&&G.a.swingSerial){
             const auto& B=G.b;
             const auto& H=B.touch(B.touchSerial);
-            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE f=%d form=%d range=%.3f move=%d cut=%d swing=%.4f serial=%u touch=%u action=%d zone=%d bone=%d speed=%.3f closing=%.3f depth=%.3f damage=%.3f"),
+            const FVector Axis=Actor.Sword?Actor.Sword->GetUpVector():FVector::ZeroVector;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POLE f=%d form=%d range=%.3f move=%d cut=%d swing=%.4f serial=%u touch=%u action=%d zone=%d bone=%d speed=%.3f closing=%.3f depth=%.3f damage=%.3f panel=%d brace=%d parry=%d guard=%.3f ax=%.5f ay=%.5f az=%.5f"),
                 Number,G.a.fittings.hand,G.distance(),G.a.move,int(G.a.cut),G.a.swing,G.a.swingSerial,
-                B.touchSerial,H.action,H.zone,H.measured.bone,H.measured.velocity,H.measured.closing,H.depth,B.maxHp-B.hp);
+                B.touchSerial,H.action,H.zone,H.measured.bone,H.measured.velocity,H.measured.closing,H.depth,B.maxHp-B.hp,
+                int(H.measured.shield),int(B.block),int(H.parried),B.guard,Axis.X,Axis.Y,Axis.Z);
             return;
         }
         if(!GripCheck()||!DuelAt||!Actor.Skin||!Actor.Sword||!Actor.Sword->IsVisible())return;
@@ -94,6 +96,12 @@ struct FArenaTake {
             G.nextBout();
         }
         Sand::Shop::fitPlayer(G);
+#if !UE_BUILD_SHIPPING
+        // Use a real unshielded opponent to repeat the same drill with
+        // a clear line to the arm. Keep the normal equipment and sweeps.
+        if(PoleCheck()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleOpen")))
+            G.train(G.b,G.b.rank,Sand::School::Retiarius,G.b.slot);
+#endif
     }
     template<class T> bool Begin(T& R){
         ++Number;
@@ -151,7 +159,10 @@ struct FArenaTake {
                 // Preset the sparring distance once, then use live controls,
                 // wrist poses, forward movement, defence and impact arbitration.
                 constexpr float Range[]={1.19f,1.54f,2.36f,1.89f,1.30f,2.24f};
-                G.a.p={0,0,0};G.b.p={Range[(Drill-10)/4],0,0};G.drift={};
+                int32 Cm=0;
+                FParse::Value(FCommandLine::Get(),TEXT("ArenaPoleCm="),Cm);
+                const float Start=Cm>=100&&Cm<=300?Cm*.01f:Range[(Drill-10)/4];
+                G.a.p={0,0,0};G.b.p={Start,0,0};G.drift={};
                 G.b.root=2.1f;
             }
             const int F=(Number-DuelAt)*30/Rate;
@@ -159,7 +170,10 @@ struct FArenaTake {
                 if(F>=7&&F<26)return Light|(F>=10&&F<23?Sand::Forward:0);
                 return 0;
             }
-            if(F>=11&&F<22)return Drill>=26?Heavy:Light;
+            if(F>=11&&F<22){
+                if(FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleTap"))&&Number-DuelAt!=11*Rate/30)return 0;
+                return Drill>=26?Heavy:Light;
+            }
             return 0;
         }
         if(GripCheck()){
@@ -288,11 +302,11 @@ struct FArenaTake {
         Y=Part==0?-22:Part==1?0:Part==2?-29:Part==3?-22:0;
     }
     // Record the visible weapon after deflection, independently of damage.
-    // Millimetres, negative on overlap. 9999 means no eligible raised board.
+    // Millimetres, negative on overlap. 9999 means no eligible board.
     float Clearance[2]={9999,9999};
     static float Gap(FPerformer& A,FPerformer& B,const Sand::Fighter& F,const Sand::Fighter& T){
         if(!F.swing||!F.edgeDriven||F.gear.weaponBroken||!A.Sword||!A.Sword->IsVisible()||
-           !FFallingWeapon::ShieldVisible(B,T)||(!T.block&&T.recoil<=0))return 9999;
+           !FFallingWeapon::ShieldVisible(B,T)||(!T.block&&T.recoil<=0&&!F.intactPole()))return 9999;
         using Tool=Sand::FallingBlade;
         const bool Mace=Sand::BladeMount::mace(A.Equipment,A.Style);
         Tool::Frame Held;
