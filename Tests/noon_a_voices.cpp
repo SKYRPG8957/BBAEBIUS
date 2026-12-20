@@ -99,5 +99,21 @@ int main(){
     s.finale(true,6.2);is("ending.wind");s.finale(true,13.2);is("");
     s.finale(true,18.8);is("ending.sorry");s.finale(true,20.9);is("");
     now(Space::Title);is("");
+    Blob locked;
+    for(int i=1;i<=300;i++)
+        locked.add(i==291?"hero.summit":i==292||i==293?"ending.summit":
+                   i==296||i==298?"ending.ash":i==299?"ending.wind":"other");
+    assert(s.voices.load(locked.data.data(),locked.data.size()));
+    g.boutId=20;now(Space::Epilogue);s.storyFinal=true;
+    s.finale(true,.63);assert(s.voices.caption().id==293);
+    assert(!s.farewell(.49)&&s.farewell(.53)>0&&!s.farewell(.57));
+    const auto gesture=s.farewell(.53);
+    s.mix(nullptr,200,false);
+    assert(gesture==s.farewell(.53));
+    const auto remaining=s.voices.caption().remaining;
+    s.finale(true,.87);assert(s.voices.caption().remaining==remaining);
+    s.finale(true,3.41);assert(s.voices.caption().id==298);
+    s.finale(true,6.20);assert(s.voices.caption().id==299);
+    s.finale(true,14.2);assert(!s.voices.active());
     std::puts("300 synthetic BVO1 rows: one-shot cues, skip, role, wound, promotion, rotation, subtitles and merchant passed");
 }

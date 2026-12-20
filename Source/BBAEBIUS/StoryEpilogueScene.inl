@@ -150,15 +150,40 @@ inline void ewer(Mesh& m){
             prev=p;
         }
     }
+    // Inlaid laurel sprigs sit on the real surface of the urn, not on
+    // the palm. Keep the dark centre band and the bronze rims distinct.
+    for(float sign:{-1.f,1.f}){
+        Gatework::hoop(m,center+x*(.026f*sign),y,z,.1404f,.0029f,Gold,44,5);
+        Gatework::hoop(m,center+x*(.029f*sign),y,z,.1406f,.00125f,Brass,44,4);
+    }
+    for(int i=0;i<26;i++){
+        const float a=Tau*i/26;
+        auto leaf=[&](float h,float du,float r){
+            return center+x*h+(y*cosf(a+du)+z*sinf(a+du))*r;
+        };
+        for(float sign:{-1.f,1.f}){
+            const V stem=leaf(0,-.085f,.143f),tip=leaf(sign*.021f,.086f,.1416f);
+            const V rib=leaf(sign*.013f,.008f,.145f);
+            const V A=leaf(sign*.0063f,.034f,.143f),B=leaf(sign*.017f,-.018f,.143f);
+            Gatework::tri(m,stem,A,rib,0xae7c3a);
+            Gatework::tri(m,stem,rib,B,0xdbad65);
+            Gatework::tri(m,tip,B,rib,0xd6a562);
+            Gatework::tri(m,tip,rib,A,0x97733a);
+        }
+    }
     Gatework::post(m,x*(-.061f),x*.061f,.013f,.013f,0x542f22,16);
 }
 inline V ash(float u,float a,float seed,V lip){
     const float wave=sinf(Tau*.5f*u);
-    // Lose the launch correction before the camera catches the cloud.
-    return Film::flight(u)+(lip-Film::flight(0))*(1-Film::ease(u/.15f))+
-        dir(a+u*8)*(.128f*wave+.085f*seed*u)+Up*(.21f*wave*sinf(a+u*14));
+    // Keep the plume attached to the poured lip, then release each wisp.
+    // Near the pot wind dies behind the rim. The landing remains scattered.
+    const float eddy=seed+.21f*sinf(5*a+11*u);
+    return Film::flight(u)+(lip-Film::flight(0))*(1-Film::ease(u/.117f))+
+        dir(a+u*(2.8f+2.7f*seed))*(wave*(.049f+.285f*eddy)+.089f*seed*u)+
+        Up*(.18f*wave*sinf(2*a+u*9));
 }
 inline void grains(Mesh& m,float t,V lip,V mouth){
+    const V hidden=Film::Bowl-Up*.17f;
     auto grain=[&](V p,float r,Tint dye){
         for(int k=0;k<4;k++){
             V a=p+dir(k*Tau/4)*r,b=p+dir((k+1)*Tau/4)*r;
@@ -167,24 +192,113 @@ inline void grains(Mesh& m,float t,V lip,V mouth){
         }
     };
     Dice rng{238};
-    const V hidden=Film::Bowl-Up*.17f;
-    for(int i=0;i<168;i++){
-        float seed=rng.roll(),a=Tau*rng.roll(),r=.006f+.009f*rng.roll();
-        float u=(t-1.92f-1.59f*seed)/5.63f;
-        grain(u>=0&&u<1?ash(u,a,seed,lip):hidden,r,i%3?0xf5e4be:0xad9886);
+    for(int i=0;i<592;i++){
+        const float seed=rng.roll(),a=Tau*rng.roll(),mass=rng.roll();
+        const float u=(t-Film::Pour-Film::Span*seed)/(Film::Travel+.24f*(.5f-mass));
+        const float r=.00088f+.00247f*mass*mass;
+        const V p=u>=0&&u<1?ash(u,a,seed,lip):hidden;
+        grain(p,r,i%8==0?0xf5e4be:i%3?0xb9ada3:0x887d75);
     }
-    for(int i=0;i<92;i++){
-        float seed=rng.roll(),u=cap((t-17.54f-1.45f*seed)/2.43f);
+    for(int i=0;i<86;i++){
+        const float seed=rng.roll(),a=Tau*rng.roll();
+        const float u=cap((t-17.53f-.52f*seed)/(2.2f-.38f*seed));
         V p=hidden;
-        if(u>0&&u<1)p=mouth+Up*(3.1f*u)+dir(Tau*(seed*9.37f+u*1.25f))*(.57f*u)-
-            Film::X*(.52f*sinf(u*3));
-        grain(p,.009f+.018f*seed,i%2?Gold:0xfff5c3);
+        if(u>0&&u<1)p=mouth+Up*(3.28f*u)+dir(a+u*7.4f)*(.33f*u+.031f)-
+            Film::X*(.61f*sinf(u*3));
+        grain(p,.0012f+.0037f*seed,i%2?0xf3bd5b:0xffefc2);
+    }
+    // Eddies in the coals under the pot, masked by the iron foot.
+    for(int i=0;i<31;i++){
+        const float seed=rng.roll();
+        const float u=fmodf(t*(.61f+.31f*seed)+rng.roll(),1.f);
+        const float a=Tau*rng.roll()+.21f*u;
+        grain(dir(a)*(.156f+.094f*seed+.043f*u)+Up*(.066f+.175f*u),
+              .0021f+.0018f*seed,i%3?0xa14d25:0xedbb68);
     }
 }
+// A small moving patch of broth gets its own finish. Every ripple displaces
+// the actual surface and the barley floating on it. The ash arrives first;
+// the second disturbance is centred under the bowl of the spoon.
+inline float surface(float x,float y,float time){
+    const float r=sqrtf(x*x+y*y);
+    const float edge=Film::ease((r-.226f)/.029f);
+    float z=.5452f+.00046f*sinf(71*x+2.17f*time)*cosf(48*y-3.23f*time);
+    auto ring=[&](V p,float at,float strength){
+        const float age=time-at;
+        if(age<0||age>1.19f)return;
+        const float distance=(V{x,y,0}-p).len();
+        const float delta=distance-age*.22f;
+        z+=strength*Film::ease(age/.056f)*(1-Film::ease(age/1.19f))*
+            cosf(delta*129)*expf(-delta*delta*287);
+    };
+    ring({-.031f,-.02f,0},8.72f,.0024f);
+    ring({.021f,.045f,0},9.04f,.0015f);
+    ring({.122f,-.04f,0},9.41f,.0043f);
+    ring({.119f,-.041f,0},9.75f,.0036f);
+    return z*(1-edge)+.5467f*edge;
+}
+inline void porridge(Mesh& m,float time){
+    m.size=0;
+    constexpr int Segments=84,Rows=26;
+    struct Point{V p,n;Tint color;};
+    Point row[2][Segments];
+    auto put=[&](const Point& p){m.put(p.p,p.n,p.color);};
+    for(int j=0;j<=Rows;j++){
+        auto& bank=row[j%2];
+        const float r=.255f*j/Rows;
+        for(int i=0;i<Segments;++i){
+            const auto xy=dir(Tau*i/Segments)*r;
+            const float x=xy.x,y=xy.y;
+            const float z=surface(x,y,time),h=.003f;
+            const float slopeX=surface(x-h,y,time)-surface(x+h,y,time);
+            const float slopeY=surface(x,y-h,time)-surface(x,y+h,time);
+            const float g=.90f+.063f*sinf(63*x+21*y+.76f*time)*cosf(55*y-.39f*time)+
+                          .043f*cosf(82*y+2.7f*sinf(47*x))+.054f*sinf(106*y-64*x+time);
+            bank[i]={{x,y,z},V{slopeX,slopeY,2*h}.unit(),shade(0xb67f4c,g)};
+        }
+        if(!j)continue;
+        const auto& prev=row[1-j%2];
+        for(int i=0;i<Segments;++i){
+            int k=(i+1)%Segments;
+            put(prev[i]);put(bank[i]);put(bank[k]);
+            if(j>1){put(prev[i]);put(bank[k]);put(prev[k]);}
+        }
+    }
+    Dice rng{8213};
+    for(int i=0;i<191;i++){
+        const float r=.237f*sqrtf(rng.roll());
+        const float a=rng.roll()*Tau+.019f*sinf(2.34f*time+12*r);
+        V p=dir(a)*r;
+        p.z=surface(p.x,p.y,time)-.00055f;
+        const float w=.0021f+.0044f*rng.roll();
+        if(i%7){
+            // Only the crown of a grain ever breaks the surface.
+            const auto longAxis=dir(a*3.2f),shortAxis=longAxis.right();
+            const Tint barley=i%4?0xd2a467u:0x86512fu;
+            auto capPoint=[&](int n,float scale,float h){
+                const float angle=Tau*(n%7)/7;
+                const auto planar=longAxis*(1.36f*cosf(angle))+shortAxis*sinf(angle);
+                return p+planar*(w*scale)+Up*(w*h);
+            };
+            for(int k=0;k<7;k++){
+                const auto a0=capPoint(k,1,-.16f),b0=capPoint(k+1,1,-.16f);
+                const auto a1=capPoint(k,.69f,.32f),b1=capPoint(k+1,.69f,.32f);
+                Gatework::quad(m,a0,b0,b1,a1,barley);
+                Gatework::tri(m,a1,b1,p+Up*(.47f*w),barley);
+            }
+        }else{
+            const V vein=dir(2.3f*a),width=vein.right()*w*.75f;
+            const V tip=vein*(1.74f*w);
+            p.z+=.0014f;
+            Gatework::quad(m,p-tip,p-width,p+tip,p+width,i%3?0x6b723e:0x9d7136);
+        }
+    }
+}
+
 // Reuse the fitted shoulder-to-cuff pattern without integrating the court
 // mantle. Sleeve goals are a pure function of this frame's posed bones.
 using Wool=Court::RoyalCloth;
-constexpr Tint Madder=0x888786,Binding=0x805c50,Thread=0xb39a80;
+constexpr Tint Madder=0x8b8e82,Binding=0x694536,Thread=0xb99660;
 // Shared vertices on each side of a fold need the same dye. Sample
 // concavity on the loom, leaving sharp colour changes only at the trim.
 template<int W,int H,class Dye>
@@ -352,6 +466,85 @@ inline Film::Camera inspect(const Film& f,const Game& g,V head,bool side){
         c.aim.z+=f.shot()==Film::Supper?.073f:.039f;
     }else if(f.shot()==Film::Release)c.eye.y=-c.eye.y;
     return c;
+}
+
+// Production edit. The reference wides above are also available to the
+// wardrobe, contact and rig probes. A cut has a stable identity at any FPS.
+// Focus measures depth along the optical axis, independent of aspect.
+struct Edit {
+    enum Beat { Arena, Greeting, Farewell, Gust, Crossing, Broth, Bite, Listen,
+                Stomach, Realize, Escape, Sorry };
+    Beat beat;
+    Film::Camera camera;
+    V subject;
+    float aperture;
+    float depth()const{return dot((camera.aim-camera.eye).unit(),subject-camera.eye);}
+};
+inline Edit sequence(const Film& f,const Game& g,V head,V lip){
+    const V top=Film::Top,eyes=top+V{.07f,0,1.69f};
+    const float t=float(f.time);
+    if(!f.won){
+        const auto c=f.camera(g);
+        return {Edit::Arena,c,c.aim,4};
+    }
+    if(t<2.96f){
+        const float u=f.phase(-.26f,3.93f);
+        const V focus=top+V{.14f,-.04f,1.18f+.27f*u};
+        return {Edit::Greeting,{top+V{2.87f-.67f*u,-3.71f+1.89f*u,1.73f-.11f*u},
+                focus,51-8*u},eyes,2.15f};
+    }
+    if(t<5.93f){
+        const float u=f.phase(2.81f,3.71f),v=f.phase(4.19f,1.44f);
+        const V neck=top+V{.425f+.17f*v,-.11f,1.395f+.16f*(1-v)};
+        const V aim=top+V{.24f+.29f*u,-.070f,1.55f-.226f*u};
+        return {Edit::Farewell,{top+V{1.10f-.44f*u,-1.42f+.28f*u,1.55f-.085f*u},
+                aim,45-5*u},mix(eyes,neck,f.phase(3.28f,1.02f)),2.6f};
+    }
+    if(t<6.95f){
+        const float u=f.phase(5.84f,1.63f);
+        return {Edit::Gust,{top+V{1.13f+.17f*u,-.82f+.26f*u,1.63f+.22f*u},
+                eyes+V{.05f+.07f*u,0,-.043f},37+2*u},eyes,2.24f};
+    }
+    if(t<8.23f){
+        const float u=f.phase(6.76f,1.72f);
+        const V q=Film::flight(Film::drift(t));
+        return {Edit::Crossing,{q+V{-.29f-.78f*u,-1.84f+.88f*u,.50f+1.05f*u},
+                q+V{.09f,0,-.06f},55-7*u},q,3.7f};
+    }
+    if(t<10.17f){
+        const float u=f.phase(8.13f,2.29f),spoon=f.phase(9.44f,.74f);
+        const V q=Film::Bowl+V{.02f+.094f*spoon,0,.069f+.14f*spoon};
+        return {Edit::Broth,{{-.32f-.20f*u,.33f+.41f*u,1.66f-.46f*u},q,49-7*u},q,2.9f};
+    }
+    if(t<12.12f){
+        const float u=f.phase(10.f,2.77f);
+        return {Edit::Bite,{{-.30f+.17f*u,1.21f-.22f*u,1.099f+.044f*u},
+            mix(V{.438f,0,.96f},V{.55f,0,1.056f},f.phase(10.13f,.74f)),40-4*u},lip,3.1f};
+    }
+    if(t<13.83f){
+        const float u=f.phase(12.12f,2);
+        Film::Camera c={{-1.43f+.17f*u,1.02f,1.096f},mix(head,V{.63f,0,.51f},.49f)+Up*.084f,52.f};
+        return {Edit::Listen,c,head,2.5f};
+    }
+    if(t<15.47f){
+        const float u=f.phase(13.69f,2.13f);
+        const V q={.508f,.061f,.671f-.053f*u};
+        return {Edit::Stomach,{{-.358f+.17f*u,1.012f-.21f*u,.922f-.135f*u},q,37},q,2.6f};
+    }
+    if(t<17.73f){
+        const float u=f.phase(15.42f,2.3f),up=f.phase(17.25f,.49f);
+        const V target={.562f+.096f*up,0,1.008f+.11f*up};
+        return {Edit::Realize,{{-.68f+.23f*u,.59f-.125f*u,1.017f+.094f*u},
+                target,36+7*up},mix(head,lip,.57f),2.24f};
+    }
+    if(t<19.03f){
+        const float u=f.phase(17.57f,1.73f);
+        const V q={.35f-.27f*u,0,1.04f+1.16f*u};
+        return {Edit::Escape,{{-.48f-.23f*u,1.70f+.85f*u,1.073f+.23f*u},q,48+9*u},q,3.9f};
+    }
+    const float u=f.phase(18.94f,2.74f);
+    return {Edit::Sorry,{top+V{1.41f+.64f*u,-1.31f-1.35f*u,1.632f+.55f*u},
+        top+V{.15f,0,1.49f-.24f*u},39+6*u},eyes,2.82f};
 }
 
 // One skinned instance per cuff. The other hand must not share its
@@ -1081,9 +1274,82 @@ struct FStoryEpilogueScene {
     double LastTime=0;
 #if defined(WITH_ENGINE) && WITH_ENGINE
     FEpilogueDiner Diner;
-    Sand::Mesh Tunic;
+    Sand::Mesh Tunic,Broth;
     TWeakObjectPtr<UCameraComponent> Graded;
-    FVector4 OriginalContrast{};
+    // Reuse the arena ember material as fine, back-lit dust. The larger
+    // fragments are solid geometry in section 0 and still occlude here.
+    struct FVeil {
+        TArray<FVector> Point,Normal;
+        TArray<FVector2D> UV;
+        TArray<FColor> Tint;
+        TArray<int32> Triangles;
+        void Draw(UProceduralMeshComponent* Part,const Sand::StoryEpilogue& Film,
+                  const Sand::StoryEpilogue::Camera& Shot,Sand::V Launch,Sand::V Lips){
+            using Story=Sand::StoryEpilogue;
+            const float t=float(Film.time);
+            const auto* Section=Part->GetProcMeshSection(2);
+            const bool First=!Section||Section->ProcVertexBuffer.IsEmpty();
+            const bool Flying=t>=Story::Pour&&t<9.56f,Leaving=t>=17.53f&&t<19.03f;
+            const bool Steam=t>=7.81f&&t<13.89f;
+            if(!Flying&&!Leaving&&!Steam){
+                if(!First)Part->SetMeshSectionVisible(2,false);
+                return;
+            }
+            const auto View=(Shot.aim-Shot.eye).unit();
+            const FVector X=WorldPoint(View.right().unit());
+            const FVector Y=WorldPoint(Sand::cross(View,View.right().unit()));
+            Point.Reset();Tint.Reset();
+            if(First){Triangles.Reset();Normal.Reset();UV.Reset();}
+            auto Wisp=[&](Sand::V Position,float Width,FColor Color){
+                const int I=Point.Num();
+                if(First){
+                    for(int J:{0,2,1,0,3,2})Triangles.Add(I+J);
+                    UV.Append({FVector2D(0,0),FVector2D(1,0),FVector2D(1,1),FVector2D(0,1)});
+                    for(int J=0;J<4;J++)Normal.Add(FVector::UpVector);
+                }
+                const FVector P=WorldPoint(Position),H=X*Width,V=Y*Width;
+                Point.Append({P-H-V,P+H-V,P+H+V,P-H+V});
+                for(int J=0;J<4;J++)Tint.Add(Color);
+            };
+            Sand::Dice Random{614};
+            for(int I=0;I<208;I++){
+                const float Seed=Random.roll(),A=Sand::Tau*Random.roll(),Mass=Random.roll();
+                const float Phase=Flying?(t-Story::Pour-Story::Span*Seed)/(Story::Travel+.18f*(.5f-Mass)):
+                    (t-17.53f-.46f*Seed)/(2.13f-.26f*Mass);
+                const float U=Sand::cap(Phase);
+                const float Fade=Sand::cap(U*13)*Sand::cap((1-U)*10);
+                const auto P=Flying?Sand::SupperAct::ash(U,A,Seed,Launch):
+                    Lips+Sand::Up*(3.22f*U)+Sand::dir(A+U*7.4f)*((.071f+.27f*Mass)*U+.02f)-
+                    Story::X*(.62f*sinf(U*3));
+                const float Air=sinf(U*3.141593f);
+                const float Size=Flying?(.0043f+.0061f*Mass+.0070f*Air):(.005f+.016f*Mass);
+                const float Light=Fade*(.54f+.46f*sinf(A+t*5))*(Flying?.56f:.82f);
+                Wisp(P,Size*Fade,FColor(uint8(247*Light),uint8((Flying?182:149)*Light),
+                    uint8((Flying?110:49)*Light),uint8(133*Light)));
+            }
+            // Fine steam rises and dissipates before it reaches the diner.
+            for(int I=0;I<42;I++){
+                const float Seed=Random.roll(),A=Sand::Tau*Random.roll();
+                const float Age=fmodf(t*(.53f+.28f*Seed)+Random.roll(),1.f);
+                const float Rise=Steam?Sand::cap(Age*6)*Sand::cap((1-Age)*2):0;
+                const auto Base=Story::Bowl+Sand::dir(A)*(.157f*Seed);
+                const auto P=Base+Sand::Up*(.036f+Age*.274f)+
+                    Sand::V{-.057f*Age,.021f*sinf(4*Age+A+t),0};
+                Wisp(P,.057f+.056f*Age,FColor(uint8(20*Rise),uint8(19*Rise),uint8(18*Rise),0));
+            }
+            if(First){
+                Part->CreateMeshSection(2,Point,Triangles,Normal,UV,Tint,TArray<FProcMeshTangent>(),false);
+                Part->SetMaterial(2,LoadObject<UMaterialInterface>(nullptr,
+                    TEXT("/Game/BBAEBIUS/Generated/M_Cinders.M_Cinders")));
+            }else{
+                Part->SetMeshSectionVisible(2,true);
+                Part->UpdateMeshSection(2,Point,Normal,UV,Tint,TArray<FProcMeshTangent>());
+            }
+        }
+    } Veil;
+    TOptional<FPostProcessSettings> PreviousLook;
+    int PreviousBeat=-1;
+    UPointLightComponent* Hearth=nullptr;
     // Unroll the body's and arms' grids once. The host leaves supplied
     // UVs intact on subsequent updates to a fixed-size section.
     template<class Runtime>
@@ -1126,8 +1392,11 @@ struct FStoryEpilogueScene {
     void Close(){
 #if defined(WITH_ENGINE) && WITH_ENGINE
         Diner=FEpilogueDiner{};
-        Jug=nullptr;Tunic.size=0;
-        if(auto* Camera=Graded.Get())Camera->PostProcessSettings.ColorContrast=OriginalContrast;
+        Jug=nullptr;Tunic.size=Broth.size=0;
+        if(auto* Camera=Graded.Get();Camera&&PreviousLook.IsSet()){
+            Camera->PostProcessSettings=PreviousLook.GetValue();
+        }
+        PreviousLook.Reset();PreviousBeat=-1;Hearth=nullptr;
         Graded.Reset();
 #endif
         if(Lead){
@@ -1177,42 +1446,49 @@ struct FStoryEpilogueScene {
             L->SetAttenuationRadius(Radius);
             L->SetSourceRadius(Size);
             L->SetCastShadows(Shadow);
-            L->RegisterComponent();
+            L->RegisterComponent();return L;
         };
-        Lamp(FVector(-490,-164,803),FLinearColor(1,.71f,.43f),2330,930,86,true);
-        Lamp(FVector(-56,-137,225),FLinearColor(1,.82f,.65f),805,560,71,true);
+        // A warm grazing edge on the bronze against a cool arcade. The
+        // street below is lit by the last sunlight and the hearth.
+        Lamp(FVector(-785,125,765),FLinearColor(1,.54f,.25f),2210,620,54,true);
+        Lamp(FVector(-497,-121,701),FLinearColor(1,.80f,.63f),1150,492,74,true);
 #if defined(WITH_ENGINE) && WITH_ENGINE
-        Lamp(FVector(121,-129,187),FLinearColor(1,.66f,.40f),321,322,54,false);
-        Lamp(FVector(-73,162,156),FLinearColor(.94f,.88f,.78f),286,370,66,false);
+        Lamp(FVector(121,-119,196),FLinearColor(1,.58f,.26f),810,346,44,true);
+        Lamp(FVector(-63,134,176),FLinearColor(.79f,.87f,1),501,361,61,false);
+        Hearth=Lamp(FVector(19,10,34),FLinearColor(1,.47f,.171f),55,182,20,false);
 #endif
-        Lamp(FVector(-295,247,593),FLinearColor(.58f,.71f,1),3510,1360,143,false);
+        Lamp(FVector(-286,254,572),FLinearColor(.39f,.54f,1),2340,1342,143,false);
         return true;
     }
-    void PoseLead(UWorld* World,const Sand::StoryEpilogue& Film){
+    void PoseLead(UWorld* World,const Sand::StoryEpilogue& Film,float Speech){
         using Story=Sand::StoryEpilogue;
         const float Delta=Sand::cap(float(Film.time-LastTime),0,.10f);
         LastTime=Film.time;
-        const float Tilt=Film.phase(.53f,1.54f)-Film.phase(3.74f,1.40f);
-        const float Follow=Film.phase(1.93f,1.74f);
+        const float Follow=Film.phase(5.65f,.59f)-Film.phase(18.82f,1.07f);
+        const float Surprise=Film.phase(5.91f,.21f)-Film.phase(6.43f,.61f);
+        const float Apology=Film.phase(19.39f,.76f);
         Sand::Fighter Stand;
         Stand.p=Story::Top-Sand::Up*152.f;
-        Stand.face=Sand::dir(-.07f+.13f*Follow);
+        Stand.face=Sand::dir(-.07f+.23f*Follow+.15f*Surprise-.084f*Apology);
         Lead->Update(World,Stand,-1,float(Film.time),Delta,true,0);
         if(Lead->Sword)Lead->Sword->SetVisibility(false,true);
         if(Lead->Shield)Lead->Shield->SetVisibility(false,true);
         // CastMotion's signet constraint places the right grasp at
         // (42.3, 9.1, 103.69+SealLift) cm. Pivot the urn about that palm.
-        Lead->Pose->Oath=.55f-.30f*Follow;
+        Lead->Pose->Oath=.52f-.30f*Follow+.27f*Apology;
         Lead->Pose->SealHand=1;
-        Lead->Pose->SealLift=15.31f+21*Tilt;
+        Lead->Pose->SealLift=15.31f+21*Film.lift()-5.6f*Apology;
         Sand::FaceInput Look;
-        Look.lookUp=-.63f+.52f*Follow;
+        Look.lookUp=-.55f+.28f*Follow+.46f*Surprise-.36f*Apology;
         Look.lookRight=.16f*Follow;
-        Look.effort=.22f;
+        Look.effort=.12f+.43f*Surprise+.19f*Apology;
         const auto Face=Expression.update(Delta,Look);
         Lead->Skin->SetMorphTarget(TEXT("BlinkL"),Face.blinkL);
         Lead->Skin->SetMorphTarget(TEXT("BlinkR"),Face.blinkR);
         Lead->Skin->SetMorphTarget(TEXT("ActCrease"),Face.crease);
+        Lead->Skin->SetMorphTarget(TEXT("JawOpen"),Sand::cap(Face.jawOpen+.70f*Speech+.17f*Surprise));
+        Lead->Skin->SetMorphTarget(TEXT("ActCheek"),Face.cheek);
+        Lead->Skin->SetMorphTarget(TEXT("ActNose"),Face.nose);
         Lead->Skin->SetMorphTarget(TEXT("ClaspR"),1);
         Lead->Skin->SetMorphTarget(TEXT("ClaspL"),0);
 
@@ -1225,7 +1501,7 @@ struct FStoryEpilogueScene {
         // Keep the pivot on the real hand during tick latency, jumps and
         // holds. Only the rotation changes relative to its grasp.
         Jug->SetRelativeLocationAndRotation(WorldPoint(Sand::CourtAct::palm(false)),
-            FQuat(FVector::RightVector,1.82*Tilt));
+            FQuat(FVector::RightVector,1.82*Film.tilt()));
 #endif
     }
     template<class Runtime>
@@ -1233,7 +1509,8 @@ struct FStoryEpilogueScene {
                const Sand::StoryEpilogue& Film,float Aspect=16.f/9,FPerformer* Vacant=nullptr){
         if(!Film.active()||!World||!View||G.boutId!=Film.bout){Close();return false;}
         if(Set&&(!Film.won||Bout!=Film.bout))Close();
-        Sand::V Head{.63f,0,1.08f};
+        auto Launch=Sand::StoryEpilogue::flight(0);
+        Sand::V Head{.63f,0,1.08f},Lip=Head+Sand::V{-.115f,0,-.018f};
         if(Film.won){
             if(!Set&&Vacant&&!Vacant->Skin&&!Vacant->Extra)Lead=Vacant;
             if(!Set){
@@ -1243,9 +1520,13 @@ struct FStoryEpilogueScene {
             // No legacy stand-in mesh in the live scene. The static set,
             // rig, jug and moving section each have exactly one owner.
             Moving.size=0;
-            if(Lead)PoseLead(World,Film);
-            auto Launch=Sand::StoryEpilogue::flight(0);
-            Sand::V Lip=Head+Sand::V{-.115f,0,-.018f};
+            float Speech=0;
+#if defined(WITH_ENGINE) && WITH_ENGINE
+            Speech=Host.Track.farewell(Film.time);
+            if(Hearth)Hearth->SetIntensity(31.f+5.f*sinf(8.4f*float(Film.time))+
+                                         4.f*sinf(21.f*float(Film.time)));
+#endif
+            if(Lead)PoseLead(World,Film,Speech);
 #if defined(WITH_ENGINE) && WITH_ENGINE
             if(Jug)Launch=FEpilogueDiner::M(Jug->GetComponentTransform().TransformPosition(
                 FVector(22.5,-20,0))-Origin());
@@ -1259,13 +1540,22 @@ struct FStoryEpilogueScene {
             }else Host.Upload(Figures,0,Moving);
 #if defined(WITH_ENGINE) && WITH_ENGINE
             if(Tunic.size)Dress(Host);
+            const bool Cook=Film.time>=6.7&&Film.time<19.05;
+            const bool Plated=Figures->GetProcMeshSection(3)!=nullptr;
+            if(Cook){
+                Sand::SupperAct::porridge(Broth,float(Film.time));
+                Host.Upload(Figures,3,Broth);
+                if(!Plated)Figures->SetMaterial(3,ArenaFinish(TEXT("M_ArenaVertex")));
+            }
+            if(Plated||Cook)Figures->SetMeshSectionVisible(3,Cook);
 #endif
         }
         bool Side=false;
 #if defined(WITH_ENGINE) && WITH_ENGINE && !UE_BUILD_SHIPPING
         Side=FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerSide"));
 #endif
-        auto Shot=Sand::SupperAct::inspect(Film,G,Head,Side);
+        const auto Cut=Sand::SupperAct::sequence(Film,G,Head,Lip);
+        auto Shot=Side?Sand::SupperAct::inspect(Film,G,Head,Side):Cut.camera;
 #if defined(WITH_ENGINE) && WITH_ENGINE && !UE_BUILD_SHIPPING
         if(Film.won&&(Film.shot()==Sand::StoryEpilogue::Supper||Film.shot()==Sand::StoryEpilogue::Plea)&&
            FParse::Param(FCommandLine::Get(),TEXT("ArenaDinerWide"))){
@@ -1277,21 +1567,41 @@ struct FStoryEpilogueScene {
         auto* Camera=View->GetCameraComponent();
         Camera->SetFieldOfView(Sand::SupperAct::fov(Shot.lens,Aspect));
         auto& Post=Camera->PostProcessSettings;
-        Post.AutoExposureBias=Film.won?.20f-.19f*Film.phase(6.65f,1.9f):.19f;
 #if defined(WITH_ENGINE) && WITH_ENGINE
-        if(Film.won){
-            // Lift the foreground out of the courtyard haze only during
-            // the meal. Fast already has stronger foreground contrast.
-            const float meal=Film.phase(9.01f,.64f)-Film.phase(18.31f,1.4f);
-            const bool fast=Host.Graphics.Preset==Host.Graphics.Fast;
-            if(!Graded.IsValid()){Graded=Camera;OriginalContrast=Post.ColorContrast;}
-            Post.ColorContrast.W=OriginalContrast.W+(fast?.025f:.205f)*meal;
-            Post.AutoExposureBias-=(fast?.035f:.28f)*meal;
+        if(!Graded.IsValid()){
+            Graded=Camera;
+            PreviousLook.Emplace(Post);
         }
+        if(Film.won){
+            Veil.Draw(Figures,Film,Shot,Launch,Lip);
+            const bool fast=Host.Graphics.Preset==Host.Graphics.Fast;
+            const bool street=Cut.beat>=Sand::SupperAct::Edit::Broth&&Cut.beat<=Sand::SupperAct::Edit::Escape;
+            const auto& Original=PreviousLook.GetValue();
+            Post.bOverride_ColorContrast=true;
+            Post.ColorContrast=Original.ColorContrast;
+            Post.ColorContrast.W+=(fast?.052f:.163f);
+            Post.bOverride_ColorSaturation=true;
+            Post.ColorSaturation=FVector4(1.02f,1.f,.98f,street?.86f:.84f);
+            Post.AutoExposureBias=(fast?-.15f:-.34f)-(street?.022f:.52f);
+            Post.bOverride_DepthOfFieldSensorWidth=true;
+            Post.bOverride_DepthOfFieldMinFstop=true;
+            Post.DepthOfFieldSensorWidth=36.f;
+            Post.DepthOfFieldMinFstop=1.4f;
+            Post.DepthOfFieldFocalDistance=FMath::Max(20.f,Cut.depth()*100);
+            Post.DepthOfFieldFstop=Cut.aperture;
+        }else Post.AutoExposureBias=.19f;
+#else
+        Post.AutoExposureBias=Film.won?-.42f:.19f;
 #endif
-        Post.VignetteIntensity=Film.won?.30f:.60f;
+        Post.VignetteIntensity=Film.won?.45f:.60f;
         View->GateOffset=FVector2D::ZeroVector;
+#if defined(WITH_ENGINE) && WITH_ENGINE
+        PlaceArenaCamera(World->GetFirstPlayerController(),View,Eye,WorldPoint(Shot.aim-Shot.eye).Rotation(),
+                         PreviousBeat!=int(Cut.beat));
+        PreviousBeat=int(Cut.beat);
+#else
         View->SetActorLocationAndRotation(Eye,WorldPoint(Shot.aim-Shot.eye).Rotation());
+#endif
         return true;
     }
     // Bind the existing DrawHUD rectangle and Korean typeface callbacks.

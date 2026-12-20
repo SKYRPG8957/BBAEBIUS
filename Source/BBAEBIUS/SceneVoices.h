@@ -146,15 +146,21 @@ struct SceneVoices : ArenaBus {
            (evade&&line("hero.evade"))||(missed&&line("hero.whiff"))||phrase(g,strikeA||strikeB))
             nextVoice=g.time+3.5f;
     }
+    float farewell(double time)const{
+        if(space!=Space::Epilogue)return 0;
+        const auto cue=voices.caption().event;
+        const double start=cue=="ending.summit"?.52:cue=="ending.ash"?3.39:
+                           cue=="ending.wind"?6.16:cue=="ending.sorry"?18.73:-1;
+        return start<0?0:voices.articulation(float(time-start));
+    }
     void finale(bool won,double time){
         if(!won||space!=Space::Epilogue||input.paused)return;
         // Use absolute film time. Skipped cues are never replayed together.
         const int frame=time<.52?0:time<3.39?1:time<6.16?2:time<9.1?3:time<17.45?4:time<18.73?5:time<20.68?6:7;
         static constexpr const char* keys[]={"","ending.summit","ending.ash","ending.wind","","","ending.sorry",""};
-        const bool summitIntro=storyFinal&&frame==1&&(bout%4==0);
-        if(summitIntro&&step!=frame){
-            if(!cut(frame,"hero.summit"))line(keys[frame]);
-        }else cut(frame,keys[frame]);
+        // He's already at the top. Match the greeting and farewell to the
+        // urn shots, leaving a half beat before the wind turns.
+        cut(frame,keys[frame],frame==1?293u:frame==2?298u:0u);
     }
     static Space classify(const Game& g,bool title,const StoryEntrance& arrival,bool boss,bool ending,bool lodge){
         if(ending)return Space::Epilogue;

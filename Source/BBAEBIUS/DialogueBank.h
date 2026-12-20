@@ -76,6 +76,25 @@ public:
     const char* error()const noexcept{return reason;}
     std::size_t count()const noexcept{return used;}
     bool active()const noexcept{return current.id!=0;}
+    // A read-only, gain-independent envelope at picture time. The device
+    // queue can run ahead of a frame and subtitles can outlive their audio.
+    float articulation(float secondsInLine)const noexcept {
+        if(!active()||!pcm||!spoken||!finite(secondsInLine)||secondsInLine<0||
+           secondsInLine>=float(spoken)/Rate)return 0;
+        const unsigned middle=unsigned(secondsInLine*Rate);
+        const unsigned past=Rate/25,future=Rate/32;
+        float energy=0,weight=0;
+        for(unsigned i=middle>past?middle-past:0;i<spoken&&i<middle+future;i+=8){
+            const float w=i<middle?1.f-float(middle-i)/past:1.f-float(i-middle)/future;
+            const int code=half(pcm+2*i);
+            const float amplitude=float(code>=32768?code-65536:code)/32768.f;
+            energy+=amplitude*amplitude*w;
+            weight+=w;
+        }
+        if(weight<=0)return 0;
+        const float rms=std::sqrt(energy/weight);
+        return rms<.006f?0.f:(rms-.006f)/(rms+.093f);
+    }
     Caption caption()const noexcept {
         auto out=current;
         out.remaining=float(duration-cursor)/Rate;
@@ -100,7 +119,7 @@ public:
 
     // The caller may explicitly cut to the next scripted line. Even a
     // scripted cue respects its own cooldown and cannot restart mid-word.
-    bool play(std::string_view event,bool interrupt=false) noexcept {
+    bool play(std::string_view event,bool interrupt=false,std::uint32_t take=0) noexcept {
         if(event.empty()||event.size()>47)return false;
         std::size_t best=used,other=used,latest=used;
         for(std::size_t i=0;i<used;++i){
@@ -110,6 +129,10 @@ public:
             if(r.last&&(latest==used||r.last>rows[latest].last))latest=i;
             if(r.ready>clock||current.id==word(data))continue;
             if(active()&&!interrupt&&word(data+4)<=priorityNow)continue;
+            // A picture-locked line can prefer one recording, but it must
+            // still match the event, cooldown and interrupt rules. A bank
+            // without that take falls back to the normal rotation.
+            if(take&&word(data)==take){best=i;other=latest=used;break;}
             if(prefer(i,best)){other=best;best=i;}
             else if(prefer(i,other))other=i;
         }

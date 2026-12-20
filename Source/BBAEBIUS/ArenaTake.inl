@@ -12,7 +12,7 @@ struct FArenaTake {
     // Scene 11, input 19, drills 5..8. Order each blunt form at the smith
     // and repeat the same retreat, plain attacks, drag, handoff and smash.
     bool GripCheck()const{return Scene==11&&Plan==19&&Drill>=5&&Drill<=8;}
-    bool PoleCheck()const{return Scene==12&&Plan==19&&Drill>=10&&Drill<=29;}
+    bool PoleCheck()const{return Scene==12&&Plan==19&&Drill>=10&&Drill<=33;}
     void ObserveGrip(const FPerformer& Actor,const Sand::Game& G)const{
         if(PoleCheck()&&DuelAt&&G.a.swingSerial){
             const auto& B=G.b;
@@ -127,7 +127,7 @@ struct FArenaTake {
             if(!RoomAt)RoomAt=Number;
             const int F=(Number-RoomAt)*30/Rate;
             if(F<33)return Sand::Forward;
-            if(Plan==22){
+            if(Plan==22||Plan==23){
                 // Follow the actual smith with F and a small mouse pan.
                 if(F==36)return Shove;
                 if(F==134)return Right;
@@ -150,11 +150,15 @@ struct FArenaTake {
                 DuelAt=Number;
                 // Preset the sparring distance once, then use live controls,
                 // wrist poses, forward movement, defence and impact arbitration.
-                constexpr float Range[]={1.19f,1.54f,2.36f,1.89f,1.30f};
+                constexpr float Range[]={1.19f,1.54f,2.36f,1.89f,1.30f,2.24f};
                 G.a.p={0,0,0};G.b.p={Range[(Drill-10)/4],0,0};G.drift={};
                 G.b.root=2.1f;
             }
             const int F=(Number-DuelAt)*30/Rate;
+            if(Drill>=30){
+                if(F>=7&&F<26)return Light|(F>=10&&F<23?Sand::Forward:0);
+                return 0;
+            }
             if(F>=11&&F<22)return Drill>=26?Heavy:Light;
             return 0;
         }
@@ -249,7 +253,7 @@ struct FArenaTake {
     }
     int Keys=0,RoomAt=0,DuelAt=0;
     float InspectTurn()const{
-        if(Plan!=22||!RoomAt||!(Keys&Sand::Guard))return 0;
+        if((Plan!=22&&Plan!=23)||!RoomAt||!(Keys&Sand::Guard))return 0;
         const float F=(Number-RoomAt)*30.f/Rate;
         const float Delta=30.f/Rate;
         if(F<126)return Delta*(F<81?-.042f:F<120?.031f:0.f);

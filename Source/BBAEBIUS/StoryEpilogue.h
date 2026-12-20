@@ -48,7 +48,7 @@ struct StoryEpilogue {
         return returned;
     }
     Shot shot()const{
-        return !won?Fall:time<3.35?Summit:time<7.45?Drift:time<9.65?Pot:
+        return !won?Fall:time<5.93?Summit:time<8.23?Drift:time<9.65?Pot:
             time<12.40?Supper:time<Belch?Plea:Release;
     }
     const wchar_t* subtitle()const{
@@ -63,10 +63,22 @@ struct StoryEpilogue {
         return 1-phase(0,.42f)+phase(float(duration())-.60f,.60f);
     }
     static constexpr V X{1,0,0},Y{0,1,0},Top{-6.9f,0,5.f},Bowl{0,0,.54f};
+    // The centre of the gust and all of its offshoots use the same
+    // clock. Lift the urn first, tip it after the farewell, and lower it
+    // only after the last grains have left the lip.
+    static constexpr float Pour=5.43f,Span=.71f,Travel=3.22f;
+    float lift()const{return phase(1.65f,2.18f)-phase(6.37f,1.08f);}
+    float tilt()const{return phase(4.05f,1.51f)-phase(6.30f,.89f);}
+    static float drift(float t){return cap((t-Pour-.5f*Span)/Travel);}
     static V flight(float u){
         u=cap(u);
         const V start=Top+V{.64f,-.12f,1.344f};
-        return mix(start,Bowl,u)+V{.9f*sinf(Tau*.5f*u),.40f*sinf(Tau*u),1.24f*sinf(Tau*.5f*u)};
+        const float gust=ease((u-.052f)/.918f);
+        const float x=.36f*u+.64f*gust;
+        // A sheltered fall, then the crosswind carries the ash away from
+        // the plinth. Accelerate into the soup instead of homing in a line.
+        return {start.x*(1-x),start.y*(1-u)+.56f*sinf(Tau*u)*sinf(3.141593f*u),
+            start.z+(Bowl.z-start.z)*(.46f*u+.54f*u*u)+.32f*sinf(Tau*u)*sinf(3.141593f*u)};
     }
     // Use the same side of the line as the live KO camera. A delayed
     // collapse may have no useful last push: prefer the last fall, then
@@ -158,12 +170,12 @@ struct StoryEpilogue {
             return {Top+V{1.73f-.80f*u,-3.71f+1.23f*u,1.89f-.34f*u},Top+V{.20f+.16f*u,0,1.04f+.32f*u},56-6*u};
         }
         case Drift:{
-            float u=phase(3.35f,4.1f);
-            V focus=flight((float(time)-2.65f)/5.63f);
+            float u=phase(5.93f,2.30f);
+            V focus=flight(drift(float(time)));
             return {focus+V{.36f-1.24f*u,-2.15f+u,.68f+.61f*u},focus,58-11*u};
         }
         case Pot:{
-            const float u=phase(7.45f,2.20f);
+            const float u=phase(8.23f,1.42f);
             // Land over the near edge, then trade height for a clear
             // sightline along the spoon and back toward the diner.
             return {{-.72f+.15f*u,-.95f-.19f*u,1.43f-.33f*u},
@@ -179,6 +191,18 @@ struct StoryEpilogue {
         return {};
     }
 
+    // Interpolated noise has an absolute phase, so seeking, pausing or
+    // switching audio callback sizes can't restart the wind or the foley.
+    static float airAt(int frame,int period,unsigned salt){
+        auto point=[&](unsigned i){
+            unsigned v=(i+salt)*747796405u+2891336453u;
+            v=((v>>((v>>28)+4))^v)*277803737u;
+            return float(v>>16)/32768.f-1;
+        };
+        const unsigned k=unsigned(frame/period);
+        const float a=point(k),b=point(k+1);
+        return a+(b-a)*ease(float(frame%period)/period);
+    }
     // 48 kHz stereo, indexed by absolute audio frame. No replay on render
     // boundaries. The host supplies an approved, resident mono take, if any.
     void render(int16_t* out,int frames,int first,Voice voice,bool mute,bool paused)const{
@@ -196,34 +220,59 @@ struct StoryEpilogue {
                     if(voice.mono&&j<voice.frames){
                         const float edge=cap(fminf(float(j),float((stop-start<voice.frames?stop-start:voice.frames)-j))/240);
                         value=voice.mono[j]*(1.f/32768.f)*edge*(won?.75f:.86f);
-                        if(won)value*=.94f+.06f*sinf(Tau*29*t);
+                        // A short, quiet cavity reflection around the original voice.
+                        if(won&&j>=1056)value+=voice.mono[j-1056]*(.093f/32768.f)*edge;
                         value=Dubbing::level(value*32768.f)/32768.f;
                     }
                 }else if(!won&&t<Breath){
                     value=.085f*sinf(Tau*64*t)*sinf(Tau*.5f*t/float(Breath));
-                }else if(won&&t<9.65f){
-                    float wind=.5f+.5f*sinf(2.79f*t+1.5f*sinf(1.9f*t));
-                    value=(.018f*air+.038f*sinf(Tau*114*t+3*wind))*wind;
-                    pan=.49f*sinf(.74f*t);
-                    value*=1-ease((t-9.50f)/.15f);
-                    if(t>7.55f){
-                        float d=t-7.55f;
-                        value+=.16f*expf(-5*d)*sinf(Tau*(305*d+142*d*d));
+                }else if(won&&t<12.35f){
+                    auto puff=[&](float when,float rise,float tail){
+                        return ease((t-when)/rise)-ease((t-when-rise)/tail);
+                    };
+                    const float gust=puff(5.37f,.93f,2.72f);
+                    const float quiet=.018f+.009f*sinf(2.3f*t+.31f*sinf(1.8f*t));
+                    const float wind=(quiet+.090f*gust)*(1-ease((t-7.86f)/.98f));
+                    value=wind*(airAt(sample,224,17)+.37f*airAt(sample,54,221)+
+                               .12f*airAt(sample,12,355));
+                    // The gust leaves the speaker and crosses the screen.
+                    pan=.07f+.104f*sinf(t*.7f)+gust*(1.38f*ease((t-5.72f)/2.26f)-.70f);
+                    value+=puff(5.34f,.22f,.72f)*(.019f*airAt(sample,6,116)+.006f*air);
+                    const float fire=puff(7.93f,.79f,3.43f);
+                    value+=fire*(.008f*airAt(sample,79,26)+.003f*airAt(sample,10,88));
+                    // The flecks go almost unheard. Ripples and the wooden
+                    // spoon meeting the rim are separate, much closer sounds.
+                    for(float startAt:{8.84f,9.08f,9.43f,9.70f,9.93f,11.16f}){
+                        const float d=t-startAt;
+                        if(d<=0||d>.18f)continue;
+                        const float strike=startAt<9.30f?.019f:.061f;
+                        const float density=startAt>10?104.f:247.f+31.f*sinf(startAt*144);
+                        value+=strike*ease(164*d)*expf(-27*d)*
+                            (sinf(Tau*d*(density+1212*d))+.41f*airAt(sample,31,459));
                     }
-                }else if(won&&t>=9.65f&&t<12.3f){
-                    float d=t-9.65f;
-                    value=.105f*expf(-6*d)*(sinf(Tau*830*d)+.45f*sinf(Tau*1291*d));
-                    if(d>1.16f&&d<1.70f)value+=.084f*sinf(Tau*(d-1.16f)/1.08f)*sinf(Tau*(182*d-27*d*d));
+                    if(t>9.51f&&t<9.92f){
+                        const float d=t-9.51f;
+                        value+=.118f*ease(630*d)*expf(-25*d)*
+                            (sinf(Tau*417*d)+.43f*sinf(Tau*952*d)+.28f*airAt(sample,6,23));
+                    }
+                    value+=puff(10.57f,.29f,.36f)*(.052f*airAt(sample,16,83)+.007f*air);
+                    const float gulp=puff(11.10f,.15f,.24f);
+                    value+=gulp*(.082f*airAt(sample,137,71)+.066f*
+                        sinf(Tau*((t-11.1f)*108+6.f*gulp)));
+                    value*=1-ease((t-11.64f)/.71f);
                 }else if(won&&t>=Belch){
-                    float d=t-float(Belch);
-                    if(d<.72f){
-                        float a=Tau*(118*d-42*d*d)+.55f*sinf(39*d);
-                        value=.18f*sinf(Tau*.5f*d/.72f)*(sinf(a)+.53f*sinf(2*a)+.34f*sinf(3*a)+.17f*air);
+                    const float d=t-float(Belch);
+                    if(d<.83f){
+                        const float opening=ease(d/.089f)*(1-ease((d-.34f)/.49f));
+                        const float throat=Tau*(94*d-35*d*d)+.52f*sinf(52*d)+.22f*sinf(113*d);
+                        const float pulse=cap(.48f+.51f*sinf(throat)+.24f*sinf(2*throat));
+                        const float bellows=.76f+.21f*airAt(sample,1674,77);
+                        value=opening*bellows*(.135f*sinf(throat)+.101f*sinf(throat*2)+
+                            pulse*(.13f*airAt(sample,88,271)+.074f*airAt(sample,33,782)+.047f*air));
                     }
-                    for(int j=0;j<3;j++){
-                        float u=d-.54f-.18f*j;
-                        if(u>0)value+=.12f*expf(-1.55f*u)*sinf(Tau*(j==0?392:j==1?588:784)*u);
-                    }
+                    const float lift=ease((d-.39f)/.43f)*(1-ease((d-1.02f)/1.91f));
+                    value+=lift*(.017f*airAt(sample,123,141)+.013f*airAt(sample,15,432));
+                    pan=.34f*lift;
                 }
                 value*=cap(t*20)*cap(float(duration()-t)*3);
             }
@@ -256,8 +305,8 @@ struct StoryEpilogue {
             V p=Top-Up*(5-i);
             Gatework::post(m,p,p+Up,2.33f-.22f*i,2.14f-.22f*i,shade(0x884e3c,.76f+.07f*i),12);
         }
-        for(int j=0;j<3;j++)for(int i=-7;i<=6;i++){
-            float x=i*2.65f,y=3.80f+.009f*x*x;
+        for(int j=0;j<3;j++)for(int i=-13;i<=6;i++){
+            float x=i*2.65f,y=3.80f+.009f*fminf(x*x,117.f);
             V p={x,y,3.28f*j};
             Tint block=shade(0xd7b185,.83f+.16f*noise.roll());
             m.box(p+Up*1.65f+Y*.35f,X*1.36f,Y*.14f,Up*1.65f,0x372634);
@@ -291,12 +340,43 @@ struct StoryEpilogue {
         Gatework::post(m,Up*.18f,Up*.39f,.16f,.295f,0x3e3132,24);
         Gatework::post(m,Up*.39f,Up*.535f,.295f,.272f,0x39292e,24);
         Gatework::hoop(m,Up*.548f,X,Y,.271f,.019f,0x92653d,32,8);
-        Gatework::post(m,Up*.536f,Up*.54f,.255f,.255f,0xd8a364,24);
+        Gatework::post(m,Up*.536f,Up*.54f,.255f,.255f,0xb47c41,48);
         for(float side:{-1.f,1.f})
             Gatework::hoop(m,Up*.457f+Y*(.289f*side),Y,Up,.063f,.012f,Iron,14,6);
-        for(int i=0;i<32;i++){
-            V p=Up*.54f+dir(Tau*noise.roll())*(.23f*sqrtf(noise.roll()));
-            oval(m,p,{.011f,.017f,.004f},i%3?0xf2d28b:0x9a734a,7);
+        // Raised lips and alternating chalk courses give the distant
+        // arcade a readable silhouette even in the low summit shot.
+        for(int i=-13;i<=5;i++){
+            const float x=i*2.65f,y=3.80f+.009f*fminf(x*x,117.f);
+            for(int j=0;j<3;j++){
+                const V c={x,y,3.28f*j};
+                for(float side:{-1.f,1.f}){
+                    const V edge=c+X*(side*1.18f)-Y*.282f;
+                    Gatework::post(m,edge,edge+Up*2.84f,.115f,.093f,0xba936c,9);
+                    for(float z:{.09f,2.77f})m.box(edge+Up*z,X*.15f,Y*.14f,Up*.061f,0xceb088);
+                }
+                for(int k=0;k<11;k++){
+                    const V keystone=c+V{(k-5)*.239f,-.30f,2.937f};
+                    m.box(keystone,X*.117f,Y*.079f,Up*.076f,shade(Stone,.73f+.14f*noise.roll()));
+                }
+            }
+        }
+        // A bed of split wood and red cinders grounds the iron pot.
+        for(int i=0;i<10;i++){
+            const V ray=dir(Tau*i/10);
+            V start=ray*.064f+Up*.063f;
+            Gatework::post(m,start,start+ray*(.18f+.078f*noise.roll()),.036f,.028f,0x372321,8);
+        }
+        for(int i=0;i<47;i++){
+            const V p=dir(Tau*noise.roll())*(.129f+.119f*noise.roll())+Up*(.045f+.086f*noise.roll());
+            oval(m,p,{.023f,.017f,.013f},i%5?0x74291b:0xe88528,6);
+        }
+        for(float z:{.364f,.405f,.506f}){
+            const float r=z<.39f?.281f:z<.45f?.294f:.279f;
+            Gatework::hoop(m,Up*z,X,Y,r,.0051f,0x795343,40,5);
+        }
+        for(int i=0;i<21;i++){
+            const V p=dir(Tau*i/21)*.289f+Up*.425f;
+            oval(m,p,{.007f,.007f,.008f},0xa5794a,6);
         }
     }
     static void face(Mesh& m,V head,float sign,bool scarf){
@@ -353,8 +433,8 @@ struct StoryEpilogue {
             Gatework::hoop(m,Top+Up*z,X,Y,z<.9f?.241f:.18f+.13f*(z-1),.014f,Brass,20,6);
         Gatework::post(m,Top+Up*1.43f,Top+Up*1.6f,.084f,.069f,Skin);
         face(m,Top+Up*1.67f+X*.035f,1,false);
-        const float tip=phase(.53f,1.54f)-phase(3.74f,1.40f);
-        V jar=Top+V{.425f+.033f*tip,0,1.19f+.21f*tip};
+        const float tip=tilt();
+        V jar=Top+V{.425f+.033f*tip,0,1.19f+.21f*lift()};
         V axis=X*sinf(1.82f*tip)+Up*cosf(1.82f*tip);
         V lip=jar+axis*.225f;
         oval(m,jar,{.143f,.135f,.159f},0x855339);
@@ -412,7 +492,7 @@ struct StoryEpilogue {
         Dice rng{238};
         for(int i=0;i<168;i++){
             float seed=rng.roll(),a=Tau*rng.roll(),r=.006f+.009f*rng.roll();
-            float u=(t-1.92f-1.59f*seed)/5.63f;
+            float u=(t-Pour-Span*seed)/Travel;
             V p=jar;
             if(u>=0&&u<1){
                 float wave=sinf(Tau*.5f*u);

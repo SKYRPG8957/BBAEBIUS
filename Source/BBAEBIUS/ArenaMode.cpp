@@ -2125,7 +2125,8 @@ void AArenaHUD::BeginPlay()
     const bool Test=Runtime->NoonCheck||Runtime->Verify||Runtime->InputTest||Runtime->Reel||Runtime->TeamTest||Runtime->Meter.Run;
     if(Test)Runtime->Probe.Frame=-1;
     Runtime->Graphics.Start(Test||Runtime->Probe.Frame>=0||Runtime->Dailies.Active(),Runtime->Tune,Runtime->Muted);
-    if(Runtime->Dailies.Active())Runtime->Tune.score=0;
+    if(Runtime->Dailies.Active()&&!FParse::Param(FCommandLine::Get(),TEXT("ArenaScore")))
+        Runtime->Tune.score=0;
     BookCanvasFont=NewObject<UFont>(this);
     BookCanvasFont->FontCacheType=EFontCacheType::Runtime;
     const FString Pages=FPaths::ProjectContentDir()/TEXT("Manuscript");
@@ -3412,10 +3413,28 @@ void AArenaHUD::DrawHUD()
         return;
     }
     if(!R.Paused&&R.Curtain.active()){
-        if(!SpokenLine.IsEmpty()&&!R.Curtain.subtitle())Say(Speaker,SpokenLine,682);
-        R.Ending.Caption(R.Curtain,[&](float Alpha){DrawRect(C(0,0,0,Alpha),0,0,W,H);},
-            [&](const wchar_t* LineText){Text(FString(LineText),720,684,22,Paper);});
-        Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
+        if(R.Curtain.won){
+            // The story closes in the same scope format as the opening.
+            // Put speech in the matte so a bright robe or bowl cannot wash it out.
+            const float Band=FMath::Max(0.f,(H-W/2.32f)*.5f);
+            if(Band>0){
+                DrawRect(C::Black,0,0,W,Band+1);
+                DrawRect(C::Black,0,H-Band-1,W,Band+1);
+            }
+            const auto* Words=R.Curtain.subtitle();
+            const FString LineText=Words?FString(Words):SpokenLine;
+            if(!LineText.IsEmpty()){
+                if(Band<S*46.f)
+                    DrawRect(C(0,0,0,.68f),0,Y0+S*731.f,W,S*60.f);
+                Text(LineText,720,760,24,Paper);
+            }
+        }else{
+            if(!SpokenLine.IsEmpty()&&!R.Curtain.subtitle())Say(Speaker,SpokenLine,682);
+            if(const auto* Words=R.Curtain.subtitle())Text(FString(Words),720,684,22,Paper);
+        }
+        if(!R.Curtain.won||R.Curtain.time<2.85)
+            Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
+        DrawRect(C(0,0,0,R.Curtain.fade()),0,0,W,H);
         return;
     }
     if(!R.Paused&&R.Boss.active()){
@@ -3667,6 +3686,10 @@ void AArenaHUD::DrawHUD()
             if(G.a.charging>0){
                 Box(521,735,398*G.a.charging,40,Wine);
                 Text(FString::Printf(TEXT("힘 모으기    %.0f%%"),G.a.charging*100),720,754,15,Paper);
+            }else if(G.a.intactPole()){
+                const bool Close=G.a.boundBy(G.b.p-G.a.p);
+                Text(Close?TEXT("좌클릭  자루치기     우클릭  휘두르기     F  방어"):
+                     TEXT("좌클릭  찌르기     우클릭  휘두르기     F  방어"),720,754,15,Paper);
             }else Text(G.a.weapon?TEXT("좌클릭  휘두르기     우클릭  강타     F  방어"):TEXT("좌클릭  베기     우클릭  찌르기     F  방어"),720,754,15,Paper);
             Box(1120,735,280,40,Ink);Text(TEXT("F1  조작법      P  일시정지"),1260,754,13,Ash);
         }

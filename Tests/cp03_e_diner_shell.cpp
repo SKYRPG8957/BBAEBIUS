@@ -233,12 +233,92 @@ int main(){
         f.time=double(i)/rate;
         const auto c=inspect(f,g,head,false);
         V target=c.aim;
-        if(f.shot()==Film::Drift)target=Film::flight((float(f.time)-2.65f)/5.63f);
+        if(f.shot()==Film::Drift)target=Film::flight(Film::drift(float(f.time)));
         if(f.shot()==Film::Supper||f.shot()==Film::Plea)target=head+V{-.105f,0,-.02f};
         assert(first(now,c.eye,target).t>(target-c.eye).len()+.05f);
         ++visible;
     }
     std::printf("arcade %d triangles, horizon %d -> %d/%d, max %.2f m, keystone %d, sightlines %d\n",
         now.size/3,previous,covered,rays,furthest,arches,visible);
+    // Production coverage has deliberate inserts. Check the actual hero,
+    // mouth, hand and ash focus inside the scope frame, including at 21:9.
+    unsigned seen=0;
+    for(int hz:{30,60,120}){
+        Edit previousEdit{};
+        for(int i=0;i<Film::End*hz;++i){
+            f.time=double(i)/hz;
+            const V lip=head+V{-.105f,0,-.02f};
+            const auto shot=sequence(f,g,head,lip);
+            assert(shot.beat!=Edit::Arena&&shot.aperture>1.6f&&shot.depth()>.55f);
+            seen|=1u<<shot.beat;
+            const auto& c=shot.camera;
+            if(i&&previousEdit.beat==shot.beat){
+                assert((previousEdit.camera.eye-c.eye).len()*hz<9);
+                assert((previousEdit.camera.aim-c.aim).len()*hz<9);
+            }
+            previousEdit=shot;
+            for(float aspect:{4.f/3,16.f/9,21.f/9}){
+                const auto forward=(c.aim-c.eye).unit(),right=forward.right().unit();
+                const auto half=shot.depth()*tanf(fov(c.lens,aspect)*Tau/720);
+                const auto ray=shot.subject-c.eye;
+                assert(fabsf(dot(ray,right))<.95f*half);
+                if(fabsf(dot(ray,cross(forward,right)))>=.985f*half/fmaxf(2.32f,aspect)){
+                    std::fprintf(stderr,"beat %d at %.3f aspect %.3f subject outside matte\n",
+                                 int(shot.beat),f.time,aspect);
+                    assert(false);
+                }
+            }
+            if(hz==30){
+                const float range=(shot.subject-c.eye).len();
+                assert(first(now,c.eye,shot.subject).t>range);
+                assert(first(was,c.eye,shot.subject).t>=range-.025f);
+            }
+        }
+    }
+    assert(seen==(1u<<(Edit::Sorry+1))-2);
+    assert(Film::drift(5.35f)==0&&Film::drift(9.6f)==1);
+    f.time=Film::Pour;
+    assert(f.tilt()>.95f&&f.lift()>.98f);
+    f.time=Film::Pour+Film::Span;
+    assert(f.tilt()>.95f&&f.lift()>.98f);
+    f.time=19.6;
+    assert(!f.tilt()&&!f.lift());
+    // The broth remains under the lip, floats above its base and retains
+    // its topology on rewind. Spoon contact changes the actual surface.
+    Mesh soup;
+    int vertices=0;
+    for(float t:{7.7f,8.74f,9.29f,9.51f,10.08f,14.4f,9.51f}){
+        porridge(soup,t);valid(soup);
+        if(!vertices)vertices=soup.size;
+        assert(vertices==soup.size&&soup.size<35000);
+        for(int k=0;k<soup.size;k++){
+            const auto p=soup.data[k].p;
+            assert(p.z>.531f&&p.z<.567f&&p.x*p.x+p.y*p.y<.256f*.256f);
+        }
+    }
+    assert(surface(.122f,-.04f,9.47f)>surface(.122f,-.04f,9.13f)+.001f||
+           surface(.122f,-.04f,9.53f)<surface(.122f,-.04f,9.13f)-.001f);
+    const V launch=Film::flight(0);
+    for(int i=0;i<=300;i++){
+        const float u=float(i)/300;
+        for(int w=0;w<7;w++){
+            const V v=ash(u,2.3f*w,.15f*w,launch);
+            assert(v.z>Film::Bowl.z-.001f);
+            if(!i)assert((launch-v).len()<.0001f);
+            if(i==300)assert((v-Film::Bowl).len()<.1f);
+        }
+    }
+    // Device queues and cutscene capture split at different frame sizes.
+    std::int16_t single[8192],split[8192];
+    for(double at:{1.19,5.32,8.76,9.47,10.98,12.51,13.14,17.43,18.8,20.68}){
+        const int start=int(at*Film::Rate);
+        f.render(single,4096,start,{},false,false);
+        for(int j=0;j<4096;j+=319)
+            f.render(split+2*j,std::min(4096-j,319),start+j,{},false,false);
+        for(int j=0;j<8192;j++){
+            assert(single[j]==split[j]&&std::abs(int(single[j]))<31900);
+            if(at==12.51||at==13.14)assert(single[j]==0);
+        }
+    }
     assert(previous<covered/2);
 }

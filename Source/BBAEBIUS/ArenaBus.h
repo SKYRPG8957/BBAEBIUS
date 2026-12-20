@@ -62,11 +62,11 @@ struct ArenaBus {
     bool line(std::string_view key,bool replace=false){
         return !input.paused&&voices.play(key,replace);
     }
-    bool cut(int index,std::string_view key){
+    bool cut(int index,std::string_view key,unsigned take=0){
         if(input.paused||index==step)return false;
         step=index;
         voices.stop();
-        return !key.empty()&&line(key);
+        return !key.empty()&&voices.play(key,false,take);
     }
     // The fallback subtitle must exist even without a recorded take, a device,
     // or dialogue volume. A recorded line can carry its own matching text.
