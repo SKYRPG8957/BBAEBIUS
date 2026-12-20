@@ -21,7 +21,14 @@ struct Surface {
         if(onDeck(p))return DeckZ;
         if(!fixed||p.z>.26f)return 0;
         const auto patch=fixed->nearby(p.x*100,p.y*100);
-        if(!patch.count)return 0;
+        float sand=0;
+        if(patch.shaped){
+            sand=.01f*fixed->sand(p.x*100,p.y*100);
+            const auto gradient=Harena::slope(p.x*100,p.y*100);
+            normal=V{-gradient.x,-gradient.y,1}.unit();
+        }
+        if(!patch.count)return sand;
+        const V baseNormal=normal;
         // Sample under the centre and around the footprint. A rounded stone
         // rolls over a buried edge instead of snapping to a sharp height spike.
         float height=0;
@@ -35,10 +42,10 @@ struct Surface {
             float high=peak*(1-sq(d/reach));
             if(high>height){
                 height=high;
-                normal=(Up+delta*fminf(2*peak/sq(reach),.88f/fmaxf(d,.001f))).unit();
+                normal=(baseNormal+delta*fminf(2*peak/sq(reach),.88f/fmaxf(d,.001f))).unit();
             }
         }
-        return height;
+        return sand+height;
     }
 };
 

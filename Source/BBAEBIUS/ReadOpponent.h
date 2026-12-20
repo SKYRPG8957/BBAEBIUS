@@ -80,6 +80,7 @@ public:
 	}
 
 private:
+	friend struct RunFields;
 	static constexpr int Capacity = 9;
 	static constexpr double ForgetAfter = 3.5;
 	Advice recent[Capacity]{}; // Most recent first, stored as the counter to that action.

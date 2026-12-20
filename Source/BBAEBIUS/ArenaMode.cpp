@@ -23,6 +23,8 @@
 #include "StandSound.h"
 #include "Prologue.h"
 #include "FolioControls.h"
+#include "RunSave.h"
+#include "Misc/ScopeExit.h"
 #include "PrivateLink.h"
 #include "DirectRoom.h"
 #include "PrivateName.h"
@@ -111,6 +113,7 @@ int ReadButtons(APlayerController* PC)
 #include "Performer.inl"
 #include "ReactionProbe.inl"
 #include "Armory.inl"
+#include "SectionView.inl"
 #include "CuirassContact.inl"
 #include "SkinImpact.inl"
 #include "CourtPerformance.inl"
@@ -374,7 +377,7 @@ struct FArenaPanel {
     using K=T::Value;
     enum class View { None, Root, Options, Guide, Leaving };
     enum class Task {
-        Resume, Options, Guide, Leave, Return, Accept, Quality, Scale, Cap, Sync, Audio, Sky, Metrics, Defaults,
+        Resume, SaveRun, Options, Guide, Leave, Return, Accept, Quality, Scale, Cap, Sync, Audio, Sky, Metrics, Defaults,
         Link, FlipX, FlipY, AimX, AimY, Tracking, Master, Score, Effects, Movie
     };
     static constexpr float TrackStart=321.f,TrackEnd=547.f,NumberStart=570.f;
@@ -485,6 +488,7 @@ struct FArenaPauseProbe {
 #include "PrivateCheck.inl"
 #endif
 #include "ArenaTake.inl"
+#include "RunJournal.inl"
 struct FArenaRuntime
 {
     FArenaTake Dailies;
@@ -643,6 +647,9 @@ struct FArenaRuntime
     Folio::Link Hover=Folio::Link::NoneHere;
     static constexpr Folio::Area TitleSettings{258,699,152,46};
     bool OverSettings=false;
+    Folio::StartBook StartMenu;
+    bool PlayFilm=false,OpenRoom=false,CanContinue=false;
+    FString SaveLabel;
     Folio::Page Menu() const {
         using Page=Folio::Page;
         const bool Busy=Story.active()||((Arrival.active()||Curtain.active()||Boss.active())&&!Paused)||Verify||Reel||InputTest||TeamTest;
@@ -806,7 +813,8 @@ struct FArenaRuntime
 #include "SurfaceCheck.inl"
 #include "PoleCheck.inl"
 #include "StandCheck.inl"
-    bool Verify=TestTrips||PoleCheck||SurfaceCheck||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
+#include "SectionCheck.inl"
+    bool Verify=SectionTest||TestTrips||PoleCheck||SurfaceCheck||FractureCheck||StandCheck||ShopTest||RingTest||Chapters||Cards||Technical||Tour||Injury||ImpactCheck||ShieldCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaVerify"));
     int InjuryKeys(){
         using namespace Sand;
         Title=false;
@@ -1262,6 +1270,7 @@ struct FArenaRuntime
         switch(Panel.Focus){
         case Task::Defaults:return;
         case Task::Resume: Resume();return;
+        case Task::SaveRun: SaveProgress(true);return;
         case Task::Options: Panel.Settings=true;return;
         case Task::Guide: Help=true;return;
         case Task::Leave: Confirm=true;return;
@@ -1273,7 +1282,7 @@ struct FArenaRuntime
             Store.Close();
             Visit={};ReturnFade=Entrance=Slow=Intro=0;
             Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};
-            Duel.restart();Director.Fresh=true;Transition=true;Title=true;
+            Duel.restart();Director.Fresh=true;Transition=true;Title=true;StartMenu.flip(false);
             Resume();return;
         case Task::Quality:
             Graphics.Preset=(Graphics.Preset+Step+4)%4;
@@ -1482,6 +1491,13 @@ struct FArenaRuntime
             FPlatformMisc::RequestExitWithStatus(false,Saved&&!Probe.Failures?0:5);
         }
     }
+#include "RunResume.inl"
+#if !UE_BUILD_SHIPPING
+#include "RunCheck.inl"
+    bool LostFocus()const{return !JournalPass&&!FApp::HasFocus();}
+#else
+    bool LostFocus()const{return !FApp::HasFocus();}
+#endif
     void Play(APlayerController* PC,float Dt){
 #if !UE_BUILD_SHIPPING
         if(TrialReview){++TrialFrame;TrialShow();}
@@ -1552,6 +1568,7 @@ struct FArenaRuntime
             if(PC->GetMousePosition(Mx,My)){
                 Hover=Folio::hit(Page,Mx,My,ViewW,ViewH);
                 const float Scale=FMath::Min(ViewW/1440.f,ViewH/810.f);
+                if(Page==Folio::Page::Front&&Hover!=Link::Exit)Hover=Link::NoneHere;
                 if(Page==Folio::Page::Front&&Scale>0)
                     OverSettings=TitleSettings.contains((Mx-(ViewW-1440*Scale)*.5f)/Scale,(My-(ViewH-810*Scale)*.5f)/Scale);
             }
@@ -1569,8 +1586,44 @@ struct FArenaRuntime
             }
         };
         int Keys=Dailies.Active()?0:ReadButtons(PC);
-        Practice.Hover=Title&&!Paused&&!Confirm&&!Help&&Lounge.Point(FTrainingSession::Button);
-        bool Learn=Press(EKeys::Five)||(Practice.Hover&&Press(EKeys::LeftMouseButton));
+        // Handle the two title pages before the legacy keyboard-only verification route.
+        using Start=Folio::StartBook;
+        const bool UserTitle=Title&&!Paused&&!Confirm&&!Help&&!Verify&&!InputTest&&!TeamTest&&
+            !Reel&&!Meter.Run&&Probe.Frame<0&&!Dailies.Active()&&!Practice.Reviewing;
+        bool Learn=Press(EKeys::Five);
+        if(UserTitle){
+            StartMenu.point(Lounge.MouseX,Lounge.MouseY,CanContinue);
+            if(Press(EKeys::Down)||Press(EKeys::Up)||Press(EKeys::Right)||Press(EKeys::Left))
+                StartMenu.move(Press(EKeys::Down)||Press(EKeys::Right)?1:-1,CanContinue);
+            auto Chosen=StartMenu.action(PC->WasInputKeyJustPressed(EKeys::LeftMouseButton),PC->WasInputKeyJustPressed(EKeys::Enter),CanContinue);
+            if((StartMenu.open||StartMenu.loading)&&(PC->WasInputKeyJustPressed(EKeys::Escape)||Press(EKeys::BackSpace)))Chosen=Start::Back;
+            if(Press(EKeys::One)&&StartMenu.open)Chosen=Start::Story;
+            if(Press(EKeys::Two))Chosen=Start::Infinite;
+            if(Press(EKeys::Three))Chosen=Start::Classic;
+            if(Chosen!=Start::Nothing)BlockedButtons=Keys;
+            if(Chosen==Start::NewRun||Chosen==Start::Back){StartMenu.flip(Chosen==Start::NewRun);return;}
+            if(Chosen==Start::ContinueSave&&CanContinue){
+                if(Journal.Has(0)&&Journal.Has(1)){
+                    StartMenu.flip(false);StartMenu.loading=true;StartMenu.selected=Journal.Latest();
+                }else RestoreRun(Journal.Latest(),Keys);
+                return;
+            }
+            if(Chosen==Start::Manual||Chosen==Start::Automatic){
+                RestoreRun(Chosen==Start::Manual?0:1,Keys);return;
+            }
+            if(Chosen==Start::Multiplayer){OpenRoom=true;return;}
+            if(Chosen==Start::Training)Learn=true;
+            if(Chosen==Start::Story){
+                Duel.selectSeries(Sand::Series::Story);
+                Practice.Start(*this,Keys,true);
+                return;
+            }
+            if(Chosen==Start::Infinite||Chosen==Start::Classic){
+                Duel.selectSeries(Chosen==Start::Infinite?Sand::Series::Infinite:Sand::Series::Classic);
+                StartMenu.flip(false);EnterDuel(Keys);
+                return;
+            }
+        }
         bool EndPractice=Practice.Course.active&&(Press(EKeys::Escape)||Press(EKeys::P)||
             ((Practice.Complete()||Practice.Course.atRack())&&Press(EKeys::Enter)));
 #if !UE_BUILD_SHIPPING
@@ -1578,13 +1631,19 @@ struct FArenaRuntime
             EndPractice=Practice.TestExit(Duel);Learn=Practice.Frame==20;
         }
 #endif
-        if(EndPractice){Practice.End(*this,Keys);return;}
+        const bool ToFilm=Practice.BeforeStory&&(Press(EKeys::SpaceBar)||(Practice.Complete()&&Press(EKeys::Enter)));
+        if(EndPractice||ToFilm){
+            Practice.End(*this,Keys);
+            if(ToFilm){StartMenu.flip(false);PlayFilm=true;}
+            return;
+        }
         if(Title&&!Paused&&!Confirm&&!Help&&Learn&&!Verify&&!InputTest&&!TeamTest&&!Reel&&!Meter.Run&&Probe.Frame<0){
             Practice.Start(*this,Keys);return;
         }
         int32 OutputW=0,OutputH=0;
         PC->GetViewportSize(OutputW,OutputH);
         const bool Quick=!Meter.Run&&!Panel.Edit.active&&!Panel.Dragging;
+        if(!Title&&Quick&&Press(EKeys::F9)&&LocalSession()&&!Practice.Course.active){SaveProgress(true);return;}
         const bool NextMode=Press(EKeys::F5)&&Quick;
         if(NextMode)Graphics.Select(1);
         if(!Video.Set||NextMode||Graphics.Size!=FIntPoint(OutputW,OutputH)){
@@ -1610,19 +1669,19 @@ struct FArenaRuntime
             if(!Paused&&!Arrival.active()&&!Story.active()){
                 const auto Start=Outcome.take(Duel);
                 if(Start.started())ShowEpilogue=Start.grandmother||Start.phase==Sand::Champion;
-                if(ShowEpilogue&&!Closing.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::Enter)))ShowEpilogue=false;
+                if(ShowEpilogue&&!Closing.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::SpaceBar)))ShowEpilogue=false;
                 if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
             }
             if((Curtain.active()||Boss.active())&&!Paused){
                 BlockedButtons=Keys;Duel.clearAudioEvents();
                 if(Press(EKeys::M))SoundToggle();
-                if(Press(EKeys::Escape)||Press(EKeys::P)||(!NoonCheck&&!Dailies.Active()&&!FApp::HasFocus())){
+                if(Press(EKeys::Escape)||Press(EKeys::P)||(!NoonCheck&&!Dailies.Active()&&LostFocus())){
                     Paused=true;return;
                 }
                 Clock+=Dt;
-                const bool Skip=Press(EKeys::Enter);
+                const bool Skip=Press(EKeys::SpaceBar);
                 if(Curtain.active()){
-                    Curtain.advance(Duel,Dt,Skip||PC->IsInputKeyDown(EKeys::Enter),false);
+                    Curtain.advance(Duel,Dt,Skip||PC->IsInputKeyDown(EKeys::SpaceBar),false);
                     if(!Curtain.active()){Ending.Close();Director.Fresh=true;Duel.prev=Keys;}
                 }else{
                     Boss.advance(Dt,Skip);
@@ -1639,10 +1698,10 @@ struct FArenaRuntime
             if(Press(EKeys::P)||Press(EKeys::Escape))Paused=!Paused;
             // The offscreen shop check has no focused window during the
             // morning walk back to the gate. Interactive play still pauses.
-            if(!ShopTest&&!TeamTest&&!NoonCheck&&Probe.Frame<0&&!Dailies.Active()&&!FApp::HasFocus())Paused=true;
+            if(!ShopTest&&!TeamTest&&!NoonCheck&&Probe.Frame<0&&!Dailies.Active()&&LostFocus())Paused=true;
             if(Paused)return;
             Clock+=Dt;
-            Arrival.advance(Duel,FMath::Clamp(Dt,0.f,.12f),Press(EKeys::Enter));
+            Arrival.advance(Duel,FMath::Clamp(Dt,0.f,.12f),Press(EKeys::SpaceBar));
             if(Arrival.horn)Mixer.bed.signal();
             if(Arrival.seal&&Mixer.ready)Mixer.play(31,1,.26f,0,.80f);
             if(!Arrival.active()){
@@ -1657,7 +1716,7 @@ struct FArenaRuntime
         Keys&=~BlockedButtons;
         if(!Verify && !Reel && !Meter.Run){
             bool ClosingMenu=Title||Paused;
-            if(Title&&!Confirm&&!Help&&!InputTest){
+            if(Title&&!Confirm&&!Help&&!InputTest&&!UserTitle){
                 if(Press(EKeys::Down)||Press(EKeys::Up)){
                     using Type=Sand::Series;
                     const Type Order[]={Type::Story,Type::Infinite,Type::Classic};
@@ -1682,8 +1741,8 @@ struct FArenaRuntime
                 else if(Title)Confirm=true;
                 else Paused=!Paused;
             }
-            if(!Title&&!InputTest&&!TeamTest&&Probe.Frame<0&&!NoonCheck&&!Dailies.Active()&&!FApp::HasFocus()&&!Practice.Course.active&&!TrialReview)Paused=true;
-            if(Practice.Course.active&&!Practice.Reviewing&&!FApp::HasFocus()){
+            if(!Title&&!InputTest&&!TeamTest&&Probe.Frame<0&&!NoonCheck&&!Dailies.Active()&&LostFocus()&&!Practice.Course.active&&!TrialReview)Paused=true;
+            if(Practice.Course.active&&!Practice.Reviewing&&LostFocus()){
                 Duel.clearAudioEvents();Blade.cancel();BlockedButtons=Keys;return;
             }
             if(Title||Paused){
@@ -1693,7 +1752,7 @@ struct FArenaRuntime
                     if(Confirm){
                         if(Title){PC->ConsoleCommand(TEXT("quit"));return;}
                         Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};
-                        Duel.restart();Title=true;Paused=Confirm=false;
+                        Duel.restart();Title=true;Paused=Confirm=false;StartMenu.flip(false);
                     }else if(Help)Help=false;
                     else{
                         if(Title)EnterDuel(Keys);
@@ -1702,12 +1761,12 @@ struct FArenaRuntime
                 }
             }
             if(!Paused&&!Title&&!ClosingMenu){
-                if(Press(EKeys::Enter)){Keys|=Sand::ContinueRun; Entrance=0;}
+                if(Press(EKeys::Enter))Keys|=Sand::ContinueRun;
                 if(Click==Link::Again)Keys|=Sand::Restart;
             }
         }
 #if !UE_BUILD_SHIPPING
-        if(Verify){Dt=1.f/60;Keys=TestTrips?TripKeys():PoleCheck?PoleKeys():SurfaceCheck?SurfaceKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
+        if(Verify){Dt=1.f/60;Keys=SectionTest?SectionKeys():TestTrips?TripKeys():PoleCheck?PoleKeys():SurfaceCheck?SurfaceKeys():FractureCheck?FractureKeys():StandCheck?StandKeys():ShopTest?ShopKeys():RingTest?RingKeys():Chapters?ChapterKeys():ShieldCheck?ShieldKeys():ImpactCheck?ImpactKeys():Cards?CardKeys():Technical?TrialKeys():Tour?TourKeys():Injury?InjuryKeys():TestInput();}
         if(Reel)Keys=ReelKeys();
 #endif
         if(Meter.Run)Keys=Meter.Input(Duel);
@@ -1717,7 +1776,9 @@ struct FArenaRuntime
         Clock+=Dt;
         if(Title){Blade.cancel();Duel.time+=Dt;return;}
         if(Entrance>0){
-            if(Keys)Entrance=0;
+            if(Press(EKeys::SpaceBar)){
+                Entrance=0;BlockedButtons|=Keys;return;
+            }
             else{
                 Entrance=FMath::Max(0.f,Entrance-Dt);
                 return;
@@ -1761,13 +1822,14 @@ struct FArenaRuntime
         const bool Selecting=Blade.input(Duel,Keys,Dt,MouseX*GestureScale,MouseY*GestureScale,LiveBlade);
         if(!Verify && !Reel&&!Meter.Run&&Duel.phase==Sand::Fight){
             if(Selecting||FMath::Abs(MouseX)+FMath::Abs(MouseY)>.1f)Director.Manual=.17f;
-            if(!Selecting){
-                const float Yaw=Sand::lookTurn(Look.yaw);
+            const float LookShare=Sand::chargeLook(Selecting,Duel.a.held||bool(Keys&(Sand::Light|Sand::Heavy)));
+            if(LookShare>0){
+                const float Yaw=Sand::lookTurn(Look.yaw*LookShare);
 #if !UE_BUILD_SHIPPING
                 if(ViewTest&&(CheckFrame==94||CheckFrame==128||CheckFrame==155))
                     UE_LOG(LogTemp,Display,TEXT("ARENA_TURN frame=%d raw=%.6f turn=%.6f pitch=%.6f"),CheckFrame,Look.yaw,Yaw,Look.pitch);
 #endif
-                Duel.rotateView(Yaw,Look.pitch);
+                Duel.rotateView(Yaw,Look.pitch*LookShare);
             }
         }
         const int Before=Duel.phase;
@@ -1777,8 +1839,8 @@ struct FArenaRuntime
         // Only headless simulation fixtures can submit a selection directly.
         // All physical input, including held attacks from the killing blow,
         // goes through the same approach, dialogue and delivery sequence.
-        if(Closing.playing(Duel)){
-            if(Keys&Sand::ContinueRun)Closing.skip(Duel);
+        if(Closing.playing(Duel)&&!InArmory()){
+            if(Press(EKeys::SpaceBar))Closing.skip(Duel);
             // A skip can only close the shot, never continue the campaign,
             // purchase an item or dismiss the following story scene.
             BlockedButtons|=PressedHere;
@@ -1809,8 +1871,22 @@ struct FArenaRuntime
                 }
 #endif
                 if(Choice>=0&&Duel.chooseTrial(Choice))BlockedButtons|=PressedHere;
-            }else if(InArmory())Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel);
-            else if(!Verify&&Duel.wait>.55f&&(Keys&Sand::ContinueRun)){
+            }else if(InArmory()){
+                using Market=Sand::Shop::Market;
+                int Command=Market::NoHit;
+                Visit.hover=Market::NoHit;
+                if(Visit.shopping()&&!Verify&&!Dailies.Active()){
+                    int32 W=0,H=0;float X=0,Y=0;
+                    PC->GetViewportSize(W,H);
+                    if(Visit.detail()<.1f&&PC->GetMousePosition(X,Y))
+                        Visit.hover=Market::pointer(Visit.display,X,Y,W,H);
+                    if(Press(EKeys::LeftMouseButton)&&!(BlockedButtons&Sand::Light))Command=Visit.hover;
+                    if(Press(EKeys::Tab))Command=Market::FirstTab+(Market::page(Visit.display)+1)%3;
+                    Keys&=~Sand::Light;
+                }
+                Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel,Command);
+            }
+            else if(!Verify&&Duel.wait>.55f&&Press(EKeys::SpaceBar)){
                 Duel.wait=FMath::Max(Duel.wait,VictorySpan()-.28f);
                 BlockedButtons|=PressedHere;
             }
@@ -1849,9 +1925,14 @@ struct FArenaRuntime
                     FString::Printf(TEXT("Direction%03d.png"),N),false,false);
             };
             if(N==39&&(Duel.a.target!=Sand::Chest||FMath::Abs(Duel.yaw)>.001f))++DirectionFailures;
+            // Verify view motion before release, not just the final angle:
+            // pitch in third person, then yaw across centre in first person.
+            if(N==65&&(!Duel.a.held||FMath::Abs(Duel.elevation)<.001f))++DirectionFailures;
+            if(N==139&&(!Duel.a.held||Duel.yaw<=.001f))++DirectionFailures;
+            if(N==147&&(!Duel.a.held||Duel.yaw>=-.001f))++DirectionFailures;
             if(N==54)Expect(L::FromRight,false);
             if(N==65||N==79)Expect(L::High,false);
-            if(N==90&&(FMath::Abs(Duel.yaw)>.001f||FMath::Abs(Duel.elevation)>.001f))++DirectionFailures;
+            if(N==90&&(FMath::Abs(Duel.yaw)>.001f||FMath::Abs(Duel.elevation)<.001f))++DirectionFailures;
             if(N==139)Expect(L::FromLeft,true);
             if(N==147||N==161)Expect(L::FromRight,true);
             if(N==230||N==245)Expect(L::ChopRight,true);
@@ -1995,7 +2076,8 @@ struct FArenaRuntime
             MixVoices(nullptr,Step120?400:Verify||InputTest?800:FMath::RoundToInt(FrameStep*48000));
             return;
         }
-        while(Wave->GetAvailableAudioByteCount()<Sand::ArenaMix::QueueBytes){
+        const int32 Target=Mixer.targetBytes(float(FApp::GetDeltaTime()),Wave->GetAvailableAudioByteCount());
+        while(Wave->GetAvailableAudioByteCount()<Target){
             int16 Samples[1024];
             Mixer.render(Samples,512,Duel.cheer,Title,Duel.phase,Paused,Muted);
             MixVoices(Samples,512);
@@ -2054,6 +2136,10 @@ void AArenaHUD::BeginPlay()
     Runtime->Duel.extendedStory=!Runtime->Verify&&!Runtime->Reel&&!Runtime->InputTest&&!Runtime->TeamTest&&
         !Runtime->Meter.Run&&Runtime->Probe.Frame<0;
     Runtime->Duel.restart();
+#if !UE_BUILD_SHIPPING
+    Runtime->ConfigureJournalTest();
+#endif
+    if(Runtime->LocalSession()){Runtime->Journal.Scan();Runtime->ShowRecords();}
     if(Runtime->Meter.Run||Runtime->Probe.Frame>=0){
         Runtime->Title=false;
         Runtime->Meter.Reset(Runtime->Duel);
@@ -2238,15 +2324,8 @@ bool AArenaHUD::TickPrologue(float DeltaSeconds)
     const auto Press=[this](FKey Key){return PlayerOwner->WasInputKeyJustPressed(Key);};
     if(!Book.active()){
         if(!R.Title||R.Paused||Automated)return false;
-        int32 ScreenW=0,ScreenH=0;
-        float MouseX=0,MouseY=0;
-        PlayerOwner->GetViewportSize(ScreenW,ScreenH);
-        const bool OnButton=!R.Help&&!R.Confirm&&PlayerOwner->GetMousePosition(MouseX,MouseY)
-            &&StoryFlow::hit(MouseX,MouseY,ScreenW,ScreenH);
-        const bool ClickStory=OnButton&&Press(EKeys::LeftMouseButton);
-        if(ClickStory&&R.Duel.series!=Sand::Series::Story)R.Duel.selectSeries(Sand::Series::Story);
-        if(R.Duel.series!=Sand::Series::Story||Press(EKeys::Two)||Press(EKeys::Three))return false;
-        bool Chosen=Press(EKeys::Enter)||ClickStory;
+        bool Chosen=R.PlayFilm;
+        R.PlayFilm=false;
 #if !UE_BUILD_SHIPPING
         if(R.TeamTest)Chosen=++R.LobbyFrames>=18;
 #endif
@@ -2258,7 +2337,7 @@ bool AArenaHUD::TickPrologue(float DeltaSeconds)
     if(Press(EKeys::M))R.SoundToggle();
     if(StoryPlayer&&StoryPlayer->HasError())Book.failed=true;
     const double Position=StoryPlayer?StoryPlayer->GetTime().GetTotalSeconds():0.;
-    bool Skip=Press(EKeys::Enter)||Press(EKeys::Escape);
+    bool Skip=Press(EKeys::SpaceBar);
 #if !UE_BUILD_SHIPPING
     if(R.TeamTest){
         R.Decoded=FMath::Max(R.Decoded,Position);
@@ -2326,6 +2405,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Step120)DeltaSeconds=1.f/120;
 #if !UE_BUILD_SHIPPING
     if(Runtime->Practice.Reviewing)DeltaSeconds=1.f/60;
+    if(Runtime->JournalPass){
+        DeltaSeconds=1.f/30;
+        Runtime->CheckJournal(PlayerOwner);
+    }
 #endif
     if(Runtime->Dailies.Active()){
         DeltaSeconds=1.f/Runtime->Dailies.Rate;
@@ -2335,6 +2418,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->Dailies.Active()||!TickPrivateRoom(*Runtime,PlayerOwner,GetWorld(),DeltaSeconds)){
         if(!Runtime->Dailies.Active()&&TickPrologue(DeltaSeconds))return;
         if(!Runtime->Story.active())Runtime->Play(PlayerOwner,DeltaSeconds);
+        Runtime->SaveProgress(false);
     }
 #if !UE_BUILD_SHIPPING
     if(Runtime->RoomTest.Enabled()&&!FApp::CanEverRender())return;
@@ -2347,7 +2431,8 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(!OutOfField)Runtime->GearScene=Game.boutId;
     Runtime->Graphics.Count(!Runtime->Paused&&!Runtime->Title&&!Runtime->Arrival.active());
     const bool MouseMenu=Runtime->Lounge.Active()?Runtime->Lounge.WantsCursor():
-        Runtime->ChoosingTrial()||Runtime->Menu()!=Folio::Page::Outside;
+        Runtime->ChoosingTrial()||Runtime->Menu()!=Folio::Page::Outside||
+        (Runtime->InArmory()&&Runtime->Visit.shopping()&&!Runtime->Verify&&Runtime->Visit.detail()<.1f);
     if(MouseMenu!=bool(PlayerOwner->bShowMouseCursor))TitleCursor(MouseMenu);
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
@@ -2630,6 +2715,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         !Runtime->Reel&&!Runtime->TeamTest&&!Runtime->Meter.Run;
     Runtime->Cadence.step(Game,Dt,Runtime->Director.Mode,LiveImpact,
         Runtime->Blade.shift(Game),Hero.Pose,Rival.Pose,Runtime->Impacts.panels);
+    const float Punch=Runtime->Cadence.accent.advance(float(FApp::GetDeltaTime()));
+    if(Punch<1.f&&!PrivateCast&&!Runtime->Dailies.Active()&&!Runtime->Verify&&!Runtime->InputTest&&
+       !Runtime->Practice.Reviewing&&!Runtime->Meter.Run&&Game.phase==Sand::Fight)
+        UGameplayStatics::SetGlobalTimeDilation(GetWorld(),Punch);
     if(!PrivateCast&&!Game.trainingPell){
         Runtime->EdgeA.Check(Game,Hero,Rival,Game.a,Game.b,Dt);
         Runtime->EdgeB.Check(Game,Rival,Hero,Game.b,Game.a,Dt);
@@ -2800,12 +2889,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // ballistic droplets must be appended afterwards and uploaded together.
     int Joined=0,Loose=0;
     auto AppendCut=[&](FVector At,FVector Out,FVector Along,int Zone,float Seconds,bool Ankle,bool Detached,
-            FPerformer::FSource* Piece=nullptr){
+            FPerformer::FSource* Piece=nullptr,float Width=0){
         if(Piece&&Piece->Paint(Zone,Geometry->GetMaterial(0),Runtime->LoosePatch,*Runtime)){
             ++Loose;return;
         }
         if(Sand::WoundSurface::append(Runtime->Characters,Meters(At),Meters(Out).unit(),Meters(Along).unit(),
-            Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached,true)){
+            Zone,Seconds,Ankle,Sand::WoundSurface::radius(Zone,Ankle),Detached,true,Width)){
             if(Detached)++Loose;else ++Joined;
         }
     };
@@ -2989,9 +3078,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Post.DepthOfFieldFstop=Runtime->LastView.take==1?5.6f:3.8f;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }else if(!Game.playerView&&Game.phase!=Sand::Fight){
-        auto& Down=Hero.Fallen?Hero:Rival;
-        FVector Center=WorldPoint(Hero.Fallen?Game.a.p:Game.b.p);
-        FVector Direction=WorldPoint(Hero.Fallen?Game.a.push:Game.b.push).GetSafeNormal();
+        const bool PlayerDown=Game.a.hp<=0;
+        auto& Down=PlayerDown?Hero:Rival;
+        FVector Center=WorldPoint(PlayerDown?Game.a.p:Game.b.p);
+        FVector Direction=WorldPoint(PlayerDown?Game.a.push:Game.b.push).GetSafeNormal();
         if(Direction.IsNearlyZero())Direction=FVector::ForwardVector;
         float U=Sand::cap(Game.wait/.96f),T=U*U*(3-2*U);
         Eye=Center+(FVector::UpVector^Direction)*(305-40*T)+Direction*(97-154*T)+FVector(0,0,104-41*T);
@@ -3014,6 +3104,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const FVector ContactOffset=WorldPoint(Runtime->Cadence.place(Game,
             FFallingWeapon::Point(Eye),FFallingWeapon::Point(Aim),Runtime->Blade.cursor.capture,ImpactSweep));
         Eye+=ContactOffset;Aim+=ContactOffset;
+        Lens-=Runtime->Cadence.accent.fov();
         ViewCamera->GateOffset=Runtime->Director.GateOffset;
         Post.DepthOfFieldFocalDistance=800.f;Post.DepthOfFieldFstop=16.f;
 #if !UE_BUILD_SHIPPING
@@ -3072,6 +3163,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Post.DepthOfFieldFstop=11;Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }
     if(Runtime->ImpactCheck)Runtime->ImpactView(Eye,Aim,Lens,Post);
+    if(Runtime->SectionTest){
+        ViewCamera->GateOffset=FVector2D::ZeroVector;
+        Runtime->SectionView(Eye,Aim,Lens,Post);
+    }
     if(Runtime->StandCheck){
         Runtime->StandView(Eye,Aim,Lens,Post);
         Runtime->StandObserve(Runtime->KingSpeaking(),Runtime->CrowdStones.Rendered);
@@ -3207,6 +3302,12 @@ void AArenaHUD::DrawHUD()
     auto Line=[&](float A,float B,float U,float V,C Color,float Size=1.5f){
         DrawLine(X0+A*S,Y0+B*S,X0+U*S,Y0+V*S,Color,Size*S);
     };
+    ON_SCOPE_EXIT{
+        if(R.Journal.Until>FPlatformTime::Seconds()&&!R.Lounge.Active()){
+            Box(970,99,428,51,C(.03f,.021f,.016f,.86f));
+            Text(R.Journal.Toast,1184,125,17,Paper,true,true,410);
+        }
+    };
 #include "ArenaCanvasTools.inl"
 #include "PrivateCanvas.inl"
 #include "TrainingCanvas.inl"
@@ -3218,7 +3319,7 @@ void AArenaHUD::DrawHUD()
             DrawTexture(StoryTexture,X0,Y0,1440*S,810*S,0,0,1,1,C::White,BLEND_Opaque);
         }
         if(R.Story.position>.5&&R.Story.position<4.5)
-            Text(TEXT("ENTER   건너뛰기"),1322,774,13,Paper);
+            Text(TEXT("SPACE   건너뛰기"),1322,774,13,Paper);
         DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
         return;
     }
@@ -3292,7 +3393,7 @@ void AArenaHUD::DrawHUD()
             Text(Other?Sand::BossEntrance::school(G.b.school):TEXT("훈련생"),X,557,17,Paper);
         }
         if(Time<3.5f||ShotId==Shot::Prepare)
-            Text(TEXT("ENTER   결투로 건너뛰기"),1262,771,13,Paper);
+            Text(TEXT("SPACE   결투로 건너뛰기"),1262,771,13,Paper);
         DrawRect(C(0,0,0,R.Arrival.blackout()),0,0,W,H);
         return;
     }
@@ -3300,7 +3401,7 @@ void AArenaHUD::DrawHUD()
         if(!SpokenLine.IsEmpty()&&!R.Curtain.subtitle())Say(Speaker,SpokenLine,682);
         R.Ending.Caption(R.Curtain,[&](float Alpha){DrawRect(C(0,0,0,Alpha),0,0,W,H);},
             [&](const wchar_t* LineText){Text(FString(LineText),720,684,22,Paper);});
-        Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
+        Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
         return;
     }
     if(!R.Paused&&R.Boss.active()){
@@ -3315,7 +3416,7 @@ void AArenaHUD::DrawHUD()
             for(int D:{-1,1})Line(720+D*6,689,720+D*T*113,689,C(.74f,.438f,.174f,T),1.2f);
         }
         if(!SpokenLine.IsEmpty())Say(FString(),SpokenLine,735);
-        Text(TEXT("ENTER   건너뛰기"),1270,756,14,Paper);
+        Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
         return;
     }
     // The wait threshold may be crossed on the last substep. Hold black for
@@ -3377,7 +3478,7 @@ void AArenaHUD::DrawHUD()
                 Text(FString::Printf(TEXT("%d-%d    %s    ·    %s    /    %s"),Card.stage,Card.bout,
                     Ranks[G.style()],Titles[G.style()],Event),720,754,17,Paper);
             }else Text(FString::Printf(TEXT("%s    %02d     /     %s"),Infinite?TEXT("무한 도전"):TEXT("결 투"),G.level,*RivalTitle),720,754,17,Paper);
-            Text(TEXT("ENTER    건너뛰기"),1290,756,12,Ash);
+            Text(TEXT("SPACE    건너뛰기"),1290,756,12,Ash);
         }
         return;
     }

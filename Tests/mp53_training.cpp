@@ -150,7 +150,7 @@ void rack(int hz,bool first){
     assert(t.step==T::Walk&&!g.trainingRack);
     for(int number:{One,Two,Three}){
         int item=number==One?Armorer::Sword:number==Two?Armorer::Mace:Armorer::Spear;
-        for(int shape:{0,1,2,0}){
+        for(int shape:{0,1,2,3,0}){
             const auto previous=g.boutId;
             s.frame(number|Light);
             assert(g.boutId!=previous&&t.atRack()&&g.trainingPell&&g.trainingRack);

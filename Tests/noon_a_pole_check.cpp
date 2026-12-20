@@ -10,7 +10,6 @@
 using namespace Sand;
 namespace {
 using S=FPoleScenario;
-constexpr V Side{0,1,0};
 void run(School kit,int profile){
     Game g;DirectionLive input;S trial;
     for(auto mode:{S::Dry,S::Miss,S::Lift,S::Reset}){
@@ -36,7 +35,11 @@ void run(School kit,int profile){
             s.motion=motion;s.remaining=g.a.swing;s.weapon=g.a.gear.weaponId;
             s.mesh=11;s.source=1;s.target=2;s.bout=g.boutId;s.swing=g.a.swingSerial;s.kit=kit;
             const auto aim=motion.axis;
-            s.grip={g.a.p+Up*1.38f,Side,cross(aim,Side),aim};
+            // Third-person diagonal travel now turns the fighter, so the
+            // socket basis has to turn with the grip as it does in engine.
+            const V side=cross(Up,aim).unit();
+            s.grip={g.a.p+Up*1.38f,side,cross(aim,side),aim};
+            assert(s.grip.valid());
             FallingBlade::Frame shape;FallingBlade::weapon(shape,kit,false);
             const V tip=PoleHook::world(s.grip,shape.blade.b);
             if(staged){

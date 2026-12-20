@@ -430,9 +430,19 @@ struct FFallingWeapon {
                 Sample.remaining,G.distance(),From.x,From.y,From.z,To.x,To.y,To.z);
         }
 #endif
-        return Live.sample(Action,Tick,Sample,Dt,Hit);
+        if(!Live.sample(Action,Tick,Sample,Dt,Hit))return false;
+        ToBindPose(Other,Hit.touch);
+        return true;
     }
 
+    static void ToBindPose(const FPerformer& Target,Sand::Contact& Hit){
+        auto* Skin=Target.Skin;
+        if(!Skin||Hit.shield||Hit.bone<1||Hit.bone>18||Hit.bone>=Skin->GetNumBones())return;
+        const auto Current=Skin->GetSocketTransform(Skin->GetBoneName(Hit.bone));
+        const FTransform Rest(Skin->GetSkeletalMeshAsset()->GetComposedRefPoseMatrix(Hit.bone));
+        const auto Local=Current.InverseTransformVectorNoScale(WorldPoint(Hit.plane));
+        Hit.plane=Point(Rest.TransformVectorNoScale(Local)).unit();
+    }
     void Check(Sand::Game& G,FPerformer& Cast,FPerformer& Other,
                Sand::Fighter& Owner,Sand::Fighter& Victim,float Dt){
         const auto& Body=Owner.trauma;
@@ -452,7 +462,9 @@ struct FFallingWeapon {
         Frame.sequence=Body.sequence;Frame.time=Body.fallTime;
         Collect(Frame,Cast,Other,Owner,Victim,G.fallGuard(Victim));
         Sand::Contact Touch;
-        if(Sweep.sample(Frame,Dt,Touch)&&G.fallHit(Owner,Victim,Touch)){
+        if(!Sweep.sample(Frame,Dt,Touch))return;
+        ToBindPose(Other,Touch);
+        if(G.fallHit(Owner,Victim,Touch)){
             UE_LOG(LogTemp,Display,TEXT("EDGE_CONTACT owner=%d side=%d phase=%d speed=%.2f closing=%.2f lost=%d zone=%d bone=%d guard=%d time=%.4f"),
                 &Owner==&G.a?0:1,int(Touch.right),Body.sequence,Touch.velocity,Touch.closing,
                 int(!Sand::Game::fallPartPresent(Victim,Touch.zone,Touch.right,Touch.foot)),

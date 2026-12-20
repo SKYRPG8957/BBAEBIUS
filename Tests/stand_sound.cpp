@@ -147,6 +147,30 @@ static void clocks(const Bytes& bank){
     zero.mix(temp.data(),22000,false);
     assert(temp==tail);
 }
+static void continuous(const Bytes& bank){
+    SoundTrial f(bank),g(bank);
+    for(auto* test:{&f,&g}){test->s.ambience(true);test->tick();}
+    for(int n=0;n<320;++n){
+        if(n==175){f.tick(Space::Result);g.tick(Space::Result);}
+        auto stereo=f.read(2400);
+        auto a=g.read(1793),b=g.read(607);
+        a.insert(a.end(),b.begin(),b.end());
+        assert(stereo==a);
+        if(n>6)assert(energy(stereo,0)>1.e6&&energy(stereo,1)>1.e6);
+    }
+    f.tick(Space::Result,true);
+    assert(onset(f.read(1536))==-1);
+    f.tick(Space::Result);
+    assert(f.read(100)==g.read(100));
+    assert(onset(f.read(2048,true))==-1);
+    g.s.mix(nullptr,2048,false);
+    assert(f.read(256)==g.read(256));
+    f.tick(Space::Result,false,0);
+    assert(onset(f.read(2048))==-1);
+    f.tick(Space::Lodge);
+    assert(onset(f.read(12000))>=0);
+    assert(onset(f.read(4800))==-1);
+}
 static void transitions(const Bytes& bank){
     SoundTrial f(bank);
     f.trigger();
@@ -309,11 +333,13 @@ int main(int argc,char** argv){
     pan(bank);
     clocks(bank);
     transitions(bank);
+    continuous(bank);
     safety(bank);
     Replay{}.render(bank);
-    if(argc==4){
+    if(argc==4||argc==2){
         std::ifstream source(argv[1],std::ios::binary);
         const Bytes real{std::istreambuf_iterator<char>(source),{}};
-        Replay{}.render(real,argv[2],argv[3]);
+        continuous(real);
+        if(argc==4)Replay{}.render(real,argv[2],argv[3]);
     }else assert(argc==1);
 }

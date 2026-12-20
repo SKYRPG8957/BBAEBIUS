@@ -53,23 +53,20 @@ struct FRollingStones {
         }
         Scatter.seed=57163;
         using namespace Sand;
-        for(int I=0;I<448;++I){
-            float A=Scatter.roll()*Tau,R=Scatter.roll(),B=Scatter.roll();
-            V P=I<33?V{(2*R-1)*29,(B-.5f)*11,0}:
-                dir(A)*(I<142?8+R*29:29+sqrtf(R)*88);
-            float Size=.035f+.043f*Scatter.roll();
-            if(P.len()<2.5f)continue;
+        Harena::fragments([&](){return Scatter.roll();},true,[&](const Harena::Fragment& Site){
+            V P={Site.x*.01f,Site.y*.01f,0};
+            const float Size=Site.width*.005f;
             bool TooNear=false;
             for(auto& S:Field.stones)if((S.p-P).len()<Size+S.radius+.06f){TooNear=true;break;}
             for(int J=0;J<Floor.count&&!TooNear;++J){
                 V D=Poles[J]-P;D.z=0;
                 if(D.len()<Size+.12f)TooNear=true;
             }
-            if(TooNear)continue;
+            if(TooNear)return;
             V Normal;
             P.z=Floor.support(P,Normal,Size);
-            Place(P,Size,I%2,A);
-        }
+            Place(P,Size,Shapes.Num()%2,Site.angle);
+        });
         for(auto* Inst:Batch)Inst->RegisterComponent();
         UE_LOG(LogTemp,Display,TEXT("ARENA_GRAVEL loose=%d"),Shapes.Num());
     }
@@ -146,7 +143,7 @@ struct FRollingStones {
         for(auto& Grain:Spray)if(Grain.Age>0){
             Grain.P=Grain.P+Grain.V*Dt;
             Grain.V.z-=9.81f*Dt;Grain.Age-=Dt;
-            if(Grain.P.z<(Floor.onDeck(Grain.P)?DeckZ:0))Grain.Age=0;
+            if(Grain.P.z<(Floor.onDeck(Grain.P)?DeckZ:.01f*Floor.fixed->sand(Grain.P.x*100,Grain.P.y*100)))Grain.Age=0;
         }
         bool BatchUpdate[2]{};
         for(int I=0;I<Shapes.Num();++I){

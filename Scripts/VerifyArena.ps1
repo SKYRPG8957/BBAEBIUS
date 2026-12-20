@@ -19,6 +19,7 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     } else {
         $Options+=@('-ResX=1280','-ResY=720')
     }
+    if($Mode -in @('JournalWrite','JournalRead')){$Options+=("-ArenaJournalTest=$JournalId")}
     if($Mode -eq 'ArenaTeamTest'){$Options+='-ArenaFullBook'}
     $Started=Get-Date
     $Process=Start-Process -FilePath $App -ArgumentList $Options -WindowStyle Hidden -PassThru -Wait
@@ -67,6 +68,20 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
         if([regex]::Matches($Data,'SEPARATE bone=.* body=1').Count -ne 4){throw 'Loose body physics failed'}
     }
     $Required=@()
+    if($Mode -eq 'ArenaDirectionTest'){
+        foreach($N in 54,65,79,139,147,161,230,245,296,311,363,379){$Required+=('Direction{0:D3}.png' -f $N)}
+    }
+    if($Mode -eq 'JournalWrite'){
+        foreach($N in 'Title','Modes','Lesson','Saved','Pause'){$Required+="Tests/Journal$JournalId/$N.png"}
+    }
+    if($Mode -eq 'JournalRead'){
+        foreach($N in 'Continue','Slots','Resumed'){$Required+="Tests/Journal$JournalId/$N.png"}
+    }
+    if($Mode -eq 'ArenaSectionTest'){
+        if([regex]::Matches($Data,'ARENA_PLANE .+physics=1 count=1').Count -ne 6){throw 'Incomplete cut capture'}
+        if($Data -notmatch 'ARENA_COLLAPSE zone=0 duration=0\.342' -or $Data -notmatch 'ARENA_FALL_DONE case=5 fallen=1'){throw 'Blunt collapse skipped'}
+        foreach($N in 0..6){$Required+=('Section{0:D2}-40.png' -f $N)}
+    }
     if($Mode -eq 'ArenaSurvey'){
         if($Data -notmatch 'ARENA_BED vertices=135185 triangles=261120' -or $Data -notmatch 'ARENA_SURVEY_END tracks=1 sky=1 stamps=[1-9]'){
             throw 'Detailed sand mesh, material or on-screen footprints missing'
@@ -103,12 +118,12 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
         $Required=1..12 | ForEach-Object {'Entry{0:D2}.png' -f $_}
     }
     if($Mode -eq 'ArenaShopTest'){
-        foreach($Step in 'distance_guard','interact','browse','insufficient','paid','withdraw','door','second_bout','cancel','no_purchase','fresh_screenshots'){
+        foreach($Step in 'distance_guard','interact','browse','insufficient','paid','withdraw','door','second_bout','cancel','no_purchase','helm_shelf','fresh_screenshots'){
             if($Data -notmatch "SHOP_CHECK $Step pass=1"){throw "Missing armory step $Step"}
         }
         $Required=@(Get-ChildItem -LiteralPath (Join-Path $Save 'Armory') -Filter '*.png' -File |
             Where-Object {$_.LastWriteTime -ge $Started} | ForEach-Object {'Armory/'+$_.Name})
-        if($Required.Count -ne 13){throw 'Missing armory views'}
+        if($Required.Count -ne 14 -or $Required -notcontains 'Armory/12_Helms.png'){throw 'Missing armory views'}
     }
     if($Mode -eq 'ArenaRingTest'){
         $Files=[regex]::Matches($Data,'RING_SHOT case=([A-Za-z0-9_-]+) ')
@@ -138,8 +153,15 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     }
     Write-Output "$Mode passed"
 }
+# Only a scratch journal in the staged build, and a fresh process for reading it.
+$JournalId=Get-Random -Minimum 100000 -Maximum 99999999
+if(Test-Path -LiteralPath (Join-Path $Save "Tests/Journal$JournalId")){throw 'Journal fixture already exists'}
+Invoke-ArenaCheck 'JournalWrite' 'ARENA_JOURNAL pass=1 ok=1 .+film=1 gate=1 auto=1 manual=1 gold=173'
+Invoke-ArenaCheck 'JournalRead' 'ARENA_JOURNAL pass=2 ok=1 .+film=0 gate=0 auto=1 manual=1 gold=173'
 Invoke-ArenaCheck 'ArenaVerify' 'ARENA_VERIFY_END'
 Invoke-ArenaCheck 'ArenaViewTest' 'ARENA_VIEW_END'
+Invoke-ArenaCheck 'ArenaDirectionTest' 'ARENA_DIRECTION_END swings=5 hits=[1-5] failures=0'
+Invoke-ArenaCheck 'ArenaSectionTest' 'ARENA_SECTIONS_END cases=7 failures=0'
 Invoke-ArenaCheck 'ArenaInputTest' 'ARENA_INPUT_END title=0 paused=0'
 Invoke-ArenaCheck 'ArenaInjury' 'ARENA_INJURY_END hero=0 other=0'
 Invoke-ArenaCheck 'ArenaTour' 'ARENA_TOUR_END prone=1 crawl=1'
@@ -151,7 +173,7 @@ Invoke-ArenaCheck 'ArenaImpactCheck' 'ARENA_IMPACT_END gameplay_failures=0'
 Invoke-ArenaCheck 'ArenaShieldTest' 'ARENA_SHIELD_END failures=0'
 Invoke-ArenaCheck 'ArenaChapterTest' 'ARENA_CHAPTERS_END failures=0 shots=17'
 Invoke-ArenaCheck 'ArenaRingTest' 'ARENA_RING_END failures=0 shots=16'
-Invoke-ArenaCheck 'ArenaShopTest' 'ARENA_SHOP_END failures=0 shots=13 files=13'
+Invoke-ArenaCheck 'ArenaShopTest' 'ARENA_SHOP_END failures=0 shots=14 files=14'
 Invoke-ArenaCheck 'ArenaTeamTest' 'ARENA_TEAM_END failures=0'
 if($Record){
     Invoke-ArenaCheck 'ArenaReel' 'ARENA_CAPTURE_END'

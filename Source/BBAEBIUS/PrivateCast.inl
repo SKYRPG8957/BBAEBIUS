@@ -195,9 +195,10 @@ struct FPrivateCast {
         if(Preparing&&!G.a.swing&&(G.firstView||(Keys&Sand::Focus)))
             ReturnInput.draw(G,Mouse.strokeLine());
         if(Cursor.capture||FMath::Abs(X)+FMath::Abs(Y)>.1f)R.Director.Manual=.17f;
-        if(!Cursor.capture){
+        const float LookShare=Sand::chargeLook(Cursor.capture,Preparing);
+        if(LookShare>0){
             const float Turn=float(!!(Keys&Sand::TurnRight)-!!(Keys&Sand::TurnLeft));
-            G.rotateView(Sand::lookTurn(Look.yaw)+Turn*Dt*2.5f,Look.pitch);
+            G.rotateView(Sand::lookTurn(Look.yaw*LookShare)+Turn*Dt*2.5f,Look.pitch*LookShare);
             if(Cursor.recenter&&Other<Count)G.trackEnemy();
         }
         const auto Line=Recut?Sand::DirectionInput::opposite(G.a.cut):

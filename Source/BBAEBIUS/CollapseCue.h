@@ -1,0 +1,45 @@
+#pragma once
+#include "Duel.h"
+
+namespace Sand {
+// The outcome already belongs to Game. This is only the final transition
+// from a supported pose into the rigid bodies, evaluated on the game thread.
+struct CollapseCue {
+    float age=0,span=0;
+    float drop=0,stagger=0,side=0,bend=0,turn=0,head=0,brace=0,weight=0;
+    static float smooth(float v){const float t=cap(v);return t*t*(3-2*t);}
+    bool step(const Fighter& f,float dt,bool saddle){
+        if(f.hp>0){*this={};return false;}
+        if(!std::isfinite(dt)||dt<0)dt=0;
+        // A body already in the air or on its side has no foot support to
+        // fold against. Never stand it up for a second death animation.
+        if(saddle||f.headLost||f.mounted||f.ankle||f.bothLegsLost||f.legLost||
+           f.cuts[CutPlane::Waist].bone||f.posture.airborne()||f.evading()||
+           (f.launch&&f.launch==f.trauma.sequence&&f.trauma.descending()))return false;
+        // A lethal smash starts a knockdown on this very tick. Only bypass
+        // the transition when support was already lost before the strike.
+        if(!span&&f.trauma.low>.26f)return false;
+        const auto& hit=f.touch(f.touchSerial);
+        const int zone=hit.serial?hit.zone:f.lastZone;
+        const bool blow=hit.action==Smash||hit.action==Swing||hit.action==Bash;
+        if(!span)span=zone==Head?.258f:zone==Leg?.31f:blow?.342f:hit.serial&&hit.finalBlow?.438f:.54f;
+        age+=fminf(dt,.12f);
+        if(age>=span)return false;
+        const float t=age/span;
+        const auto impulse=(f.push.len()>.01f?f.push:f.face*(-1)).unit();
+        const float front=dot(impulse,f.face),right=dot(impulse,f.face.right());
+        const float lead=zone==Leg||zone==Arm?(hit.right?1.f:-1.f):(right<0?-1.f:1.f);
+        const float snap=smooth(t*4.5f)*(1-smooth((t-.23f)/.5f));
+        const float sink=smooth((t-.10f)/.90f);
+        weight=smooth(t*4.f);
+        drop=(zone==Leg?31.f:zone==Head?14.f:23.f)*sink;
+        stagger=front*(3.f*snap+(blow?13.f:8.f)*sink);
+        side=right*(3.f*snap+5.f*sink)+lead*(zone==Leg?5.f:2.f)*sink;
+        bend=front*(blow?.31f:.15f)*snap+(zone==Chest?.41f:.21f)*sink;
+        turn=lead*(zone==Arm?.32f:.16f)*(snap+sink);
+        head=(zone==Head?-.36f:-.14f)*snap+.36f*sink;
+        brace=zone==Chest&&!blow?smooth((t-.06f)/.57f):0;
+        return true;
+    }
+};
+} // namespace Sand

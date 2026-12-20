@@ -144,7 +144,7 @@ inline void wallPiece(Mesh& m,Mesh& pads,int id,int form=0){
     displayPiece(m,pads,id,form);
     if(!m.size)return;
     auto rotate=[id](V v){
-        return id==Armorer::Cuirass?V{v.y,-v.x,v.z}:V{-v.x,v.z,v.y};
+        return id==Armorer::Cuirass||id==Armorer::Helmet?V{v.y,-v.x,v.z}:V{-v.x,v.z,v.y};
     };
     V lo={10,10,10},hi={-10,-10,-10};
     for(int j=0;j<m.size;++j){
@@ -152,7 +152,7 @@ inline void wallPiece(Mesh& m,Mesh& pads,int id,int form=0){
         lo={fminf(lo.x,v.p.x),fminf(lo.y,v.p.y),fminf(lo.z,v.p.z)};
         hi={fmaxf(hi.x,v.p.x),fmaxf(hi.y,v.p.y),fmaxf(hi.z,v.p.z)};
     }
-    const float span=Armorer::primary(id)?.36f:.58f;
+    const float span=id==Armorer::Helmet?.34f:Armorer::primary(id)?.30f:.56f;
     const float scale=fminf(.89f/(hi.z-lo.z),fminf(.355f/(hi.y-lo.y),span/(hi.x-lo.x)));
     const V anchor={Visit::peg(id)-(hi.x+lo.x)*scale*.5f,-2.346f-lo.y*scale,2.45f-(hi.z+lo.z)*scale*.5f};
     for(int j=0;j<m.size;++j)m.data[j].p=m.data[j].p*scale+anchor;
@@ -547,7 +547,7 @@ struct FArmoryScene {
         Sand::Mesh Supports;
         for(int I=0;I<Sand::Armorer::StockSize;++I){
             const int Id=I%Sand::Armorer::Count,Form=I/Sand::Armorer::Count;
-            if(!Sand::Armorer::item(Id))continue;
+            if(!Sand::Armorer::item(Id)||Form>=Sand::Armorer::forms(Id))continue;
             Sand::Shop::Merchant::displayPiece(M,Supports,Id,Form);
             Pads[I].Fit(Tray,M,Supports);
             SampleAt(I)=ForumPiece(Tray,M);
@@ -596,7 +596,7 @@ struct FArmoryScene {
         }
         const bool Visible=Sand::Shop::Merchant::serving(V);
 #if defined(WITH_ENGINE) && WITH_ENGINE
-        for(int Id:Sand::Shop::Visit::slots)for(int Form=0;Form<Sand::Armorer::Forms;++Form)
+        for(int Id:Sand::Shop::Visit::slots)for(int Form=0;Form<Sand::Armorer::forms(Id);++Form)
             Stored[Sand::Armorer::shelf(Id,Form)]->SetVisibility(V.stored(Id)&&V.shown[Id]==Form,false);
         RackLight->SetRelativeLocation(FVector(V.rackX*100,-168,261));
         RackLight->SetIntensity(98.f*V.rackPan);
@@ -641,13 +641,14 @@ struct FArmoryScene {
         Post.VignetteIntensity=FMath::Lerp(.37f,.63f,V.prone());
         Post.ColorSaturation=FVector4(1,1,1,.92f);
         const float Detail=V.detail();
-        Post.DepthOfFieldFocalDistance=FMath::Lerp(FMath::Lerp(255.f,140.f,V.focus()),75.f,Detail);
+        Post.DepthOfFieldFocalDistance=FMath::Lerp(FMath::Lerp(255.f,FMath::Lerp(140.f,241.f,V.registerView()),V.focus()),75.f,Detail);
         Post.DepthOfFieldFstop=FMath::Lerp(FMath::Lerp(6.f,3.2f,V.focus()),5.6f,Detail);
         const float Lens=FMath::Lerp(FMath::Lerp(81.f,69.f,V.focus()),46.f,Detail);
         Camera->SetFieldOfView(2.f*FMath::RadiansToDegrees(FMath::Atan(
             FMath::Tan(FMath::DegreesToRadians(Lens*.5f))*FMath::Clamp(Aspect/1.77778f,1.f,1.48f))));
         View->GateOffset=FVector2D::ZeroVector;
-        View->SetActorLocationAndRotation(Origin()+WorldPoint(V.eye()),WorldPoint(V.direction()).Rotation());
+        const float Slide=.893f*V.registerView()*(1-Detail)*FMath::Clamp(Aspect/1.77778f,1.f,1.48f);
+        View->SetActorLocationAndRotation(Origin()+WorldPoint(V.eye())-FVector(0,100*Slide,0),WorldPoint(V.direction()).Rotation());
     }
 };
 #endif // BBAEBIUS_MERCHANT_FIT_ONLY

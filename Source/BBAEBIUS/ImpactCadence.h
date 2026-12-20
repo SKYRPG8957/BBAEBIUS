@@ -4,9 +4,41 @@
 #include "SteelContact.h"
 
 namespace Sand {
-// Presentation only. The committed attack can briefly resist the contact;
-// the opponent, collision clock, input and world time continue uninterrupted.
+// Presentation only. No second trace, damage event or input lock on contact.
 struct ImpactCadence {
+    // One envelope per committed contact. Its clock uses real seconds, so
+    // the dip cannot prolong itself; the caller never dilates a network game.
+    struct Accent {
+        float age=0,span=0,press=0,lens=0;
+        void begin(float weight,bool first,bool heavy,bool parry,bool broken,bool received){
+            age=0;
+            const float load=cap(weight+(broken?.17f:parry?.09f:0.f));
+            span=(.019f+.026f*load+.013f*heavy+.007f*parry)*(first?.79f:1.f);
+            press=cap(.19f+.45f*load+.07f*heavy+.07f*parry,0,.78f);
+            lens=(first?.52f:received?1.03f:1.58f)*load*(parry?.67f:1.f);
+        }
+        float fov()const{
+            if(span<=0)return 0;
+            const float t=cap(age/.165f);
+            const float hit=cap(t/.19f),release=cap((t-.19f)/.81f);
+            return lens*hit*(1-release*release*(3-2*release));
+        }
+        float advance(float seconds){
+            if(span<=0||!std::isfinite(seconds)||seconds<=0){*this={};return 1;}
+            // Integrate instead of rounding a short stop up to a whole frame.
+            auto attack=[](float t){
+                t=cap(t);
+                if(t<=.36f)return t;
+                const float u=(t-.36f)/.64f;
+                return .36f+.64f*(u-u*u*u+.5f*u*u*u*u);
+            };
+            const float lost=(attack((age+seconds)/span)-attack(age/span))*span;
+            age+=seconds;
+            const float pace=1.f-press*cap(lost/seconds);
+            if(age>=.165f)*this={};
+            return pace;
+        }
+    } accent;
     struct Hold {
         unsigned serial=0;
         int clip=-1,take=-1;
@@ -361,7 +393,7 @@ struct ImpactCadence {
     bool received=false;
     void reset(){*this={};}
     static float limit(int camera,bool riding){
-        return camera==1?.0032f:riding?.0055f:camera==3?.012f:.009f;
+        return camera==1?.0036f:riding?.0072f:camera==3?.017f:.013f;
     }
     template<class Pose>
     void step(const Game& g,float dt,int camera,bool live,V blade,Pose* hero,Pose* other,
@@ -408,12 +440,14 @@ struct ImpactCadence {
             if(strength<=strongest)continue;
             strongest=weight=strength;
             received=hurt;elapsed=0;
+            if(!g.freeLook&&reduction<1)
+                accent.begin(weight*(1-cap(reduction)),selected==1,p.heavy,p.parry,p.breaks(),hurt);
             duration=p.parry?.088f:p.heavy?.131f:.109f;
             direction=(p.direction*(hurt?1.f:-1.f)-Up*(hurt?.10f:.16f)).unit();
         }
         wind[0].follow(g.a,hero);
         wind[1].follow(g.b,other);
-        if(g.freeLook||reduction>=1){shift={};duration=0;return;}
+        if(g.freeLook||reduction>=1){accent={};shift={};duration=0;return;}
         V wanted{};
         const float ceiling=limit(selected,g.a.mounted)*(1-cap(reduction));
         if(elapsed<duration){

@@ -71,10 +71,10 @@ static void guardChecks(){
     assert(GuardStride::upper(19,parent)&&!GuardStride::upper(20,parent));
     constexpr int guardTake=7;
     constexpr float span=1.279996f;
-    for(int hz:{30,60,120}){
+    for(int hz:{30,60,120})for(bool first:{false,true}){
         Game game;
         game.field=game.playerView=true;game.requestEntry=false;
-        game.round();game.think=99;game.b.root=99;
+        game.round();game.firstView=first;game.think=99;game.b.root=99;
         game.a.face={1,0,0};game.yaw=0;game.b.p=game.a.p+V{19,0,0};
         const float dt=1.f/hz;
         GuardStride shield;
@@ -82,6 +82,7 @@ static void guardChecks(){
         float cycle=.15f;
         for(int sign:{1,-1}){
             float turns=0;
+            const int phase=first?sign:1;
             for(int i=0;i<2*hz;i++){
                 game.tick(dt,Guard|(sign>0?Forward:Back));
                 const auto& f=game.a;
@@ -93,14 +94,15 @@ static void guardChecks(){
                 if(!shield.moving)continue;
                 const float next=FootCadence::advance(cycle,rate*dt,f,true);
                 const float step=remainderf(next-cycle,1.f);
-                if(i>hz/4){
-                    assert(sign*step>0&&fabsf(step)<.05f&&shield.weight==1);
+                if(i>(first?hz/4:hz/2)){
+                    assert(phase*step>0&&fabsf(step)<.05f&&shield.weight==1);
                     assert(PerformanceCue::actor(f,0,true,next).clip==7);
                     turns+=step;
                 }
                 cycle=next;
             }
-            assert(sign*turns>1.5f);
+            assert(phase*turns>1.5f);
+            assert(game.a.face.x*(first?1:sign)>.99f);
             if(hz==60)printf("guard movement %.3f m/s phase travel %+.3f cycles\n",game.a.speed,turns);
         }
         for(int i=0;i<hz/3;++i){

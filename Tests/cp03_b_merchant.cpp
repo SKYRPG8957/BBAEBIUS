@@ -79,11 +79,11 @@ void interrupts(int hz){
             g.phase=Reward;g.wait=5;g.boutId=g.purse.paidBout=v.bout=1;
             v.position={-1.55f,0,0};v.openCatalog(g);
             v.advance(g,dt,key);
-            CHECK(v.stage==Visit::Exchange);
+            CHECK(v.stage==Visit::Inspect&&v.display==v.wanted);
             for(int n=0;n<stop;++n){
                 const int from=v.display;
                 v.advance(g,dt,n%7==2?Right:0);
-                if(v.display!=from)CHECK(Merchant::shutter(v)<.00001f);
+                if(v.display!=from)CHECK(v.reach==1&&v.stage==Visit::Inspect&&!v.sold);
             }
             const int showing=v.display;
             v.advance(g,dt,Heavy);
@@ -150,13 +150,13 @@ void order(int hz,int id){
         }
     }
     CHECK(leading&&braced&&released&&closed&&withdrawn);
-    CHECK(v.sold&&v.stage==Visit::Explore&&v.needsBed());
+    CHECK(v.sold&&v.stage==Visit::Explore&&v.canRest());
     CHECK(g.purse.tier(id)==1&&g.purse.gold==200-g.purse.price(id));
     v.position={-2.90f,.75f,0};
     v.advance(g,dt,Shove);CHECK(v.resting()&&!Merchant::serving(v));
-    v.advance(g,dt,ContinueRun);
+    v.advance(g,dt,Jump);
     for(int n=0;n<2*hz;++n)v.advance(g,dt,0);
-    CHECK(v.rested&&v.stage==Visit::Explore&&!v.needsBed());
+    CHECK(v.rested&&v.stage==Visit::Explore&&!v.canRest());
     v.position.y=2;v.advance(g,dt,Shove);
     bool left=false;
     for(int n=0;n<hz;++n)left|=v.advance(g,dt,0);

@@ -29,6 +29,17 @@ struct Contact {
     int zone=Chest, bone=-1;
     bool right=false,foot=false,shield=false;
     V point,normal,relative;
+    float along=-1;
+    V plane{};
+    void section(Segment shaft,V bladeLine){
+        const V segment=shaft.b-shaft.a;
+        const float length=segment.len();
+        if(!(length>.0001f&&shaft.radius>0))return;
+        // Impact.inl insets each end of the capsule by .675 radii.
+        const float inset=.675f*shaft.radius;
+        along=cap((dot(point-shaft.a,segment)*(1/length)+inset)/(length+2*inset));
+        plane=cross(bladeLine,relative).unit();
+    }
     bool valid()const{return time>=0&&time<=1;}
 };
 inline bool sweepPair(Segment before,Segment edge,Segment oldBody,Segment body,float dt,Contact& best){
@@ -58,6 +69,7 @@ inline bool sweepPair(Segment before,Segment edge,Segment oldBody,Segment body,f
         best.time=hi;best.blade=hit.u;
         V relative=(mix(a,b,hit.u)-mix(c,d,hit.v))*(1.f/dt);
         best.relative=relative;
+        best.section(body.blend(oldBody,hi),edge.blend(before,hi).b-edge.blend(before,hi).a);
         best.velocity=relative.len();
         best.closing=fmaxf(0.f,-dot(relative,best.normal));
         return true;

@@ -1,4 +1,5 @@
 #pragma once
+#include "SandRelief.h"
 #include "Scene.h"
 #include <cmath>
 
@@ -212,7 +213,7 @@ struct ImpactFlow {
         const float h=.49f*noise(.0141f*x,.0141f*y)+.28f*noise(.043f*u,.043f*v)
                      +.23f*noise(.132f*x,.132f*y)-.47f;
         const float ripple=sinf(.31f*u+1.41f*sinf(.032f*v)+5*noise(.012f*x,.012f*y));
-        return .01f*(h*(1.42f-.46f*wet)+.104f*ripple*(1-wet));
+        return .01f*(Harena::bed(x,y)+h*(1.42f-.46f*wet)+.104f*ripple*(1-wet));
     }
     static V sandBed(V p,float wet,float radius){
         // Sample once on landing. A finite difference over the pool keeps

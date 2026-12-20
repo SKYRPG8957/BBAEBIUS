@@ -8,13 +8,14 @@ struct FTrainingSession {
     TUniquePtr<Sand::Game> Original;
     FFieldCamera View;
     static constexpr Folio::Area Button{236,634,169,50};
-    bool Hover=false;
+    bool Hover=false,BeforeStory=false;
     int LastMiss=0;
     float Hint=0;
     bool Complete()const{return Course.active&&Course.step==Lesson::Complete;}
 #if !UE_BUILD_SHIPPING
     bool ReviewingRack=FParse::Param(FCommandLine::Get(),TEXT("ArenaRackTest"));
     bool Reviewing=ReviewingRack||FParse::Param(FCommandLine::Get(),TEXT("ArenaPracticeTest"));
+    static constexpr int PerFamily=Sand::Armorer::Forms,RackTotal=PerFamily*3;
     int RackSeen=0,Strikes=0,Passes=0,Backs=0;
     void TryLoan(const Sand::Game& G,int& Keys,float& X){
         const auto& A=G.a;
@@ -47,7 +48,7 @@ struct FTrainingSession {
         UE_LOG(LogTemp,Display,TEXT("RACK item=%d form=%d hits=%d swings=%u left=%d caught=%d"),
             Course.loan,Course.form,G.hits,A.swingSerial,int(A.leftGrip),int(A.passFromLeft));
         ++RackSeen;
-        Keys=RackSeen<3?Sand::One:RackSeen<6?Sand::Two:RackSeen<9?Sand::Three:0;
+        Keys=RackSeen<PerFamily?Sand::One:RackSeen<2*PerFamily?Sand::Two:RackSeen<RackTotal?Sand::Three:0;
     }
     int Frame=0,Recorded=-1,CompletedFor=0,Seen=0;
     bool Confirmed=false;
@@ -81,7 +82,7 @@ struct FTrainingSession {
     bool TestExit(const Sand::Game& G){
         ++Frame;
         if(Frame==10)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MP53-Training-Title.png"),false,false);
-        if(ReviewingRack&&RackSeen==9)return true;
+        if(ReviewingRack&&RackSeen==RackTotal)return true;
         if(Complete()){
             if(!CompletedFor)FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("MP53-Practice-Final.png"),false,false);
             return ++CompletedFor>=35;
@@ -95,7 +96,8 @@ struct FTrainingSession {
 #else
     static constexpr bool Reviewing=false;
 #endif
-    template<class T> void Start(T& R,int Held){
+    template<class T> void Start(T& R,int Held,bool StoryLesson=false){
+        BeforeStory=StoryLesson;
         Original=MakeUnique<Sand::Game>(R.Duel);View=R.Director;
         R.RetireGear();R.Duel=Sand::Game{};
         Course.begin(R.Duel);
@@ -119,7 +121,7 @@ struct FTrainingSession {
         R.Footwork[0]=FGroundContact{};R.Footwork[1]=FGroundContact{};
 #if !UE_BUILD_SHIPPING
         if(Reviewing){
-            const bool Done=ReviewingRack?RackSeen==9&&Strikes==9&&Passes==3&&Backs==6:Complete()&&Seen==9&&Confirmed;
+            const bool Done=ReviewingRack?RackSeen==RackTotal&&Strikes==RackTotal&&Passes==PerFamily&&Backs==2*PerFamily:Complete()&&Seen==9&&Confirmed;
             const bool Passed=Done&&R.Duel.series==Original->series&&
                 R.Duel.boutId==Original->boutId&&R.Duel.purse.gold==Original->purse.gold;
             if(ReviewingRack){
@@ -129,13 +131,14 @@ struct FTrainingSession {
             FPlatformMisc::RequestExitWithStatus(false,Passed?0:5);
         }
 #endif
-        Original.Reset();Course={};
+        Original.Reset();Course={};BeforeStory=false;
     }
     template<class T> void Before(T& R,float Dt,int& Keys,float& X,float& Y){
 #if !UE_BUILD_SHIPPING
         if(Reviewing)Drive(R.Duel,Keys,X,Y);
 #endif
         const auto Bout=R.Duel.boutId;
+        if(BeforeStory)Keys&=~(Sand::One|Sand::Two|Sand::Three);
         Course.before(R.Duel,Keys,Dt);
         if(Bout!=R.Duel.boutId){
             R.Blade.cancel();R.EdgeA={};R.EdgeB={};R.Director.Fresh=true;

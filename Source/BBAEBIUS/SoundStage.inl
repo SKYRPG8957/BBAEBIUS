@@ -35,6 +35,7 @@ void LoadTracks(){
             if(Reader->IsError()||!Stands.bind(StandBank.GetData(),StandBank.Num()))StandBank.Empty();
         }
     }
+    Stands.ambience(Stands.ready());
     if(CrowdSize>=0&&!StandBank.Num())UE_LOG(LogTemp,Warning,TEXT("Invalid Stand.bsc. Keeping stadium ambience."));
     UE_LOG(LogTemp,Display,TEXT("ARENA_STANDS loaded=%d size=%d"),int32(Stands.ready()),StandBank.Num());
     constexpr int32 Words=Sand::BattleScore::BankWords;

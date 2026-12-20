@@ -997,6 +997,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::LastBlow::Gesture Coda;
     Sand::GripRelay Relay;
     float Oath=0,SealHand=0,SealLift=0;
+    Sand::CollapseCue Collapse;
     float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
@@ -1066,6 +1067,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         if(Footwork)Footwork->Prepare(State->GetSkelMeshComponent(),State->Ground,Dt);
         A=State->Takes[State->Current];
         B=State->Takes.IsValidIndex(State->Previous)?State->Takes[State->Previous].Get():nullptr;
+        Collapse=State->Collapse;
         TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;GuardLift=State->GuardLift;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
         if(A&&B&&StandingHit()){
             const float Phase=Sand::cap(TimeA/FMath::Max(.001f,A->GetPlayLength()));
@@ -1517,6 +1519,41 @@ struct FCastProxy final : FAnimInstanceProxy {
     // GroundPose suspends planting while knocked down. Correct only an
     // intruding sole on the way down and up. Preserve ankle rotation and
     // segment lengths, and leave the other leg and hip in the captured pose.
+    void LastStep(FCompactPose& Bones)const{
+        if(Collapse.weight<=0||Bones.GetNumBones()!=65)return;
+        auto Joint=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        const auto& C=Collapse;
+        const FTransform Hips=Joint(1)*Joint(0);
+        FTransform Lower=Hips;
+        Lower.AddToTranslation(FVector(C.stagger,C.side,-C.drop));
+        // Fold both knees over the actual soles in the hurt take. The feet
+        // remain planted until Chaos takes over from this evaluated pose.
+        for(int I:{9,16}){
+            FTransform Thigh=Joint(I)*Hips,Knee=Joint(I+1)*Thigh,Foot=Joint(I+2)*Knee;
+            const auto Goal=Foot.GetLocation();
+            const FVector Bend=Knee.GetLocation()+FVector(45,I==9?12:-12,0);
+            Thigh.SetLocation((Joint(I)*Lower).GetLocation());
+            Knee.AddToTranslation(Lower.GetLocation()-Hips.GetLocation());
+            Foot.AddToTranslation(Lower.GetLocation()-Hips.GetLocation());
+            AnimationCore::SolveTwoBoneIK(Thigh,Knee,Foot,Bend,Goal,false,1.,1.);
+            Joint(I)=Thigh.GetRelativeTransform(Lower);
+            Joint(I+1)=Knee.GetRelativeTransform(Thigh);
+            Joint(I+2)=Foot.GetRelativeTransform(Knee);
+        }
+        Joint(1)=Lower.GetRelativeTransform(Joint(0));
+        auto Rotate=[&](int I,FVector Axis,float Angle){
+            Joint(I).SetRotation((FQuat(Axis,Angle)*Joint(I).GetRotation()).GetNormalized());
+        };
+        Rotate(2,FVector::RightVector,C.bend);
+        Rotate(2,FVector::UpVector,C.turn);
+        Rotate(3,FVector::RightVector,C.head);
+        Rotate(4,FVector::UpVector,-.7f*C.turn);
+        for(int I:{6,13}){
+            const float Sign=I==6?1.f:-1.f;
+            Rotate(I,FVector::ForwardVector,-Sign*.30f*C.weight);
+            Rotate(I+1,FVector::RightVector,-.44f*C.brace);
+        }
+    }
     void LandBoots(FCompactPose& Bones){
         if(!Saddle.landing()||!Footwork||!Footwork->Bound||Bones.GetNumBones()!=65)return;
         using Index=FCompactPoseBoneIndex;
@@ -1612,6 +1649,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             // The same skin weights close around the branch pivot on the two
             // complementary meshes. Keep ancestor transforms at the pivot.
             for(FCompactPoseBoneIndex Bone:Out.Pose.ForEachBoneIndex())Out.Pose[Bone]=Frozen[Bone.GetInt()];
+            if(!Branch)return true; // Whole frozen pose with complementary section masks.
             Out.Pose[FCompactPoseBoneIndex(0)]=FTransform(FQuat::Identity,FVector::ZeroVector,FVector(.0001));
             Out.Pose[FCompactPoseBoneIndex(1)]=FTransform::Identity;
             if(Branch==11||Branch==18){
@@ -1927,6 +1965,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         SeatGrip(Out,MainArm,WeaponHand,WeaponHistory);
         if(!Relay.left)SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
+        LastStep(Out.Pose);
         return true;
     }
 };

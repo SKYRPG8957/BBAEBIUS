@@ -53,7 +53,8 @@ bool fallHit(Fighter& source,Fighter& victim,const Contact& hit){
     impact=depth;
     fallStamps[&source==&a?0:1+source.slot]={boutId,source.trauma.sequence};
     if(depth>0){
-        if(hit.foot&&action==Slash&&depth>.68f)victim.loseFoot(hit.right);
+        if(hit.foot&&action==Slash&&depth>.68f)victim.loseFoot(hit.right,true);
+        if(victim.touchSerial!=PreviousTouch)victim.rememberCut(hit,cap(hit.closing/fmaxf(hit.velocity,.01f)));
         if(hit.foot&&!victim.prone()&&victim.hp>0&&depth>.31f&&entrySpeed>.41f)
             victim.topple(cap(depth+.19f));
         detach(victim,victim.push*((.7f+.7f*load)*victim.trauma.kick));

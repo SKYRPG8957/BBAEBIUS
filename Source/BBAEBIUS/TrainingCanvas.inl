@@ -9,7 +9,11 @@ if(R.Practice.Course.active){
     const auto Goal=Sand::Training::desired(Step);
     const bool Tracing=Goal!=Sand::BladeLine::Free;
     const bool InMotion=G.a.swing>0||G.a.dodge>0||G.a.held;
-    if(Course.success>0||InMotion||G.a.passing)return;
+    const auto Skip=[&](){
+        if(R.Practice.BeforeStory)
+            Text(R.Practice.Complete()?TEXT("SPACE   본편 시작"):TEXT("SPACE   훈련 건너뛰기"),1280,745,17,Paper);
+    };
+    if(Course.success>0||InMotion||G.a.passing){Skip();return;}
     const C Frost=C::FromSRGBColor(FColor(255,243,211));
     const C Umber=C::FromSRGBColor(FColor(38,19,9));
     const C Shine=C::FromSRGBColor(FColor(255,211,130));
@@ -58,13 +62,13 @@ if(R.Practice.Course.active){
         Text(TEXT("1  검      2  둔기      3  창      같은 번호로 교체      Enter  돌아가기"),720,744,16,Shine.CopyWithNewOpacity(A));
         return;
     }
-    if(R.Practice.Complete())Caption=TEXT("훈련을 마쳤다.     1  검     2  둔기     3  창     Enter  돌아가기");
+    if(R.Practice.Complete())Caption=R.Practice.BeforeStory?TEXT("훈련을 마쳤다. 경기장으로 갈 시간이다."):TEXT("훈련을 마쳤다.     1  검     2  둔기     3  창     Enter  돌아가기");
     else if(Retry&&Step!=Lesson::Walk)Caption=Tracing?TEXT("화살표를 따라 짚단을 베세요."):
         Step==Lesson::Block?TEXT("봉이 닿기 전에 F를 길게 누르세요."):
         Step==Lesson::Escape?TEXT("봉이 움직이면 옆으로 피하세요."):TEXT("칼날이 짚단에 닿아야 합니다.");
     else if(Step==Lesson::Walk&&(Course.walked<.18f||T>3.4f)){
         Caption=TEXT("WASD로 허수아비에 다가가세요.");
-        if(Course.walked<.05f)Text(TEXT("자유 연습     1  검     2  둔기     3  창"),720,767,16,Shine.CopyWithNewOpacity(Sand::cap(T*4)));
+        if(!R.Practice.BeforeStory&&Course.walked<.05f)Text(TEXT("자유 연습     1  검     2  둔기     3  창"),720,767,16,Shine.CopyWithNewOpacity(Sand::cap(T*4)));
     }
     else if(Step==Lesson::Right)Caption=TEXT("마우스 왼쪽 버튼을 누른 채 화살표를 따라 긋고 놓으세요.");
     else if(Step==Lesson::Block)Caption=TEXT("F를 누르고 회전봉을 막으세요.");
@@ -76,5 +80,6 @@ if(R.Practice.Course.active){
         Wash(-X0/S,603,W/S,(H-Y0)/S-603,Ink.CopyWithNewOpacity(0),Ink.CopyWithNewOpacity(.78f*Alpha),true);
         Text(Caption,720,728,18,(Retry?Shine:Frost).CopyWithNewOpacity(Alpha));
     }
+    Skip();
     return;
 }

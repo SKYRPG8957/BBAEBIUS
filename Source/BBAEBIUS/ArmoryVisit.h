@@ -1,5 +1,6 @@
 #pragma once
 #include "Duel.h"
+#include "Market.h"
 
 namespace Sand::Shop {
 // Free first-person navigation and the one transaction the merchant is
@@ -20,15 +21,23 @@ struct Visit {
     bool sold=false,seen=false,catalog=false;
     // Only acquired equipment appears over the smith's workbench. The
     // scenery remembers visibility, never money, ownership or an order.
-    static constexpr int slots[5]={Armorer::Sword,Armorer::Mace,Armorer::Spear,Armorer::Cuirass,Armorer::Shield};
+    static constexpr int SlotCount=6;
+    static constexpr int slots[SlotCount]={Armorer::Sword,Armorer::Mace,Armorer::Spear,Armorer::Cuirass,Armorer::Shield,Armorer::Helmet};
     static constexpr float peg(int id){
-        return id==Armorer::Sword?-3.52f:id==Armorer::Mace?-3.07f:id==Armorer::Spear?-2.63f:
-            id==Armorer::Cuirass?-2.06f:id==Armorer::Shield?-1.36f:-2.44f;
+        return id==Armorer::Sword?-3.72f:id==Armorer::Mace?-3.36f:id==Armorer::Spear?-3.00f:
+            id==Armorer::Cuirass?-2.46f:id==Armorer::Shield?-1.83f:id==Armorer::Helmet?-1.23f:-2.44f;
     }
     bool rack=false;
     unsigned rackMask=0;
     int rackId=-1,form=0,pendingForm=0;
     Armorer::Index shown{};
+    int hover=Market::NoHit;
+    bool shopping()const{return stage==Inspect&&catalog&&!sold;}
+    void show(int id,int model){
+        if(!Armorer::item(id)||model<0||model>=Armorer::forms(id))return;
+        if(id!=display||model!=form)cue=Slide;
+        display=wanted=id;form=pendingForm=model;denial=0;
+    }
     int sample()const{return Armorer::shelf(display,form);}
     bool wearing(const Armorer& p,int id,int model)const{
         return p.has(id,model)&&p.model(id)==model&&(!Armorer::primary(id)||p.weapon==id);
@@ -36,8 +45,8 @@ struct Visit {
     void cycleRack(const Armorer& p){
         if(!stored(rackId))return;
         const int current=shown[rackId];
-        for(int step=1;step<Armorer::Forms;++step){
-            const int next=(current+step)%Armorer::Forms;
+        for(int step=1;step<Armorer::forms(rackId);++step){
+            const int next=(current+step)%Armorer::forms(rackId);
             if(p.has(rackId,next)){shown[rackId]=static_cast<unsigned char>(next);cue=Slide;return;}
         }
     }
@@ -53,10 +62,10 @@ struct Visit {
     }
     void browseRack(int step){
         int i=0;
-        while(i<5&&slots[i]!=rackId)++i;
-        if(i==5)i=step>0?4:0;
-        for(int n=0;n<5;++n){
-            i=(i+(step>0?1:4))%5;
+        while(i<SlotCount&&slots[i]!=rackId)++i;
+        if(i==SlotCount)i=step>0?SlotCount-1:0;
+        for(int n=0;n<SlotCount;++n){
+            i=(i+(step>0?1:SlotCount-1))%SlotCount;
             if(stored(slots[i])){rackId=slots[i];return;}
         }
         rackId=-1;
@@ -98,8 +107,12 @@ struct Visit {
         if(catalog&&(tap&Aim))wanted=extra?Armorer::Sword:Armorer::Shield;
         else if(tap&One)wanted=first;
         else if(tap&Two)wanted=first+1;
-        else if(tap&Three){if(!extra)wanted=Armorer::Cuirass;}
-        else wanted=first+(wanted-first+(step>0?1:count-1))%count;
+        else if(tap&Three)wanted=extra&&catalog?Armorer::Helmet:Armorer::Cuirass;
+        else if(catalog){
+            // One continuous counter. Q still jumps between the two old shelves.
+            if(step>0)wanted=wanted==Armorer::Helmet?Armorer::Sword:wanted==Armorer::Cuirass?Armorer::Shield:wanted+1;
+            else wanted=wanted==Armorer::Sword?Armorer::Helmet:wanted==Armorer::Shield?Armorer::Cuirass:wanted-1;
+        }else wanted=first+(wanted-first+(step>0?1:count-1))%count;
     }
     unsigned bout=0;
     static float ease(float t){t=cap(t);return t*t*(3-2*t);}
@@ -118,7 +131,7 @@ struct Visit {
     }
     bool lodging=false,rested=false,departed=false;
     void enterRoom(const Game& g){lodging=g.series==Series::Story;}
-    bool needsBed()const{return lodging&&sold&&!rested;}
+    bool canRest()const{return lodging&&sold&&!rested;}
     bool atBed()const{
         return position.x<=-2.63f&&position.x>=-3.16f&&position.y>=.34f&&position.y<=1.5f;
     }
@@ -171,16 +184,16 @@ struct Visit {
             if(saving)line(saving,752,14,false);
         }
     };
-    Guide guide()const{
+    Guide guide(bool toBed=false)const{
         if(stage!=Explore||rack||rackPan>0)return {};
-        const bool bed=needsBed();
+        const bool bed=toBed&&canRest();
         const auto target=bed?Guide::Rest:Guide::Exit;
-        const wchar_t* save=L"진행과 장비는 게임을 종료하거나 새로 시작하면 초기화됩니다.";
+        const wchar_t* save=L"Esc    진행 저장";
         if(!sold&&!seen&&!steering&&age<5.75f&&!atDoor()&&!atCounter())
             return {Guide::Arrive,0,L"검투사, 이리 와 봐.  쓸 만한 게 좀 있어.",
                 L"창구에서 거래하거나 문으로 바로 나갈 수 있습니다.",save};
-        if(bed&&atBed())return {target,0,L"휴식 후 출정할 수 있습니다.",L"E    침대에 눕기",save};
-        if(!bed&&atDoor())return {target,0,rested?L"아침이 밝았습니다.":L"구매 없이도 나갈 수 있습니다.",
+        if(bed&&atBed())return {target,0,L"원한다면 여기서 쉬어 가세요.",L"E    침대에 눕기",save};
+        if(!bed&&atDoor())return {target,0,rested?L"아침이 밝았습니다.":sold?L"출정 준비가 끝났습니다.":L"구매 없이도 나갈 수 있습니다.",
             rested?L"E    출정":L"E    경기장으로",save};
         V goal=bed?V{-2.915f,.985f,0}:V{-2.60f,1.905f,0};
         // Approach the two collision corners from the clear aisle.
@@ -194,7 +207,7 @@ struct Visit {
         if(fabsf(along)>threshold)step|=along>0?Forward:Back;
         if(fabsf(across)>threshold)step|=across>0?Right:Left;
         const wchar_t* task=nullptr;
-        if(bed)task=atDoor()?L"지금은 출정할 수 없습니다. 먼저 침대에서 쉬세요.":L"침대에서 휴식";
+        if(bed)task=L"침대에서 휴식";
         else if(rested)task=L"출정할 문으로 이동";
         else if(atCounter()&&!sold)task=L"E    말 걸기     ·     구매 없이 나가려면 아래 방향으로 이동";
         else task=L"경기장으로 가는 문";
@@ -229,8 +242,7 @@ struct Visit {
     }
     bool hasProduct()const{return !resting()&&(!sold||(stage==Handover&&lift<1));}
     float focus()const{return resting()?0.f:rackPan>0?ease(rackPan):blend;}
-    // Camera-only blocking. No rotation or movement is fed back into
-    // the player, even when a key is held across the end of a night.
+    // The camera owns the view during rest. Commit the final aim only on wake.
     struct View {
         V eye;
         float bearing,tilt;
@@ -280,11 +292,15 @@ struct Visit {
         if(stage==Night)return ceiling;
         const View daylight=View::look(Pillow,{-4.365f,1.42f,2.946f});
         if(stage==Dawn)return ceiling.toward(daylight,ease(elapsed/DawnTime));
-        // Open on the light well, sit up facing the exit and recover the
-        // exact player aim before input returns. Cancelling retraces Recline.
+        // Rise facing the exit. Cancelling instead retraces Recline.
         const View raised=View::look(mix(seat,stand.eye,.57f),Door);
         auto wake=daylight.toward(raised,ease((elapsed-.29f)/.74f));
-        return wake.toward(stand,ease((elapsed-1.03f)/(WakeTime-1.03f)));
+        return wake.toward(View::look(stand.eye,Door),ease((elapsed-1.03f)/(WakeTime-1.03f)));
+    }
+    float registerView()const{
+        if(!catalog||resting()||stage==Explore||stage==Depart)return 0;
+        if(stage==Handover)return 1-ease(elapsed/.55f);
+        return sold?0.f:ease(reach);
     }
     View view()const{
         const auto stand=walkView();
@@ -304,7 +320,10 @@ struct Visit {
         if(blend<=0)return stand;
         const auto at=View::look({-1.525f-.26f*push,0,1.655f+.12f*push},
                                  {-.25f-.43f*push,0,1.11f+(display==2?.064f:0)*reach});
-        const auto normal=stand.toward(at,blend);
+        // Pull back to fit the whole weapon. The scene shifts the camera sideways
+        // with the visible catalogue without rotating the blade.
+        const auto wide=View::look({-2.69f,0,1.655f},{-.25f,0,1.19f+(display==2?.064f:0)});
+        const auto normal=stand.toward(at.toward(wide,registerView()),blend);
         if(inspectWeight<=0)return normal;
         const V eye={-.695f,inspectPan-.075f,1.686f};
         const V mark={-.216f,inspectPan,1.117f};
@@ -355,13 +374,28 @@ struct Visit {
     }
     // Return true only after the player used the exit. Settlement happens
     // in Game on victory and payment happens here once, at the counter.
-    bool advance(Game& g,float dt,int keys,float dx=0,float dy=0,int wheel=0){
+    bool advance(Game& g,float dt,int keys,float dx=0,float dy=0,int wheel=0,int command=Market::NoHit){
         cue=Quiet;
         if(g.phase!=Reward||g.wait<=.85f||g.purse.paidBout!=g.boutId)return false;
         if(bout!=g.boutId)begin(g,keys);
         if(departed||!(dt>0)||!std::isfinite(dt))return false;
         int tap=keys&~held;held=keys;
-        const bool use=tap&(Shove|ContinueRun|Sand::Light);
+        bool use=tap&(Shove|ContinueRun|Sand::Light);
+        if(shopping()&&command!=Market::NoHit){
+            // A click on a row only selects. A fresh click on the order seal pays.
+            use=false;
+            if(command==Market::Leave)tap=Back;
+            else if(command==Market::Buy)use=true;
+            else if(command==Market::Improve){
+                if(g.purse.has(display,form)&&!atLimit(g.purse,display)){keys|=Dodge;use=true;}
+            }else if(command>=Market::FirstTab&&command<Market::FirstTab+3){
+                const int id=Market::family(command-Market::FirstTab,0);
+                if(Market::page(id)!=Market::page(display))show(id,g.purse.model(id));
+            }else if(command>=0&&command<Armorer::StockSize){
+                const int id=command%Armorer::Count;
+                if(Market::page(id)==Market::page(display))show(id,command/Armorer::Count);
+            }
+        }
         dt=cap(dt,0,.10f);age+=dt;elapsed+=dt;
         denial=fmaxf(0,denial-dt);
         const bool close=stage==Inspect&&catalog&&hasProduct()&&
@@ -374,10 +408,9 @@ struct Visit {
             if(visitRack(g.purse,dt,tap,wheel,use))return false;
             walk(dt,keys,dx,dy);
             // The merchant rests behind the opening until spoken to.
-            if(needsBed()&&atBed()&&(tap&Shove)){g.purse.cancel();next(Recline);}
+            if(canRest()&&atBed()&&(tap&Shove)){g.purse.cancel();next(Recline);}
             else if(use&&atDoor()){
-                if(needsBed()){cue=Refuse;denial=1.6f;}
-                else{g.purse.cancel();next(Depart);cue=Latch;}
+                g.purse.cancel();next(Depart);cue=Latch;
             }
             else if(use&&atCounter()&&!sold){next(Approach);seen=true;cue=Slide;}
         }else if(resting()){
@@ -386,12 +419,16 @@ struct Visit {
             }else if(stage==SitUp){
                 elapsed-=2*dt;
                 if(elapsed<=0)next(Explore);
-            }else if((tap&ContinueRun)&&stage!=Wake){
+            }else if((tap&Jump)&&stage!=Wake){
                 next(Wake);
             }else if(stage==Recline&&elapsed>=LieTime)next(Night);
             else if(stage==Night&&elapsed>=DarkTime)next(Dawn);
             else if(stage==Dawn&&elapsed>=DawnTime)next(Wake);
-            else if(stage==Wake&&elapsed>=WakeTime){rested=true;next(Explore);}
+            else if(stage==Wake&&elapsed>=WakeTime){
+                const View exitView=restView();
+                yaw=exitView.bearing;pitch=exitView.tilt;
+                rested=true;next(Explore);
+            }
         }else if(stage==Approach){
             blend=ease(elapsed/.58f);
             reach=ease((elapsed-.1f)/.66f);
@@ -402,11 +439,14 @@ struct Visit {
                 if(stage==Exchange){wanted=display;pendingForm=form;}
                 g.purse.cancel();drawBack=reach;
                 next(Withdraw);cue=Slide;
+            }else if(shopping()&&(tap&Four)){
+                show(Armorer::Helmet,g.purse.model(Armorer::Helmet));
             }else if(step||(tap&(One|Two|Three))||(catalog&&(tap&(Aim|Forward)))){
-                if(catalog&&(tap&Forward))pendingForm=(pendingForm+1)%Armorer::Forms;
+                if(catalog&&(tap&Forward))pendingForm=(pendingForm+1)%Armorer::forms(wanted);
                 else {browse(tap,step);pendingForm=g.purse.model(wanted);}
                 denial=0;
-                if(stage==Inspect&&(display!=wanted||pendingForm!=form)){next(Exchange);cue=Slide;}
+                if(shopping())show(wanted,pendingForm);
+                else if(stage==Inspect&&(display!=wanted||pendingForm!=form)){next(Exchange);cue=Slide;}
             }else if(stage==Inspect&&use){
                 auto& p=g.purse;
                 p.selected=display;

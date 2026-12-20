@@ -9,6 +9,7 @@ struct FVector {
     double x=0,y=0,z=0;
     FVector(double a=0,double b=0,double c=0):x(a),y(b),z(c){}
     FVector operator+(FVector v)const{return {x+v.x,y+v.y,z+v.z};}
+    FVector operator-(FVector v)const{return {x-v.x,y-v.y,z-v.z};}
     FVector operator*(double t)const{return {x*t,y*t,z*t};}
     FVector Rotation()const{return *this;}
 };

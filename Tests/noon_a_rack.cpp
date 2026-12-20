@@ -30,7 +30,7 @@ int main(){
         // Buy with the real counter. Recover the sword after a later purchase.
         v.position={-1.7f,0,0};tick(Shove);wait();tick(Shove);
         assert(v.sold&&p.gold==15);wait();wait();wait();
-        assert(v.stored(Armorer::Sword)&&v.needsBed());
+        assert(v.stored(Armorer::Sword)&&v.canRest());
         tick(Aim);wait();tick(Shove);assert(v.rackId==Armorer::Sword&&p.gold==15);
         tick(Aim);wait();assert(v.atCounter()&&!v.rack);
         for(int id:{Armorer::Pass,Armorer::Mace,Armorer::Cuirass,Armorer::Shield,Armorer::Spear}){
@@ -56,7 +56,7 @@ int main(){
         tick(0,-1);tick(Shove);assert(v.rackId==Armorer::Shield&&p.weapon==Armorer::Sword);
         tick(Left);tick(Shove);assert(v.rackId==Armorer::Cuirass&&p.weapon==Armorer::Sword);
         tick(Left);tick(Shove);assert(p.weapon==Armorer::Spear);
-        tick(Heavy);wait();assert(!v.rack&&v.rackPan==0&&v.needsBed()&&v.atRack());
+        tick(Heavy);wait();assert(!v.rack&&v.rackPan==0&&v.canRest()&&v.atRack());
         assert(p.gold==gold&&p.boughtBout==bought&&g.upgrades[0]==count);
         assert(g.leaveArmory());Shop::fitPlayer(g);
         assert(g.a.school==School::Hoplomachus&&g.a.armor>0);

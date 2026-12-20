@@ -42,9 +42,10 @@ struct FSquall {
         Fog=World->FindComponentByClass<UExponentialHeightFogComponent>();
         TInlineComponentArray<UProceduralMeshComponent*> Meshes(World);
         for(auto* Part:Meshes)if(Part->GetMaterial(0)&&Part->GetMaterial(0)->GetName()=="M_Silt"){
-            auto* SandMaterial=ArenaFinish(TEXT("M_Harena"));
+            auto* SandMaterial=ArenaFinish(TEXT("M_HarenaDunes"));
+            if(!SandMaterial)SandMaterial=ArenaFinish(TEXT("M_Harena"));
             HasTracks=SandMaterial!=nullptr;
-            if(HasTracks)Bed=Part;
+            if(HasTracks&&Part->Mobility==EComponentMobility::Movable)Bed=Part;
             if(!SandMaterial)SandMaterial=ArenaFinish(TEXT("M_ArenaSand"));
             Ground=SandMaterial?Part->CreateDynamicMaterialInstance(0,SandMaterial):WetSurface(Part,0,TEXT("Course"));
             UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE sand=%d tracks=%d"),int(SandMaterial!=nullptr),int(HasTracks));

@@ -8,6 +8,7 @@
 #include "RideDrive.h"
 #include "LastBlow.h"
 #include "GripRelay.h"
+#include "CollapseCue.h"
 #include "CastMotion.generated.h"
 
 // The game thread snapshots both stirrup treads in the rider's component
@@ -90,6 +91,7 @@ public:
     FArenaGroundFrame Ground;
     FArenaGroundResult GroundResult;
     Sand::BodyReaction Body;
+    Sand::CollapseCue Collapse;
     Sand::PerformanceCue Cue;
     Sand::RideDrive Drive;
     FReinPose Rein;

@@ -6,7 +6,17 @@ namespace Sand {
 // Missing or invalid data leaves the original synthesizer fully functional.
 struct ArenaMix : CloseFoley {
     static constexpr int Channels=2;
-    static constexpr int QueueBytes=Rate*Channels*sizeof(int16_t)*64/1000;
+    static constexpr int QueueBytes=Rate*Channels*sizeof(int16_t)*96/1000;
+    // Keep reactions close to the picture on a fast machine. Let the buffer
+    // grow during slow frames instead of repeatedly starving the crowd bed.
+    float reserveSeconds=.074f;
+    int targetBytes(float frame,int queued){
+        if(!(frame>0&&frame<=.5f))frame=.05f;
+        const float goal=cap(.012f+2.35f*frame,.038f,.096f);
+        reserveSeconds=fmaxf(goal,reserveSeconds-frame*.024f);
+        if(queued<=0)reserveSeconds=.096f;
+        return std::min(QueueBytes,int(reserveSeconds*Rate)*Channels*int(sizeof(int16_t)));
+    }
 
     void atmosphere(float boo,float acclaim,float rain,float boom,float gallop){
         bed.atmosphere(boo,acclaim,rain,boom,gallop);

@@ -274,6 +274,7 @@ struct SceneVoices : ArenaBus {
         if(v.rack||v.rackPan>0)return;
         if(space!=Space::Lodge||input.paused)return;
         const bool changed=lastShop!=int(v.stage);
+        const int product=Armorer::shelf(v.display,v.form);
         lastShop=int(v.stage);
         if(purse&&v.stage==ShopVisit::Explore&&changed&&v.guide().target==ShopVisit::Guide::Arrive)
             line("shop.arrive",true);
@@ -283,7 +284,7 @@ struct SceneVoices : ArenaBus {
         const bool welcome=speaking=="shop.arrive"||speaking=="shop.greet"||
             speaking=="shop.origin"||speaking=="shop.written"||speaking=="shop.ask";
         if(v.stage==ShopVisit::Approach&&changed){
-            askPending=pitchPending=purse!=nullptr;shownItem=v.display;
+            askPending=pitchPending=purse!=nullptr;shownItem=product;
             ++merchantVisits;
             const auto greeting=merchantVisits>1?"shop.written":lastMatch==1?"shop.origin":"shop.greet";
             if(!welcome&&!line(greeting,true))line("shop.greet",true);
@@ -302,7 +303,9 @@ struct SceneVoices : ArenaBus {
         }
         const bool valid=purse&&Armorer::item(v.display);
         if(v.cue==ShopVisit::Coins&&!sold){
-            static constexpr const char* sale[]={"shop.sale.0","shop.sale.1","shop.sale.2","","shop.sale.4","shop.sale.5"};
+            // The existing fitting line mentions adjusting straps and fits both helmets and cuirasses.
+            static constexpr const char* sale[]={"shop.sale.0","shop.sale.1","shop.sale.2","","shop.sale.4","shop.sale.5","shop.sale.2"};
+            static_assert(sizeof(sale)/sizeof(*sale)==Armorer::Count);
             // Never defer the confirmation or speak a stale offer after payment.
             askPending=pitchPending=false;voices.stop();sold=true;
             if(!valid||!line(sale[v.display],true))line("shop.sale",true);
@@ -313,8 +316,8 @@ struct SceneVoices : ArenaBus {
             pitchPending=true;return;
         }
         if(v.cue==ShopVisit::Refuse&&v.stage==ShopVisit::Inspect){
-            askPending=pitchPending=false;shownItem=v.display;
-            const int need=purse&&valid?purse->price(v.display)-purse->gold:0;
+            askPending=pitchPending=false;shownItem=product;
+            const int need=purse&&valid?purse->quote(v.display,v.form)-purse->gold:0;
             const char* key=nullptr;
             switch(need){
                 case 1:key="shop.short.1";break;
@@ -333,18 +336,28 @@ struct SceneVoices : ArenaBus {
             if(!key||!line(key,true))line("shop.insufficient",true);
             return;
         }
-        if(purse&&v.stage==ShopVisit::Inspect&&v.display!=shownItem){shownItem=v.display;pitchPending=true;}
+        if(purse&&v.stage==ShopVisit::Inspect&&product!=shownItem){
+            const bool familyChanged=shownItem<0||shownItem%Armorer::Count!=v.display;
+            shownItem=product;
+            // A catalog change never goes through Exchange. Cancel only a
+            // price or description that is no longer true of the selection.
+            const bool price=speaking.substr(0,11)=="shop.short."||speaking=="shop.insufficient";
+            if(price||(!welcome&&familyChanged&&
+               (speaking.substr(0,11)=="shop.pitch."||speaking=="shop.helm")))voices.stop();
+            pitchPending|=familyChanged||price;
+            return;
+        }
         if(voices.active())return;
         if(askPending&&(v.stage==ShopVisit::Approach||v.stage==ShopVisit::Inspect)){askPending=false;if(line("shop.ask"))return;}
         if(valid&&pitchPending&&v.stage==ShopVisit::Inspect){
-            static constexpr const char* pitch[]={"shop.pitch.0","shop.pitch.1","shop.pitch.2","","shop.pitch.4","shop.pitch.5"};
+            static constexpr const char* pitch[]={"shop.pitch.0","shop.pitch.1","shop.pitch.2","","shop.pitch.4","shop.pitch.5","shop.helm"};
+            static_assert(sizeof(pitch)/sizeof(*pitch)==Armorer::Count);
             pitchPending=false;if(line(pitch[v.display]))return;
         }
         if(voices.active()||v.age<visitNext)return;
         if(v.stage==ShopVisit::Inspect&&v.elapsed>1.05f){
             const bool sword=v.display==Armorer::Sword,plate=v.display==Armorer::Cuirass;
-            if(first(34,sword,"shop.sword")||first(35,plate,"shop.armor")||
-               first(36,plate&&v.elapsed>6.f,"shop.helm"))visitNext=v.age+5.f;
+            if(first(34,sword,"shop.sword")||first(35,plate,"shop.armor"))visitNext=v.age+5.f;
         }else if(v.stage==ShopVisit::Explore&&v.elapsed>2.4f){
             if(first(37,!v.seen&&lastMatch>5,"shop.steps")||first(38,sold,"shop.water"))visitNext=v.age+5.f;
         }

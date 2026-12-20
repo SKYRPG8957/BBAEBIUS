@@ -162,7 +162,7 @@ private:
         const V bladeVelocity=hit.relative+bodyVelocity;
         if(bladeVelocity.len()<.12f)return;
         c.time=time;c.point=surface;c.normal=normal;c.relative=hit.relative;
-        c.velocity=hit.speed;c.closing=closing;
+        c.velocity=hit.speed;c.closing=closing;c.section(target,edge);
         c.blade=cap(dot(hit.point+normal*to.radius-base,edge)/dot(edge,edge));
         c.zone=part.zone;c.bone=part.bone;c.foot=part.foot;c.right=part.right;c.shield=part.shield;
         out.seconds=time*dt;out.angle=acosf(cap(closing/hit.speed));

@@ -46,7 +46,7 @@ def wiring():
         assert flag in smoke and flag in replay
     assert "-ar 24000 -ac 1" in smoke and "0..8" in smoke
     assert "ARENA_RING_END failures=0 shots=16" in smoke
-    assert "ARENA_SHOP_END failures=0 shots=13 files=13" in smoke
+    assert "ARENA_SHOP_END failures=0 shots=14 files=14" in smoke
     for item in re.findall(r"foreach\(\$Step in (.+?)\)", smoke):
         for name in re.findall(r"'([a-z_]+)'", item):
             assert f'TEXT("{name}")' in visit, name

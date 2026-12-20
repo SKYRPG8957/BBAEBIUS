@@ -5,9 +5,10 @@ static bool TickPrivateRoom(FArenaRuntime& R,APlayerController* PC,UWorld* World
     L.Pointer(PC);
     const bool TitleAvailable=R.Title&&!R.Confirm&&!R.Help&&!R.Paused&&!R.Story.active()&&
         !R.Verify&&!R.InputTest&&!R.Reel&&!R.TeamTest&&R.Probe.Frame<0&&!R.Meter.Run;
-    L.Over=TitleAvailable&&!L.Active()&&L.Point(FPrivateLobby::TitleButton);
-    const bool Open=TitleAvailable&&(PC->WasInputKeyJustPressed(EKeys::Four)||
+    L.Over=TitleAvailable&&R.StartMenu.open&&!L.Active()&&L.Point(Folio::StartBook::area(Folio::StartBook::Multiplayer));
+    const bool Open=TitleAvailable&&(R.OpenRoom||PC->WasInputKeyJustPressed(EKeys::Four)||
         (L.Over&&PC->WasInputKeyJustPressed(EKeys::LeftMouseButton)));
+    R.OpenRoom=false;
 #if !UE_BUILD_SHIPPING
     if(R.RoomTest.Enabled())R.RoomTest.Before(L);
     else

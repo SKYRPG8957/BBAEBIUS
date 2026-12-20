@@ -1,4 +1,5 @@
 #pragma once
+#include "Dubbing.h"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -161,7 +162,9 @@ public:
                 const float amount=gain*fadeIn;
                 const float bed=1.f-.51f*amount*limit(float(spoken-index)/duckOut);
                 const int code=half(pcm+2*index);
-                const float voice=float(code<32768?code:code-65536)*amount*fadeOut;
+                // Keep ducking tied to the user's slider. Boost the spoken lane once,
+                // before the existing linked stereo peak protection.
+                const float voice=Dubbing::level(float(code<32768?code:code-65536)*amount*fadeOut);
                 const float left=stereo[2*i]*bed+voice,right=stereo[2*i+1]*bed+voice;
                 // One gain on both channels preserves the stereo image on peaks.
                 const float peak=std::fmax(std::fabs(left),std::fabs(right));

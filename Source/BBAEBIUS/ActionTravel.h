@@ -179,6 +179,7 @@ struct ActionTravel {
         return out;
     }
 private:
+    friend struct RunFields;
     Phase phase=Phase::Free;
     Point v{};
     float elapsed=0,distance=0,low=0,recovery=0;

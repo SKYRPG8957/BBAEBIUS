@@ -24,6 +24,7 @@ public:
     };
     const Activity& activity()const{return info;}
     bool ready()const{return valid;}
+    void ambience(bool enabled){continuous=enabled;}
 
     // Borrow immutable bytes until the next bind or destruction. A failed
     // bind clears all prior pointers and returns to the ordinary arena mix.
@@ -67,7 +68,11 @@ public:
         volume=cap(float(effects)*.01f);
         const bool changed=!started||bout!=game.boutId;
         if(changed||space!=where){
-            leave();
+            if(!changed&&space==Space::Fight&&where==Space::Result){
+                // Keep the last exchange audible under the verdict.
+                for(auto& group:groups)group.rest=0;
+                strike=hush=0;
+            }else leave();
             if(changed){
                 seed=0x90cd418fu^(game.boutId*0x27d4eb2du);
                 hero=rival=parry=0;
@@ -141,7 +146,7 @@ public:
             }
             // The procedural bed remains underneath. Scatter human detail
             // only during lulls, never on a permanently repeating loop.
-            if(!info.playing&&!quiet&&!hush){
+            if(!continuous&&!info.playing&&!quiet&&!hush){
                 call(Murmur,Sand::mix(game.a.p,game.b.p,.5f),.175f,.08f);
                 quiet=int(Rate*(2.8f+random()*2.6f));
             }
@@ -157,11 +162,13 @@ public:
         quiet=std::max(0,quiet-frames);
         for(int i=0;i<frames;++i){
             if(hush)--hush;
-            const float target=strike?.32f:1.f;
+            const float target=strike?.57f:1.f;
+            focus+=((hush?.48f:1.f)-focus)*.00055f;
             duck+=(target-duck)*(strike?.002f:.00018f);
             if(strike)--strike;
-            if(!info.playing)continue;
+            if(!info.playing&&!continuous)continue;
             float l=0,r=0;
+            if(continuous)surround(l,r);
             for(auto& voice:voices){
                 if(!voice.clip.data)continue;
                 const float gain=voice.fade?float(voice.fade)/Fade:1.f;
@@ -170,7 +177,7 @@ public:
                 if((voice.fade&&!--voice.fade)||(!direct&&!echo))drop(voice);
             }
             if(!stereo||muted||volume<=0)continue;
-            const float gain=.89f*volume*duck*(hush?.48f:1.f);
+            const float gain=1.19f*volume*duck*focus;
             stereo[2*i]=combine(stereo[2*i],l*gain);
             stereo[2*i+1]=combine(stereo[2*i+1],r*gain);
         }
@@ -203,6 +210,56 @@ private:
         unsigned count=0;
         int rest=0;
     };
+    // Two distant sections run independently of the reaction voice pool.
+    // Blend the next piece before the recorded fade. Vary the in point and
+    // rate without consuming game or one-shot RNG. Positions use 24 kHz PCM.
+    struct Section {
+        unsigned seed,index=0,next=0;
+        float pos=0,start=0,rate=.5f,blend=0,end=0;
+        explicit Section(unsigned id):seed(id),index(id%2){}
+        float noise(){
+            seed=seed*1664525u+1013904223u;
+            return float(seed>>8)*(1.f/16777216.f);
+        }
+        void queue(const Group& g){
+            next=(index+1+unsigned(noise()*(g.count-1)))%g.count;
+            const int n=g.clips[index].count,m=g.clips[next].count;
+            rate=.447f+.088f*noise();
+            end=n*(.85f+.07f*noise());
+            start=m*(.05f+.12f*noise());
+            blend=std::min(10800.f,.34f*std::min(n,m));
+        }
+        static float read(const Clip& c,float at){
+            const int n=int(at);
+            const float a=c.sample(n);
+            return a+(c.sample(n+1)-a)*(at-n);
+        }
+        float play(const Group& g){
+            if(!end){pos=g.clips[index].count*(.06f+.31f*noise());queue(g);}
+            const float overlap=pos-end+blend;
+            float out=read(g.clips[index],pos);
+            if(overlap>0){
+                const float t=overlap/blend;
+                const float u=t*t*(3.f-2.f*t);
+                // Approximate equal power without per-sample trigonometry.
+                out=((1.f-u)*out+u*read(g.clips[next],start+overlap))*(1.f+1.58f*u*(1.f-u));
+            }
+            pos+=rate;
+            if(pos>=end){pos=start+blend+(pos-end);index=next;queue(g);}
+            return out;
+        }
+    };
+    Section west{70439},east{11702};
+    bool continuous=false;
+    float distant=0,focus=1;
+    void surround(float& l,float& r){
+        const bool inStands=space==Space::Fight||space==Space::Result;
+        distant=std::clamp(distant+(inStands?1.f/(.28f*Rate):-1.f/(.18f*Rate)),0.f,1.f);
+        if(distant<=0)return;
+        const float x=west.play(groups[Murmur]),y=east.play(groups[Murmur]);
+        l+=(x*.105f+y*.047f)*distant;
+        r+=(y*.105f+x*.047f)*distant;
+    }
     struct Tap {
         float position=0,sample=0,left=0,right=0;
         CrowdAcoustics::Tap target{};
@@ -220,6 +277,7 @@ private:
             sample+=target.alpha*(a+(b-a)*(position-n)-sample);
             left+=(target.left-left)*.0035f;
             right+=(target.right-right)*.0035f;
+            gain*=std::min(1.f,(clip.count-1-position)/480.f);
             l+=sample*left*gain;r+=sample*right*gain;
             position+=step;
             return true;

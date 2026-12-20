@@ -35,6 +35,7 @@ struct Dice {
 };
 enum Zone { Chest, Arm, Leg, Head };
 #include "Contact.h"
+#include "CutPlane.h"
 #include "GearStress.h"
 #include "WeaponRemnant.h"
 enum Move { Slash, Thrust, Swing, Smash, Bash, Trip, Net };
@@ -83,6 +84,21 @@ struct Fighter {
     };
     static constexpr unsigned TouchCount=4;
     Touch touches[TouchCount]{};
+    CutPlane cuts[CutPlane::Count]{};
+    void rememberCut(const Contact& c,float square){
+        auto& last=touches[touchSerial%TouchCount];
+        if(!last.serial||last.action!=Slash||last.guarded||last.straw||last.zone!=c.zone||c.shield||
+           (c.zone!=Chest&&c.zone!=Arm&&c.zone!=Leg))return;
+        if(c.zone==Chest){
+            // Only a deep terminal crossing passes all the way through
+            // the abdomen. Ordinary hits keep the local wound.
+            if(hp>0||!last.finalBlow||last.depth<.66f||square<.58f||last.protection>.38f)return;
+        }else if(!last.detached||last.right!=c.right)return;
+        const int id=CutPlane::slot(c.zone,c.right);
+        if(cuts[id].bone)return;
+        cuts[id]=CutPlane::measure(id,c);
+        if(id==CutPlane::Waist&&cuts[id].bone)last.detached=true;
+    }
     unsigned touchSerial=0;
     bool bleedRight=false;
     const Touch& touch(unsigned serial)const{return touches[serial%TouchCount];}
@@ -181,8 +197,8 @@ struct Fighter {
     }
     float skill=.2f,collapse=0;
     bool ankle=false,rightFoot=false,grounded=false;
-    void loseFoot(bool right){
-        if(ankle||legLost||hp<=0)return;
+    void loseFoot(bool right,bool onImpact=false){
+        if(ankle||legLost||(hp<=0&&!onImpact))return;
         ankle=true;rightFoot=right;interrupt();collapse=0;
         auto& last=touches[touchSerial%TouchCount];
         Touch& lost=last.serial&&last.zone==Leg&&hitAge<.001f&&!last.guarded?
@@ -190,7 +206,9 @@ struct Fighter {
         lost.foot=lost.detached=true;lost.right=bleedRight=right;
         lost.depth=fmaxf(.74f,lost.depth);bleedingZone=Leg;
         bleed=fmaxf(bleed,3.75f);
-        trauma.record(InjuryKind::Amputation,Leg);topple(.85f);
+        trauma.record(InjuryKind::Amputation,Leg);
+        if(hp<=0)return;
+        topple(.85f);
         stun=.74f;flash=.19f;lastZone=Leg;
     }
     V p,face,dashDir,stride;
@@ -414,7 +432,7 @@ struct Fighter {
         }
         square=cap(square);
         const float support=zone==Head&&bareHead?0.f:plateSupport(armorStage(zone,right));
-        const float protection=cap(armor)*support;
+        const float protection=cap(armor+(zone==Head?(1-cap(armor))*fittings.headProtection():0.f))*support;
         // Stock gear is already priced into Rules. An opening also matters
         // without a purchased armour upgrade. Glancing strokes part less.
         const float through=(1-protection)*(1+.14f*(1-support))*(.60f+.40f*square);
@@ -715,6 +733,15 @@ struct Game {
             // Brake on the old leg before pushing off in the new direction.
             // The existing ground-specific acceleration still limits travel.
             if(moving)wish=wish*cap(.32f+.86f*dot(f.face,wish));
+        }
+        void steer(Fighter& f,V& wish,V camera,bool aiming,float dt){
+            if(wish.len()>.1f){
+                step(f,wish,dt);
+            }else if(aiming){
+                // A stationary guard or quick cut must point at the reticle
+                // immediately, even after dragging the camera through 180 degrees.
+                rate=0;f.face=camera;
+            }else step(f,wish,dt);
         }
     } footTurn;
     const V* posts=nullptr; // Owned by the level. XY is base, Z is height.
@@ -1312,7 +1339,8 @@ struct Game {
             observeMelee(f,t,d,timed);
             if(d>0&&f.finisher&&t.hp>0&&!t.trauma.falling())t.topple(.96f);
             if(field && zone==Leg && action==Slash && f.force>=.28f && square>=.45f && d>.68f && !t.legLost && !t.ankle &&
-                (edge?edge->foot:f.ankle||f.force>.92f))t.loseFoot(edge?edge->right:dot(t.face.right(),toward)<0);
+                (edge?edge->foot:f.ankle||f.force>.92f))t.loseFoot(edge?edge->right:dot(t.face.right(),toward)<0,measured);
+            if(measured&&d>0&&t.touchSerial!=prior)t.rememberCut(*edge,square);
             if(d<0)return;
             detach(t,toward*((.7f+.7f*f.force)*t.trauma.kick));
             if(d>0 && t.trauma.descending())t.trauma.impulse=t.trauma.impulse*t.trauma.kick;
@@ -1662,7 +1690,7 @@ struct Game {
             }
             if(focused)trackEnemy();
             else rotateView(dt*2.5f*(!!(keys&TurnRight)-!!(keys&TurnLeft)),0);
-            const bool onFoot=playerView&&!firstView&&!a.mounted&&!focused;
+            const bool onFoot=playerView&&!firstView&&!a.mounted;
             if(!onFoot)footTurn={};
             const int ahead=!!(keys&Forward)-!!(keys&Back);
             const int across=!!(keys&Right)-!!(keys&Left);
@@ -1674,11 +1702,14 @@ struct Game {
                 keys&=~(Dodge|Guard|Shove|Ride);tap&=~(Dodge|Guard|Shove|Ride);
             }
             const bool facingAttack=a.held||(keys&(Light|Heavy|Guard|Shove));
-            if(onFoot&&a.freeToAct()&&!a.root&&!facingAttack&&!(tap&Dodge)){
-                footTurn.step(a,wish,dt);
+            if(onFoot&&a.freeToAct()&&!a.root&&!(tap&Dodge)&&!traveling){
+                footTurn.steer(a,wish,view,facingAttack||focused,dt);
             }else{
                 footTurn.rate=0;
-                if(focused)a.face=view;
+                // Keep contact orientation fixed through the active swing.
+                // Rearward input brakes until the next plant can turn.
+                if(onFoot&&a.swing)wish=wish*cap(dot(a.face,wish));
+                else if(focused)a.face=view;
                 else if(a.freeToAct()){
                     if((playerView&&firstView&&!a.mounted)||facingAttack)a.face=view;
                     else if(!onFoot&&wish.len()>0)a.face=wish;

@@ -1,5 +1,6 @@
 #pragma once
 #include "ParadeDoor.h"
+#include "Dubbing.h"
 #include <cstdint>
 
 namespace Sand {
@@ -25,10 +26,10 @@ struct StoryEpilogue {
     double lineAt()const{return won?Whisper:Breath;}
     double lineEnd()const{return won?17.06:7.15;}
     double duration()const{return won?End:7.85;}
-    void advance(const Game& g,float dt,bool enter,bool paused){
+    void advance(const Game& g,float dt,bool skip,bool paused){
         voiceStart=false;
-        const bool tap=enter&&!held;
-        held=enter;
+        const bool tap=skip&&!held;
+        held=skip;
         if(!live||paused)return;
         if(tap||g.boutId!=bout||g.phase!=(won?Champion:Defeat)){live=false;return;}
         if(!(dt>0)||!std::isfinite(dt))return;
@@ -196,6 +197,7 @@ struct StoryEpilogue {
                         const float edge=cap(fminf(float(j),float((stop-start<voice.frames?stop-start:voice.frames)-j))/240);
                         value=voice.mono[j]*(1.f/32768.f)*edge*(won?.75f:.86f);
                         if(won)value*=.94f+.06f*sinf(Tau*29*t);
+                        value=Dubbing::level(value*32768.f)/32768.f;
                     }
                 }else if(!won&&t<Breath){
                     value=.085f*sinf(Tau*64*t)*sinf(Tau*.5f*t/float(Breath));

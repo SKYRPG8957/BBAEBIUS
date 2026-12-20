@@ -238,10 +238,11 @@ private:
         const bool moving=game.stepAction(dt,keys,wish);
         if(moving){keys&=~(Dodge|Guard|Shove);tap&=~(Dodge|Guard|Shove);}
         const bool aiming=f.held||(keys&(Light|Heavy|Guard|Shove));
-        if(!in.firstPerson&&f.freeToAct()&&!f.root&&!aiming&&!(tap&Dodge))c.turn.step(f,wish,dt);
+        if(!in.firstPerson&&f.freeToAct()&&!f.root&&!moving&&!(tap&Dodge))c.turn.steer(f,wish,view,aiming,dt);
         else{
             c.turn.rate=0;
-            if(f.freeToAct()&&(aiming||in.firstPerson))f.face=view;
+            if(!in.firstPerson&&f.swing)wish=wish*cap(dot(f.face,wish));
+            else if(f.freeToAct()&&(aiming||in.firstPerson))f.face=view;
         }
         f.guardZone=f.lowStrike()||in.elevation>.34f?Leg:in.elevation<-.09f?Head:Chest;
         const BladeLine line=in.line<=BladeLine::Last?in.line:BladeLine::Free;

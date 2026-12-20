@@ -234,6 +234,23 @@
             }
         }
     }
+    static void waveSword(Mesh& m,Tint trim,bool fine){
+        grip(m,trim,false,fine);
+        pommel(m,trim,false,fine);
+        guard(m,trim,true,false,fine);
+        // The edge follows the fuller. Keep the point on the straight thrust line.
+        bladeBlank(m,{{.112f,.031f,.010f,0},{.151f,.042f,.009f,.42f},
+            {.198f,.038f,.009f,.78f,.007f},{.239f,.035f,.009f,1,.014f},
+            {.285f,.034f,.008f,1,.009f},{.363f,.034f,.008f,1,-.013f},
+            {.408f,.034f,.008f,1,-.017f},{.449f,.034f,.008f,1,-.012f},
+            {.540f,.035f,.008f,.94f,.014f},{.584f,.035f,.007f,.90f,.017f},
+            {.631f,.035f,.007f,.86f,.011f},{.722f,.034f,.007f,.76f,-.014f},
+            {.762f,.034f,.006f,.69f,-.016f},{.812f,.034f,.006f,.60f,-.011f},
+            {.889f,.030f,.005f,.45f,.008f},{.932f,.022f,.004f,.2f,.010f},
+            {.975f,.012f,.003f,0,.006f},{1.015f,0,0,0}});
+        if(fine)for(float s:{-1.f,1.f})
+            boss(m,{s*.0091f,0,.155f},{s,0,0},.013f,Orichalcum,Verdigris,12);
+    }
     static void shaft(Mesh& m,Tint trim,bool wood,bool fine){
         turn(m,fine?24:12,{{.069f,.018f,Antique},{.076f,.024f,trim},{.080f,.028f,Wire},
             {.086f,.028f,BlueSteel},{.107f,.024f,Copper},{.117f,.027f,trim},
@@ -363,6 +380,21 @@
         pommel(m,trim,true,fine);
         shaft(m,trim,form==2,fine);
         if(form==2){hammer(m,trim,fine);return;}
+        if(form==3){
+            // Hollow bronze head, raised equatorial band and two staggered rows of studs.
+            turn(m,fine?32:16,{{.685f,.032f,BlueSteel},{.707f,.043f,trim},
+                {.715f,.041f,Antique},{.723f,.059f,Copper},{.742f,.079f,Antique},
+                {.770f,.095f,Copper},{.797f,.101f,Orichalcum},{.799f,.105f,Wire},
+                {.806f,.105f,BlueSteel},{.820f,.105f,Orichalcum},{.823f,.101f,Wire},
+                {.850f,.095f,Copper},{.878f,.079f,Antique},{.897f,.059f,Copper},
+                {.908f,.042f,trim},{.916f,.042f,Orichalcum},{.920f,.027f,BlueSteel},
+                {.935f,.020f,Wire},{.950f,0,Antique}});
+            for(float side:{-1.f,1.f})for(int i=0;i<10;++i){
+                const V axis=dir(Tau*(i+side*.25f)/10)*.875f+Up*(side*.484f);
+                boss(m,Up*.810f+axis*.101f,axis,.019f,Orichalcum,BlueSteel,fine?12:6);
+            }
+            return;
+        }
         const bool star=form==1;
         turn(m,fine?24:12,{{.686f,.033f,BlueSteel},{.705f,.044f,trim},
             {.716f,.046f,Temper},{.749f,star?.057f:.040f,BlueSteel},
@@ -446,6 +478,24 @@
         grip(m,trim,true,fine);
         stock(m,trim,fine);
         if(form==2){fork(m,trim,fine);return;}
+        if(form==3){
+            bladeBlank(m,{{1.406f,.017f,.018f,0},{1.489f,.022f,.017f,.28f},
+                {1.519f,.049f,.016f,.52f},{1.552f,.071f,.015f,.61f},
+                {1.584f,.066f,.014f,.54f},{1.690f,.042f,.012f,.38f},
+                {1.796f,.019f,.008f,.15f},{1.88f,0,0,0}});
+            for(float t:{-1.f,1.f}){
+                const V axis={0,t*.96f,.28f};
+                ferrule(m,10,{{0,.027f,Antique},{.035f,.026f,BlueSteel},
+                    {.044f,.025f,Orichalcum},{.056f,.022f,Ridge},{.094f,.014f,Bevel},
+                    {.118f,0,Polish}},Up*1.444f,axis,.48f);
+                if(fine)for(float s:{-1.f,1.f})
+                    leafMark(m,{s*.014f,t*.021f,1.531f},{s*.004f,t*.034f,1.665f},
+                        {0,.008f,0},{s*.006f,0,0},Wire,Antique);
+            }
+            turn(m,16,{{1.404f,.023f,Copper},{1.424f,.024f,Wire},
+                {1.439f,.027f,Antique},{1.454f,.027f,Orichalcum},{1.467f,.021f,Ridge}});
+            return;
+        }
         const bool narrow=form==1;
         if(narrow)bladeBlank(m,{{1.415f,.017f,.016f,0},{1.46f,.028f,.019f,0},
             {1.514f,.024f,.019f,0},{1.653f,.017f,.014f,0},
@@ -472,5 +522,6 @@
         if(kit==School::Hoplomachus||kit==School::Retiarius)
             spear(m,trim,kit==School::Retiarius?2:model,fine);
         else if(blunt&&kit==School::Open)mace(m,trim,model,fine);
+        else if(model==3&&kit!=School::Thraex)waveSword(m,trim,fine);
         else sword(m,trim,model==1,kit==School::Thraex,fine);
     }

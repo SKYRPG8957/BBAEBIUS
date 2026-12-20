@@ -152,11 +152,11 @@ static void mixing(){
         i+=span;
     }
     assert(full==parts&&!b.active()&&!split.active());
-    assert(full[4000]==17880&&full[4001]==9060&&full[2*n]==12000&&full.back()==-6000);
+    assert(full[4000]==21480&&full[4001]==12660&&full[2*n]==12000&&full.back()==-6000);
     assert(b.play("fx.speak"));
     auto half=bed(n);
     b.mix(half.data(),n,.5f);
-    assert(half[4000]==14940&&half[4001]==1530);
+    assert(half[4000]==16740&&half[4001]==3330);
     for(bool high:{false,true}){
         auto hot=bed(n,high?32767:-32768,high?25000:-25000);
         assert(b.play(high?"fx.hot":"fx.low"));

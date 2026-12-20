@@ -1,4 +1,5 @@
 #pragma once
+#include "SandRelief.h"
 #include <cmath>
 #include <vector>
 
@@ -25,10 +26,11 @@ struct Patch {
     static constexpr int Limit=12;
     Stone stones[Limit]{};
     int count=0;
+    bool shaped=false;
     float height(float x,float y)const{
         float high=0;
         for(int i=0;i<count;++i)high=std::fmax(high,stones[i].height(x,y));
-        return high;
+        return high+(shaped?Harena::bed(x,y):0.f);
     }
 };
 class Terrain {
@@ -37,8 +39,11 @@ class Terrain {
     struct Entry {Stone stone;int prev;};
     std::vector<int> heads=std::vector<int>(Width*Width,-1);
     std::vector<Entry> entries;
+    bool shaped=false;
     static int tile(float x){return int(std::floor(clamp(x/Cell+Width/2,0,float(Width-1))));}
 public:
+    void shapeSand(){shaped=true;}
+    float sand(float x,float y)const{return shaped?Harena::bed(x,y):0.f;}
     void add(const Stone& stone){
         if(!(stone.rx>0&&stone.ry>0&&stone.top>0))return;
         const int where=tile(stone.y)*Width+tile(stone.x);
@@ -46,7 +51,7 @@ public:
         heads[where]=int(entries.size())-1;
     }
     Patch nearby(float x,float y)const{
-        Patch out;
+        Patch out;out.shaped=shaped;
         float distance[Patch::Limit]{};
         constexpr float reach=135;
         for(int j=tile(y-reach);j<=tile(y+reach);++j){

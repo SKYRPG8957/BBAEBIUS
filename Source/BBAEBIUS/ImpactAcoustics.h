@@ -46,6 +46,12 @@ struct ImpactAcoustics {
         a.pan=.84f*cap(dot(rel.unit(),right),-1,1);
         a.delay=distance/343.f;
         a.gain=trim*(speech?.73f:1.f)*(.60f+.52f*p.force)/(1+.21f*fmaxf(0,distance-1.8f));
+        // Give the close attack its own short transient; speech and distant
+        // team impacts keep their existing headroom and positioning.
+        if(p.surface!=Surface::Air){
+            const float body=p.surface==Surface::Flesh?.26f:.16f;
+            a.gain*=1+body*(speech?.52f:1.f)*cap((8-distance)/4)*(1-.48f*p.slide);
+        }
         const unsigned n=variants[unsigned(p.surface)]++;
         constexpr float tune[]={1.f,.918f,1.072f,.967f,1.12f,.87f,1.039f};
         const float pitch=tune[n%7]*(1.06f-.11f*p.force);
@@ -114,14 +120,14 @@ struct ImpactAcoustics {
             const bool limb=p.zone==Arm||p.zone==Leg;
             const bool point=p.action==Thrust;
             const bool blunt=p.action==Smash||p.action==Swing||p.action==Bash||p.action==Trip;
-            const float weight=limb?.77f:p.zone==Head?1.08f:1.f;
+            const float weight=limb?.94f:p.zone==Head?1.08f:1.f;
             if(blunt){
-                a.add(31,10,111,p.heavy?.61f:.49f,pitch*.76f,.44f);
+                a.add(31,10,126,p.heavy?.66f:.53f,pitch*.72f,.48f);
                 a.add(25,114,p.heavy?196:155,(p.heavy?.74f:.48f)*weight,pitch*low,.31f,3);
                 a.add(cloth,folds[cloth-12],171,.26f,pitch*.79f,.51f,14);
             }else if(point){
                 a.add(13,49,115,.54f,pitch*1.12f,.64f);
-                a.add(25,114,119,.40f*weight,pitch*1.19f,.39f,4);
+                a.add(25,114,134,.46f*weight,pitch*1.12f,.39f,4);
                 a.add(20,62,153,.29f,pitch*.86f,.57f*high,22);
             }else{
                 // Alternate a tight rip with a dragging pass. The two long

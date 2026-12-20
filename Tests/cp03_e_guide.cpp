@@ -20,7 +20,7 @@ static void inspect(const Guide& h){
         last=y;
     });
     assert(count==(h.target==Guide::Hidden?0:3));
-    if(count)assert(has(h.saving,L"종료")&&has(h.saving,L"초기화")&&!has(h.saving,L"자동 저장"));
+    if(count)assert(has(h.saving,L"진행 저장")&&!has(h.saving,L"초기화"));
     if(h.movement){
         mask|=1u<<h.movement;
         assert(h.action&&has(h.action,L"W")==bool(h.movement&Forward));
@@ -34,7 +34,7 @@ static void follow(Visit& v,Game& g,int hz,bool bed){
     const unsigned receipt=g.purse.boughtBout;
     const V start=v.position;
     for(int n=0;n<=hz*6;++n){
-        const auto h=v.guide();
+        const auto h=v.guide(bed);
         inspect(h);
         assert(h.target==(bed?Guide::Rest:Guide::Exit));
         if(bed)assert(!has(h.action,L"출정")&&!has(h.task,L"경기장으로"));
@@ -66,7 +66,8 @@ int main(){
         inspect(v.guide());
     }
     v.stage=Visit::Explore;v.sold=true;v.position={-2.60f,1.97f,0};
-    assert(has(v.guide().task,L"먼저 침대")&&!has(v.guide().action,L"출정"));
+    assert(v.guide().target==Guide::Exit&&has(v.guide().action,L"경기장으로"));
+    assert(v.guide(true).target==Guide::Rest);
     v.rested=true;
     assert(has(v.guide().action,L"출정"));
     Game g;g.extendedStory=true;g.selectSeries(Series::Story);g.restart();g.b.hp=0;

@@ -184,6 +184,7 @@ struct GearStress {
     }
 
 private:
+    friend struct RunFields;
     static bool finite(V v){return dot(v,v)<1.e12f;}
     static float extent(School kit,V p){
         if(kit==School::Murmillo)return fmaxf(fabsf(p.x)/.56f,fabsf(p.y)/.33f);

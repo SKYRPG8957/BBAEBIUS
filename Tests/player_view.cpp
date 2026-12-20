@@ -63,7 +63,10 @@ int main(){
             g.tick(dt,Back);
             start=g.a.p;
             for(int i=0;i<hz/4;i++)g.tick(dt,Back);
-            assert(g.a.swing>0&&g.a.p.x<start.x);
+            assert(g.a.swing>0&&g.a.p.x>=start.x-.001f);
+            assert(dot(g.a.face,g.forward())>.98f);
+            for(int i=0;i<hz;++i)g.tick(dt,Back);
+            assert(!g.a.swing&&g.a.p.x<start.x-.50f&&dot(g.a.face,g.forward())<-.97f);
         }
         std::printf("player controls at %d Hz passed\n",hz);
     }

@@ -119,8 +119,9 @@ public:
     // For the matching piece pass the opposite outward axis, same tangent
     // and detached=true. Reverse winding too, preserving the outline at t=0.
     static bool append(Mesh& mesh,V center,V outward,V tangent,int zone,float seconds,
-                       bool foot = false,float limit = .1f,bool detached = false,bool backing = false) {
-        const float r = fminf(radius(zone,foot),limit);
+                       bool foot = false,float limit = .1f,bool detached = false,bool backing = false,float section = 0) {
+        const float r = section>0?section:fminf(radius(zone,foot),limit);
+        if(!std::isfinite(r)||r>.18f)return false;
         const float distance = center.len();
         if (!(r > 0) || !std::isfinite(limit) || !std::isfinite(distance) ||
             !std::isfinite(seconds) || seconds < 0 || !std::isfinite(outward.len()) ||
@@ -131,7 +132,7 @@ public:
         if (side.len() < .0001f) return false;
         const V x = cross(side.unit(),z).unit();
         const V y = cross(z,x)*(detached ? -1.f : 1.f);
-        auto turn = [=](V p){return x*p.x+y*p.y+z*p.z;};
+        auto turn = [=](V p){return x*p.x+y*(p.y*(zone==Chest?.74f:1.f))+z*p.z;};
         const Pattern& shape = pattern(zone,foot);
         const float wet = 1.f/(1.f+.48f*seconds);
         Vertex world[Count];
@@ -156,8 +157,8 @@ public:
             // Carry the exposed rim into the hidden shoulder instead of
             // leaving a floating wafer where the skinned vertices collapse.
             // The seam is sampled from ring 5, not from another ideal circle.
-            const float depth=foot?.56f:zone==Head?.72f:zone==Arm?1.06f:.86f;
-            const float flare=zone==Arm?.28f:.088f;
+            const float depth=section>0?.34f:foot?.56f:zone==Head?.72f:zone==Arm?1.06f:.86f;
+            const float flare=section>0?.05f:zone==Arm?.28f:.088f;
             Vertex last[Sides]{},next[Sides]{};
             for(int j=0;j<Sides;++j)last[j]=world[1+5*Sides+j];
             const auto put=[&](const Vertex& v){mesh.put(v.p,v.n,v.color);};

@@ -24,7 +24,7 @@ struct Training {
             default:return BladeLine::Free;
         }
     }
-    // The rack loans all nine primaries inside the disposable practice game.
+    // The rack loans all available primaries inside the disposable practice game.
     // Number taps select a family and subsequent taps cycle its forms.
     int loan=-1,form=0,shelfHeld=0;
     bool atRack()const{return active&&step==Lesson::Rack;}
@@ -51,7 +51,7 @@ struct Training {
         shelfHeld=shelf;
         if((step==Lesson::Complete||step==Lesson::Walk||atRack())&&tap&&!(shelf&(shelf-1))){
             const int item=tap==One?Armorer::Sword:tap==Two?Armorer::Mace:Armorer::Spear;
-            form=item==loan?(form+1)%Armorer::Forms:0;
+            form=item==loan?(form+1)%Armorer::forms(item):0;
             loan=item;step=Lesson::Rack;misses=0;
             latched=keys;keys=0;fresh(g);return;
         }

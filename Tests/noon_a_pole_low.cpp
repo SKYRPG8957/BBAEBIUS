@@ -34,7 +34,7 @@ void purchase(Game& g){
             for(int key:{Shove,Aim,Two}){hold(key,1);hold(0,52);}
             assert(v.stage==Shop::Visit::Inspect&&v.display==Armorer::Spear);
             hold(Shove,1);
-            assert(v.sold&&v.needsBed()&&g.purse.weapon==Armorer::Spear&&g.purse.gold==73);
+            assert(v.sold&&v.canRest()&&g.purse.weapon==Armorer::Spear&&g.purse.gold==73);
         }
         assert(g.leaveArmory());
         const auto old=g.a.gear.weaponId;

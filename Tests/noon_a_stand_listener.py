@@ -9,7 +9,7 @@ assert '#include "StandSound.h"' in mode
 assert tick.count("Runtime->Stands.listen(") == 1
 final = tick.split("Runtime->StandView(Eye,Aim,Lens,Post);", 1)[1]
 order = [final.index(name) for name in (
-    "SetActorLocationAndRotation(", "Runtime->Mixer.listen(", "Runtime->Stands.listen(",
+    "PlaceArenaCamera(PlayerOwner,ViewCamera,Eye,Angle,", "Runtime->Mixer.listen(", "Runtime->Stands.listen(",
     "Runtime->Audio(CrowdSound);")]
 assert order == sorted(order)
 # Eye positions use metres. A direction is a difference and never includes translation.

@@ -4,6 +4,7 @@
 #include "Arms.h"
 #include "ShellCorslet.h"
 #include "GladiatorGear.h"
+#include "ArenaHelm.h"
 #include "Harness.h"
 
 namespace Sand::Shop {
@@ -41,10 +42,12 @@ inline void bench(Mesh& m){
 }
 inline void product(Mesh& m,int index,int form=0){
     m.size=0;
-    if(!Armorer::item(index))return;
+    if(!Armorer::item(index)||form<0||form>=Armorer::forms(index))return;
     const bool coat=index==Armorer::Cuirass, shield=index==Armorer::Shield;
-    const float scale=shield?.48f:index==Armorer::Spear?.42f:1.f;
-    if(form&&shield)ArenaForge::board(m,form==1?School::Thraex:School::Open,ArenaKit::pack(form==1?2:3,0),false);
+    const bool helm=index==Armorer::Helmet;
+    const float scale=helm?.85f:shield?.48f:index==Armorer::Spear?.42f:1.f;
+    if(helm)ArenaHelm::make(m,School::Open,-1,CampaignKit{0,0,0,form+1}.outfit(0),false);
+    else if(form&&shield)ArenaForge::board(m,form==1?School::Thraex:School::Open,ArenaKit::pack(form==1?2:3,0),false);
     else if(form&&coat){
         if(form==1)Harness::leather(m,false);
         else shellCorslet(m,3);
@@ -57,9 +60,9 @@ inline void product(Mesh& m,int index,int form=0){
     else if(coat)shellCorslet(m,-1);
     // Turn the broad side up. Tilt the weapon a little toward the visitor.
     // For the cuirass, face the visitor and keep its neck upright.
-    auto rotate=[coat,shield](V v){
+    auto rotate=[coat,shield,helm](V v){
         if(shield)return V{-v.y,v.x,v.z};
-        if(coat)return V{-v.x,-v.y,v.z};
+        if(coat||helm)return V{-v.x,-v.y,v.z};
         const float a=.27f;
         return V{v.y*cosf(a)-v.x*sinf(a),v.z,v.x*cosf(a)+v.y*sinf(a)};
     };

@@ -120,29 +120,27 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         Lit(TEXT("BBAEBIUS"),Mid,210,60,GoldLeaf,484);
         Lit(TEXT("배 비 우 스 의    콜 로 세 움"),Mid,278,18,Ivory,380);
         Rule(339,241,0);
-        const int Selected=G.series==Sand::Series::Story?0:G.series==Sand::Series::Infinite?1:2;
-        const TCHAR* Modes[]={TEXT("스토리 시작"),TEXT("무한 도전"),TEXT("고전 결투")};
-        for(int I=0;I<3;++I){
-            const auto& A=Folio::modes[I];
-            const bool Hot=R.Hover==Folio::choices[I]||(!R.Lounge.Over&&!R.Practice.Hover&&R.Hover==Link::NoneHere&&I==Selected);
+        using Start=Folio::StartBook;
+        const auto& Book=R.StartMenu;
+        const TCHAR* Names[]={TEXT("게임 시작"),TEXT("이어하기"),TEXT("스토리"),TEXT("멀티플레이"),TEXT("훈련장"),
+            TEXT("무한 도전"),TEXT("고전 결투"),TEXT("돌아가기"),TEXT("수동 저장"),TEXT("자동 저장")};
+        for(int I=0;I<Book.count(R.CanContinue);++I){
+            const auto Entry=Book.row(I);
+            const auto A=Start::area(Entry);
+            const bool Hot=Book.over==Entry||(Book.over==Start::Nothing&&I==Book.selected&&!R.OverSettings&&R.Hover!=Link::Exit);
+            const bool Minor=Entry>=Start::Infinite&&Entry<=Start::Back;
             if(Hot){
-                Rule(A.y,176,103);
-                Paint(Art::Pin,A.x-114,A.y-9,18,18);
-                Paint(Art::Pin,A.x+96,A.y-9,18,18);
+                const float Offset=Minor?74:114;
+                if(!Minor)Rule(A.y,176,103);
+                Paint(Art::Pin,A.x-Offset-8,A.y-8,16,16);
+                Paint(Art::Pin,A.x+Offset-8,A.y-8,16,16);
             }
-            Lit(Modes[I],A.x,A.y-1,Hot?23:20,Hot?Gold:Smoke,192);
+            if(Book.loading&&Entry!=Start::Back)Lit(R.Journal.Label(Entry==Start::Manual?0:1),A.x,A.y+34,16,Smoke,430);
+            Lit(Names[Entry],A.x,A.y-1,Minor?17:Hot?25:22,Hot?Gold:Smoke,Minor?122:192);
         }
-        const auto& Private=FPrivateLobby::TitleButton;
-        const auto& School=FTrainingSession::Button;
-        Paint(Art::Pin,330,625,18,18);
-        if(R.Lounge.Over||R.Practice.Hover){
-            const auto& Active=R.Lounge.Over?Private:School;
-            for(int D:{-1,1})Paint(Art::Pin,Active.x+D*76-7,Active.y-7,14,14);
-        }
-        Lit(TEXT("훈련장"),School.x,School.y-1,R.Practice.Hover?22:19,R.Practice.Hover?Gold:Smoke,145);
-        Lit(TEXT("사설 대전"),Private.x,Private.y-1,R.Lounge.Over?22:19,R.Lounge.Over?Gold:Smoke,145);
+        if(!Book.loading&&!Book.open&&R.CanContinue)Lit(R.SaveLabel,Mid,563,15,Smoke,430);
         Lit(TEXT("환경 설정"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
-        if(G.veteran)Lit(TEXT("상급"),Mid,378,14,GoldLeaf);
+        if(G.veteran)Lit(TEXT("상급"),Mid,331,14,GoldLeaf);
         Lit(TEXT("종료"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);
 #if ARENA_DLSS
         if(R.Clock<3.f)Lit(TEXT("NVIDIA RTX™    ·    NVIDIA DLSS Super Resolution"),1382,760,12,
@@ -210,8 +208,9 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Choice(Task::Resume,TEXT("계속하기"),115,332,350);
             Choice(Task::Options,TEXT("환경 설정"),115,402,350);
             Choice(Task::Guide,TEXT("조작법"),115,472,350);
-            Rule(115,530,304,.29f);
-            Choice(Task::Leave,TEXT("첫 화면으로"),115,586,350,18);
+            if(R.Recordable())Choice(Task::SaveRun,TEXT("진행 저장      F9"),115,542,350,19);
+            Rule(115,591,304,.29f);
+            Choice(Task::Leave,TEXT("첫 화면으로"),115,632,350,18);
             Lit(TEXT("Esc    계속하기"),116,722,13,Dim,290,-1);
         }else if(Page==View::Options){
             Head(R.Title?TEXT("콜 로 세 움"):TEXT("일 시 정 지"),TEXT("환경 설정"),110,68,548);
@@ -306,7 +305,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             if(Panel.Tab&&!Panel.Edit.active)Choice(Task::Defaults,TEXT("R    기본값 복원"),420,712,238,16);
         }else if(Page==View::Leaving){
             Head(R.Title?TEXT("B B A E B I U S"):TEXT("일 시 정 지"),R.Title?TEXT("게임을 종료할까요?"):TEXT("첫 화면으로 돌아갈까요?"),116,203,538);
-            if(!R.Title)Lit(TEXT("이번 도전의 금화와 장비를 잃습니다."),116,362,17,Dim,535,-1);
+            if(!R.Title)Lit(TEXT("마지막 저장 이후의 진행은 사라집니다."),116,362,17,Dim,535,-1);
             Choice(Task::Return,TEXT("취소"),116,432,350);
             Choice(Task::Accept,R.Title?TEXT("게임 종료"):TEXT("도전 종료"),116,503,350);
         }else{

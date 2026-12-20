@@ -32,11 +32,11 @@ int main(){
     Hud h;using V=Sand::Shop::Visit;
     auto& v=h.R.Visit;h.G.selectSeries(Sand::Series::Story);
     v.sold=true;v.position={-2.6f,2,0};h.render();
-    assert(h.has(L"침대")&&!h.has(L"경기장으로"));
+    assert(!h.has(L"침대")&&h.has(L"경기장으로"));
     v.position={-3.1f,1,0};h.render();
     assert(h.has(L"눕기")&&h.has(L"E"));
     v.stage=V::Recline;h.render();
-    assert(h.has(L"취소")&&h.has(L"건너뛰기")&&!h.has(L"금화"));
+    assert(h.has(L"SPACE")&&!h.has(L"ENTER")&&h.has(L"취소")&&h.has(L"건너뛰기")&&!h.has(L"금화"));
     for(auto phase:{V::Night,V::Dawn,V::Wake,V::SitUp}){
         v.stage=phase;h.render();
         assert(!h.has(L"금화")&&!h.has(L"구매")&&!h.has(L"취소"));
@@ -45,6 +45,6 @@ int main(){
     v.stage=V::Explore;v.rested=true;v.position={-2.6f,2,0};h.render();
     assert(h.has(L"출정")&&!h.has(L"침대"));
     v.rested=false;h.G.series=Sand::Series::Infinite;h.render();
-    assert(!v.needsBed()&&h.has(L"경기장으로"));
+    assert(!v.canRest()&&h.has(L"경기장으로"));
     puts("Bed, cancellation, skip, dawn, departure and endless HUD OK");
 }

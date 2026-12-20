@@ -417,12 +417,12 @@ struct LooseCut {
     enum class Change { Reuse, Upload, Fallback };
     float painted=-1;
     static float wet(float t){return 1.f/(1.f+.48f*t);}
-    Change prepare(Mesh& scratch,bool attached,V p,V n,V x,int zone,float age,bool ankle)const{
+    Change prepare(Mesh& scratch,bool attached,V p,V n,V x,int zone,float age,bool ankle,float section=0)const{
         if(!(age>=0&&std::isfinite(age)))return Change::Fallback;
         if(attached&&painted>=0&&age>=painted&&wet(painted)-wet(age)<1.f/96.f&&
            !(age>=30&&painted<30))return Change::Reuse;
         scratch.size=0;
-        return WoundSurface::append(scratch,p,n,x,zone,age,ankle,WoundSurface::radius(zone,ankle),true,true)
+        return WoundSurface::append(scratch,p,n,x,zone,age,ankle,WoundSurface::radius(zone,ankle),true,true,section)
             ?Change::Upload:Change::Fallback;
     }
 };
@@ -596,7 +596,7 @@ struct FPerformer {
         FVector Offset=FVector::ZeroVector,Normal=FVector::ZeroVector,Along=FVector::ZeroVector;
         TWeakObjectPtr<USceneComponent> Loose;
         FVector Part=FVector::ZeroVector,PartNormal=FVector::ZeroVector,PartAlong=FVector::ZeroVector;
-        float Seconds=0;
+        float Seconds=0,Width=0;
         bool Ankle=false;
         TWeakObjectPtr<UProceduralMeshComponent> Surface;
         Sand::LooseCut Colour;
@@ -622,7 +622,7 @@ struct FPerformer {
             }
             const auto Metres=[](FVector P){return Sand::V{float(P.X*.01),float(P.Y*.01),float(P.Z*.01)};};
             const auto Change=Colour.prepare(Scratch,Node!=nullptr,Metres(Part),
-                Metres(PartNormal*100.),Metres(PartAlong*100.),Zone,Seconds,Ankle);
+                Metres(PartNormal*100.),Metres(PartAlong*100.),Zone,Seconds,Ankle,Width);
             if(Change==Sand::LooseCut::Change::Fallback){Retire();return false;}
             if(Change==Sand::LooseCut::Change::Upload){
                 const bool Created=!Node;
@@ -728,14 +728,19 @@ struct FPerformer {
             const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):
                 I==Sand::ImpactSite::RightArm?int(Sand::Arm):I;
             const auto Base=Skin->GetSocketTransform(Edge.Parent);
-            Write(Base.TransformPosition(Edge.Offset),Base.TransformVectorNoScale(Edge.Normal),
-                Base.TransformVectorNoScale(Edge.Along),Zone,Edge.Seconds,Edge.Ankle,false);
+            const auto AtBody=Base.TransformPosition(Edge.Offset);
+            const auto AxisBody=Base.TransformVectorNoScale(Edge.Normal);
+            const auto AcrossBody=Base.TransformVectorNoScale(Edge.Along);
+            constexpr bool Scaled=std::is_invocable_v<Emit&,FVector,FVector,FVector,int,float,bool,bool,FSource*,float>;
+            if constexpr(Scaled)Write(AtBody,AxisBody,AcrossBody,Zone,Edge.Seconds,Edge.Ankle,false,nullptr,Edge.Width);
+            else Write(AtBody,AxisBody,AcrossBody,Zone,Edge.Seconds,Edge.Ankle,false);
             if(const auto* PartBody=Edge.Loose.Get()){
                 const auto& PieceFrame=PartBody->GetComponentTransform();
                 const auto At=PieceFrame.TransformPosition(Edge.Part);
                 const auto Out=PieceFrame.TransformVectorNoScale(Edge.PartNormal);
                 const auto Axis=PieceFrame.TransformVectorNoScale(Edge.PartAlong);
-                if constexpr(std::is_invocable_v<Emit&,FVector,FVector,FVector,int,float,bool,bool,FSource*>)
+                if constexpr(Scaled)Write(At,Out,Axis,Zone,Edge.Seconds,Edge.Ankle,true,&Edge,Edge.Width);
+                else if constexpr(std::is_invocable_v<Emit&,FVector,FVector,FVector,int,float,bool,bool,FSource*>)
                     Write(At,Out,Axis,Zone,Edge.Seconds,Edge.Ankle,true,&Edge);
                 else{
                     Edge.Hide();
@@ -746,6 +751,10 @@ struct FPerformer {
         }
     }
     FVector ImpactLocation(int Zone,const Sand::Fighter& F,bool Right=false) const {
+        if(Zone==Sand::Chest&&WaistSplit){
+            const auto& Cut=Wounds[Sand::Chest];
+            return Skin->GetSocketTransform(Cut.Parent).TransformPosition(Cut.Offset);
+        }
         const auto Site=Sand::ImpactSite::select(Zone,Right);
         if(const auto* Cut=Site.cut(Wounds))
             return Skin->GetSocketTransform(Cut->Parent).TransformPosition(Cut->Offset);
@@ -911,6 +920,9 @@ struct FPerformer {
     bool FieldPlate=false;
     int32 FringeStart=-1;
     void RefreshArmor(const Sand::Fighter& F);
+    bool WaistSplit=false;
+    FName Missing[4]{};
+    bool Divide(const Sand::Fighter& F,int Id);
     void Separate(FName Bone,Sand::V Push);
     int Pieces=0;
     void Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& ShieldDrop);
@@ -921,7 +933,7 @@ struct FPerformer {
         static const bool Reforge=FParse::Param(FCommandLine::Get(),TEXT("RoomReforge"));
         if(Reforge)WarmChest=false;
 #endif
-        if(!Skin || WarmChest!=FieldPlate || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || (Foot&&!F.ankle) || (Arm&&!F.severed)||(OtherArm&&!F.rightArmLost)||
+        if(!Skin || WarmChest!=FieldPlate || Costume!=Style || Gear!=Equipment || Kit!=F.school || Ally!=(F.slot>=5) || (F.hp>0 && (Fallen || WaistSplit || (Pose&&Pose->Collapse.span>0) || (Foot&&!F.ankle) || (Arm&&!F.severed)||(OtherArm&&!F.rightArmLost)||
             (Leg&&!F.lostLeg(false))||(OtherLeg&&!F.lostLeg(true))))){
             if(Skin){
                 ResetGearView();
@@ -956,23 +968,46 @@ struct FPerformer {
         Pose->Seat=Seated?1.f:0.f;
         Pose->Drive=Seated?Balance:Sand::RideDrive{};
         Pose->Lean=Sand::cap(F.speed/15);
-        auto Lose=[&](bool New,bool& Old,FName Bone){
+        auto Lose=[&](bool New,bool& Old,FName Bone,int Id=-1){
             if(New&&!Old){
                 Old=true;
+                if(Id>=0){
+                    if(Divide(F,Id)){
+                        const auto& Plane=F.cuts[Id];
+                        const int Last=CutPlane::start(Id)+2;
+                        Missing[Id]=Skin->GetBoneName(FMath::Min(Last,Plane.bone+int(Plane.along>.46f)));
+                        return;
+                    }
+                    Missing[Id]=Bone;
+                }
                 Separate(Bone,F.push);
                 if(Bone==TEXT("upperarm_l")||Bone==TEXT("upperarm_r"))FitArmOpening(Bone==TEXT("upperarm_r"));
                 Skin->HideBoneByName(Bone,PBO_None);
             }
         };
-        Lose(F.ankle,Foot,F.rightFoot?"foot_r":"foot_l");
-        Lose(F.severed,Arm,"upperarm_l");Lose(F.rightArmLost,OtherArm,"upperarm_r");
-        Lose(F.lostLeg(false),Leg,"thigh_l");Lose(F.lostLeg(true),OtherLeg,"thigh_r");
+        Lose(F.ankle,Foot,F.rightFoot?"foot_r":"foot_l",CutPlane::slot(Sand::Leg,F.rightFoot));
+        Lose(F.severed,Arm,"upperarm_l",CutPlane::LeftArm);
+        Lose(F.rightArmLost,OtherArm,"upperarm_r",CutPlane::RightArm);
+        Lose(F.lostLeg(false),Leg,"thigh_l",CutPlane::LeftLeg);
+        Lose(F.lostLeg(true),OtherLeg,"thigh_r",CutPlane::RightLeg);
+        if(!WaistSplit&&F.hp<=0&&F.cuts[CutPlane::Waist].bone)WaistSplit=Divide(F,CutPlane::Waist);
         if(F.headLost&&!Head&&CombatNeck){
             CombatNeck.Reset();
             if(CastHead)CastHead->ClearMeshSection(1);
         }
         Lose(F.headLost,Head,"head");
         if(F.hp<=0){
+            auto& Collapse=Pose->Collapse;
+            if(!Title&&Collapse.step(F,Dt,OffHorse)){
+                if(Pose->Current!=Hurt){
+                    Pose->Previous=Pose->Current;Pose->From=Pose->At;Pose->Current=Hurt;
+                }
+                Pose->At=Pose->Takes[Hurt]->GetPlayLength()*(.03f+.62f*cap(Collapse.age/Collapse.span));
+                Pose->Mix=Collapse.weight;Pose->Cue={};Pose->Body={};Pose->Relay={};
+                Pose->Crawl=Pose->Tilt=0;
+                Pose->Stride=Pose->Flinch=Pose->Weight=Pose->GuardLift=Pose->Down=0;
+                return;
+            }
             Fallen=true;
             Pose->Body={};Pose->Cue={};
             Pose->Weight=Pose->Stride=Pose->Flinch=0;
@@ -980,12 +1015,12 @@ struct FPerformer {
             Skin->SetAllBodiesSimulatePhysics(true);
             Skin->SetSimulatePhysics(true);
             Skin->SetAllBodiesPhysicsBlendWeight(1.f);
-            if(Foot)Skin->SetAllBodiesBelowPhysicsDisabled(F.rightFoot?"foot_r":"foot_l",true);
             if(Head)Skin->SetAllBodiesBelowPhysicsDisabled("head",true);
-            if(Arm)Skin->SetAllBodiesBelowPhysicsDisabled("upperarm_l",true);
-            if(OtherArm)Skin->SetAllBodiesBelowPhysicsDisabled("upperarm_r",true);
-            if(Leg)Skin->SetAllBodiesBelowPhysicsDisabled("thigh_l",true);
-            if(OtherLeg)Skin->SetAllBodiesBelowPhysicsDisabled("thigh_r",true);
+            for(auto Absent:Missing)if(!Absent.IsNone())Skin->SetAllBodiesBelowPhysicsDisabled(Absent,true);
+            if(WaistSplit){
+                Skin->SetAllBodiesBelowPhysicsDisabled("thigh_l",true);
+                Skin->SetAllBodiesBelowPhysicsDisabled("thigh_r",true);
+            }
             Skin->WakeAllRigidBodies();
             const FVector Push=WorldPoint(F.push.len()>.1f?F.push:F.face*(-1));
             const double Drive=F.trauma.kick;
@@ -999,6 +1034,7 @@ struct FPerformer {
                 if(!Leg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_l"),true);
                 if(!OtherLeg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_r"),true);
             }
+            UE_LOG(LogTemp,Display,TEXT("ARENA_COLLAPSE zone=%d duration=%.3f drop=%.1f side=%.1f"),F.lastZone,Collapse.span,Collapse.drop,Collapse.side);
             UE_LOG(LogTemp,Display,TEXT("IMPACT bodies=%d sim=%d hip=%.2f"),Skin->Bodies.Num(),Skin->IsSimulatingPhysics("pelvis"),Skin->GetSocketLocation("pelvis").Z);
             return;
         }

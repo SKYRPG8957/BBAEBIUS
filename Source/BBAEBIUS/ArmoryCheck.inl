@@ -16,10 +16,12 @@ static int ShopVisitKeys(int N,int Level,float& Turn){
         if(N==478)return Heavy;
         if(N==540||(N>=667&&N<=681)||N==897||N==1112)return Shove;
         if(N>=830&&N<=868)return Back;
-        if((N>=870&&N<=892)||(N>=1070&&N<=1104))return Right;
-        if(N==965)return ContinueRun;
+        if(N>=870&&N<=892)return Right;
+        if(N>=1070&&N<=1104)return Sand::Forward;
+        if(N==965)return Jump;
     }else{
         if(N==198)return Three;
+        if(N==250)return Four;
         if(N==273)return Heavy;
         const int T=N-341;
         if(T>=0&&T<30)return Back;
@@ -96,7 +98,7 @@ void ShopObserve(){
     auto Finish=[&](){
         ShopDone=true;
         if(ShopFilm)ShopRequire(ShopMovieFrames==420,TEXT("movie_length"));
-        else ShopRequire(ShopShots==13&&ShopSaved==ShopShots,TEXT("fresh_screenshots"));
+        else ShopRequire(ShopShots==14&&ShopSaved==ShopShots,TEXT("fresh_screenshots"));
         UE_LOG(LogTemp,Display,TEXT("ARENA_SHOP_END failures=%d shots=%d files=%d movie=%d frames=%d"),
             ShopFailures,ShopShots,ShopSaved,ShopMovieFrames,CheckFrame);
         FPlatformMisc::RequestExitWithStatus(false,ShopFailures?1:0);
@@ -165,22 +167,27 @@ void ShopObserve(){
             ShopShot(TEXT("Take"));
         }
         if(N==823)ShopRequire(Visit.stage==V::Explore&&Store.Hands&&!Store.Hands->IsVisible()&&
-            P.gold==15&&Visit.needsBed(),TEXT("withdraw"));
+            P.gold==15&&Visit.canRest(),TEXT("withdraw"));
         if(N==915)ShopRequire(Visit.atBed()&&Visit.stage==V::Recline&&Visit.resting()&&
-            Visit.needsBed()&&!Visit.rested,TEXT("bed"));
+            Visit.canRest()&&!Visit.rested,TEXT("bed"));
         if(N==940)ShopShot(TEXT("Recline"));
         if(N==966)ShopRequire(Visit.stage==V::Wake&&Visit.resting(),TEXT("morning_skip"));
         if(N==1032)ShopShot(TEXT("Wake"));
-        if(N==1065)ShopRequire(Visit.stage==V::Explore&&Visit.rested&&!Visit.needsBed(),TEXT("rested"));
-        if(N==1110)ShopRequire(Visit.atDoor()&&Visit.rested&&!Visit.needsBed()&&P.gold==15,TEXT("door"));
+        if(N==1065)ShopRequire(Visit.stage==V::Explore&&Visit.rested&&!Visit.canRest()&&
+            Sand::dot(Visit.direction(),(V::Door-Visit.eye()).unit())>.999f,TEXT("rested"));
+        if(N==1110)ShopRequire(Visit.atDoor()&&Visit.rested&&!Visit.canRest()&&P.gold==15,TEXT("door"));
+    }else if(N==268){
+        ShopRequire(Visit.shopping()&&Visit.display==Sand::Armorer::Helmet&&Store.Goods[Sand::Armorer::Helmet]&&
+            Store.Goods[Sand::Armorer::Helmet]->IsVisible()&&P.gold==123,TEXT("helm_shelf"));
+        ShopShot(TEXT("Helms"));
     }else if(N==333){
-        ShopRequire(Visit.stage==V::Explore&&!Visit.sold&&!Visit.needsBed()&&P.gold==123,TEXT("cancel"));
+        ShopRequire(Visit.stage==V::Explore&&!Visit.sold&&!Visit.canRest()&&P.gold==123,TEXT("cancel"));
         ShopShot(TEXT("Leave"));
     }else if(N==405){
         // The second visit looks at the door from across the room.
         ShopShot(TEXT("Door"));
     }else if(N==487){
-        ShopRequire(Visit.atDoor()&&!Visit.sold&&!Visit.rested&&!Visit.needsBed(),TEXT("free_exit"));
+        ShopRequire(Visit.atDoor()&&!Visit.sold&&!Visit.rested&&!Visit.canRest(),TEXT("free_exit"));
     }
 }
 #endif

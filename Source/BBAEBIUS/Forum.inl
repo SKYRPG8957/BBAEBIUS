@@ -93,7 +93,6 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
     FRandomStream Random(6059);
     auto R=[&](){return Random.FRand();};
     const FVector Z=FVector::UpVector;
-    auto Radial=[](double A){return FVector(cos(A),sin(A),0);};
     TMap<FString,UInstancedStaticMeshComponent*> Sets;
     auto Plant=[&](FString Name,FVector Foot,float Width,float Height,float Angle){
         auto*& Batch=Sets.FindOrAdd(Name);
@@ -112,39 +111,59 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
         FQuat Q(Z,Angle);
         Batch->AddInstance(FTransform(Q,Foot-Q.RotateVector(Anchor*S),S));
         if(Name==TEXT("Fieldstone1")||Name==TEXT("Fieldstone2")){
+            const float GroundZ=Terrain.sand(float(Foot.X),float(Foot.Y));
             Terrain.add({float(Foot.X),float(Foot.Y),cosf(Angle),sinf(Angle),
-                float(Size.X*Scale*.5),float(Size.Y*Scale*.5),float(Foot.Z)+Height});
+                float(Size.X*Scale*.5),float(Size.Y*Scale*.5),float(Foot.Z)+Height-GroundZ});
         }
     };
     FMasonry Track;
-    if(ArenaFinish(TEXT("M_Harena"))){
+    const bool Displaced=ArenaFinish(TEXT("M_HarenaDunes"))!=nullptr;
+    if(Displaced||ArenaFinish(TEXT("M_Harena"))){
+        Terrain.shapeSand();
         Sand::SandBed::mesh([&](int X,int Y){
-            Track.N.Add(Z);Track.Tangents.Emplace(FVector::ForwardVector,false);
+            Track.N.Add(Z);
+            Track.Tangents.Emplace(FVector::ForwardVector,false);
             Track.UV.Emplace(X/385.,Y/385.);
-            return Track.V.Emplace(X,Y,0);
+            return Track.V.Emplace(X,Y,Terrain.sand(float(X),float(Y)));
         },[&](int A,int B,int C){Track.Index.Append({A,C,B});});
-        auto* Bed=NewObject<UProceduralMeshComponent>(Stage);
-        Bed->SetMobility(EComponentMobility::Movable);
-        Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        Bed->SetCanEverAffectNavigation(false);
-        Bed->SetMaterial(0,Island<UMaterialInterface>(TEXT("Surfaces/M_Silt")));
-        Bed->SetCastShadow(false);
-        Bed->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,false);
-        Bed->RegisterComponent();
-        UE_LOG(LogTemp,Display,TEXT("ARENA_BED vertices=%d triangles=%d"),Track.V.Num(),Track.Index.Num()/3);
+        // The collision surface stays in world space. The finer visual grid
+        // can follow the player without dragging Chaos or re-cooking physics.
+        Ground->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        auto* FloorMesh=NewObject<UProceduralMeshComponent>(Stage);
+        FloorMesh->SetMobility(EComponentMobility::Static);
+        FloorMesh->SetCollisionProfileName(TEXT("BlockAll"));
+        FloorMesh->bUseComplexAsSimpleCollision=true;
+        FloorMesh->SetCanEverAffectNavigation(false);
+        FloorMesh->SetCastShadow(false);
+        if(Displaced)FloorMesh->SetVisibility(false);
+        else FloorMesh->SetMaterial(0,Island<UMaterialInterface>(TEXT("Surfaces/M_Silt")));
+        FloorMesh->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,true);
+        FloorMesh->RegisterComponent();
+        if(Displaced){
+            for(auto& Vertex:Track.V)Vertex.Z=0;
+            auto* Bed=NewObject<UProceduralMeshComponent>(Stage);
+            Bed->SetMobility(EComponentMobility::Movable);
+            Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Bed->SetCanEverAffectNavigation(false);
+            Bed->SetMaterial(0,Island<UMaterialInterface>(TEXT("Surfaces/M_Silt")));
+            Bed->SetCastShadow(false);
+            Bed->SetBoundsScale(1.02f);
+            Bed->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,false);
+            Bed->RegisterComponent();
+        }
+        UE_LOG(LogTemp,Display,TEXT("ARENA_BED vertices=%d triangles=%d mobile=%d"),Track.V.Num(),Track.Index.Num()/3,int(Displaced));
     }else{
         Track.Face({-18200,-18200,0},{18200,-18200,0},{18200,18200,0},{-18200,18200,0},385);
         Track.Build(Stage,TEXT("Surfaces/M_Silt"));
     }
     BuildColosseum(Stage);
-    constexpr double Turn=2*UE_DOUBLE_PI;
-    // Keep the skyline above the Roman galleries clear. Nothing should pierce
-    // the arcade openings, or place woodland vegetation on the fighting floor.
-    for(int I=0;I<3200;I++){
-        float A=R()*Turn,L=2+R()*R()*13;
-        FVector P=Radial(A)*(300+sqrtf(R())*11700);
-        Plant(I%2?TEXT("Fieldstone1"):TEXT("Fieldstone2"),P-Z*(L*.2),L,L*.36,R()*Turn);
-    }
+    int Embedded=0;
+    Sand::Harena::fragments(R,false,[&](const Sand::Harena::Fragment& Stone){
+        const float L=Stone.width;
+        const float H=Terrain.sand(Stone.x,Stone.y);
+        const FVector P(Stone.x,Stone.y,H-L*.21f);
+        Plant((++Embedded)%2?TEXT("Fieldstone1"):TEXT("Fieldstone2"),P,L,L*.36f,Stone.angle);
+    });
     for(auto& Pair:Sets)Pair.Value->RegisterComponent();
     NewObject<USkyAtmosphereComponent>(Stage)->RegisterComponent();
     auto* Sun=NewObject<UDirectionalLightComponent>(Stage);

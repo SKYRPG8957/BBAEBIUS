@@ -2,7 +2,12 @@
 #include <limits>
 
 namespace Sand {
-// View yaw in radians per sample, after blade selection has consumed its input.
+// A held stroke shares the mouse with the camera. Only an uncommitted
+// preselection (or a return flick) consumes the full gesture.
+constexpr float chargeLook(bool selecting,bool preparing){
+    return !selecting?1.f:preparing?.68f:0.f;
+}
+// View yaw in radians per sample.
 // Leave angle wrapping to Game::rotateView, including fast multi-turn swipes.
 inline float lookTurn(float yawDelta) {
     constexpr float gain = 1.5f;

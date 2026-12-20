@@ -40,7 +40,7 @@ struct DirectionInput {
     }
     struct Result {
         BladeLine line=BladeLine::Free;
-        bool capture=false; // consume mouse movement instead of turning the view
+        bool capture=false; // stroke owns the pointer, with shared aim while charging
         bool recenter=false; // the short, unused middle click on release
         bool show=false;
     };

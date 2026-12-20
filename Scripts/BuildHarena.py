@@ -139,13 +139,14 @@ float dragged=(1.-smoothstep(.013,.051,scar))*smoothstep(.53,.76,grain.value(lan
 float cavity=.36*broad+.26*dune+.24*mixed+.14*loam;
 // Rain darkens most sand; reflections accumulate only in scattered low spots.
 float depression=1.-cavity+.092*(loam-.5)+.088*(grain.value(m*5.21)-.5)+.127*imprint;
-float water=Wet*smoothstep(.626,.763,depression+.084*Wet);
+float valley=clamp(-Site.z*.065,-.14,.15);
+float water=Wet*smoothstep(.626,.763,depression+.084*Wet+valley);
 float frost=saturate(Ice*(1.19+.32*(loam-.5)+.62*(mixed-.5)-.39*imprint)-.027);
 float rut=saturate(.34*course+margin*.36+.52*imprint+.29*(1.-mask)+.14*(1.-mixed));
 """
 
 def sand():
-    mat = material('M_Harena')
+    mat = material('M_HarenaDunes')
     pins = {
         'Site': (node(mat, unreal.MaterialExpressionWorldPosition, -1510, 0), ''),
         'Wet': scalar(mat, 'Wetness', 185), 'Ice': scalar(mat, 'Ice', 290),
@@ -192,7 +193,10 @@ def sand():
         float scatter=smoothstep(.28,.49,clod+fleck*.27);
         soil=lerp(soil,soil*float3(1.38,1.51,1.68),pale*.49);
         soil*=1.-scatter*.26;
-        soil*=1.-.129*wear-.155*dragged;
+        // Dry crests catch the light; compacted lows hold ochre and moisture.
+        soil*=1.-.129*wear-.155*dragged-.56*valley;
+        soil*=lerp(float3(.897,.828,.728),float3(1.09,1.067,1.01),
+                   smoothstep(.20,.78,.44*broad+.42*dune+.14*loam));
         soil*=1.-.35*Wet-.21*water-.39*imprint+.36*raised;
         float3 snow=float3(.75,.817,.874)*(.84+.17*cavity+.18*gritShadow-.16*imprint);
         return lerp(soil,snow,frost);
@@ -211,6 +215,9 @@ def sand():
         normal+=slope*.48*(1.-smoothstep(.41,1.43,px));
         normal+=float2(.815,.579)*cos(wind)*.108*swept;
         normal+=float2(seed,grain.hash(floor(xy*6.49)+38.2)-.5)*visible*.28;
+        float3 geom=cross(ddx(Site.xyz),ddy(Site.xyz));
+        float2 grade=geom.xy/((geom.z<0.?-1.:1.)*max(abs(geom.z),1e-5));
+        normal+=clamp(grade,-.145,.145)*.84;
         normal+=ridge*1.17;
         float2 drop=xy*.047;
         float pulse=frac(Clock*1.53+grain.hash(floor(drop)));
@@ -237,6 +244,20 @@ def sand():
         float ripple=sin(.31*axis.x+1.41*sin(.032*axis.y)+5.*grain.value(xy*.012));
         float height=relief*(1.42-.46*Wet)+.104*ripple*(1.-Wet);
         height+=(1.-trace.a-trace.b)*(.94+.32*Ice)*influence;
+        // SandRelief.h supplies the same displacement to Chaos. This mesh
+        // recentres for close footprints, so sample absolute world positions.
+        float x=xy.x, y=xy.y, r=length(xy);
+        float across=y+41.*sin(x*.004)+17.*sin((x+y)*.011);
+        float lane=abs(across);
+        float wear=smoothstep(70.,345.,lane);
+        float lip=smoothstep(165.,270.,lane)*(1.-smoothstep(270.,450.,lane));
+        float gust=.0061*x-.0093*y+.81*sin(.0053*y+.002*x);
+        float broad=.84*sin(.0041*x+.0036*y)+.63*sin(gust)+.47*sin(.0027*x-.0068*y+1.16*sin(.0037*x));
+        float fine=(1.-smoothstep(845.,2930.,r))*(.34*sin(.027*across+gust)
+            +.24*sin(.033*x-.019*y+1.22*sin(.014*y))+.105*sin(.069*x+.057*y+.51*sin(.038*across)));
+        float banks=smoothstep(10080.,11800.,r)*(2.65+.78*sin(.009*x+.004*y));
+        height+=(1.-smoothstep(11900.,12200.,r))*
+            (broad*(.73+.42*wear)+fine+lip*(1.38+.46*sin(gust))+banks);
         return float3(0.,0.,height);
         """, mp.MP_WORLD_POSITION_OFFSET, out.CMOT_FLOAT3, 960)
     save(mat)
@@ -349,8 +370,13 @@ def standards():
     save(mat)
 
 
-if '-arenaweaveonly' not in unreal.SystemLibrary.get_command_line().lower():
+arguments = unreal.SystemLibrary.get_command_line().lower()
+if '-arenasandonly' in arguments:
+    sand()
+elif '-arenaweaveonly' in arguments:
+    standards()
+else:
     sand()
     locks()
     heavens()
-standards()
+    standards()

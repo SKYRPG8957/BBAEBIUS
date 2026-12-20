@@ -26,7 +26,7 @@ static std::vector<unsigned char> fixture(){
     };
     add(402,"intro.king");add(403,"intro.oath");add(404,"gate.call");
     for(int i=410;i<=413;++i)add(i,"king.urge");
-    add(59,"shop.greet");add(420,"shop.arrive");add(421,"shop.ask");
+    add(57,"shop.helm");add(59,"shop.greet");add(420,"shop.arrive");add(421,"shop.ask");
     for(int i:{0,1,2,4,5}){
         add(430+i,"shop.pitch."+std::to_string(i));add(440+i,"shop.sale."+std::to_string(i));
     }
@@ -60,13 +60,13 @@ static void counter(const std::vector<unsigned char>& bank,int hz){
     tick(Shove);assert(v.stage==ShopView::Approach);
     for(int n=0;v.stage==ShopView::Approach;++n){assert(n<hz);tick();}
     tick(Two);
-    assert(v.stage==ShopView::Exchange&&id()==420&&s.voices.caption().remaining<arriving.remaining);
+    assert(v.shopping()&&v.display==Armorer::Mace&&id()==420&&s.voices.caption().remaining<arriving.remaining);
     awaitCue(420,421);
     const auto question=s.voices.caption();
     s.begin(g,Room::Lodge,true,false,90,100);s.merchant(v,&g.purse);s.mix(nullptr,48000,false);
     assert(id()==421&&s.voices.caption().remaining==question.remaining);
     tick(Aim);tick();tick(Two);
-    assert(v.stage==ShopView::Exchange&&id()==421&&s.voices.caption().remaining<question.remaining);
+    assert(v.shopping()&&v.display==Armorer::Spear&&id()==421&&s.voices.caption().remaining<question.remaining);
     awaitCue(421,435);
     assert(v.display==Armorer::Spear&&v.stage==ShopView::Inspect);
     tick(Shove);assert(id()==485&&g.purse.gold==100&&!v.sold);
@@ -146,6 +146,15 @@ int main(int argc,char** argv){
         assert(g.purse.gold==cash);
     }
     assert(heard.size()==28);
+    ++g.boutId;room(Room::Lodge);
+    ShopView helm;helm.display=Armorer::Helmet;helm.stage=ShopView::Inspect;
+    auto sample=[&](){s.merchant(helm,&g.purse);};
+    sample();sample();expect(57);
+    // With 90 gold the 95-gold model must quote a five-gold deficit,
+    // even though the basic helmet would be affordable.
+    helm.form=1;g.purse.gold=90;helm.cue=ShopView::Refuse;sample();expect(455);
+    helm.cue=ShopView::Slide;helm.form=0;sample();expect(0);
+    helm.cue=ShopView::Coins;helm.stage=ShopView::Handover;sample();expect(442);
     for(int hz:{30,60,120})counter(b,hz);
     printf("28 new cues including 5 wares, 5 purchases, 9 exact deficits and 4 royal alternates OK\n");
 }

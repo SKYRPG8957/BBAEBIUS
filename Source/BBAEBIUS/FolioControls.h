@@ -29,6 +29,43 @@ struct Area {
         return mx>=x-w*.5f && mx<=x+w*.5f && my>=y-h*.5f && my<=y+h*.5f;
     }
 };
+// The title and its second page share a single layout for drawing and hit tests.
+// This avoids inactive game modes intercepting the first click on the title.
+struct StartBook {
+    enum Choice { Nothing=-1, NewRun, ContinueSave, Story, Multiplayer, Training, Infinite, Classic, Back, Manual, Automatic };
+    bool open=false,loading=false;
+    int selected=0;
+    Choice over=Nothing;
+    constexpr int count(bool saved)const{return loading?3:open?6:saved?2:1;}
+    constexpr Choice row(int i)const{return loading?(i==2?Back:Choice(int(Manual)+i)):Choice((open?int(Story):int(NewRun))+i);}
+    static constexpr Area area(Choice entry){
+        switch(entry){
+            case NewRun:return {340,431,388,72};
+            case ContinueSave:return {340,519,388,70};
+            case Story:return {340,387,382,63};
+            case Multiplayer:return {340,456,382,63};
+            case Training:return {340,525,382,63};
+            case Infinite:return {227,594,202,51};
+            case Classic:return {453,594,202,51};
+            case Manual:return {340,398,445,90};
+            case Automatic:return {340,514,445,90};
+            case Back:return {340,645,200,41};
+            default:return {-1,-1,0,0};
+        }
+    }
+    void move(int delta,bool saved){
+        const int n=count(saved);
+        selected=(selected+n+delta)%n;
+    }
+    void flip(bool value){open=value;loading=false;selected=0;over=Nothing;}
+    void point(float x,float y,bool saved){
+        over=Nothing;
+        for(int i=0;i<count(saved);++i)if(area(row(i)).contains(x,y))over=row(i);
+    }
+    Choice action(bool mouse,bool enter,bool saved)const{
+        return mouse?over:enter&&selected>=0&&selected<count(saved)?row(selected):Nothing;
+    }
+};
 constexpr Area modes[]={{340,436.5f,400,67},{340,506,400,60},{340,575,400,60}};
 constexpr Link choices[]={Link::Start,Link::InfiniteMode,Link::ClassicMode};
 constexpr Area Exit{420,699,164,52};

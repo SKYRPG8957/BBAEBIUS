@@ -144,6 +144,7 @@ private:
         best.closing=closing;
         best.relative=hit.relative;
         best.point=hit.point;
+        best.section(body,mix(before.b,blade.b,t)-grip);
         best.normal=normal;
         best.zone=region.zone;
         best.bone=region.shield?-2:region.bone;

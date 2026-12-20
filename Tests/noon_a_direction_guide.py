@@ -9,5 +9,7 @@ for label in ("상대 쪽 바라보기", "힘 모으기  ·  방향 바꾸기", 
     assert label in guide, label
 hint = next(line for line in guide.splitlines() if "1인칭은 마우스로" in line)
 assert "3인칭은 휠 버튼을 누른 채" in hint and "베기 방향" in hint
-assert "Q   진열대 전환" in shelves
-print("Direction guide: both views, wheel click, charge, shop Q preserved")
+assert "Tab   매대" in shelves and "투구 상점" in shelves
+mode = (source / "ArenaMode.cpp").read_text(encoding="utf-8")
+assert "Press(EKeys::Tab))Command=Market::FirstTab" in mode
+print("Direction guide: both views, wheel click, charge, shop tabs")

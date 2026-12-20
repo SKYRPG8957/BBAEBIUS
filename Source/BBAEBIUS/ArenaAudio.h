@@ -172,8 +172,8 @@ struct ArenaAudio {
             // Keep the quiet room tone. Move the reaction to the seat paths
             // only if actual emitting cells exist. There is no second dry copy.
             const float murmur=crowd+mid*.42f;
-            float mix=murmur*(.036f+(directional?0:cheer*.126f));
-            float stands=directional?murmur*(cheer*.126f):0;
+            float mix=murmur*(.048f+(directional?0:cheer*.154f));
+            float stands=directional?murmur*(cheer*.154f):0;
             float& reaction=directional?stands:mix;
             if(jeer>0){
                 for(int k=0;k<8;k++){

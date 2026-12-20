@@ -5,6 +5,7 @@ param(
     [string]$RtxRoot='',
     [string]$FaceTask='',
     [string]$Python='python',
+    [string]$PrologueMovie='',
     [ValidateSet('Development','Shipping')][string]$Configuration='Development'
 )
 $ErrorActionPreference='Stop'
@@ -67,7 +68,7 @@ function Initialize-ArenaAssets([string]$Script,[string[]]$Expected){
     $Missing=$Expected | Where-Object {!(Test-Path -LiteralPath (Join-Path $Folder "$_.uasset"))}
     $Path=Join-Path $Root "Scripts\$Script.py"
     if(!$Missing){
-        if($Script -ne 'BuildHarena'){return}
+        if($Script -notin @('BuildHarena','BuildSections')){return}
         $Updated=(Get-Item -LiteralPath $Path).LastWriteTimeUtc
         $Outdated=$Expected | Where-Object {(Get-Item -LiteralPath (Join-Path $Folder "$_.uasset")).LastWriteTimeUtc -lt $Updated}
         if(!$Outdated){return}
@@ -84,15 +85,17 @@ Initialize-ArenaAssets 'BuildRideTack' @('M_RideHarness','M_RideStirrup')
 Initialize-ArenaAssets 'BuildWeather' @('M_WetHair','M_WetCoat')
 Initialize-ArenaAssets 'BuildFaces' @('M_Course','M_Cast','Faces')
 Initialize-ArenaAssets 'BuildGallery' @('M_GalleryWave','M_SkinShade','M_ClothShade')
-Initialize-ArenaAssets 'BuildHarena' @('M_Harena','M_ArenaSky','M_ArenaLocks')
+Initialize-ArenaAssets 'BuildSections' @('M_SectionSkin','M_SectionCloth')
+Initialize-ArenaAssets 'BuildHarena' @('M_HarenaDunes','M_ArenaSky','M_ArenaLocks')
 $CookLog=Join-Path $Root 'Saved\ArenaPackage.log'
 & $Uat BuildCookRun "-project=$Project" -noP4 -platform=Win64 "-clientconfig=$Configuration" -build -cook -map=/Engine/Maps/Entry -stage -pak -archive "-archivedirectory=$Destination" -unattended -utf8output -NoCompileEditor -nocompile -WaitForUATMutex '-AdditionalCookerOptions=-SkipZenStore -CoreLimit=6 -ini:Engine:[DevOptions.Shaders]:ShaderCompilerCoreCountThreshold=1 -ini:Engine:[DevOptions.Shaders]:PercentageUnusedShaderCompilingThreads=83' '-ubtargs=-WaitMutex -MaxParallelActions=1 -NoUBA' -nodebuginfo | Tee-Object -FilePath $CookLog
 if($LASTEXITCODE){throw "Packaging failed ($LASTEXITCODE)"}
 # UAT can report success even when the target shader silently falls back.
-$Failure='Failed to compile Material .*M_(Harena|ArenaSky|ArenaLocks|RideHarness|RideStirrup)|M_(Harena|ArenaSky|ArenaLocks|RideHarness|RideStirrup).*valid ShaderMap|Default Material will be used in game'
+$Failure='Failed to compile Material .*M_(Harena|SectionSkin|SectionCloth|ArenaSky|ArenaLocks|RideHarness|RideStirrup)|M_(Harena|SectionSkin|SectionCloth|ArenaSky|ArenaLocks|RideHarness|RideStirrup).*valid ShaderMap|Default Material will be used in game'
 if(Select-String -Path $CookLog -Pattern $Failure -Quiet){throw "Invalid material in the cooked game. Inspect $CookLog"}
-$Movie=Join-Path $Root 'Content\Movies\BbaebiusPrologue.mp4'
+$Movie=if($PrologueMovie){(Resolve-Path -LiteralPath $PrologueMovie).Path}else{Join-Path $Root 'Content\Movies\BbaebiusPrologue.mp4'}
 if(Test-Path -LiteralPath $Movie){
+    if(!(Test-Path -LiteralPath $Movie -PathType Leaf) -or [IO.Path]::GetExtension($Movie) -ne '.mp4'){throw 'Expected a local MP4 prologue'}
     if((Get-Item -LiteralPath $Movie).Length -lt 1024){throw 'Fetch the full prologue MP4 with Git LFS before packaging.'}
     # Electra opens a local file. Also support staging profiles that pack Movies into a container.
     $MovieFolder=Join-Path $Destination 'Windows\BBAEBIUS\Content\Movies'

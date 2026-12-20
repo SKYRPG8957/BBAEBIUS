@@ -22,7 +22,7 @@ int main(){
         };
         run(Forward,hz);run(Shove,hz);run(0,1);run(Shove,hz*3);
         assert(v.sold&&g.purse.gold==15);
-        run(Back,hz/2);run(Right,hz);run(Shove,hz);
+        run(Back,hz/2);run(Right,hz);run(0,1);
         assert(v.atDoor()&&!departures&&v.stage==Visit::Explore);
         run(Left,hz/2);run(Back,hz);
         assert(v.atBed()&&v.position.x== -3.16f);
@@ -39,12 +39,13 @@ int main(){
         assert(resume.restoreRest(g,saved,Shove));
         assert((resume.eye()-v.eye()).len()<.001f);
         v=resume;
-        if(skip)run(ContinueRun,1);else run(0,2*hz);
+        if(skip)run(Jump,1);else run(0,2*hz);
         assert(v.stage==Visit::Dawn||v.stage==Visit::Wake);
         run(Shove,3*hz);
         assert(v.rested&&v.stage==Visit::Explore&&!departures);
         assert(v.restoreRest(g,v.saveRest(),Shove));
-        run(Forward,hz/3);run(Right,hz);assert(v.atDoor());
+        assert(dot(v.direction(),(Visit::Door-v.eye()).unit())>.999f);
+        run(Forward,hz);assert(v.atDoor());
         run(Shove,2*hz);
         assert(departures==1&&g.purse.gold==15);
         assert(g.leaveArmory()&&!g.leaveArmory()&&g.level==2&&g.purse.gold==15);

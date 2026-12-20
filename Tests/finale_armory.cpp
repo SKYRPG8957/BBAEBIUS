@@ -11,9 +11,10 @@ void inspect(Game& g,Visit& v,int id,int form){
     v.stage=Visit::Inspect;v.reach=v.blend=1;v.display=v.wanted=id;
     v.form=v.pendingForm=g.purse.model(id);
     for(int loop=0;v.form!=form;++loop){
-        assert(loop<3);
+        assert(loop<Armorer::forms(id));
+        const int next=(v.form+1)%Armorer::forms(id);
         v.advance(g,.05f,Forward,0,0,0);
-        assert(v.stage==Visit::Exchange);
+        assert(v.stage==Visit::Inspect&&v.form==next);
         for(int i=0;i<20;++i)v.advance(g,.05f,0,0,0,0);
         assert(v.stage==Visit::Inspect);
     }
@@ -23,7 +24,8 @@ int main(){
     Game g;Visit v;g.purse.gold=8000;
     g.extendedStory=true;
     int prior[Armorer::Count]={};
-    for(int type=0;type<3;++type)for(int id:Visit::slots){
+    for(int type=0;type<Armorer::Forms;++type)for(int id:Visit::slots){
+        if(type>=Armorer::forms(id)){assert(g.purse.quote(id,type)==-1);continue;}
         inspect(g,v,id,type);
         int gold=g.purse.gold;
         const auto stand=v.view();
@@ -80,7 +82,7 @@ int main(){
     for(int id:Visit::slots){
         assert(prior[id]>0);
         v.rackId=id;v.rack=true;v.stock(g.purse);
-        for(int form=0;form<3;++form){
+        for(int form=0;form<Armorer::forms(id);++form){
             const int coins=g.purse.gold;
             v.visitRack(g.purse,.02f,Forward,0,false);
             assert(v.shown[id]==form);
@@ -93,8 +95,8 @@ int main(){
     assert(p.restore(data,g.boutId,stats)&&p.models==g.purse.models&&p.masks==g.purse.masks);
     data.models[0]=99;assert(!p.restore(data,g.boutId,stats));
     data.version=1;assert(p.restore(data,g.boutId,stats)&&p.model(0)==0&&p.has(0,0));
-    assert(!g.purse.wear(-1,0)&&!g.purse.wear(Armorer::Mace,3));
-    for(int id:{Armorer::Mace,Armorer::Spear,Armorer::Sword})for(int form=0;form<3;++form){
+    assert(!g.purse.wear(-1,0)&&!g.purse.wear(Armorer::Mace,4)&&!g.purse.wear(Armorer::Shield,3));
+    for(int id:{Armorer::Mace,Armorer::Spear,Armorer::Sword})for(int form=0;form<Armorer::forms(id);++form){
         assert(g.purse.wear(id,form));
         g.round();Shop::fitPlayer(g);
         auto& a=g.a;
@@ -105,5 +107,5 @@ int main(){
         a.start(a.weapon?Smash:Thrust,.75f,false,BladeLine::High);
         assert(a.wind>.09f&&a.swing>0&&g.mountedPower(a,a.face)>0);
     }
-    std::puts("15 smith models, purchase, transfer, rack, equipped rig and migration OK");
+    std::puts("21 smith models, purchase, transfer, rack, equipped rig and migration OK");
 }

@@ -143,5 +143,23 @@ int main(){
         run(hz,mode,false);run(hz,mode,true);
     }
     lifecycle();measured();
+    float reference=0;
+    for(int hz:{30,60,90,120,144,240}){
+        Sand::ImpactCadence::Accent punch;
+        punch.begin(.89f,false,true,false,false,false);
+        float slow=0,peak=0;
+        for(int i=0;i<hz/2;++i){
+            const float rate=punch.advance(1.f/hz);
+            assert(rate>=.2199f&&rate<=1.f);
+            slow+=(1-rate)/hz;
+            peak=fmaxf(peak,punch.fov());
+        }
+        if(!reference)reference=slow;
+        assert(fabsf(reference-slow)<.00001f&&slow>.022f&&slow<.035f);
+        assert(!punch.fov()&&peak>1.1f&&peak<1.65f);
+        punch.begin(.4f,true,false,false,false,true);
+        assert(punch.advance(1.f/60)>.60f&&punch.fov()<.53f);
+        assert(punch.advance(NAN)==1&&!punch.fov());
+    }
     std::puts("Impact cadence: 48 view/rate combinations, wall sweep, input, interruption and restart");
 }
