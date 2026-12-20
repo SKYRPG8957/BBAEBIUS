@@ -5,7 +5,7 @@
 #include "PhysicsEngine/ConstraintInstance.h"
 #include "PhysicsEngine/SphylElem.h"
 
-static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model, UObject* Owner)
+static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model,UObject* Owner,const USkeletalMeshComponent* Release=nullptr)
 {
     UPhysicsAsset* Rig = NewObject<UPhysicsAsset>(Owner);
     auto Ref=[&](FName Bone){
@@ -28,6 +28,7 @@ static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model, UObject* Owner)
         Part->AggGeom.SphylElems.Add(Capsule);
         Part->DefaultInstance.AngularDamping=3.6f;
         Part->DefaultInstance.LinearDamping=.4f;
+        if(Release)Part->DefaultInstance.SetMaxDepenetrationVelocity(75.f);
         int32 Id=Rig->SkeletalBodySetups.Add(Part);
         if(Parent.IsNone())return;
         auto* Joint=NewObject<UPhysicsConstraintTemplate>(Rig);
@@ -36,6 +37,31 @@ static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model, UObject* Owner)
         FTransform Pivot(FQuat::Identity,Bind.GetLocation());
         C.SetRefFrame(EConstraintFrame::Frame1,Pivot.GetRelativeTransform(Bind));
         C.SetRefFrame(EConstraintFrame::Frame2,Pivot.GetRelativeTransform(Ref(Parent)));
+        if(Release){
+            // A kneeling leg can start far outside the upright swing cone.
+            // Put both anchors on the actual pivot and centre the flexion
+            // arc between the release pose and extension. Chaos should not
+            // have to kick the knee straight on the first physics substep.
+            const FTransform A=Release->GetSocketTransform(Bone,RTS_Component);
+            const FTransform B=Release->GetSocketTransform(Parent,RTS_Component);
+            if(A.GetScale3D().Equals(FVector::OneVector,.01)&&B.GetScale3D().Equals(FVector::OneVector,.01)){
+                const FQuat Now=(Pivot.GetRelativeTransform(Bind)*A).GetRotation();
+                const FQuat Straight=(Pivot.GetRelativeTransform(Ref(Parent))*B).GetRotation();
+                FQuat Arc=(Now*Straight.Inverse()).GetNormalized();
+                Arc.EnforceShortestArcWith(FQuat::Identity);
+                FVector Axis;
+                double Angle=0;
+                Arc.ToAxisAndAngle(Axis,Angle);
+                const double Half=.5*Angle;
+                const bool Bent=Angle>FMath::DegreesToRadians(12.);
+                const FQuat Basis=Bent?FRotationMatrix::MakeFromY(Axis).ToQuat():Now;
+                const FQuat Centre=Bent?FQuat(Axis,-Half)*Basis:Basis;
+                const FVector Anchor=A.GetLocation();
+                C.SetRefFrame(EConstraintFrame::Frame1,FTransform(Basis,Anchor).GetRelativeTransform(A));
+                C.SetRefFrame(EConstraintFrame::Frame2,FTransform(Centre,Anchor).GetRelativeTransform(B));
+                if(Bent)Flex=FMath::Max(Flex,float(FMath::RadiansToDegrees(Half)+4.));
+            }
+        }
         C.SetLinearXLimit(LCM_Locked,0);C.SetLinearYLimit(LCM_Locked,0);C.SetLinearZLimit(LCM_Locked,0);
         C.SetAngularSwing1Limit(ACM_Limited,Swing);
         C.SetAngularSwing2Limit(ACM_Limited,Flex);

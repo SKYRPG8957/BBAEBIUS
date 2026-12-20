@@ -338,6 +338,61 @@ struct ImpactCadence {
         }
     };
     BluntStop checks[2]{};
+    // A thrust against an intact cuirass can outlast the measured sweep by
+    // several frames. Absorb the follow-through in the arm and let the pole
+    // slide axially through the palm. No sideways aiming or second trace.
+    struct PointStop {
+        unsigned swing=0,bout=0,weapon=0;
+        int slot=-1;
+        V mark{},axis{};
+        float give=0,age=0,slip=0;
+        bool active(const Game& g,const Fighter& f,const Fighter& target)const{
+            return swing&&swing==f.swingSerial&&bout==g.boutId&&weapon==f.gear.weaponId&&
+                   slot==g.b.slot&&g.edgePair(f,target)&&f.intactPole()&&f.move==Thrust&&
+                   f.edgeClosed&&f.edgeDriven&&f.swing>0&&!f.stun&&Deflection::standing(f)&&
+                   target.hp>0&&!target.headLost&&age<.36f;
+        }
+        void begin(const Game& g,const Fighter& f,const Fighter& target,
+                   V shell,V aim,bool plate){
+            *this={};
+            const auto& hit=target.touch(target.touchSerial);
+            if(!target.touchSerial||hit.serial!=target.touchSerial||hit.action!=Thrust||
+               hit.zone!=Chest||hit.guarded||hit.parried||!hit.measured.valid()||
+               hit.measured.shield||hit.measured.zone!=Chest||!(hit.depth>0)||
+               !ImpactRoute::valid(shell)||!ImpactRoute::valid(aim)||
+               fabsf(dot(aim,aim)-1.f)>.01f)return;
+            swing=f.swingSerial;bout=g.boutId;weapon=f.gear.weaponId;slot=g.b.slot;
+            if(!active(g,f,target)){*this={};return;}
+            mark=shell;axis=aim;
+            give=plate?.029f+.037f*cap(hit.depth):.058f+.074f*cap(hit.depth);
+        }
+        // World metres for the pole, component centimetres for the next
+        // wrist pose. The stop stays at the original contact, not attached
+        // to an opponent recoiling away from the blade.
+        float follow(const Game& g,const Fighter& f,const Fighter& target,
+                     V tip,V aim,float dt,SpearReach& reach){
+            if(!active(g,f,target)||!(dt>0&&dt<=.125f)||!ImpactRoute::valid(tip)||
+               !ImpactRoute::valid(aim)||fabsf(dot(aim,aim)-1.f)>.01f){
+                *this={};return 0;
+            }
+            const auto delta=tip-mark;
+            const float along=dot(delta,aim);
+            const float drift=(delta-aim*along).len();
+            const float load=cap((.31f-drift)/.13f)*cap((dot(axis,aim)-.82f)/.14f);
+            const float free=CombatStep::ease((f.swing-.03f)/.13f)*CombatStep::ease((.35f-age)/.13f);
+            // Clear the shell before the captured hand rises on recovery.
+            // Otherwise the tip carves a second line up the chest badge.
+            const float stop=give-(give+.09f)*CombatStep::ease(age/.047f);
+            // Return to the palm at a rate in metres per second. Never
+            // overshoot zero or compound the release fade every frame.
+            slip=cap(fmaxf(slip-2.8f*dt,(along-stop)*load*free),0.f,.58f*free);
+            age+=dt;
+            const float flex=CombatStep::ease(age/.05f)*(1-CombatStep::ease((age-.064f)/.134f));
+            if(reach.weight>0)
+                reach.wrist.x-=fminf(fmaxf(0.f,reach.wrist.x-8.f),32.f*flex*load*free);
+            return slip;
+        }
+    } points[2]{};
     float headBefore[2]={9999,9999},headAfter[2]={9999,9999};
 #if defined(UE_BUILD_SHIPPING)
     // After the normal and falling edge passes. Weapons() supplies fresh

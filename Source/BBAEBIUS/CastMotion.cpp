@@ -998,6 +998,29 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::GripRelay Relay;
     float Oath=0,SealHand=0,SealLift=0;
     Sand::CollapseCue Collapse;
+    Sand::CollapseSupport Support;
+    TArray<FTransform> SupportedPose;
+    // Snapshot only a real shield still gripped by the left hand. The
+    // animation worker must never query a live or already released prop.
+    struct FHeldBoard {
+        FVector Palm{},Normal{};
+        double Radius=0,Back=0;
+        void Sample(USkeletalMeshComponent* Skin){
+            if(Skin->IsBoneHiddenByName(TEXT("hand_l"))||Skin->IsBoneHiddenByName(TEXT("lowerarm_l"))||
+               Skin->IsBoneHiddenByName(TEXT("upperarm_l")))return;
+            for(const USceneComponent* Item:Skin->GetAttachChildren()){
+                if(!Item||Item->GetAttachParent()!=Skin||!Item->IsVisible()||!Item->IsUsingAbsoluteRotation()||
+                   Item->GetAttachSocketName()!=TEXT("hand_l")||
+                   !Item->ComponentHasTag(TEXT("ArenaShieldGrip")))continue;
+                const auto Bounds=Item->CalcBounds(FTransform::Identity);
+                Palm=Item->GetRelativeLocation();
+                Normal=Skin->GetComponentTransform().InverseTransformVectorNoScale(Item->GetUpVector());
+                Radius=Bounds.BoxExtent.X;
+                Back=FMath::Max(0.,Bounds.BoxExtent.Z-Bounds.Origin.Z);
+                return;
+            }
+        }
+    } Board;
     float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
@@ -1009,11 +1032,13 @@ struct FCastProxy final : FAnimInstanceProxy {
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
         if(State->Branch!=INDEX_NONE){
+            Support={};SupportedPose.Reset();
             Hurt.clear();Steps={};
             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
             return;
         }
         if(!State->Takes.IsValidIndex(State->Current)){
+            Support={};SupportedPose.Reset();
             A=B=nullptr;Hurt.clear();Steps={};return;
         }
         Body=State->Body;
@@ -1068,6 +1093,9 @@ struct FCastProxy final : FAnimInstanceProxy {
         A=State->Takes[State->Current];
         B=State->Takes.IsValidIndex(State->Previous)?State->Takes[State->Previous].Get():nullptr;
         Collapse=State->Collapse;
+        Board={};
+        if(!Relay.left&&!Relay.moving&&(State->Ground.Stance.drop()>.5f||Collapse.span>0))
+            Board.Sample(Skin);
         TimeA=State->At;TimeB=State->From;T=State->Mix;Down=State->Down;Brace=State->Weight;GuardLift=State->GuardLift;Ready=State->Stride;Seat=State->Seat;Lean=State->Lean;Crawl=State->Crawl;Drag=State->Drag;Tilt=State->Tilt;Labor=State->Labor;Flinch=State->Flinch;Crowd=State->Crowd;Beat=State->Beat;
         if(A&&B&&StandingHit()){
             const float Phase=Sand::cap(TimeA/FMath::Max(.001f,A->GetPlayLength()));
@@ -1114,7 +1142,10 @@ struct FCastProxy final : FAnimInstanceProxy {
             const auto Along=Left?-Item->GetRightVector():Item->GetUpVector();
             const auto Axis=Skin->GetComponentTransform().InverseTransformVectorNoScale(Along);
             if(ElbowOnly)ShieldHand.offset=Point(Item->GetRelativeLocation());
-            else (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(Point(Item->GetRelativeLocation()),Point(Axis),
+            // A stopped spear slides *through* the fingers. Its shifted
+            // mesh origin is no longer the grip to aim the wrist at.
+            else (Left?ShieldHand:WeaponHand)=Sand::GripAim::read(
+                State->PoleSlide&&!Left?Sand::CourtAct::palm(false)*100:Point(Item->GetRelativeLocation()),Point(Axis),
                 Left,Cue,State->Current,State->Previous,State->Mix,State->Stride);
             if(!Left&&WeaponHand.cutting)Spear=Cue.spear;
             if(!Left&&WeaponHand.cutting&&Cue.maceAxis.len()>.99f){
@@ -1135,6 +1166,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         FAnimInstanceProxy::PostEvaluate(In);
         if(Footwork&&Branch==INDEX_NONE){
             Footwork->Finish(In->GetSkelMeshComponent());
+            Footwork->Result.Support=Support;
             CastChecked<UCastMotion>(In)->GroundResult=Footwork->Result;
 #if !UE_BUILD_SHIPPING
             static const bool InspectStride=FParse::Param(FCommandLine::Get(),TEXT("ArenaStrideCheck"));
@@ -1516,22 +1548,79 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bones[End]=Foot.GetRelativeTransform(Knee);
         }
     }
-    // GroundPose suspends planting while knocked down. Correct only an
-    // intruding sole on the way down and up. Preserve ankle rotation and
-    // segment lengths, and leave the other leg and hip in the captured pose.
-    void LastStep(FCompactPose& Bones)const{
-        if(Collapse.weight<=0||Bones.GetNumBones()!=65)return;
+    void ClearKnee(FCompactPose& Bones){
+        // In a deep crouch the leg can thread through a low shield. Keep
+        // the grip in the palm and reach around the raised knee before
+        // handing *both* colliders to Chaos, including on the last frame.
+        if(Support.depth<=0||Board.Radius<=0||Bones.GetNumBones()!=65)return;
+        auto Joint=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        const FTransform Hips=Joint(1)*Joint(0),Shoulder=Joint(12)*Joint(2)*Hips;
+        FTransform Arm=Joint(13)*Shoulder,Elbow=Joint(14)*Arm,Hand=Joint(15)*Elbow;
+        const auto Pivot=Hand.TransformPosition(Board.Palm);
+        // Keep the existing grip height. Pitch is already controlled by
+        // the ground clearance of the rim. Feeding pitch back into wrist
+        // height otherwise makes the board rock every other frame.
+        const auto N=Board.Normal.GetSafeNormal2D();
+        if(N.IsNearlyZero())return;
+        double Push=0;
+        auto Avoid=[&](FVector P,double Radius){
+            const FVector D=P-Pivot;
+            const double Depth=D|N;
+            const double Gap=Board.Radius+Radius-(D-N*Depth).Size();
+            const double Edge=FMath::SmoothStep(0.,Radius,Gap);
+            Push=FMath::Max(Push,(Depth+Board.Back+Radius+2.)*Edge);
+        };
+        const auto Knee=Joint(17)*Joint(16)*Hips;
+        const auto Boot=Joint(18)*Knee;
+        Avoid(Knee.GetLocation(),8.4);
+        Avoid(.5*(Knee.GetLocation()+Boot.GetLocation()),6.5);
+        Avoid(Boot.GetLocation(),5.2);
+        if(Push<=.01)return;
+        const auto Base=Arm.GetLocation();
+        const auto Delta=Hand.GetLocation()-Base;
+        const double Span=(Elbow.GetLocation()-Base).Size()+(Hand.GetLocation()-Elbow.GetLocation()).Size();
+        const double Reach2D=FMath::Sqrt(FMath::Max(0.,Span*Span-Delta.Z*Delta.Z));
+        const auto Target=Delta+N*(FMath::Min(Push,40.)*FMath::SmoothStep(0.f,14.f,Support.depth));
+        const auto Aim=Base+Target.GetClampedToMaxSize2D(Reach2D);
+        const auto Grip=Hand.GetRotation();
+        const auto Pole=Elbow.GetLocation();
+        AnimationCore::SolveTwoBoneIK(Arm,Elbow,Hand,Pole,Aim,false,1.,1.);
+        Hand.SetRotation(Grip);
+        Joint(13)=Arm.GetRelativeTransform(Shoulder);
+        Joint(14)=Elbow.GetRelativeTransform(Arm);
+        Joint(15)=Hand.GetRelativeTransform(Elbow);
+    }
+    void LastStep(FCompactPose& Bones){
+        if(Bones.GetNumBones()!=65){Support={};SupportedPose.Reset();return;}
         auto Joint=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
         const auto& C=Collapse;
+        if(!C.span){
+            if(!Footwork||!Footwork->Bound){Support={};SupportedPose.Reset();return;}
+            const auto& Frame=Footwork->Frame;
+            if(!Support.capture(Frame.Active&&!Frame.InAir,Frame.Stance)){SupportedPose.Reset();return;}
+            // Sample after planting, reactions and hand IK. Never feed the
+            // previous frame's additive collapse back into the next one.
+            SupportedPose.SetNum(65);
+            for(int I=0;I<65;++I)SupportedPose[I]=Joint(I);
+            return;
+        }
+        if(SupportedPose.Num()==65)
+            for(int I=0;I<65;++I)Joint(I)=SupportedPose[I];
+        if(C.weight<=0)return;
         const FTransform Hips=Joint(1)*Joint(0);
         FTransform Lower=Hips;
-        Lower.AddToTranslation(FVector(C.stagger,C.side,-C.drop));
+        Lower.AddToTranslation(FVector(C.stagger,C.side,-Support.travel(C.drop)));
         // Fold both knees over the actual soles in the hurt take. The feet
         // remain planted until Chaos takes over from this evaluated pose.
         for(int I:{9,16}){
             FTransform Thigh=Joint(I)*Hips,Knee=Joint(I+1)*Thigh,Foot=Joint(I+2)*Knee;
             const auto Goal=Foot.GetLocation();
-            const FVector Bend=Knee.GetLocation()+FVector(45,I==9?12:-12,0);
+            FVector Bend=Knee.GetLocation()+FVector(45,I==9?12:-12,0);
+            if(Support.depth>0){
+                const FVector Root=Thigh.GetLocation();
+                const FVector Pole=FVector::VectorPlaneProject(Knee.GetLocation()-Root,(Goal-Root).GetSafeNormal());
+                if(Pole.SizeSquared()>.01)Bend=Knee.GetLocation()+45.*Pole.GetSafeNormal();
+            }
             Thigh.SetLocation((Joint(I)*Lower).GetLocation());
             Knee.AddToTranslation(Lower.GetLocation()-Hips.GetLocation());
             Foot.AddToTranslation(Lower.GetLocation()-Hips.GetLocation());
@@ -1554,6 +1643,9 @@ struct FCastProxy final : FAnimInstanceProxy {
             Rotate(I+1,FVector::RightVector,-.44f*C.brace);
         }
     }
+    // GroundPose suspends planting while knocked down. Correct only an
+    // intruding sole on the way down and up. Preserve ankle rotation and
+    // segment lengths, and leave the other leg and hip in the captured pose.
     void LandBoots(FCompactPose& Bones){
         if(!Saddle.landing()||!Footwork||!Footwork->Bound||Bones.GetNumBones()!=65)return;
         using Index=FCompactPoseBoneIndex;
@@ -1966,6 +2058,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         SeatGrip(Out,MainArm,WeaponHand,WeaponHistory);
         if(!Relay.left)SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
         LastStep(Out.Pose);
+        ClearKnee(Out.Pose);
         return true;
     }
 };

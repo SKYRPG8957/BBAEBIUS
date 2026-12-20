@@ -1011,6 +1011,9 @@ struct FPerformer {
             Fallen=true;
             Pose->Body={};Pose->Cue={};
             Pose->Weight=Pose->Stride=Pose->Flinch=0;
+            const auto LastPlant=Pose->GroundResult.Support;
+            if(!Extra&&Collapse.span>0&&LastPlant.depth>0)
+                Skin->SetPhysicsAsset(MakeImpactRig(Skin->GetSkeletalMeshAsset(),Skin,Skin),true);
             Skin->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
             Skin->SetAllBodiesSimulatePhysics(true);
             Skin->SetSimulatePhysics(true);
@@ -1034,7 +1037,8 @@ struct FPerformer {
                 if(!Leg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_l"),true);
                 if(!OtherLeg)Skin->AddImpulse(-Skin->GetForwardVector()*56,TEXT("calf_r"),true);
             }
-            UE_LOG(LogTemp,Display,TEXT("ARENA_COLLAPSE zone=%d duration=%.3f drop=%.1f side=%.1f"),F.lastZone,Collapse.span,Collapse.drop,Collapse.side);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_COLLAPSE zone=%d duration=%.3f drop=%.1f side=%.1f low=%.1f"),
+                F.lastZone,Collapse.span,LastPlant.travel(Collapse.drop),Collapse.side,LastPlant.depth);
             UE_LOG(LogTemp,Display,TEXT("IMPACT bodies=%d sim=%d hip=%.2f"),Skin->Bodies.Num(),Skin->IsSimulatingPhysics("pelvis"),Skin->GetSocketLocation("pelvis").Z);
             return;
         }

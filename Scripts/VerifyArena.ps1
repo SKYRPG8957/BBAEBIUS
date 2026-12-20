@@ -19,6 +19,7 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     } else {
         $Options+=@('-ResX=1280','-ResY=720')
     }
+    if($Mode -in @('ArenaSectionTest','ArenaSurfaceCheck')){$Options+=@('-UseFixedTimeStep','-FPS=60')}
     if($Mode -in @('JournalWrite','JournalRead')){$Options+=("-ArenaJournalTest=$JournalId")}
     if($Mode -eq 'ArenaTeamTest'){$Options+='-ArenaFullBook'}
     $Started=Get-Date
@@ -27,6 +28,12 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     $Data=Get-Content -LiteralPath $Log -Raw
     if ($Process.ExitCode -ne 0 -or $Data -notmatch $EndMarker -or $Data -match 'Fatal error:|: Error:|Ensure condition failed:|Default Material will be used in game|missing usage flag Nanite') {
         throw "Game check failed. Inspect $Log"
+    }
+    if($Mode -eq 'ArenaSurfaceCheck'){
+        $Frames=[regex]::Matches($Data,'ARENA_SURFACE_RETURN case=1 step=([0-9]+) ')
+        if(($Frames|ForEach-Object {$_.Groups[1].Value}) -join ',' -ne '0,1,2,3,4,5,6,7,8,9,10'){
+            throw 'Spear contact or recovery missing'
+        }
     }
     if ($Mode -eq 'ArenaVerify') {
         if ([regex]::Matches($Data,'IMPACT bodies=15 sim=1').Count -lt 6) {throw 'Missing Chaos transition'}
@@ -80,7 +87,10 @@ function Invoke-ArenaCheck([string]$Mode, [string]$EndMarker) {
     if($Mode -eq 'ArenaSectionTest'){
         if([regex]::Matches($Data,'ARENA_PLANE .+physics=1 count=1').Count -ne 6){throw 'Incomplete cut capture'}
         if($Data -notmatch 'ARENA_COLLAPSE zone=0 duration=0\.342' -or $Data -notmatch 'ARENA_FALL_DONE case=5 fallen=1'){throw 'Blunt collapse skipped'}
-        foreach($N in 0..6){$Required+=('Section{0:D2}-40.png' -f $N)}
+        foreach($N in 7..9){
+            if($Data -notmatch "ARENA_LOW_FALL case=$N "){throw "Missing low fall $N"}
+        }
+        foreach($N in 0..9){$Required+=('Section{0:D2}-40.png' -f $N)}
     }
     if($Mode -eq 'ArenaSurvey'){
         if($Data -notmatch 'ARENA_BED vertices=135185 triangles=261120' -or $Data -notmatch 'ARENA_SURVEY_END tracks=1 sky=1 stamps=[1-9]'){
@@ -161,7 +171,8 @@ Invoke-ArenaCheck 'JournalRead' 'ARENA_JOURNAL pass=2 ok=1 .+film=0 gate=0 auto=
 Invoke-ArenaCheck 'ArenaVerify' 'ARENA_VERIFY_END'
 Invoke-ArenaCheck 'ArenaViewTest' 'ARENA_VIEW_END'
 Invoke-ArenaCheck 'ArenaDirectionTest' 'ARENA_DIRECTION_END swings=5 hits=[1-5] failures=0'
-Invoke-ArenaCheck 'ArenaSectionTest' 'ARENA_SECTIONS_END cases=7 failures=0'
+Invoke-ArenaCheck 'ArenaSectionTest' 'ARENA_SECTIONS_END cases=10 failures=0'
+Invoke-ArenaCheck 'ArenaSurfaceCheck' 'ARENA_SURFACE_END passed=2 resets=2 .*failures=0'
 Invoke-ArenaCheck 'ArenaInputTest' 'ARENA_INPUT_END title=0 paused=0'
 Invoke-ArenaCheck 'ArenaInjury' 'ARENA_INJURY_END hero=0 other=0'
 Invoke-ArenaCheck 'ArenaTour' 'ARENA_TOUR_END prone=1 crawl=1'

@@ -2,6 +2,19 @@
 #include "Duel.h"
 
 namespace Sand {
+// The live stance is cleared as soon as the round ends. A supported fall
+// can instead start from that fighter's last evaluated low pose. Distances
+// are in cm. Leave room for a small buckle even when already on the heels.
+struct CollapseSupport {
+    float depth=0;
+    bool capture(bool planted,const CombatStep::Pose& pose){
+        const float d=pose.drop();
+        depth=planted&&std::isfinite(d)&&d>.5f?fminf(d,54.f):0.f;
+        return depth>0;
+    }
+    float travel(float drop)const{return drop*(1.f-.75f*(depth/54.f));}
+};
+
 // The outcome already belongs to Game. This is only the final transition
 // from a supported pose into the rigid bodies, evaluated on the game thread.
 struct CollapseCue {

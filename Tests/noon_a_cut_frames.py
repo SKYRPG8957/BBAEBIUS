@@ -17,7 +17,11 @@ for frame, out, across, point, axis in (
     assert f"{target}.TransformPosition(Edge.{point})" in cut
     for dim in (out, across):
         assert f"{target}.TransformVectorNoScale(Edge.{dim})" in cut
-assert "I==Sand::ImpactSite::RightLeg?int(Sand::Leg):I" in cut
+mapping = re.sub(r"\s+", "", cut.split("void VisitCuts(", 1)[1])
+assert ("constintZone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):"
+        "I==Sand::ImpactSite::RightArm?int(Sand::Arm):I;") in mapping
+assert "Write(AtBody,AxisBody,AcrossBody,Zone," in mapping
+assert "Write(At,Out,Axis,Zone," in mapping
 assert code.index('*this=FPerformer()') < code.index('if(Fallen)return;')
 print('Body and detached cut frames use independent parents and opposing normals')
 parser = ArgumentParser()

@@ -2706,9 +2706,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
     // blade and the accidental falling-edge checks below share one ledger.
     if(Runtime->Practice.Course.active)Game.b.p=Sand::Training::Anchor;
     const Sand::Fighter PreHero=Game.a,PreRival=Game.b;
+    unsigned Measured=0;
     if(!Runtime->Title&&!AtCourt&&!ShowingBoss&&!Runtime->Arrival.active()&&Game.traceMelee){
         const float PoseDt=(Runtime->DirectionTest||Runtime->PoleCheck||Runtime->SurfaceCheck)?(Runtime->Step120?1.f/120:1.f/60):Dt;
         const unsigned Accepted=Runtime->Blade.sample(Game,Runtime->EdgeA,Runtime->EdgeB,Hero,Rival,PoseDt);
+        Measured=Accepted;
         if((Accepted&1u)&&!Game.trainingPell)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
         if(!PrivateCast&&Game.phase==Sand::Fight)
@@ -2780,6 +2782,48 @@ void AArenaHUD::Tick(float DeltaSeconds)
         RecordContact(Hero,PreHero,Game.a);
         RecordContact(Rival,PreRival,Game.b);
     }
+    // The chest mark is now projected onto the actual outer mesh. Respond
+    // only to this swing's confirmed point. Blocks, haft blows, missed
+    // attacks and the training post keep their own presentation.
+    auto SeatPoint=[&](int I,FPerformer& Striker,FPerformer& Victim,const Sand::Fighter& F,
+                       const Sand::Fighter& Target,const Sand::Fighter& Before){
+        auto& Brake=Runtime->Cadence.points[I];
+        auto* Tool=Striker.Sword;
+        if(!LiveImpact||Game.trainingPell||!F.intactPole()||Striker.Kit!=F.school||
+           !Striker.Pose||!Striker.Skin||!Tool||!Tool->IsVisible()||!Tool->IsUsingAbsoluteRotation()||
+           Tool->GetAttachParent()!=Striker.Skin||Tool->GetAttachSocketName()!=TEXT("hand_r")||
+           !Victim.Skin||Striker.Fallen||Victim.Fallen){Brake={};return;}
+        const auto Blade=FFallingWeapon::Attachment(Tool);
+        if((Measured&(1u<<I))&&Target.touchSerial!=Before.touchSerial&&Before.slot==Target.slot){
+            Brake={};
+            const auto Owner=FCuirassContact::Owner(Game,Target);
+            if(Owner!=INDEX_NONE){
+                const auto& Track=Runtime->Cuirass.Tracks[Owner];
+                if(Track.Count&&Track.Skin.Get()==Victim.Skin){
+                    const auto& Site=Track.Seen[0];
+                    const bool Metal=Site.layer==Sand::WoundLayer::Plate;
+                    if(Site.serial==Target.touchSerial&&Site.kind==Sand::WoundKind::Puncture&&
+                       (Metal||Site.layer==Sand::WoundLayer::Leather)&&
+                       Site.bone>0&&Site.bone<Victim.Skin->GetNumBones()){
+                        const auto Frame=Victim.Skin->GetSocketTransform(Victim.Skin->GetBoneName(Site.bone));
+                        const auto Point=Frame.TransformPositionNoScale(WorldPoint(Site.point));
+                        Brake.begin(Game,F,Target,FFallingWeapon::Point(Point),Blade.z,Metal);
+                    }
+                }
+            }
+        }
+        if(!Brake.swing)return;
+        Sand::FallingBlade::Frame Shape;
+        Sand::FallingBlade::weapon(Shape,F.school,false);
+        const auto Tip=Blade.origin+Blade.z*Shape.blade.b.z;
+        const float Slide=Brake.follow(Game,F,Target,Tip,Blade.z,Dt,Striker.Pose->Cue.spear);
+        if(Slide>.0001f){
+            Tool->SetWorldLocation(WorldPoint(Blade.origin-Blade.z*Slide));
+            Striker.Pose->PoleSlide=true;
+        }
+    };
+    SeatPoint(0,Hero,Rival,Game.a,Game.b,PreRival);
+    SeatPoint(1,Rival,Hero,Game.b,Game.a,PreHero);
     Runtime->SkinImpact.Step(Game,Hero,Rival);
     Runtime->Spectators.step(Game,Runtime->InputTest&&!Runtime->Step120?1.f/60:Dt,Runtime->Title,
         !Runtime->Arrival.active()&&!ShowingBoss,&Runtime->Gravel.Floor);

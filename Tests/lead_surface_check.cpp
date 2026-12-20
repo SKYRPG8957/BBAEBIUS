@@ -53,6 +53,7 @@ int main(){
     layer.see(corner,corner.p-Up*.00025f,Up,8);
     assert(layer.sites==3&&layer.depth<layer.back&&layer.peak==6);
     int cases=0;
+    bool centre=false,left=false,right=false;
     for(bool spear:{false,true})for(int i=0;i<s.Attempts;++i){
         s.begin(g,spear,i);
         auto& target=spear?g.b:g.a;
@@ -63,6 +64,11 @@ int main(){
         assert(g.a.school==(spear?School::Hoplomachus:School::Open));
         assert(striker.weapon==int(!spear)&&g.b.school==School::Open);
         assert(fabsf((g.a.p-g.b.p).len()-s.setup.range)<.001f);
+        if(spear){
+            centre|=fabsf(s.setup.yaw)<.0001f;
+            left|=s.setup.yaw<-.001f;
+            right|=s.setup.yaw>.001f;
+        }
         const auto before=target;
         const auto initialHP=target.hp;
         const auto start=striker.p;
@@ -108,6 +114,9 @@ int main(){
         assert(!s.matches(g,m,1,2,0));
         assert(!s.matches(g,m,1,2,-.0001f));
         hit.guarded=true;assert(!s.matches(g,m,1,2,.001f));hit.guarded=false;
+        // An arm intercepted the point. Never accept that as proof of
+        // contact with the breastplate, even if an earlier mark remains.
+        hit.measured.zone=Arm;assert(!s.matches(g,m,1,2,.001f));hit.measured.zone=Chest;
         hit.measured.shield=true;assert(!s.matches(g,m,1,2,.001f));hit.measured.shield=false;
         hit.measured.time=2;assert(!s.matches(g,m,1,2,.001f));hit.measured.time=.42f;
         s.accepted=s.age;
@@ -120,5 +129,6 @@ int main(){
         assert(s.complete());
         ++cases;
     }
+    assert(centre&&left&&right);
     std::printf("%d input runs and verdicts, no synthetic damage from schedule\n",cases);
 }

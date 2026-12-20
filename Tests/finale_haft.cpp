@@ -109,6 +109,41 @@ void poleStrike(int hz,int form,int range){
     ImpactCadence::BluntStop stop;
     stop.begin(g,f,t,hit.touch,1.f/hz);
     assert(stop.active(g,f,t)==!range&&stop.shaft==!range);
+    // Same measured contact as the fight. The shaft check cannot also
+    // trigger a point stop, and point recoil cannot generate another hit.
+    const V shell{1.6f,0,1.24f},axis{1,0,0};
+    ImpactCadence::PointStop plate,hide;
+    plate.begin(g,f,t,shell,axis,true);
+    hide.begin(g,f,t,shell,axis,false);
+    assert(plate.active(g,f,t)==bool(range)&&hide.active(g,f,t)==bool(range));
+    if(range){
+        const float hp=t.hp,dt=1.f/hz;
+        SpearReach hand{{64,15,123},1};
+        auto other=hand;
+        const float slip=plate.follow(g,f,t,shell+axis*.182f,axis,dt,hand);
+        const float soft=hide.follow(g,f,t,shell+axis*.182f,axis,dt,other);
+        assert(slip>soft&&soft>0&&slip<.182f&&hand.wrist.x<64);
+        assert(hand.wrist.y==15&&hand.wrist.z==123);
+        assert(fabsf(.182f-slip-plate.give)<1.e-5f);
+        auto cancelled=plate;
+        auto old=f.swingSerial;
+        ++f.swingSerial;
+        assert(!cancelled.follow(g,f,t,shell,axis,dt,hand)&&!cancelled.swing);
+        f.swingSerial=old;
+        cancelled=plate;f.gear.weaponBroken=true;
+        assert(!cancelled.follow(g,f,t,shell,axis,dt,hand)&&!cancelled.swing);
+        f.gear.weaponBroken=false;
+        cancelled=plate;
+        assert(!cancelled.follow(g,f,t,shell,axis,NAN,hand)&&!cancelled.swing);
+        cancelled=plate;
+        assert(!cancelled.follow(g,f,t,{NAN,0,0},axis,dt,hand)&&!cancelled.swing);
+        for(int i=0;i<hz/2;++i){
+            hand={{64,15,123},1};
+            const float give=plate.follow(g,f,t,shell+axis*(i<hz/12?.51f:-.1f),axis,dt,hand);
+            assert(give>=0&&give<=.58f&&hand.wrist.x>=8&&hand.wrist.x<=64);
+        }
+        assert(!plate.swing&&!plate.slip&&hand.wrist.x==64&&t.hp==hp);
+    }
     if(!range)assert(!t.locked&&!t.lung&&t.stun&&!t.severed&&!t.legLost);
     assert(!g.measuredHit(f,t,g.boutId,f.swingSerial,hit.touch,hit.haft));
     assert(t.touchSerial==1);

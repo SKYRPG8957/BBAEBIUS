@@ -77,6 +77,18 @@ int main(){
     assert(!CutPlane::measure(CutPlane::Waist,high).bone);
     auto shield=belly;shield.shield=true;
     assert(!CutPlane::measure(CutPlane::Waist,shield).bone);
+    CombatStep::Pose folded,crouched,sliding,landing;
+    folded.fold(1,0);crouched.duck=1;sliding.slide=1;landing.land=1;
+    CollapseSupport support;
+    assert(support.capture(true,folded)&&support.depth==54&&support.travel(14)==3.5f);
+    assert(!support.capture(false,folded)&&support.travel(14)==14);
+    assert(support.capture(true,sliding)&&support.depth==53);
+    assert(!support.capture(true,{})&&support.depth==0);
+    CombatStep::Pose brokenPose;
+    brokenPose.duck=NAN;
+    assert(!support.capture(true,brokenPose)&&support.travel(31)==31);
+    brokenPose.duck=100;
+    assert(support.capture(true,brokenPose)&&support.depth==54);
     for(int hz:{30,60,90,120,240})for(int z:{Chest,Head,Arm,Leg}){
         Fighter f;f.hp=0;f.face={1,0,0};f.push={-1,-.35f,0};
         auto& hit=f.note(z,Slash,false,false,1);hit.finalBlow=true;
@@ -86,9 +98,25 @@ int main(){
             last=cue.drop;assert(++frames<hz);
         }
         assert(frames>5&&last>12&&fabsf(float(frames)/hz-cue.span)<1.01f/hz);
+        for(auto pose:{folded,crouched,sliding,landing}){
+            CollapseCue low;
+            assert(support.capture(true,pose));
+            const float depth=pose.drop();
+            f.posture={}; // the result screen has already cleared the inputs
+            float prior=depth;
+            assert(low.step(f,0,false)&&support.travel(low.drop)==0);
+            while(low.step(f,1.f/hz,false)){
+                const float drop=depth+support.travel(low.drop);
+                assert(drop>=prior&&drop<=62&&support.depth==depth);
+                assert(support.travel(low.drop)<=low.drop);
+                prior=drop;
+            }
+            assert(prior>depth&&low.span==cue.span);
+            assert(!support.capture(true,{})&&support.travel(last)==last);
+        }
         f.ankle=true;cue={};assert(!cue.step(f,.01f,false));
         f.ankle=false;f.headLost=true;assert(!cue.step(f,.01f,false));
         f.headLost=false;assert(!cue.step(f,.01f,true));
     }
-    std::printf("%d cut positions survive save, waist thresholds, 20 transition rates OK\n",hits);
+    std::printf("%d cut positions survive save, waist thresholds, 20 standing and 80 low falls OK\n",hits);
 }

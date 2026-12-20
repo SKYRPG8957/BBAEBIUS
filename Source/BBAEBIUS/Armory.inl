@@ -1472,6 +1472,13 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     const FVector Side=WorldPoint(F.face.right())*.01;
     const FVector Up=FVector::UpVector;
     const bool Pole=Kit==Sand::School::Retiarius||Kit==Sand::School::Hoplomachus;
+    // Axial give is presentation only. Start each fresh sweep from the
+    // real palm and never shift a loose prop or a different loadout.
+    if(Pose&&Pose->PoleSlide){
+        Pose->PoleSlide=false;
+        if(Pole&&Sword&&Sword->GetAttachParent()==Skin&&Sword->GetAttachSocketName()==TEXT("hand_r"))
+            Sword->SetRelativeLocation(WorldPoint(Sand::CourtAct::palm(false)));
+    }
     if(Kit==Sand::School::Retiarius&&!Drop.active)Shield->SetVisibility(F.throwWait<=0&&!F.severed);
     auto FollowParent=[](USceneComponent* Item){
         if(!Item||!Item->IsUsingAbsoluteRotation())return;
@@ -1544,6 +1551,10 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         if(Fallen&&!GroundShield.Released&&Shield->IsVisible())Release(Shield,Large?FVector(56,34,11):FVector(32,32,9),10,-1);
         if(Fallen)return;
     }
+    // The hand socket still belongs to the last evaluated animation.
+    // Keep its clearance when live input has already returned to neutral.
+    const bool LowPose=Pose->GroundResult.Support.depth>0;
+    const bool Low=F.posture.pose.drop()>0||LowPose;
     if(!Drop.active&&!GroundShield.Released&&F.slung()&&
        !F.gear.shieldBroken&&Shield->GetAttachParent()==Skin){
         const double T=F.passing?Relay.sling:1.;
@@ -1566,7 +1577,11 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
         if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
         if(F.block&&F.guardZone==Sand::Leg)Dir-=Up*.38;
-        if((F.trauma.falling()||F.prone()||F.posture.pose.drop()>0)&&Sand::usesShield(Kit)&&!F.severed){
+        // Keep the held angle as the grip slackens. Only the rim hitting
+        // the floor should tip a lowered shield further before separation.
+        if(LowPose&&Pose->Collapse.span>0&&GroundShield.Tracking)
+            Dir=GroundShield.LastHeld.GetUnitAxis(EAxis::Z);
+        if((F.trauma.falling()||F.prone()||Low)&&Sand::usesShield(Kit)&&!F.severed){
             const float Height=float(Shield->GetComponentLocation().Z)-F.p.z*100.f;
             const float Pitch=atan2f(float(Dir.Z),float(Dir.Size2D()));
             const float Lift=Sand::BladeMount::shieldTilt(Height,Pitch,GroundShield.Hull);
@@ -1638,7 +1653,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
     }
     if(!F.swing&&!RaisingMace&&F.weapon&&F.school==Sand::School::Open&&
        F.fittings.hand==2&&!F.gear.weaponBroken)Lateral=Lateral*(-1.);
-    if(!F.swing&&(F.trauma.falling()||F.posture.pose.drop()>0)){
+    if(!F.swing&&(F.trauma.falling()||Low)){
         if(F.trauma.falling()){
             double U=F.trauma.low;
             Axis=FMath::Lerp(Axis,Front*.93+Side*(.82-U*1.28)-Up*.12,U);

@@ -80,15 +80,17 @@ struct FSurfaceScenario {
             {1.87f,.32f},{1.86f,.30f},{1.87f,.29f},{1.88f,.33f},
             {1.87f,.28f},{1.86f,.34f},{1.88f,.30f},{1.89f,.31f}
         };
-        // Reach the breastplate as the point travels forward. At shorter
-        // ranges the tip can be dropping past the top of the chest instead.
+        // Approach on the new straight thrust. The previous angled wind-up
+        // needed a left yaw correction which now drives the point straight
+        // into the upper arm. Keep the normal colliders and test a small
+        // fan about the facing, including an uncorrected centreline.
         constexpr Plan point[Attempts]={
-            {3.13f,-.088f,16},{3.14f,-.084f,16},{3.12f,-.092f,16},
-            {3.13f,-.080f,16},{3.14f,-.074f,16},{3.12f,-.095f,16},
-            {3.11f,-.090f,16},{3.15f,-.080f,16},{3.13f,-.095f,16},
-            {3.14f,-.089f,16},{3.11f,-.099f,16},{3.12f,-.087f,16},
-            {3.10f,-.098f,16},{3.13f,-.074f,16},{3.12f,-.100f,16},
-            {3.15f,-.088f,16}
+            {3.13f,0.f,16},{3.14f,.012f,16},{3.12f,-.012f,16},
+            {3.13f,.020f,16},{3.14f,.028f,16},{3.12f,-.020f,16},
+            {3.11f,0.f,16},{3.15f,.010f,16},{3.13f,-.028f,16},
+            {3.14f,.036f,16},{3.11f,-.036f,16},{3.12f,.018f,16},
+            {3.10f,.012f,16},{3.13f,-.044f,16},{3.12f,.044f,16},
+            {3.15f,0.f,16}
         };
         return spear?point[index]:club[index];
     }
@@ -414,6 +416,23 @@ void SurfaceView(FPerformer& Opponent,int Visible,FVector& Eye,FVector& Aim,floa
     if(SurfaceRun.accepted&&Seen.valid()&&Seen.bone>0){
         const auto Frame=Subject.Skin->GetSocketTransform(Subject.Skin->GetBoneName(Seen.bone));
         Aim=Frame.TransformPositionNoScale(WorldPoint(Seen.point));
+        if(SurfaceRun.pole&&Striker.Sword&&SurfaceRun.age<=SurfaceRun.accepted+10){
+            Sand::FallingBlade::Frame Shape;
+            Sand::FallingBlade::weapon(Shape,Attacker.school,false);
+            const auto Edge=FFallingWeapon::Transform(Striker.Sword->GetComponentTransform(),Shape.blade);
+            const auto Axis=(Edge.b-Edge.a).unit();
+            const auto Delta=Edge.b-FCuirassContact::Metres(Aim);
+            const float Along=Sand::dot(Axis,Delta);
+            const int Step=SurfaceRun.age-SurfaceRun.accepted;
+            const float Slip=Cadence.points[0].slip;
+            const float Lateral=(Delta-Axis*Along).len();
+            UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_RETURN case=%d step=%d shift_mm=%.2f penetration_mm=%.2f lateral_mm=%.2f"),
+                SurfaceCase,Step,Slip*1000,Along*1000,Lateral*1000);
+            if(!std::isfinite(Along+Lateral+Slip)||Slip<0||Slip>.58f||
+               Along>(SurfaceRun.hide?.155f:.092f)||
+               (!SurfaceRun.hide&&!Step&&(!(Slip>0)||Lateral>.002f))||
+               (!SurfaceRun.hide&&Step==3&&Along>0))++SurfaceFaults;
+        }
         if(SurfaceRun.age==SurfaceRun.accepted&&CurrentBlade.radius>0){
             const auto WorldMark=FCuirassContact::Metres(Aim);
             UE_LOG(LogTemp,Display,TEXT("ARENA_SURFACE_ALIGNMENT case=%d attempt=%d age=%d projection_mm=%.2f blade_gap_mm=%.2f tip_mm=%.2f radius_mm=%.2f"),

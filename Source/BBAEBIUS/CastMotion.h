@@ -63,6 +63,7 @@ struct FArenaGroundFrame {
 
 struct FArenaGroundResult {
     FVector Forefoot[2]{},Heel[2]{},ToeBox[2]{};
+    Sand::CollapseSupport Support;
     float Load[2]{},Dent[2]{},Side=0;
     bool Evaluated=false;
 };
@@ -93,6 +94,7 @@ public:
     Sand::BodyReaction Body;
     Sand::CollapseCue Collapse;
     Sand::PerformanceCue Cue;
+    bool PoleSlide=false;
     Sand::RideDrive Drive;
     FReinPose Rein;
     FTreadBinding Stirrups;
