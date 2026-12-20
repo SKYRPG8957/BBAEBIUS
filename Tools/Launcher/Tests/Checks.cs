@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Net;
 using System.Threading;
@@ -74,6 +75,14 @@ namespace Bbaebius {
                     Console.WriteLine("Signature OK. Modified index rejected.");
                 } else feed.Signed=File.ReadAllBytes(args[0]);
                 Console.WriteLine("Version {0}, {1} files, {2} bytes",feed.Label,feed.Files.Count,feed.InstalledSize);
+                bool expect=args.Length>1 && args[1]=="expect";
+                if(expect) {
+                    Check.Require(args[0]=="online" && args.Length==3,"Usage: online expect <signed release feed>");
+                    var candidate=Feed.FromDisk(args[2]);
+                    Check.Require(!candidate.Legacy && feed.Signed.SequenceEqual(candidate.Signed),
+                        String.Format("Public latest is {0} (#{1}), expected signed release {2} (#{3}). Check draft and Latest status.",
+                            feed.Label,feed.Serial,candidate.Label,candidate.Serial));
+                }
                 if(args[0]=="online") {
                     var from=new PublicGitHub(PublicGitHub.Api+feed.AppAsset,feed.AppSize);
                     using(var buffer=new MemoryStream()){
@@ -82,6 +91,10 @@ namespace Bbaebius {
                         Ensure(Check.Digest(buffer,CancellationToken.None,null)==feed.AppHash);
                         Console.WriteLine("Public launcher asset roundtrip OK");
                     }
+                }
+                if(expect) {
+                    Console.WriteLine("Public latest matches the signed release exactly.");
+                    return 0;
                 }
                 if(args.Length<3)return 0;
                 string root=Path.GetFullPath(args[2]);
