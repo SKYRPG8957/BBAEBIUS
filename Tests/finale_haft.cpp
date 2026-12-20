@@ -1,0 +1,248 @@
+#define BBAEBIUS_GRIP_TEST
+#include "../Source/BBAEBIUS/Armory.inl"
+#include "../Source/BBAEBIUS/CourtPerformance.h"
+#define BBAEBIUS_EDGE_TEST
+#include "../Source/BBAEBIUS/EdgeRig.inl"
+#include "../Source/BBAEBIUS/ImpactCadence.h"
+#include <cassert>
+#include <cstdio>
+#include <initializer_list>
+
+using namespace Sand;
+namespace {
+using Frame=GearStress::Frame;
+using Rebound=ImpactCadence::Deflection;
+using Pose=MeasuredStrike::Pose;
+using Result=StrikePath::Hit;
+constexpr V Forward{1,0,0},Left{0,1,0};
+struct Pass {
+    School kit=School::Open;
+    bool hammer=false,raised=true,parry=false,shaft=true;
+    float bodyY=-.235f;
+    bool underShaft=false;
+    Pose at(float t)const{
+        Pose p;
+        p.weaponId=36;p.bodyId=45;p.shieldId=60;
+        p.remaining=.43f-t;
+        p.motion.line=AttackMotion::Line::RightCut;
+        p.motion.lead=p.motion.follow=.092f;
+        p.grip={{0,.3f-6*t,1.35f},Left,Up,Forward};
+        p.frame.hand=p.grip.origin;
+        p.shield={{.21f,-.144f,1.35f},Up,Forward,Left};
+        p.guardKit=School::Murmillo;
+        const bool mace=kit==School::Open;
+        p.weapon=GearStress::weaponFor(kit,mace);
+        auto& frame=p.frame.rig;
+        MeasuredStrike::handShape(frame,kit,mace,false,hammer);
+        for(int j=0;j<=frame.extras;++j){
+            auto& edge=j?frame.extra[j-1]:frame.blade;
+            edge=Rebound::world(p.grip,edge);
+        }
+        if(shaft)p.frame.haft=Rebound::world(p.grip,FallingBlade::haft(kit,mace));
+        for(int i=0;i<9;++i)
+            frame.body[frame.count++]={Rebound::world(p.shield,FallingBlade::guard(p.guardKit,i)),
+                -2-i,Arm,false,false,true};
+        // Include a near forearm under the handle and a separate, exposed
+        // target in the head's path. Only the latter can take actual damage.
+        const float x=underShaft?.32f:mace?.83f:1.60f;
+        frame.body[frame.count++]={{{x,bodyY,1.20f},{x,bodyY,1.46f},.046f},3,Chest};
+        return p;
+    }
+    Result strike(int hz)const{
+        StrikePath::Action a;
+        a.active=true;a.bout=7;a.owner=1;a.victim=2;a.swing=4;a.power=.7f;
+        a.guarding=raised;a.parry=parry;
+        const float dt=1.f/hz;
+        MeasuredStrike track;
+        Result hit{};
+        for(int j=0;j*dt<.131f;++j){
+            if(!track.sample(a,20+j,at(j*dt),dt,hit))continue;
+            assert(hit.touch.valid()&&hit.touch.time>=0&&hit.touch.time<=1);
+            const auto gear=track.takeGear(20+j,50,51);
+            assert(gear.touch.valid()==hit.touch.shield);
+            if(hit.touch.shield){
+                assert(gear.weaponId==50&&gear.shieldId==51&&gear.kit==School::Murmillo);
+                assert(gear.parry==parry);
+                assert(!track.takeGear(20+j,50,51).touch.valid());
+            }
+            Result next;
+            assert(!track.sample(a,21+j,at((j+1)*dt),dt,next));
+            return hit;
+        }
+        return {};
+    }
+};
+void compare(int hz,School kit,bool hammer){
+    Pass p;
+    p.kit=kit;p.hammer=hammer;
+    const auto catchHit=p.strike(hz);
+    assert(catchHit.touch.shield&&catchHit.haft&&catchHit.kind==StrikePath::Kind::Guard);
+    assert(catchHit.touch.bone<0&&catchHit.touch.closing>4);
+    p.parry=true;
+    assert(p.strike(hz).kind==StrikePath::Kind::Parry);
+    p.parry=false;
+    p.raised=false;
+    const auto unguarded=p.strike(hz);
+    assert(unguarded.touch.valid()&&!unguarded.touch.shield&&!unguarded.haft);
+    p.underShaft=true;p.bodyY=.125f;
+    assert(!p.strike(hz).touch.valid());
+    p.raised=true;
+    assert(p.strike(hz).touch.shield);
+    p.underShaft=false;
+    const auto early=p.strike(hz);
+    assert(early.touch.valid()&&!early.touch.shield&&!early.haft);
+    p.shaft=false;p.bodyY=-.235f;
+    const auto control=p.strike(hz);
+    assert(control.touch.valid()&&!control.touch.shield);
+}
+void afterBlock(bool reverse){
+    Game g;g.field=g.playerView=g.traceMelee=true;g.restart();
+    auto& a=reverse?g.b:g.a;
+    auto& b=reverse?g.a:g.b;
+    a.school=b.school=School::Open;
+    g.equipGear(a,reverse?2:1);g.equipGear(b,reverse?1:2);
+    a.p={};a.face=Forward;b.p=Forward*1.23f;b.face=Forward*(-1);
+    a.move=Swing;a.swing=.31f;a.edgeDriven=a.edgeClosed=true;
+    b.block=true;b.fittings.board=1;
+    assert(g.braceGap(1.23f,.02f)==1.04f);
+    b.recoil=.15f;
+    auto& hit=b.note(Arm,Swing,false,false,.8f);
+    hit.guarded=true;
+    assert(g.braceGap(1.23f,.02f)==1.04f);
+    hit.measured.time=.25f;hit.measured.shield=true;
+    for(int hz:{30,60,90,120,240}){
+        const float dt=1.f/hz;
+        float gap=1.23f;
+        for(int j=0;j<hz/6;++j){
+            const float next=g.braceGap(gap,dt);
+            assert(next>=gap&&next<=1.50f&&next-gap<=1.8f*dt+.0001f);
+            gap=next;
+        }
+        assert(fabsf(gap-1.50f)<.0001f);
+    }
+    b.face=Left;
+    assert(g.braceGap(1.23f,.02f)==1.04f);
+    b.face=Forward*(-1);
+    b.fittings.board=2;
+    assert(g.braceGap(1.46f,.02f)<1.31f);
+    b.gear.shieldBroken=true;
+    assert(g.braceGap(1.23f,.02f)==1.04f);
+    b.gear.shieldBroken=false;
+    b.recoil=0;
+    assert(g.braceGap(1.23f,.02f)==1.04f);
+}
+void wristRoom(School kit){
+    WristStop stop;
+    const V palm{68,.25f,130};
+    assert(stop.correction(palm).len()==0);
+    stop.outward=Forward*(-1);
+    const Frame guard{{.80f,0,1.3f},Up,Left,Forward*(-1)};
+    for(int i=0;i<9;++i){
+        const auto s=Rebound::world(guard,FallingBlade::guard(kit,i));
+        stop.boards[i]={s.a*100,s.b*100,s.radius*100};
+    }
+    const V shift=stop.correction(palm);
+    const float centre=80.f-100*(FallingBlade::guard(kit,4).a.z+FallingBlade::guard(kit,4).radius)-9.f;
+    assert(fabsf(shift.x+palm.x-centre)<.01f&&shift.y==0&&shift.z==0);
+    assert(stop.correction(palm+shift).len()<.005f);
+    assert(stop.correction(palm-Forward*40).len()==0);
+    assert(stop.correction(palm+Up*79).len()==0);
+    assert(stop.correction(palm+Left*55).len()==0);
+    assert((stop.correction(palm+Up*48).len()>0)==(kit==School::Murmillo));
+    stop.outward=Forward;
+    assert(stop.correction(palm).len()==0);
+}
+void shieldClearance(int pick,bool pole){
+    Game g;g.field=g.playerView=g.traceMelee=true;g.restart();
+    auto& a=g.a;auto& b=g.b;
+    a.school=pole?School::Hoplomachus:School::Open;
+    a.fittings.hand=2;a.p={};a.face=Forward;
+    b.school=School::Open;b.fittings.board=pick;b.p=Forward*1.4f;b.face=Forward*(-1);
+    a.swing=.37f;a.swingSerial=3;a.move=Slash;
+    a.edgeClosed=a.edgeDriven=b.block=true;
+    const Frame raw{{.22f,.065f,1.23f},Left,Up,Forward};
+    Frame blade=raw,board{{.77f,0,1.32f},Up,Left,Forward*(-1)};
+    const auto handle=FallingBlade::haft(a.edgeSchool(),!pole);
+    auto room=[&](Segment part){
+        const Segment h=Rebound::world(blade,part);
+        float gap=10;
+        for(int i=0;i<9;++i){
+            const Segment strip=Rebound::world(board,FallingBlade::guard(b.boardSchool(),i));
+            gap=fminf(gap,sqrtf(closest(h,strip).dist2)-h.radius-strip.radius);
+        }
+        return gap;
+    };
+    assert(room(handle)<0);
+    ImpactRoute::Pulse pulse;
+    pulse.guarded=true;pulse.force=.9f;
+    Contact c;
+    c.time=.32f;c.closing=c.velocity=6;c.shield=true;
+    c.point={.623f,.06f,1.25f};c.normal=Forward*(-1);c.relative=Forward*6;
+    Rebound recoil;recoil.begin(g,a,b,pulse,c,.016f);
+    assert(recoil.solve(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+    assert(room(handle)>.0008f&&(raw.origin-blade.origin).len()<.0001f);
+    FallingBlade::Frame shape;FallingBlade::weapon(shape,a.edgeSchool(),!pole,true);
+    assert(shape.extras==(pole?2:1));
+    for(int i=0;i<=shape.extras;++i)assert(room(shape.edge(i))>.0008f);
+    // A shield in the wind-up changes only the visible pose. Slide from
+    // clear to a shallow penetration, then check both faces and the shaft.
+    a.edgeClosed=false;
+    const float hp=b.hp;const unsigned seq=b.touchSerial;
+    auto gap=[&](){
+        float dist=room(handle);
+        for(int j=0;j<=shape.extras;++j)dist=fminf(dist,room(shape.edge(j)));
+        return dist;
+    };
+    const Frame angled=Rebound::turn(raw,Up);
+    blade=angled;
+    assert(gap()>0);
+    assert(!Rebound::brush(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+    bool found=false;
+    for(int deg=89;deg>=0;--deg){
+        const float u=Tau*deg/360.f;
+        blade=Rebound::turn(raw,Forward*cosf(u)+Up*sinf(u));
+        if(gap()>=-.002f)continue;
+        found=true;
+        Frame frozen=blade;
+        b.block=false;
+        assert(!Rebound::brush(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+        assert((frozen.z-blade.z).len()<.0001f);
+        b.block=true;
+        assert(Rebound::brush(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+        assert(gap()>.0008f&&(raw.origin-blade.origin).len()<.0001f);
+        assert(!a.edgeClosed&&b.touchSerial==seq&&b.hp==hp);
+        // Recovery continues after the contact and after the timed recoil.
+        // Removing overlap must never open a second damage window.
+        a.edgeClosed=true;
+        blade=frozen;
+        assert(Rebound::brush(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+        assert(gap()>.0008f&&a.edgeClosed&&b.touchSerial==seq&&b.hp==hp);
+        a.swing=0;
+        blade=frozen;
+        assert(!Rebound::brush(g,a,b,!pole,raw.origin-Left*.35f,blade,board));
+        break;
+    }
+    assert(found);
+}
+}
+int main(){
+    for(int hz:{30,60,90,120,144,240}){
+        compare(hz,School::Open,false);
+        compare(hz,School::Open,true);
+        compare(hz,School::Hoplomachus,false);
+        compare(hz,School::Retiarius,false);
+    }
+    assert(!FallingBlade::haft(School::Open,false).radius);
+    assert(!FallingBlade::haft(School::Thraex,false).radius);
+    for(int shape=1;shape<=3;++shape)
+        for(bool pole:{false,true})shieldClearance(shape,pole);
+    for(auto kit:{School::Open,School::Murmillo,School::Thraex})wristRoom(kit);
+    afterBlock(false);afterBlock(true);
+    Fighter actor;
+    Fighter::Touch tap;tap.zone=Head;
+    actor.school=School::Hoplomachus;actor.bareHead=true;
+    assert(ImpactRoute::surface(actor,tap,{})==ImpactRoute::Surface::Flesh);
+    actor.bareHead=false;actor.school=School::Open;actor.fittings.coat=3;
+    assert(ImpactRoute::surface(actor,tap,{})==ImpactRoute::Surface::Armor);
+    std::puts("Shield-only haft contacts 30-240 Hz, ordered blocks, parries, fitted shield response and helmet sounds passed");
+}

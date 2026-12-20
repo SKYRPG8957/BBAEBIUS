@@ -1353,6 +1353,30 @@ struct Game {
         if(Gate::Exit-pos.x<fminf(y-lane,wall-y))pos.x=Gate::Exit;
         else pos.y=(pos.y<0?-1.f:1.f)*(y-lane<=wall-y?lane:wall);
     }
+    // A successful frontal block resists the attacker's follow-through.
+    // Only use a real shield impact. Merely raising guard must not push
+    // a nearby rival away. Keep the free lanes around either shoulder.
+    float braceGap(float start,float dt)const{
+        constexpr float base=1.04f;
+        if(!traceMelee||trainingPell||start>1.6f||!(dt>0))return base;
+        auto pressure=[&](const Fighter& source,const Fighter& target){
+            if(target.recoil<=0||!target.touchSerial||!target.hasShield()||
+               !source.swing||!source.edgeClosed||!source.edgeDriven||!edgePair(source,target)||
+               source.prone()||target.prone()||source.knock||target.knock||
+               source.evading()||target.evading()||source.hp<=0||target.hp<=0)return 0.f;
+            const auto& hit=target.touch(target.touchSerial);
+            if(!hit.guarded||!hit.measured.valid()||!hit.measured.shield)return 0.f;
+            const V line=(target.p-source.p).unit();
+            const float square=cap((fminf(dot(source.face,line),-dot(target.face,line))-.57f)*3.4f);
+            const School board=target.boardSchool();
+            const float extension=board==School::Murmillo||board==School::Secutor?.46f:
+                board==School::Open?.35f:.26f;
+            return square*extension;
+        };
+        const float extra=fmaxf(pressure(a,b),pressure(b,a));
+        // Resist forward input, then settle at up to 90 cm/s per fighter.
+        return cap(start+1.8f*dt,base,base+extra);
+    }
     void separateAtGate(V wasA,V wasB){
         // Project each separation onto the free half-space. Transfer the
         // blocked component to the other fighter instead of forcing the
@@ -1769,7 +1793,7 @@ struct Game {
                 }
             }else if(!b.mounted){
                 V separation=b.p-a.p;
-                const float overlap=1.04f-separation.len();
+                const float overlap=braceGap(dist,dt)-separation.len();
                 if(overlap>0){
                     const V wasA=a.p,wasB=b.p;
                     V correction=separation.unit()*(overlap*.5f);

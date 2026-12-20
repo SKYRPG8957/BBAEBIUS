@@ -44,8 +44,8 @@ public:
         if(!sword||!sword->IsVisible()||!visibleFace(stub)||stub->GetAttachParent()!=sword)return nullptr;
         return stub;
     }
-    static void handShape(FallingBlade::Frame& frame,School kit,bool mace,bool broken){
-        FallingBlade::weapon(frame,kit,mace);
+    static void handShape(FallingBlade::Frame& frame,School kit,bool mace,bool broken,bool hammer=false){
+        FallingBlade::weapon(frame,kit,mace,hammer&&!broken);
         WeaponRemnant::trim(frame,kit,mace,broken);
     }
     void reset(){*this=MeasuredStrike{};}
@@ -219,6 +219,15 @@ private:
             (i?a.rig.extra[i-1]:a.rig.blade)=slice(span.from);
             (i?b.rig.extra[i-1]:b.rig.blade)=slice(span.to);
         }
+        if(action.guarding&&(prior.frame.haft.radius>0||now.frame.haft.radius>0)){
+            const Segment old=prior.frame.haft,cur=now.frame.haft;
+            Arc base,tip;
+            if(!usable(old)||!usable(cur)||!consecutive(old,cur,3.05f)||
+               !base.init(prior,now,old.a,cur.a,cur.radius)||!tip.init(prior,now,old.b,cur.b,cur.radius))
+                return false;
+            auto slice=[&](float t){return Segment{base.at(t),tip.at(t),cur.radius};};
+            a.haft=slice(span.from);b.haft=slice(span.to);
+        }
         // Bone IDs survive hidden limbs, removal of a region and reordering.
         // A new guard needs both samples before a body hit can be trusted.
         bool guard=false;
@@ -283,16 +292,29 @@ struct FFallingWeapon {
         return {Point(Pose.TransformPosition(WorldPoint(Part.a))),
                 Point(Pose.TransformPosition(WorldPoint(Part.b))),Part.radius};
     }
+    static void BraceWrist(Sand::Game& G,FPerformer& Attacker,FPerformer& Target,
+                           const Sand::Fighter& Source,const Sand::Fighter& Victim){
+        if(!Attacker.Pose||!Attacker.Skin||!Source.swing||!G.edgePair(Source,Victim)||
+           Source.prone()||Source.knock||Source.gear.weaponBroken||Source.evading()||
+           (!G.fallGuard(Victim)&&!(Source.edgeClosed&&Victim.recoil>0))||
+           !ShieldVisible(Target,Victim)||G.distance()>2.4f)return;
+        const auto& Skin=Attacker.Skin->GetComponentTransform();
+        const auto& Board=Target.Shield->GetComponentTransform();
+        auto Local=[](FVector V){return Sand::V{float(V.X),float(V.Y),float(V.Z)};};
+        auto& Stop=Attacker.Pose->Cue.stop;
+        Stop.outward=Local(Skin.InverseTransformVectorNoScale(Board.GetUnitAxis(EAxis::Z)));
+        if(Stop.outward.x>=-.25f)return;
+        auto Convert=[&](Sand::V V){return Local(Skin.InverseTransformPosition(Board.TransformPosition(WorldPoint(V))));};
+        for(int I=0;I<9;++I){
+            const auto Wall=Sand::FallingBlade::guard(Victim.boardSchool(),I);
+            Stop.boards[I]={Convert(Wall.a),Convert(Wall.b),Wall.radius*100.f};
+        }
+    }
     static void Collect(Sand::FallingBlade::Frame& Frame,FPerformer& Attacker,
                         FPerformer& Target,const Sand::Fighter& Source,const Sand::Fighter& Victim,
                         bool ShieldHeld,bool Equipped=false,const Sand::V* Post=nullptr){
         const bool Mace=Equipped?Sand::BladeMount::mace(Attacker.Equipment,Attacker.Style):Source.weapon!=0;
-        Sand::MeasuredStrike::handShape(Frame,Source.edgeSchool(),Mace,Source.gear.weaponBroken);
-        if(!Source.gear.weaponBroken&&Source.fittings.hand==1&&!Mace&&Source.school!=Sand::School::Hoplomachus)
-            Frame.blade.b.z=1.14f;
-        if(!Source.gear.weaponBroken&&Source.fittings.hand==2&&Mace){
-            Frame.extra[0]={{0,-.155f,.84f},{0,.164f,.84f},.055f};Frame.extras=1;
-        }
+        Sand::MeasuredStrike::handShape(Frame,Source.edgeSchool(),Mace,Source.gear.weaponBroken,Source.fittings.hand==2);
         const auto& Weapon=Attacker.Sword->GetComponentTransform();
         Frame.blade=Transform(Weapon,Frame.blade);
         for(int I=0;I<Frame.extras;++I)Frame.extra[I]=Transform(Weapon,Frame.extra[I]);
@@ -386,6 +408,10 @@ struct FFallingWeapon {
             Sample.grip=Attachment(Cast.Sword);
             Sample.shield=Attachment(Other.Shield);
             Sample.guardKit=Victim.boardSchool();
+            if(!Owner.gear.weaponBroken){
+                const auto Shaft=Sand::FallingBlade::haft(Owner.edgeSchool(),Sample.weapon==Sand::GearStress::Weapon::Mace);
+                if(Shaft.radius>0)Sample.frame.haft=Transform(Cast.Sword->GetComponentTransform(),Shaft);
+            }
         }
         Collect(Sample.frame.rig,Cast,Other,Owner,Victim,Held,true,AtPost?&Victim.p:nullptr);
         Action.guarding=Held&&G.fallGuard(Victim);

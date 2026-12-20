@@ -2531,6 +2531,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         if(Grip.ready)Hero.Sword->SetWorldRotation(FRotationMatrix::MakeFromZX(WorldPoint(Grip.z),WorldPoint(Grip.x)).Rotator());
     }
     if(!AtCourt)Rival.Weapons(ShownRival,Game.a,PrivateCast?PrivateCast->Seats[PrivateCast->Other].Drop:Game.shieldFor(Game.b));
+    if(Game.traceMelee&&!PrivateCast&&!AtCourt&&!ShowingBoss&&!Runtime->Title&&!Game.trainingPell){
+        FFallingWeapon::BraceWrist(Game,Hero,Rival,Game.a,Game.b);
+        FFallingWeapon::BraceWrist(Game,Rival,Hero,Game.b,Game.a);
+    }
     Runtime->Chamber.Update(GetWorld(),Runtime->Arrival,Hero,Rival,Runtime->Paused?0.f:Dt);
     Runtime->HeroPerformance.Update(Hero,Game.a,Dt,Runtime->Arrival);
     Runtime->OtherPerformance.Update(Rival,Game.b,Dt,Runtime->Arrival);
@@ -2605,6 +2609,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
     // Do not feed the visible guard rebound back through either melee sweep.
     Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
+    if(Runtime->Dailies.Active()){
+        Runtime->Dailies.Clearance[0]=FArenaTake::Gap(Hero,Rival,Game.a,Game.b);
+        Runtime->Dailies.Clearance[1]=FArenaTake::Gap(Rival,Hero,Game.b,Game.a);
+    }
     Runtime->PoleHook.Step(Game,Hero,Rival,Dt,LiveImpact);
     // The skeletal head is deliberately scaled to zero under a visible
     // cast face. Keep both contact and playback in that face's frame.

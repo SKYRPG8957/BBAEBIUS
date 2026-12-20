@@ -350,6 +350,33 @@ private:
     }
 };
 
+// A guard may stop the fist itself when a cut is crowded at the rim.
+// The game thread supplies the same nine strips used by StrikePath, in
+// component-space centimetres. A pose worker never queries a foreign actor.
+struct WristStop {
+    V outward{};
+    Segment boards[9]{};
+    V correction(V grip)const{
+        if(!(outward.x<-.25f&&fabsf(dot(outward,outward)-1)<.01f&&grip.x>15))return {};
+        float push=0;
+        for(const Segment& strip:boards){
+            if(!(strip.radius>0))continue;
+            const V span=strip.b-strip.a;
+            const V delta=grip-strip.at(cap(dot(grip-strip.a,span)/fmaxf(.001f,dot(span,span))));
+            const float depth=dot(outward,delta);
+            const V across=delta-outward*depth;
+            // Allow the knuckles and cuff to pass beside or over a finite
+            // rim. Reserve a finger's width for movement between two poses.
+            const float r=strip.radius+9.f;
+            const float margin=sq(r)-dot(across,across);
+            if(margin<=0)continue;
+            push=fmaxf(push,(sqrtf(margin)-depth)*cap(margin/(r*3.f)));
+        }
+        // Do not pull the fist through its own sternum in a body check.
+        return outward*fminf(push,fminf(42.f,(grip.x-15.f)/-outward.x));
+    }
+};
+
 struct PerformanceCue {
     int clip=-1;
     float phase=0,weight=0;
@@ -364,6 +391,7 @@ struct PerformanceCue {
     // A component-space direction is safe to copy to an animation proxy.
     V maceAxis{};
     float maceDraw=0;
+    WristStop stop{};
     bool recovery()const{return clip>=0&&clip<6;}
     bool move()const{return clip>=6&&clip<10;}
     bool gesture()const{return clip>=16;}

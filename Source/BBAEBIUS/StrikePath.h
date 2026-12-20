@@ -16,6 +16,7 @@ public:
     struct Frame {
         V hand{};
         FallingBlade::Frame rig{};
+        Segment haft{}; // optional shield-only segment in the same evaluated pose
     };
     struct Hit {
         Contact touch{};
@@ -24,7 +25,7 @@ public:
         Kind kind=Kind::None;
         unsigned bout=0,swing=0,owner=0,victim=0;
         int piece=-1;
-        bool airborne=false;
+        bool airborne=false,haft=false;
     };
     void reset(){*this={};}
 
@@ -50,8 +51,14 @@ public:
             if(old&&consistent(old->axis,b.axis,1.65f))previous[j]=old;
             else if(b.shield)return false; // missing guard history could leak a body hit
         }
-        for(int piece=0;piece<=now.rig.extras;piece++){
-            const Segment from=before.rig.edge(piece),to=now.rig.edge(piece);
+        // Compare the haft with the edges on the same time line. A late
+        // shaft contact cannot undo an earlier hit on an exposed limb.
+        const bool checkHaft=a.guarding&&now.haft.radius>0&&before.haft.radius>0;
+        for(int part=0;part<=now.rig.extras+int(checkHaft);part++){
+            const bool haft=part>now.rig.extras;
+            const int piece=haft?0:part;
+            const Segment from=haft?before.haft:before.rig.edge(piece);
+            const Segment to=haft?now.haft:now.rig.edge(piece);
             if(!consistent(from,to,3.05f))continue;
             const V p=from.a-before.hand,q=to.a-now.hand;
             const V r=from.b-before.hand,s=to.b-now.hand;
@@ -72,9 +79,9 @@ public:
                 for(int j=0;j<now.rig.count;++j){
                     const auto& b=now.rig.body[j];
                     const auto* old=previous[j];
-                    if(!old)continue;
+                    if(!old||(haft&&!b.shield))continue;
                     const auto first=b.axis.blend(old->axis,u),last=b.axis.blend(old->axis,v);
-                    consider(a,b,first,last,start,end,piece,u,v,dt,out);
+                    consider(a,b,first,last,start,end,piece,haft,u,v,dt,out);
                 }
                 start=end;
             }
@@ -127,7 +134,7 @@ private:
         return Kind::SideCut;
     }
     static void consider(const Action& a,const Region& part,Segment prior,Segment body,
-                         Segment from,Segment to,int piece,float u,float v,float dt,Hit& out){
+                         Segment from,Segment to,int piece,bool haft,float u,float v,float dt,Hit& out){
         const float clearance=from.radius+prior.radius;
         if(!part.shield&&closest(from,prior).dist2<sq(clearance-.00002f))return;
         const float span=dt*(v-u);
@@ -163,7 +170,7 @@ private:
         out.bladeVelocity=bladeVelocity;out.bodyVelocity=bodyVelocity;
         out.kind=classify(a,c,edge.unit(),bladeVelocity);
         out.owner=a.owner;out.victim=a.victim;out.bout=a.bout;out.swing=a.swing;
-        out.piece=piece;out.airborne=a.air;
+        out.piece=piece;out.airborne=a.air;out.haft=haft;
     }
 };
 } // namespace Sand

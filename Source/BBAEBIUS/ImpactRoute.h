@@ -86,7 +86,7 @@ struct ImpactRoute {
         if(p.surface==Surface::Flesh||p.surface==Surface::Armor)return p.surface;
         // A breastplate does not wrap bare forearms or shins. Prefer the
         // equipment controller's explicit material whenever one is available.
-        const bool helmet=t.zone==Head&&(victim.school==School::Murmillo||
+        const bool helmet=t.zone==Head&&!victim.bareHead&&(victim.fittings.coat==3||victim.school==School::Murmillo||
             victim.school==School::Secutor||victim.school==School::Hoplomachus);
         return helmet||(t.zone==Chest&&t.protection>=.075f)?Surface::Armor:Surface::Flesh;
     }

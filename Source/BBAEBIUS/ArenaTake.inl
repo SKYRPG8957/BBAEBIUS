@@ -31,7 +31,7 @@ struct FArenaTake {
         }
         Scene=Id;
         FApp::SetFixedDeltaTime(1.0/Rate);FApp::SetUseFixedTimeStep(true);
-        Journal=TEXT("frame,time,bout,phase,x1,y1,x2,y2,range,hp1,hp2,on1,on2,hits1,hits2,swing1,swing2,block1,block2,contact,parry,action1,action2,keys,weather,slot,armory,arrival,boss,cut,heroDamage,rivalDamage\n");
+        Journal=TEXT("frame,time,bout,phase,x1,y1,x2,y2,range,hp1,hp2,on1,on2,hits1,hits2,swing1,swing2,block1,block2,contact,parry,action1,action2,keys,weather,slot,armory,arrival,boss,cut,heroDamage,rivalDamage,blocked,heroClearanceMm,rivalClearanceMm\n");
     }
     // Buy the loadout through the normal settlement and order rules. The
     // player receives no more purchases than the preceding rounds allow.
@@ -122,6 +122,28 @@ struct FArenaTake {
         X=Part==0?24:Part==1?-25:Part==2?0:Part==3?-24:22;
         Y=Part==0?-22:Part==1?0:Part==2?-29:Part==3?-22:0;
     }
+    // Record the visible weapon after deflection, independently of damage.
+    // Millimetres, negative on overlap. 9999 means no eligible raised board.
+    float Clearance[2]={9999,9999};
+    static float Gap(FPerformer& A,FPerformer& B,const Sand::Fighter& F,const Sand::Fighter& T){
+        if(!F.swing||!F.edgeDriven||F.gear.weaponBroken||!A.Sword||!A.Sword->IsVisible()||
+           !FFallingWeapon::ShieldVisible(B,T)||(!T.block&&T.recoil<=0))return 9999;
+        using Tool=Sand::FallingBlade;
+        const bool Mace=Sand::BladeMount::mace(A.Equipment,A.Style);
+        Tool::Frame Held;
+        Tool::weapon(Held,F.edgeSchool(),Mace,F.fittings.hand==2);
+        const auto Haft=Tool::haft(F.edgeSchool(),Mace);
+        float Best=9999;
+        for(int J=0;J<=Held.extras+int(Haft.radius>0);++J){
+            const auto Edge=FFallingWeapon::Transform(A.Sword->GetComponentTransform(),J>Held.extras?Haft:Held.edge(J));
+            if(Edge.radius<=0)continue;
+            for(int I=0;I<9;++I){
+                const auto Guard=FFallingWeapon::Transform(B.Shield->GetComponentTransform(),Tool::guard(T.boardSchool(),I));
+                Best=FMath::Min(Best,1000.f*(sqrtf(Sand::closest(Edge,Guard).dist2)-Edge.radius-Guard.radius));
+            }
+        }
+        return Best;
+    }
     template<class T> void Audio(T& R){
         if(Number<=-60||Number>Last)return;
         int16 Buffer[1024];
@@ -138,11 +160,12 @@ struct FArenaTake {
         }
         if(Number<First)return;
         auto& G=R.Duel;
-        Journal+=FString::Printf(TEXT("%d,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u\n"),
+        Journal+=FString::Printf(TEXT("%d,%.3f,%d,%d,%.3f,%.3f,%.3f,%.3f,%.3f,%.1f,%.1f,%d,%d,%d,%d,%u,%u,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%u,%u,%d,%.2f,%.2f\n"),
             Number,G.roundTime,G.level,G.phase,G.a.p.x,G.a.p.y,G.b.p.x,G.b.p.y,G.distance(),
             G.a.hp,G.b.hp,int(G.a.mounted),int(G.b.mounted),G.mount.hits,G.opposing.hits,G.a.swingSerial,G.b.swingSerial,
             int(G.a.block),int(G.b.block),G.contacts,G.deflections,G.a.move,G.b.move,Keys,G.climate.sky,G.b.slot,
-            int(R.InArmory()),int(R.Arrival.active()),int(R.Boss.active()),int(G.a.cut),G.hurtHero,G.hurtRival);
+            int(R.InArmory()),int(R.Arrival.active()),int(R.Boss.active()),int(G.a.cut),G.hurtHero,G.hurtRival,G.blocks,
+            Clearance[0],Clearance[1]);
     }
     // Metres become camera centimetres only here. The director is a spectator:
     // combat continues to use the player's own yaw, evaluated sockets and hits.

@@ -966,6 +966,7 @@ struct FCastProxy final : FAnimInstanceProxy {
     Sand::CrawlArm LowArm;
     Sand::HurtBlend Hurt;
     Sand::GripAim WeaponHand,ShieldHand;
+    Sand::WristStop GuardPlane;
     Sand::MaceReach Haul;
     // Multiple evaluations in one update read the same prior rotation.
     // A missing grip or hitch breaks the history. 30 rad/s allows just
@@ -999,7 +1000,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         FAnimInstanceProxy::PreUpdate(In,Dt);
         LowArm={};
         const auto PriorShield=ShieldHand;
-        WeaponHand={};ShieldHand={};Haul={};
+        WeaponHand={};ShieldHand={};Haul={};GuardPlane={};
         WeaponHistory.Begin(Dt);ShieldHistory.Begin(Dt);
         HurtBase=nullptr;
         auto* State=CastChecked<UCastMotion>(In);
@@ -1021,6 +1022,7 @@ struct FCastProxy final : FAnimInstanceProxy {
         Rider=State->Drive.evaluate(Balance,Treads.Valid?&Treads.Support:nullptr);
         Oath=State->Oath;SealHand=State->SealHand;SealLift=State->SealLift;
         auto Cue=State->Cue;
+        GuardPlane=Cue.stop;
         auto* Skin=State->GetSkelMeshComponent();
         const auto Root=Skin->GetComponentLocation(),Forward=Skin->GetForwardVector();
         Gait.step(State->Ground.Active&&State->Ground.Shuffle&&State->Current<=3&&
@@ -1284,17 +1286,17 @@ struct FCastProxy final : FAnimInstanceProxy {
     // Use the lengths of the animated rig for both segments.
     static bool RecoilChain(FPoseContext& Out,int N,const FTransform& Before,
                             const FTransform& After,int Side,const Sand::HitMotion::Hand* Hand,
-                            float KneeBias=0){
+                            float KneeBias=0,Sand::V Offset={}){
         auto Local=[&](int Id)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(Id)];};
         auto Point=[](FVector P){return Sand::V{float(P.X),float(P.Y),float(P.Z)};};
         auto Vector=[](Sand::V P){return FVector(P.x,P.y,P.z);};
         const FTransform Original=Local(N)*Before,Mid=Local(N+1)*Original,Tip=Local(N+2)*Mid;
         FTransform Upper=Local(N)*After;
         const auto End=Point(Tip.GetLocation());
-        const auto Shift=Hand?Sand::HitLimb::handOffset(*Hand,Side,End):Sand::V{};
+        const auto Shift=Hand?Sand::HitLimb::handOffset(*Hand,Side,End):Offset;
         if(Hand&&Shift.len()<.001f)return false;
         const float Sign=Side?1.f:-1.f;
-        const Sand::V Pole=Hand?Sand::V{-.25f,Sign*.74f,-1}:Sand::V{1,Sign*.10f,0};
+        const Sand::V Pole=(Hand||N==6)?Sand::V{-.25f,Sign*.74f,-1}:Sand::V{1,Sign*.10f,0};
         Sand::HitLimb Fit;
         if(!Fit.solve(Point(Original.GetLocation()),Point(Mid.GetLocation()),End,
                       Point(Upper.GetLocation()),End+Shift,Pole,KneeBias))return false;
@@ -1849,6 +1851,17 @@ struct FCastProxy final : FAnimInstanceProxy {
                 double(SealHand)).GetNormalized());
         }
         RaiseMace(Out);
+        if(WeaponHand.offset.len()>7&&GuardPlane.outward.x<-.25f&&Out.Pose.GetNumBones()==65){
+            // Retract the real wrist with two-bone IK. Neither the attachment
+            // offset nor the edge is teleported through the other actor.
+            auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
+            const auto Parent=Bone(5)*Bone(2)*Bone(1)*Bone(0);
+            const auto Hand=Bone(8)*Bone(7)*Bone(6)*Parent;
+            const auto& O=WeaponHand.offset;
+            const auto P=Hand.TransformPosition(FVector(O.x,O.y,O.z));
+            const auto Shift=GuardPlane.correction({float(P.X),float(P.Y),float(P.Z)});
+            if(Shift.len()>.03f)RecoilChain(Out,6,Parent,Parent,1,nullptr,.12f,Shift);
+        }
         SeatGrip(Out,6,WeaponHand,WeaponHistory);
         SeatGrip(Out,13,ShieldHand,ShieldHistory,&WeaponHand);
         return true;

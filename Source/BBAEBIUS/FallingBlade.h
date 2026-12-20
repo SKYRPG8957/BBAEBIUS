@@ -25,7 +25,7 @@ public:
     };
     // Local metres in the hand component's frame. Match primaryGear,
     // secondaryGear and Arms.h, including the sica bend and trident forks.
-    static void weapon(Frame& frame,School kit,bool mace){
+    static void weapon(Frame& frame,School kit,bool mace,bool hammer=false){
         frame.extras=0;
         if(kit==School::Thraex){
             frame.blade={Up*.12f,Up*.4644f,.041f};
@@ -40,9 +40,22 @@ public:
             }
             frame.extras=2;
         }else if(kit==School::Hoplomachus)frame.blade={Up*1.42f,Up*1.88f,.042f};
-        else if(kit==School::Open&&mace)frame.blade={Up*.69f,Up*.94f,.097f};
-        else if(kit==School::Slinger)frame.blade={};
+        else if(kit==School::Open&&mace){
+            frame.blade={Up*.69f,Up*.94f,.097f};
+            if(hammer){
+                frame.extra[0]={{0,-.155f,.84f},{0,.164f,.84f},.055f};
+                frame.extras=1;
+            }
+        }else if(kit==School::Slinger)frame.blade={};
         else frame.blade={Up*.115f,Up*1.14f,.033f};
+    }
+    // The exposed haft can catch a raised board, but it is never a cutting
+    // edge. Keep it out of both injury sweeps and the loose-weapon sweep.
+    static Segment haft(School kit,bool mace){
+        if(kit==School::Open&&mace)return {Up*.113f,Up*.69f,.023f};
+        if(kit==School::Hoplomachus||kit==School::Retiarius)
+            return {Up*.146f,Up*(kit==School::Hoplomachus?1.42f:1.39f),.019f};
+        return {};
     }
     static Segment guard(School kit,int strip){
         if(!usesShield(kit))return {};

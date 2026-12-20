@@ -96,11 +96,92 @@ struct ImpactCadence {
             auto at=[&](V q){return f.origin+f.x*q.x+f.y*q.y+f.z*q.z;};
             return {at(s.a),at(s.b),s.radius};
         }
+        // A wind-up or recovery may brush a raised board outside the damage
+        // window. Keep the grip and the board fixed. Move only an overlapping
+        // weapon, even as the timed rebound expires. Never create
+        // a guard, wear or a second hit from this cosmetic adjustment.
+        static bool nearGuard(const Game& g,const Fighter& a,const Fighter& b){
+            return !g.trainingPell&&g.edgePair(a,b)&&a.swing>0&&a.edgeDriven&&
+                !a.gear.weaponBroken&&b.guarding(true)&&standing(a)&&standing(b)&&g.distance()<3.3f;
+        }
+        static bool nearest(const Fighter& a,const Fighter& b,bool mace,V off,const Frame& blade,
+                            const Frame& tilted,const FallingBlade::Frame& shape,V aim,V last,
+                            V& best,bool approach){
+            const auto haft=FallingBlade::haft(a.edgeSchool(),mace);
+            const bool heavy=mace&&a.school==School::Open;
+            Segment strips[9];
+            for(int i=0;i<9;++i)strips[i]=world(tilted,FallingBlade::guard(b.boardSchool(),i));
+            if(approach){
+                bool overlaps=false;
+                for(int i=0;i<=shape.extras+int(haft.radius>0)&&!overlaps;++i){
+                    const auto edge=world(blade,i>shape.extras?haft:shape.edge(i));
+                    for(const auto& s:strips)
+                        if(closest(edge,s).dist2<sq(edge.radius+s.radius)){overlaps=true;break;}
+                }
+                if(!overlaps)return false;
+            }
+            auto clears=[&](V z){
+                if(!(dot(z,blade.z)>-.8f&&z.len()>.999f))return false;
+                const Frame candidate=turn(blade,z);
+                const Segment hand{off,off,0};
+                if(!a.severed&&closest({blade.origin,blade.origin+z*shape.blade.b.z,0},hand).dist2<
+                   sq(heavy?.079f:.075f))return false;
+                for(int i=0;i<=shape.extras+int(haft.radius>0);++i){
+                    const Segment edge=world(candidate,i>shape.extras?haft:shape.edge(i));
+                    if(fminf(edge.a.z,edge.b.z)<a.p.z+edge.radius+.012f)return false;
+                    if(!a.severed&&closest(edge,hand).dist2<sq(.054f+edge.radius))return false;
+                    for(const auto& s:strips)
+                        if(closest(edge,s).dist2<sq(edge.radius+s.radius+.001f))return false;
+                }
+                return true;
+            };
+            best=aim;
+            if(!clears(aim)){
+                // Bounded search around the wrist. A point projected onto an
+                // infinite plane would reject a legitimate slide past the rim.
+                const V x=cross(fabsf(aim.z)<.92f?Up:V{1,0,0},aim).unit();
+                const V y=cross(aim,x);
+                float cost=100;
+                for(int i=0;i<12;++i){
+                    const float angle=i*(Tau/12);
+                    const V side=x*cosf(angle)+y*sinf(angle);
+                    auto at=[&](float t){return aim*cosf(t)+side*sinf(t);};
+                    for(int j=1;j<=(approach?9:13);++j){
+                        float hi=j*.12f,lo=hi-.12f;
+                        if(lo*lo>=cost)break;
+                        if(!clears(at(hi)))continue;
+                        for(int k=0;k<4;++k){
+                            const float mid=(lo+hi)*.5f;
+                            if(clears(at(mid)))hi=mid;else lo=mid;
+                        }
+                        const V candidate=at(hi);
+                        const float score=hi*hi+.36f*sq((candidate-last).len());
+                        if(score<cost){best=candidate;cost=score;}
+                        break;
+                    }
+                }
+                if(cost==100)return false;
+            }
+            return true;
+        }
+        static bool brush(const Game& g,const Fighter& a,const Fighter& b,bool mace,V off,
+                          Frame& blade,const Frame& board){
+            if(!nearGuard(g,a,b)||!blade.valid()||!board.valid()||!ImpactRoute::valid(blade.origin)||
+               !ImpactRoute::valid(board.origin)||(!a.severed&&!ImpactRoute::valid(off)))return false;
+            FallingBlade::Frame shape;
+            FallingBlade::weapon(shape,a.edgeSchool(),mace,a.fittings.hand==2);
+            V best{};
+            if(!shape.blade.radius||!nearest(a,b,mace,off,blade,board,shape,blade.z,blade.z,best,true))
+                return false;
+            blade=turn(blade,best);
+            return true;
+        }
         bool solve(const Game& g,const Fighter& a,const Fighter& b,bool mace,V off,Frame& blade,Frame& board){
             if(!active(g,a,b)||!(dt>0&&dt<=.125f)||!blade.valid()||!board.valid()||!ImpactRoute::valid(blade.origin)||
                !ImpactRoute::valid(board.origin)||(!a.severed&&!ImpactRoute::valid(off)))return false;
             FallingBlade::Frame shape;
-            FallingBlade::weapon(shape,a.school,mace);
+            const auto kit=a.edgeSchool();
+            FallingBlade::weapon(shape,kit,mace,a.fittings.hand==2);
             if(!shape.blade.radius)return false;
             const bool heavy=mace&&a.school==School::Open;
             const float pulse=AttackMotion::rebound(age,1,true);
@@ -118,23 +199,6 @@ struct ImpactCadence {
             const V torque=lever*(1/fmaxf(1,lever.len()));
             const float tilt=(heavy?.132f:.094f)*force*pulse+.022f*tremor;
             const Frame tilted=turn(board,(board.z+torque*tilt).unit());
-            Segment strips[9];
-            for(int i=0;i<9;++i)strips[i]=world(tilted,FallingBlade::guard(b.school,i));
-            auto clears=[&](V z){
-                if(!(dot(z,blade.z)>-.8f&&z.len()>.999f))return false;
-                const Frame candidate=turn(blade,z);
-                const Segment hand{off,off,0};
-                if(!a.severed&&closest({blade.origin,blade.origin+z*shape.blade.b.z,0},hand).dist2<
-                   sq(heavy?.079f:.075f))return false;
-                for(int i=0;i<=shape.extras;++i){
-                    const Segment edge=world(candidate,shape.edge(i));
-                    if(fminf(edge.a.z,edge.b.z)<a.p.z+edge.radius+.012f)return false;
-                    if(!a.severed&&closest(edge,hand).dist2<sq(.054f+edge.radius))return false;
-                    for(const auto& s:strips)
-                        if(closest(edge,s).dist2<sq(edge.radius+s.radius+.001f))return false;
-                }
-                return true;
-            };
             // Keep the first pressure on the contact. Glancing cuts travel
             // along the rim, a square hit lifts and returns toward the wrist.
             const float u=cap((age-.012f)/.143f);
@@ -146,33 +210,8 @@ struct ImpactCadence {
             const float reach=dt*(heavy?10.f:14.f);
             if(travel.len()>reach)aim=(last+travel.unit()*reach).unit();
             if(aim.len()<.99f)return false;
-            V best=aim;
-            if(!clears(aim)){
-                // Bounded search around the wrist. A point projected onto an
-                // infinite plane would reject a legitimate slide past the rim.
-                const V x=cross(fabsf(aim.z)<.92f?Up:V{1,0,0},aim).unit();
-                const V y=cross(aim,x);
-                float cost=100;
-                for(int i=0;i<12;++i){
-                    const float angle=i*(Tau/12);
-                    const V side=x*cosf(angle)+y*sinf(angle);
-                    auto at=[&](float t){return aim*cosf(t)+side*sinf(t);};
-                    for(int j=1;j<=13;++j){
-                        float hi=j*.12f,lo=hi-.12f;
-                        if(lo*lo>=cost)break;
-                        if(!clears(at(hi)))continue;
-                        for(int k=0;k<4;++k){
-                            const float mid=(lo+hi)*.5f;
-                            if(clears(at(mid)))hi=mid;else lo=mid;
-                        }
-                        const V candidate=at(hi);
-                        const float score=hi*hi+.36f*sq((candidate-last).len());
-                        if(score<cost){best=candidate;cost=score;}
-                        break;
-                    }
-                }
-                if(cost==100)return false;
-            }
+            V best{};
+            if(!nearest(a,b,mace,off,blade,tilted,shape,aim,last,best,false))return false;
             if(age>=.175f&&dot(best,blade.z)>.999999f)return false;
             blade=turn(blade,best);board=tilted;last=best;
             return true;
@@ -185,7 +224,7 @@ struct ImpactCadence {
     template<class Edge,class Grip,class Actor>
     void apply(const Game& g,Actor& hero,Actor& rival){
         auto show=[&](Deflection& recoil,const Fighter& a,const Fighter& b,Actor& source,Actor& target){
-            if(!recoil.serial)return;
+            if(!recoil.serial&&!Deflection::nearGuard(g,a,b))return;
             auto* sword=source.Sword;
             auto* board=target.Shield;
             if(!source.Skin||!target.Skin||!sword||sword->GetAttachParent()!=source.Skin||
@@ -195,14 +234,15 @@ struct ImpactCadence {
             }
             auto blade=Edge::Attachment(sword),shield=Edge::Attachment(board);
             const V off=a.severed?V{}:Edge::Point(source.Skin->GetSocketLocation(TEXT("hand_l")));
-            if(!recoil.solve(g,a,b,Grip::mace(source.Equipment,source.Style),off,blade,shield)){
-                recoil.reset();return;
-            }
+            const bool mace=Grip::mace(source.Equipment,source.Style);
+            if(recoil.serial&&!recoil.solve(g,a,b,mace,off,blade,shield))recoil.reset();
+            if(!recoil.serial&&!Deflection::brush(g,a,b,mace,off,blade,shield))return;
             auto orient=[](auto* item,const GearStress::Frame& f){
                 auto axis=[](V v){return FVector(v.x,v.y,v.z);};
                 item->SetWorldRotation(FRotationMatrix::MakeFromZX(axis(f.z),axis(f.x)).ToQuat());
             };
-            orient(sword,blade);orient(board,shield);
+            orient(sword,blade);
+            if(recoil.serial)orient(board,shield);
         };
         show(guards[0],g.a,g.b,hero,rival);
         show(guards[1],g.b,g.a,rival,hero);
