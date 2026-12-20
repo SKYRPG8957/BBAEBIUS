@@ -44,7 +44,6 @@
     },
     {
       "Name": "StreamlineNGXCommon",
-      "TargetConfigurationDenyList": [ "Shipping" ],
       "Enabled": true,
       "Optional": true,
       "PlatformAllowList": [
@@ -53,7 +52,6 @@
     },
     {
       "Name": "DLSS",
-      "TargetConfigurationDenyList": [ "Shipping" ],
       "Enabled": true,
       "Optional": true,
       "PlatformAllowList": [
