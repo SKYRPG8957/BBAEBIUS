@@ -6,11 +6,11 @@
 #include <cstdio>
 
 using Sand::SandTrace;
-static void watertight(){
+static void watertight(bool low){
     using Bed=Sand::SandBed;
     using Point=std::pair<int,int>;
     using Edge=std::pair<Point,Point>;
-    const int outer=Bed::Radius*(2<<(Bed::Levels-1));
+    const int outer=low?36864:Bed::Radius*(2<<(Bed::Levels-1));
     std::vector<Point> points;
     std::vector<Edge> edges;
     long long area=0;
@@ -24,9 +24,9 @@ static void watertight(){
                 if(e.second<e.first)std::swap(e.first,e.second);
                 edges.push_back(e);
             }
-        });
+        },low);
     assert(area==8LL*outer*outer);
-    assert(outer>32000&&points.size()<160000);
+    assert(outer>32000&&points.size()<(low?12000u:160000u));
     std::sort(edges.begin(),edges.end());
     for(std::size_t i=0;i<edges.size();){
         auto [a,b]=edges[i];
@@ -40,7 +40,8 @@ static void watertight(){
     std::printf("Sand bed %d points %d triangles fully stitched\n",int(points.size()),int(edges.size()/3));
 }
 int main(){
-    watertight();
+    watertight(false);
+    watertight(true);
     static_assert(sizeof(SandTrace::Pixel)==4,"Runtime texture is BGRA8");
     SandTrace page;
     page.window(0,0,true);

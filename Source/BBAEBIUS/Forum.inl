@@ -82,7 +82,41 @@ struct FMasonry {
 
 #include "Colosseum.inl"
 
-static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
+// Render-only details. The ground collider, gravel, foot contacts and the
+// complete bowl remain in world space when quality changes during a match.
+struct FForumDetail {
+    USkyLightComponent* Sky=nullptr;
+    UProceduralMeshComponent* Bed=nullptr;
+    TArray<UInstancedStaticMeshComponent*> Embedded;
+    bool Reduced=false;
+    void SetVisualGrid(bool Low){
+        if(!Bed)return;
+        FMasonry Visual;
+        Sand::SandBed::mesh([&](int X,int Y){
+            Visual.N.Add(FVector::UpVector);
+            Visual.Tangents.Emplace(FVector::ForwardVector,false);
+            Visual.UV.Emplace(X/385.,Y/385.);
+            return Visual.V.Emplace(X,Y,0.);
+        },[&](int A,int B,int C){Visual.Index.Append({A,C,B});},Low);
+        Bed->CreateMeshSection(0,Visual.V,Visual.Index,Visual.N,Visual.UV,TArray<FColor>(),Visual.Tangents,false);
+        UE_LOG(LogTemp,Display,TEXT("ARENA_SAND visual_triangles=%d lite=%d"),Visual.Index.Num()/3,int(Low));
+    }
+    static void Distance(UInstancedStaticMeshComponent* Group,bool Low){
+        // These embedded stones are only 1.6-7.7 cm wide. At 450p
+        // they cover roughly one pixel by 18 m.
+        Group->SetCullDistances(Low?1300:0,Low?1800:0);
+    }
+    void Apply(bool Low){
+        if(Low==Reduced)return;
+        Reduced=Low;
+        for(auto* Group:Embedded)Distance(Group,Low);
+        SetVisualGrid(Low);
+        if(Sky)Sky->SetRealTimeCapture(!Low);
+    }
+};
+
+static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain,FForumDetail& Detail,bool Low){
+    Detail.Reduced=Low;
     auto* Ground=NewObject<UBoxComponent>(Stage);
     Stage->SetRootComponent(Ground);
     Ground->SetMobility(EComponentMobility::Static);
@@ -140,7 +174,6 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
         FloorMesh->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,true);
         FloorMesh->RegisterComponent();
         if(Displaced){
-            for(auto& Vertex:Track.V)Vertex.Z=0;
             auto* Bed=NewObject<UProceduralMeshComponent>(Stage);
             Bed->SetMobility(EComponentMobility::Movable);
             Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -148,7 +181,12 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
             Bed->SetMaterial(0,Island<UMaterialInterface>(TEXT("Surfaces/M_Silt")));
             Bed->SetCastShadow(false);
             Bed->SetBoundsScale(1.02f);
-            Bed->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,false);
+            Detail.Bed=Bed;
+            if(Low)Detail.SetVisualGrid(true);
+            else{
+                for(auto& Vertex:Track.V)Vertex.Z=0;
+                Bed->CreateMeshSection(0,Track.V,Track.Index,Track.N,Track.UV,TArray<FColor>(),Track.Tangents,false);
+            }
             Bed->RegisterComponent();
         }
         UE_LOG(LogTemp,Display,TEXT("ARENA_BED vertices=%d triangles=%d mobile=%d"),Track.V.Num(),Track.Index.Num()/3,int(Displaced));
@@ -164,7 +202,11 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
         const FVector P(Stone.x,Stone.y,H-L*.21f);
         Plant((++Embedded)%2?TEXT("Fieldstone1"):TEXT("Fieldstone2"),P,L,L*.36f,Stone.angle);
     });
-    for(auto& Pair:Sets)Pair.Value->RegisterComponent();
+    for(auto& Pair:Sets){
+        Detail.Embedded.Add(Pair.Value);
+        Detail.Distance(Pair.Value,Low);
+        Pair.Value->RegisterComponent();
+    }
     NewObject<USkyAtmosphereComponent>(Stage)->RegisterComponent();
     auto* Sun=NewObject<UDirectionalLightComponent>(Stage);
     Sun->SetMobility(EComponentMobility::Movable);
@@ -177,7 +219,7 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
     Sun->RegisterComponent();
     auto* Sky=NewObject<USkyLightComponent>(Stage);
     Sky->SetMobility(EComponentMobility::Movable);
-    Sky->SetRealTimeCapture(true);
+    Sky->SetRealTimeCapture(!Low);
     Sky->SetIntensity(1.8f);
     Sky->RegisterComponent();
     auto* Bounce=NewObject<UDirectionalLightComponent>(Stage);
@@ -196,5 +238,6 @@ static void BuildForum(AActor* Stage,Sand::Footing::Terrain& Terrain){
     Mist->SetVolumetricFogDistance(19000);
     Mist->SetFogInscatteringColor(FLinearColor(.18f,.245f,.315f));
     Mist->RegisterComponent();
+    Detail.Sky=Sky;
 }
 #endif // BBAEBIUS_COURSE_TEST

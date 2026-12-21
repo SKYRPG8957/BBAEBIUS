@@ -9,17 +9,21 @@ namespace Sand {
 struct SandBed {
     static constexpr int Radius=68,Levels=9,Stride=2*Radius+1;
     template<class EmitPoint,class EmitFace>
-    static void mesh(EmitPoint point,EmitFace face){
-        std::vector<int> grid(Stride*Stride);
-        auto index=[&](int x,int y)->int&{return grid[(y+Radius)*Stride+x+Radius];};
+    static void mesh(EmitPoint point,EmitFace face,bool coarse=false){
+        // The collision bed always uses the fine grid. The visual grid can
+        // start at 8 cm, keeping the same stitching and full arena coverage.
+        const int radius=coarse?18:Radius;
+        const int stride=2*radius+1;
+        std::vector<int> grid(stride*stride);
+        auto index=[&](int x,int y)->int&{return grid[(y+radius)*stride+x+radius];};
         for(int level=0;level<Levels;++level){
-            const int hole=level?Radius/2:0;
-            const int size=2<<level;
-            for(int y=-Radius;y<=Radius;++y)for(int x=-Radius;x<=Radius;++x){
+            const int hole=level?radius/2:0;
+            const int size=(coarse?8:2)<<level;
+            for(int y=-radius;y<=radius;++y)for(int x=-radius;x<=radius;++x){
                 if(std::abs(x)<hole&&std::abs(y)<hole)continue;
                 index(x,y)=point(x*size,y*size);
             }
-            for(int y=-Radius;y<Radius;++y)for(int x=-Radius;x<Radius;++x){
+            for(int y=-radius;y<radius;++y)for(int x=-radius;x<radius;++x){
                 bool insideX=x>=-hole&&x<hole,insideY=y>=-hole&&y<hole;
                 if(insideX&&insideY)continue;
                 int v[]={index(x,y),index(x+1,y),index(x+1,y+1),index(x,y+1)};

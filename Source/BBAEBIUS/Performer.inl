@@ -588,6 +588,8 @@ struct FPerformer {
     USkeletalMeshComponent* Skin=nullptr;
     UGroomComponent* Hair=nullptr;
     UMaterialInstanceDynamic* Locks=nullptr;
+    bool Strands=false,HairSet=false;
+    int LowLOD=0;
     UCastMotion* Pose=nullptr;
     // Keep the cut in both moving frames. Skin can be ragdolled and the
     // detached body may have a different rotation after one physics step.
@@ -775,31 +777,17 @@ struct FPerformer {
     Sand::FootCadence Cadence;
     Sand::EvadeBlend Evasion;
     enum EAct { Idle,Walk,Jog,Run,Cut,Lunge,Heavy,Block,Roll,Hurt,Dash };
-    void Init(UWorld* W,int32 Outfit,USkeletalMesh* AlternateBody=nullptr){
-        Style=Outfit;
-        AActor* Owner=W->SpawnActor<AActor>();
-        Skin=NewObject<USkeletalMeshComponent>(Owner);
-        Owner->SetRootComponent(Skin);
-        auto* Model=Extra?LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/BBAEBIUS/Generated/SK_Levy.SK_Levy")):AlternateBody;
-        if(!Model)Model=Island<USkeletalMesh>(TEXT("Cast/Littoral41/SK_Minwoo"));
-        Skin->SetSkeletalMeshAsset(Model);
-        Skin->SetCollisionProfileName(TEXT("Ragdoll"));
-        Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-        if(!Extra)Skin->SetPhysicsAsset(MakeImpactRig(Model,Skin),true);
-        else Skin->SetForcedLOD(Model->GetLODNum());
-        Skin->SetAnimInstanceClass(UCastMotion::StaticClass());
-        Skin->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-        Skin->SetBoundsScale(1.4f);
-        Skin->RegisterComponent();
-        Pose=CastChecked<UCastMotion>(Skin->GetAnimInstance());
-        for(const TCHAR* Name:{TEXT("idle"),TEXT("walk"),TEXT("jog"),TEXT("run"),TEXT("attack"),TEXT("attack2"),
-            TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash")}){
-            FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
-            Pose->Takes.Add(Island<UAnimSequence>(Root+TEXT("A_Minwoo_")+Name));
-        }
-        // A full helmet already supplies the crown. Avoid rendering a groom
-        // through its shell, also in first person and on a detached head.
-        if(Style==-1&&(!Sand::ArenaKit::active(Equipment)||Sand::ArenaKit::protagonist(Equipment))&&!(Equipment&4)){
+    void FitHair(bool Low){
+        // Reuse the skinned hair cards whenever strand rendering is unavailable.
+        // Do not rebuild the fighter (or its damage state) on a graphics change.
+        const bool Bare=Style==-1&&(!Sand::ArenaKit::active(Equipment)||Sand::ArenaKit::protagonist(Equipment))&&!(Equipment&4);
+        const bool Want=Bare&&!Low&&GMaxRHIFeatureLevel>=ERHIFeatureLevel::SM6;
+        if(HairSet&&Want==Strands)return;
+        HairSet=true;
+        Strands=Want;
+        auto* Model=Skin->GetSkeletalMeshAsset();
+        if(Strands&&!Hair){
+            AActor* Owner=Skin->GetOwner();
             Hair=NewObject<UGroomComponent>(Owner);
             Hair->SetupAttachment(Skin,TEXT("head"));
             const FMatrix Ref=Model->GetComposedRefPoseMatrix(Skin->GetBoneIndex(TEXT("head")));
@@ -819,8 +807,36 @@ struct FPerformer {
             Hair->RegisterComponent();
             Hair->AddTickPrerequisiteComponent(Skin);
         }
-        int Cards=Skin->GetMaterialIndex(TEXT("Locks"));
-        if(Cards>=0&&!(Style==-2&&Sand::ArenaKit::protagonist(Equipment)))for(int L=0;L<Model->GetLODNum();L++)Skin->ShowMaterialSection(Cards,Cards,false,L);
+        if(Hair)Hair->SetVisibility(Strands&&!Head,false);
+        const int Cards=Skin->GetMaterialIndex(TEXT("Locks"));
+        const bool Show=(Bare&&!Strands)||(Style==-2&&Sand::ArenaKit::protagonist(Equipment));
+        if(Cards>=0)for(int L=0;L<Model->GetLODNum();++L)Skin->ShowMaterialSection(Cards,Cards,Show,L);
+    }
+    void Init(UWorld* W,int32 Outfit,USkeletalMesh* AlternateBody=nullptr,bool Low=false){
+        Style=Outfit;
+        AActor* Owner=W->SpawnActor<AActor>();
+        Skin=NewObject<USkeletalMeshComponent>(Owner);
+        Owner->SetRootComponent(Skin);
+        // The shipped field mesh shares the close-up skeleton, materials and
+        // LOD0. Only lower the number of skinned vertices, never the pose rate.
+        auto* Model=(Extra||(Low&&!AlternateBody))?LoadObject<USkeletalMesh>(nullptr,TEXT("/Game/BBAEBIUS/Generated/SK_Levy.SK_Levy")):AlternateBody;
+        if(!Model)Model=Island<USkeletalMesh>(TEXT("Cast/Littoral41/SK_Minwoo"));
+        Skin->SetSkeletalMeshAsset(Model);
+        Skin->SetCollisionProfileName(TEXT("Ragdoll"));
+        Skin->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        if(!Extra)Skin->SetPhysicsAsset(MakeImpactRig(Model,Skin),true);
+        else Skin->SetForcedLOD(Model->GetLODNum());
+        Skin->SetAnimInstanceClass(UCastMotion::StaticClass());
+        Skin->VisibilityBasedAnimTickOption=EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+        Skin->SetBoundsScale(1.4f);
+        Skin->RegisterComponent();
+        Pose=CastChecked<UCastMotion>(Skin->GetAnimInstance());
+        for(const TCHAR* Name:{TEXT("idle"),TEXT("walk"),TEXT("jog"),TEXT("run"),TEXT("attack"),TEXT("attack2"),
+            TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash")}){
+            FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
+            Pose->Takes.Add(Island<UAnimSequence>(Root+TEXT("A_Minwoo_")+Name));
+        }
+        FitHair(Low);
         static bool First=true;
         if(First){
             First=false;
@@ -928,7 +944,7 @@ struct FPerformer {
     void Weapons(const Sand::Fighter& F,const Sand::Fighter& Enemy,const Sand::Relic& ShieldDrop);
     UProceduralMeshComponent *CastHead=nullptr,*Sword=nullptr,*Shield=nullptr,*Helm=nullptr;
     void Update(UWorld* W,const Sand::Fighter& F,int Costume,float Time,float Dt,bool Title,int Gear,
-                const Sand::RideDrive& Balance={},USkeletalMesh* AlternateBody=nullptr,bool WarmChest=false){
+                const Sand::RideDrive& Balance={},USkeletalMesh* AlternateBody=nullptr,bool WarmChest=false,bool Low=false){
 #if !UE_BUILD_SHIPPING
         static const bool Reforge=FParse::Param(FCommandLine::Get(),TEXT("RoomReforge"));
         if(Reforge)WarmChest=false;
@@ -942,8 +958,17 @@ struct FPerformer {
             bool InCrowd=Extra;float Height=Saddle;
             *this=FPerformer();Extra=InCrowd;Saddle=Height;
             Equipment=Gear;Kit=F.school;Ally=F.slot>=5;FieldPlate=WarmChest;
-            Init(W,Costume,AlternateBody);
+            Init(W,Costume,AlternateBody,Low);
         }
+        if(!Extra&&(Low||LowLOD)){
+            const int Level=Low?FMath::Min(Title?2:4,Skin->GetSkeletalMeshAsset()->GetLODNum()):0;
+            if(Level!=LowLOD){
+                LowLOD=Level;
+                Skin->SetForcedLOD(Level);
+                UE_LOG(LogTemp,Display,TEXT("ARENA_LOD actor=%d model=%s level=%d"),Style,*Skin->GetSkeletalMeshAsset()->GetName(),Level);
+            }
+        }
+        FitHair(Low);
         if(Fallen)return;
         if(!Extra&&!(Equipment&8))RefreshArmor(F);
         using namespace Sand;

@@ -25,15 +25,15 @@ struct FTeamPerformers {
         }
         return Single;
     }
-    void Update(UWorld* World,Sand::Game& Match,const Sand::Footing::Terrain& Map,float Seconds,float Dt){
+    void Update(UWorld* World,Sand::Game& Match,const Sand::Footing::Terrain& Map,float Seconds,float Dt,bool Low){
         if(!Visible)return;
         for(auto& Lane:Match.lanes){
             auto& A=Lane.ally;
             auto& B=Lane.rival;
             auto& FriendCast=Member[A.slot];
             auto& FoeCast=Member[B.slot];
-            FriendCast.Update(World,A,Costume(A.slot),Seconds,Dt,false,0);
-            FoeCast.Update(World,B,Costume(B.slot),Seconds,Dt,false,0);
+            FriendCast.Update(World,A,Costume(A.slot),Seconds,Dt,false,0,{},nullptr,false,Low);
+            FoeCast.Update(World,B,Costume(B.slot),Seconds,Dt,false,0,{},nullptr,false,Low);
             Ground[A.slot].Update(FriendCast,A,FoeCast,B,Map,Match,Dt,false);
             Ground[B.slot].Update(FoeCast,B,FriendCast,A,Map,Match,Dt,false);
             FriendCast.Weapons(A,B,Match.shieldFor(A));

@@ -1,5 +1,8 @@
 #include "ArenaMode.h"
 #include "Scalability.h"
+#include "GraphicsProfile.h"
+#include "RHIGlobals.h"
+#include "RHIStats.h"
 #include "GlobalRenderResources.h"
 #include "UObject/StrongObjectPtr.h"
 #include "Scene.h"
@@ -142,14 +145,12 @@ int ReadButtons(APlayerController* PC)
 #include "RollingStones.inl"
 #include "CrowdStoneView.inl"
 #include "ArenaTracks.inl"
+#include "ArenaShade.inl"
 #include "MountedContact.h"
 #include "CameraTuning.h"
 // Session controls use the same resolver as F5. A requested mode is never
 // reported as active until the runtime has accepted it at this viewport size.
-struct FArenaGraphics {
-    enum { Fast, Balanced, High, Cinema };
-    static constexpr int Native=4;
-    int Preset=Balanced, CapIndex=2, Requested=2;
+struct FArenaGraphics : Sand::DisplayProfile {
     bool Persistent=false, Testing=false, NoNGX=false;
     bool SaveInput=false,VSync=false;
     FIntPoint Size=FIntPoint::ZeroValue;
@@ -157,10 +158,9 @@ struct FArenaGraphics {
     double Since=0;
     int Observed=0;
     static constexpr const TCHAR* Section=TEXT("BBAEBIUS.Play");
-    static constexpr int Caps[]={60,100,120,144,0};
     static const TCHAR* Name(int Id){
-        static const TCHAR* Names[]={TEXT("성능"),TEXT("균형"),TEXT("높음"),TEXT("시네마틱")};
-        return Names[FMath::Clamp(Id,0,3)];
+        static const TCHAR* Names[]={TEXT("성능"),TEXT("균형"),TEXT("높음"),TEXT("시네마틱"),TEXT("초저사양")};
+        return Names[FMath::Clamp(Id,0,int(Lite))];
     }
     static int Preferred(int Level){return Level==Fast?3:Level==Cinema?1:2;}
     static void Number(const TCHAR* Name,float Value){
@@ -177,10 +177,14 @@ struct FArenaGraphics {
     }
     void Restore(Sand::CameraTuning& Tune,bool& Mute){
         const FString GPU=FPlatformMisc::GetPrimaryGPUBrand();
-        const int Suggested=GPU.Contains(TEXT("RTX 4060"))||GPU.Contains(TEXT("RTX 4050"))?Fast:Balanced;
-        Preset=Read(TEXT("Preset"),Suggested,Fast,Cinema);
+        const int Suggested=GRHIVendorId==0x8086&&GRHIDeviceIsIntegrated?Lite:
+            GPU.Contains(TEXT("RTX 4060"))||GPU.Contains(TEXT("RTX 4050"))?Fast:Balanced;
+        const int Saved=Read(TEXT("Preset"),Suggested,-1,Lite+1);
+        Preset=Saved<Fast||Saved>Lite?Suggested:Saved;
         Requested=Read(TEXT("Reconstruction"),Preferred(Preset),0,Native);
-        CapIndex=Read(TEXT("Limit"),2,0,4);
+        CapIndex=Read(TEXT("Limit"),2,0,Thirty);
+        LiteSize=Read(TEXT("LiteSize"),AutoSize,0,4);
+        LiteLimit=Read(TEXT("LiteLimit"),Thirty,0,Thirty);
         using T=Sand::CameraTuning;
         using K=T::Value;
         const int Old=T::legacy(Read(TEXT("Sensitivity"),3,-1,7));
@@ -216,6 +220,9 @@ struct FArenaGraphics {
         if(FParse::Param(Cmd,TEXT("ArenaTSR"))||NoNGX){Requested=0;Persistent=false;}
         if(FParse::Param(Cmd,TEXT("ArenaDLSSQuality"))){Requested=2;Persistent=false;}
         if(FParse::Param(Cmd,TEXT("ArenaDLSSBalanced"))){Requested=3;Persistent=false;}
+        if(FParse::Param(Cmd,TEXT("ArenaLite"))){
+            Preset=Lite;NoNGX=true;Persistent=false;
+        }
         ApplyQuality();
     }
     void Save(const Sand::CameraTuning& Tune,bool Mute)const{
@@ -227,6 +234,8 @@ struct FArenaGraphics {
             Set(TEXT("Limit"),CapIndex);
             Set(TEXT("VSync"),int(VSync));
         }
+        Set(TEXT("LiteSize"),LiteSize);
+        Set(TEXT("LiteLimit"),LiteLimit);
         Set(TEXT("LookX100"),Tune.x);
         Set(TEXT("LookY100"),Tune.y);
         Set(TEXT("LookLinked"),int(Tune.linked));
@@ -241,32 +250,38 @@ struct FArenaGraphics {
         GConfig->Flush(false,PlayIni);
     }
     void Limit()const{
-        Number(TEXT("t.MaxFPS"),Testing?0.f:float(Caps[CapIndex]));
+        Number(TEXT("t.MaxFPS"),Testing?0.f:float(LimitFPS()));
         Integer(TEXT("r.VSync"),int(!Testing&&VSync));
     }
     void ApplyQuality()const{
-        const bool Economy=Preset==Fast;
+        const bool Low=IsLite(), Economy=Preset==Fast||Low;
         const bool Max=Preset==Cinema;
-        const int Level=Preset+1;
+        const int Level=Low?0:Preset+1;
         Scalability::FQualityLevels Q;
         Q.SetFromSingleQualityLevel(Level);
-        // Keep arena architecture, spectators and full hero assets at a distance.
-        Q.ViewDistanceQuality=Max?4:3;
-        Q.TextureQuality=Max?4:3;
-        Q.ShadowQuality=Economy?1:Level;
+        // Keep fighter skeletons and sockets intact. Texture quality zero
+        // forces the lowest mip, which also destroys menu portraits.
+        Q.ViewDistanceQuality=Low?2:Max?4:3;
+        Q.TextureQuality=Low?1:Max?4:3;
+        Q.ShadowQuality=Low?0:Economy?1:Level;
         Q.ResolutionQuality=100.f;
         Scalability::SetQualityLevels(Q,true);
-        Integer(TEXT("r.Streaming.PoolSize"),Economy?2000:Preset==Balanced?2800:3600);
+        // CheckUserSettings ignores runtime pool changes while fixed is set.
+        Integer(TEXT("r.Streaming.UseFixedPoolSize"),0);
+        Integer(TEXT("r.Streaming.PoolSize"),PoolMB());
+        Integer(TEXT("r.MaxAnisotropy"),Low?2:16);
+        Integer(TEXT("r.AntiAliasingMethod"),Low?1:4);
+        Integer(TEXT("r.BloomQuality"),Low?0:Economy?4:5);
         Integer(TEXT("r.Shadow.Virtual.NonNanite.IncludeInCoarsePages"),0);
-        const float Bias[]={1.25f,.55f,-.50f,-1.f};
+        const float Bias[]={1.25f,.55f,-.50f,-1.f,1.5f};
         Number(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectional"),Bias[Preset]);
         Number(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving"),Bias[Preset]);
         Integer(TEXT("r.VolumetricFog.GridPixelSize"),Economy?24:Preset==Balanced?16:8);
         Integer(TEXT("r.VolumetricFog.GridSizeZ"),Economy?48:Preset==Balanced?64:128);
-        Integer(TEXT("r.SSR.Quality"),Economy?1:Preset==Balanced?2:4);
+        Integer(TEXT("r.SSR.Quality"),Low?0:Economy?1:Preset==Balanced?2:4);
         Limit();
-        UE_LOG(LogTemp,Display,TEXT("ARENA_QUALITY preset=%d textures=%d shadow=%d ceiling=%d"),
-            Preset,Q.TextureQuality,Q.ShadowQuality,Testing?0:Caps[CapIndex]);
+        UE_LOG(LogTemp,Display,TEXT("ARENA_QUALITY preset=%d textures=%d shadow=%d ceiling=%d pool_mb=%d"),
+            Preset,Q.TextureQuality,Q.ShadowQuality,Testing?0:LimitFPS(),PoolMB());
     }
     bool Available(int Mode)const{
         if(Mode==0||Mode==Native)return true;
@@ -279,6 +294,7 @@ struct FArenaGraphics {
 #endif
     }
     void Select(int Step){
+        if(IsLite()){StepSize(Step);return;}
         for(int I=0;I<=Native;++I){
             Requested=(Requested+Step+Native+1)%(Native+1);
             if(Available(Requested))return;
@@ -288,10 +304,15 @@ struct FArenaGraphics {
     void Apply(FResolution& Video,int W,int H){
         if(W<16||H<16)return;
         Size={W,H};
-        if(!Available(Requested))Requested=0;
-        Video.Mode=Requested==Native?0:Requested;
+        const bool Low=IsLite();
+        if(!Low&&!Available(Requested))Requested=0;
+        Video.Mode=Low||Requested==Native?0:Requested;
         Video.Apply(Size);
-        if(!Video.Active){
+        if(Low){
+            Video.Label=TEXT("FXAA");
+            Video.Percent=Percentage(W,H);
+            Number(TEXT("r.ScreenPercentage"),Video.Percent);
+        }else if(!Video.Active){
             if(Requested!=Native)Requested=0;
             constexpr float Scale[]={62.5f,72.f,85.f,100.f};
             Video.Percent=Requested==Native?100.f:Scale[Preset];
@@ -302,13 +323,18 @@ struct FArenaGraphics {
         UE_LOG(LogTemp,Display,TEXT("ARENA_RESOLVED mode=%d dlss=%d label=%s scale=%.2f output=%dx%d"),
             Requested,int(Video.Active),*Video.Label,Video.Percent,W,H);
     }
-    void Count(bool Active){
-        if(!Active){Observed=0;Since=0;return;}
+    void Count(bool Active,FResolution& Video){
+        if(!Active){Observed=0;Since=0;PauseSampling();return;}
         const double Now=FPlatformTime::Seconds();
         if(!Since){Since=Now;return;}
         ++Observed;
         if(Now-Since>=.5){
             LiveFPS=float(Observed/(Now-Since));Observed=0;Since=Now;
+            if(!Testing&&Video.Set&&Sample(LiveFPS)){
+                Video.Percent=Percentage(Size.X,Size.Y);
+                Number(TEXT("r.ScreenPercentage"),Video.Percent);
+                UE_LOG(LogTemp,Display,TEXT("ARENA_LITE automatic height=%d pct=%.2f"),AutoHeight,Video.Percent);
+            }
         }
     }
 };
@@ -320,6 +346,7 @@ struct FArenaMeter {
     static constexpr int Warmup=180, Samples=720;
     bool Run=FParse::Param(FCommandLine::Get(),TEXT("ArenaBenchmark"));
     int Frame=0,Contacts=0,Restarts=0;
+    int64 Draws=0,Primitives=0;
     double Last=0,Total=0;
     Sand::FrameHistory<Samples> History;
     static constexpr auto Lane=Sand::FrameSource::Scripted;
@@ -352,6 +379,8 @@ struct FArenaMeter {
         const double Now=FPlatformTime::Seconds();
         ++Frame;
         if(Frame>Warmup){
+            Draws+=GNumDrawCallsRHI[0];
+            Primitives+=GNumPrimitivesDrawnRHI[0];
             Contacts+=int(Game.contacts!=0);
             const double Ms=(Now-Last)*1000.;
             History.frame(Lane,Ms);Total+=Ms;
@@ -363,6 +392,8 @@ struct FArenaMeter {
         const FString Report=FString::Printf(TEXT("ARENA_PERF frames=%d width=%d height=%d elapsed_ms=%.3f fps=%.2f low1=%.2f p50_ms=%.3f p95_ms=%.3f p99_ms=%.3f worst_ms=%.3f over50=%d contacts=%d resets=%d wind=%d dlss=%d pct=%.2f method=\"%s\" gpu=\"%s\""),
             int(S.count),W,H,Total,Valid?1000.*Samples/Total:0.,S.lowFps,S.p50,S.p95,S.p99,S.worst,int(S.hitches),
             Contacts,Restarts,int(Wind),int(Video.Active),Video.Percent,*Video.Label,*FPlatformMisc::GetPrimaryGPUBrand());
+        UE_LOG(LogTemp,Display,TEXT("ARENA_LOAD draws=%lld primitives=%lld peak_mb=%llu"),
+            Draws/Samples,Primitives/Samples,uint64(FPlatformMemory::GetStats().PeakUsedPhysical>>20));
         UE_LOG(LogTemp,Display,TEXT("%s"),*Report);
         const bool Saved=Valid&&FFileHelper::SaveStringToFile(Report+LINE_TERMINATOR,*(FPaths::ProjectSavedDir()/TEXT("ArenaBenchmark.txt")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
         FPlatformMisc::RequestExitWithStatus(false,Saved?0:4);
@@ -463,7 +494,10 @@ struct FArenaPanel {
 // Opt in to an unattended input replay. It uses the real player controller,
 // a synthetic pointer location only for offscreen rendering, and no save writes.
 struct FArenaPauseProbe {
-    int Frame=FParse::Param(FCommandLine::Get(),TEXT("ArenaPauseTest"))&&
+    bool LowCheck=FParse::Param(FCommandLine::Get(),TEXT("ArenaLiteTest"));
+    int FullSeats=0;
+    bool HadStrands=false;
+    int Frame=(LowCheck||FParse::Param(FCommandLine::Get(),TEXT("ArenaPauseTest")))&&
         FParse::Param(FCommandLine::Get(),TEXT("RenderOffscreen"))&&
         FParse::Param(FCommandLine::Get(),TEXT("unattended"))?0:-1;
     float X=-1,Y=-1,Time=0;
@@ -571,6 +605,8 @@ struct FArenaRuntime
 #endif
     FFrontRow FrontRow;
     FGallery Gallery;
+    FForumDetail Forum;
+    FArenaShade Shade;
     FAfterglow FX;
     FWarHorse Steed,ChallengerSteed;
     FHorseCoat Coat,ChallengerCoat;
@@ -712,7 +748,7 @@ struct FArenaRuntime
     TArray<TWeakObjectPtr<UTexture>> PortraitMaps;
     void OpenPortrait(USkeletalMeshComponent* Body,float Dt){
         if(!Body||PortraitFade>=1.f)return;
-        if(PortraitFrames++==0){
+        if(PortraitFrames++==0&&!Graphics.IsLite()){
             Body->PrestreamTextures(4.f,true);
             TArray<UTexture*> Maps;
             Body->GetUsedTextures(Maps,GetCachedScalabilityCVars().MaterialQualityLevel);
@@ -1287,13 +1323,22 @@ struct FArenaRuntime
             Duel.restart();Director.Fresh=true;Transition=true;Title=true;StartMenu.flip(false);
             Resume();return;
         case Task::Quality:
-            Graphics.Preset=(Graphics.Preset+Step+4)%4;
-            if(Video.Active)Graphics.Requested=FArenaGraphics::Preferred(Graphics.Preset);
+            Graphics.StepQuality(Step);
+            if(Video.Active&&!Graphics.IsLite())Graphics.Requested=FArenaGraphics::Preferred(Graphics.Preset);
             Graphics.ApplyQuality();
+            Gallery.Actors.SetReduced(Graphics.IsLite());
+            Forum.Apply(Graphics.IsLite());
+            // Pausing also stops the next pose update. Swap cards and strands
+            // immediately so the frozen preview reflects the selected preset.
+            if(IsValid(Hero.Skin)){
+                Hero.FitHair(Graphics.IsLite());
+                if(Hero.Hair&&Director.First&&Duel.field&&!Title)Hero.Hair->SetVisibility(false,false);
+            }
+            if(!Graphics.IsLite()&&Shade.Part)Shade.Part->SetVisibility(false);
             Graphics.Apply(Video,W,H);
             break;
         case Task::Scale: Graphics.Select(Step);Graphics.Apply(Video,W,H);break;
-        case Task::Cap: Graphics.CapIndex=(Graphics.CapIndex+Step+5)%5;Graphics.Limit();break;
+        case Task::Cap: Graphics.StepLimit(Step);Graphics.Limit();break;
         case Task::Audio: SoundToggle();return;
         case Task::Sync: Graphics.VSync=!Graphics.VSync;Graphics.Limit();break;
         case Task::Link: Tune.link(!Tune.linked);break;
@@ -1348,6 +1393,8 @@ struct FArenaRuntime
                 Example.tracking=63;Example.master=42;Example.score=36;Example.foley=51;Example.dialogue=32;
                 SavedState.SaveInput=SavedState.Persistent=true;
                 SavedState.VSync=true;SavedState.CapIndex=1;
+                SavedState.Preset=FArenaGraphics::Lite;
+                SavedState.LiteSize=2;SavedState.LiteLimit=0;
                 SavedState.Save(Example,true);
                 GConfig->UnloadFile(SavedState.PlayIni);
                 GConfig->LoadFile(SavedState.PlayIni);
@@ -1355,6 +1402,7 @@ struct FArenaRuntime
                 Reloaded.PlayIni=SavedState.PlayIni;
                 Sand::CameraTuning Copy;
                 Reloaded.Restore(Copy,Silent);
+                Probe.Test(Reloaded.IsLite()&&Reloaded.LiteSize==2&&Reloaded.LimitFPS()==60);
                 Probe.Test(Silent&&Reloaded.VSync&&Reloaded.CapIndex==1&&Copy.x==237&&Copy.y==609&&
                     !Copy.linked&&Copy.flipY&&Copy.tracking==63&&Copy.master==42&&Copy.score==36&&Copy.foley==51&&Copy.dialogue==32);
                 GConfig->UnloadFile(SavedState.PlayIni);
@@ -1371,10 +1419,45 @@ struct FArenaRuntime
         Pulse(EKeys::Down,78);Pulse(EKeys::Enter,83);
         if(Frame==92){
             Probe.Test(Panel.Drawn==View::Options&&Panel.Focus==Task::Quality);
+            Probe.FullSeats=Gallery.Actors.Population;
+            Probe.HadStrands=Hero.Strands;
             Probe.Capture(TEXT("Settings"));
         }
         Pulse(EKeys::Left,96);
         if(Frame==101)Probe.Test(Graphics.Preset==FArenaGraphics::Fast);
+        if(Probe.LowCheck){
+            Pulse(EKeys::Left,104);
+            if(Frame==119){
+                Probe.Test(Graphics.IsLite()&&Graphics.LimitFPS()==30&&Graphics.LiteSize==1);
+                Probe.Test(!Video.Active&&Video.Label==TEXT("FXAA")&&!Hero.Strands);
+                Probe.Test(Gallery.Actors.Population==Probe.FullSeats&&Gallery.Actors.InFront>0&&
+                    Gallery.Actors.InFront<Probe.FullSeats/6);
+                Probe.Test(FMath::IsNearlyEqual(Video.Percent,Graphics.Percentage(Graphics.Size.X,Graphics.Size.Y),.01f));
+                Probe.Capture(TEXT("Lite"));
+            }
+            Pick(Task::Scale,124,true);Pick(Task::Cap,132);
+            if(Frame==139)Probe.Test(Graphics.LiteSize==0&&Graphics.LimitFPS()==60);
+            Pick(Task::Quality,142);
+            if(Frame==158){
+                Probe.Test(Graphics.Preset==FArenaGraphics::Fast&&Graphics.LimitFPS()==120);
+                Probe.Test(Gallery.Actors.InFront==Probe.FullSeats&&Video.Label!=TEXT("FXAA"));
+                Probe.Test(Probe.RTX==Video.Active&&Probe.HadStrands==Hero.Strands);
+                Probe.Test(Duel.purse.gold==Probe.Gold&&Duel.roundTime==Probe.Time);
+            }
+            Pick(Task::Quality,164,true);
+            if(Frame==174)Probe.Test(Graphics.IsLite()&&Graphics.LiteSize==0&&Graphics.LimitFPS()==60);
+            Pulse(EKeys::Escape,178);Pulse(EKeys::Escape,188);
+            if(Frame==220){
+                Probe.Test(!Paused&&!Title&&Duel.roundTime>Probe.Time);
+                Probe.Capture(TEXT("LiteFight"));
+            }
+            if(Frame==240){
+                UE_LOG(LogTemp,Display,TEXT("ARENA_LOW_CHECK checks=%d failures=%d failed=%s"),
+                    Probe.Checks,Probe.Failures,Probe.Failed.IsEmpty()?TEXT("none"):*Probe.Failed);
+                FPlatformMisc::RequestExitWithStatus(false,Probe.Failures?5:0);
+            }
+            return;
+        }
         Pulse(EKeys::Right,104);
         if(Frame==110)Probe.Test(Graphics.Preset==FArenaGraphics::Balanced);
         Pick(Task::Cap,113,true);
@@ -1430,7 +1513,9 @@ struct FArenaRuntime
         Drag(Task::Master,255,.36f);
         Drag(Task::Score,266,.67f);
         if(Frame==277){
-            Probe.Test(Tune.master==36&&Tune.score==67&&FMath::IsNearlyEqual(Mixer.bed.music,.67f,1.e-6f)&&
+            // Score ownership mutes the legacy oscillator, not the music slider.
+            Probe.Test(Tune.master==36&&Tune.score==67&&FMath::IsNearlyEqual(Track.music,.67f,1.e-6f)&&
+                       FMath::IsNearlyEqual(Mixer.bed.music,Track.ownsMusic()?0.f:.67f,1.e-6f)&&
                        FMath::IsNearlyEqual(GameGain(),.36f,1.e-6f));
             Probe.Capture(TEXT("Audio"));
         }
@@ -1482,7 +1567,7 @@ struct FArenaRuntime
         }
         Pulse(EKeys::Enter,425);
         if(Frame==431)Probe.Test(!Paused&&Arrival.active()&&Arrival.age()>Probe.Time);
-        Pulse(EKeys::Enter,435);
+        Pulse(EKeys::SpaceBar,435);
         if(Frame==446){
             Probe.Test(!Arrival.active()&&!Paused&&!Title);
             int W=0,H=0;PC->GetViewportSize(W,H);
@@ -2179,7 +2264,7 @@ void AArenaHUD::BeginPlay()
     }
 #endif
     AActor* Stage=World->SpawnActor<AActor>();
-    BuildForum(Stage,Runtime->Terrain);
+    BuildForum(Stage,Runtime->Terrain,Runtime->Forum,Runtime->Graphics.IsLite());
     if(Runtime->Duel.requestEntry)Runtime->Passage.Build(World);
     Runtime->Weather.Link(Stage);
     Geometry=NewObject<UProceduralMeshComponent>(Stage);
@@ -2211,7 +2296,7 @@ void AArenaHUD::BeginPlay()
     }
     {
         Sand::Mesh Stands;
-        Runtime->Gallery.Build(Stage);Sand::battlefield(Stands,Runtime->Standards);
+        Runtime->Gallery.Build(Stage,Runtime->Graphics.IsLite());Sand::battlefield(Stands,Runtime->Standards);
         Runtime->Duel.posts=Runtime->Standards;
         Runtime->Duel.mountedContact=&Sand::resolveMounted;
         Runtime->Duel.horsePairContact=&Sand::RidePair::clearance;
@@ -2442,7 +2527,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Arrival.active()||Runtime->Boss.active();
     if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField))Runtime->RetireGear();
     if(!OutOfField)Runtime->GearScene=Game.boutId;
-    Runtime->Graphics.Count(!Runtime->Paused&&!Runtime->Title&&!Runtime->Arrival.active());
+    Runtime->Graphics.Count(!Runtime->Paused&&!OutOfField,Runtime->Video);
     const bool MouseMenu=Runtime->Lounge.Active()?Runtime->Lounge.WantsCursor():
         Runtime->ChoosingTrial()||Runtime->Menu()!=Folio::Page::Outside||
         (Runtime->InArmory()&&Runtime->Visit.shopping()&&!Runtime->Verify&&Runtime->Visit.detail()<.1f);
@@ -2545,12 +2630,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Rival.Saddle=OtherHorse.Update(GetWorld(),Game,Dt,true);
     Runtime->ChallengerCoat.Animate(OtherHorse.Horse,OtherHorse.Facing,Runtime->Clock,Game.climate.water,
         Game.enemyHorseSpeed(),OtherHorse.Coat());
-    Runtime->Team.Update(GetWorld(),Game,Runtime->Terrain,Runtime->Clock,Dt);
+    Runtime->Team.Update(GetWorld(),Game,Runtime->Terrain,Runtime->Clock,Dt,Runtime->Graphics.IsLite());
     const bool AtCourt=Runtime->Arrival.court();
     const bool ShowingBoss=Runtime->Boss.active();
     const auto BossView=Runtime->Boss.frame(Game);
     const auto& ShownRival=ShowingBoss?BossView.rival:Game.b;
-    Hero.Update(GetWorld(),ShownHero,Choice?FPrivateCast::Style(*Choice,true):-1,Runtime->Clock,Dt,Runtime->Title||AtCourt,Gear,Runtime->Steed.Pose(),nullptr,Contest&&!Dressing);
+    Hero.Update(GetWorld(),ShownHero,Choice?FPrivateCast::Style(*Choice,true):-1,Runtime->Clock,Dt,Runtime->Title||AtCourt,Gear,Runtime->Steed.Pose(),nullptr,Contest&&!Dressing,Runtime->Graphics.IsLite());
     if(Runtime->Title&&!Dressing)Runtime->OpenPortrait(Hero.Skin,Dt);
     Hero.Pose->Stirrups.Set(Hero.Skin,Game.a.mounted&&Game.a.hp>0?Runtime->Steed.Horse:nullptr,Runtime->Steed.Facing);
     Hero.Pose->Oath=0;
@@ -2561,16 +2646,16 @@ void AArenaHUD::Tick(float DeltaSeconds)
         auto King=Game.b;
         King.p={Sand::StoryEntrance::TableX+.55f,0,0};
         King.school=Sand::School::Open;
-        Rival.Update(GetWorld(),King,5,Runtime->Clock,Dt,true,8);
+        Rival.Update(GetWorld(),King,5,Runtime->Clock,Dt,true,8,{},nullptr,false,Runtime->Graphics.IsLite());
     }else if(PrivateCast){
         const Sand::Custom::Seat Opponent=Contest&&PrivateCast->Other>=0&&PrivateCast->Other<FPrivateCast::Count?
             Contest->room.seats[PrivateCast->Other]:Sand::Custom::Seat{};
-        Rival.Update(GetWorld(),Game.b,FPrivateCast::Style(Opponent),Runtime->Clock,Dt,false,FPrivateCast::Gear(Opponent),{},PrivateCast->FieldBody.Get(),true);
+        Rival.Update(GetWorld(),Game.b,FPrivateCast::Style(Opponent),Runtime->Clock,Dt,false,FPrivateCast::Gear(Opponent),{},PrivateCast->FieldBody.Get(),true,Runtime->Graphics.IsLite());
         PrivateCast->Others(*Runtime,GetWorld(),Dt);
     }else{
         Rival.Update(GetWorld(),ShownRival,Game.card.teams()?Runtime->Team.Costume(Game.b.slot):Game.style(),
             Runtime->Clock,Dt,Runtime->Title,
-            Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0,OtherHorse.Pose());
+            Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0,OtherHorse.Pose(),nullptr,false,Runtime->Graphics.IsLite());
         if(Rival.Pose)Rival.Pose->Stirrups.Set(Rival.Skin,Game.b.mounted&&Game.b.hp>0?OtherHorse.Horse:nullptr,OtherHorse.Facing);
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
@@ -3027,6 +3112,24 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
 #endif
     }
+    if(Runtime->Shade.Begin(Geometry->GetOwner(),Runtime->Graphics.IsLite()&&Game.field&&
+        !Runtime->Title&&!Runtime->Arrival.active()&&!FinalView,Game.card.bridge())){
+        auto Add=[&](const FPerformer& Man,const Sand::Fighter& F){
+            if((Game.a.p-F.p).len()<16.f)Runtime->Shade.Add(Man,F,Runtime->Terrain);
+        };
+        Add(Hero,Game.a);
+        if(!Game.trainingPell)Add(Rival,Game.b);
+        if(Runtime->Team.Visible)for(const auto& Lane:Game.lanes){
+            Add(Runtime->Team.Member[Lane.ally.slot],Lane.ally);
+            Add(Runtime->Team.Member[Lane.rival.slot],Lane.rival);
+        }
+        if(PrivateCast&&Contest)for(int I=0;I<FPrivateCast::Count;++I){
+            if(I==Contest->local||I==PrivateCast->Other||!Contest->room.seats[I].present)continue;
+            const auto& Seat=PrivateCast->Seats[I];
+            Add(Seat.Actor,Seat.Pose);
+        }
+        Runtime->Shade.End();
+    }
     Runtime->Upload(Geometry,0,Runtime->Characters);
     Sand::Camera Cam(Game);
     ViewCamera->GateOffset=FVector2D::ZeroVector;
@@ -3040,7 +3143,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Post.DepthOfFieldFocalDistance=395;
     bool ShotChange=false;
     const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head&&!FinalView;
-    if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head,false);
+    if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head&&Hero.Strands,false);
     if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
     if(Hero.CastHead&&!Hero.Head)Hero.CastHead->SetVisibility(!Eyes,false);
     const float Harm=Runtime->Title?0.f:Sand::cap(Game.a.flash*3.f+Game.a.trauma.dizzy*.24f+
@@ -3291,8 +3394,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
             FScreenshotRequest::RequestScreenshot(File,false,false);
             const auto Record=FPaths::ProjectSavedDir()/TEXT("PortableCheck.txt");
             FFileHelper::SaveStringToFile(FString::Printf(
-                TEXT("Rendered title, manuscript, game audio bank and opening are present. Voices=%d instruments=%d stands=1"),
-                int32(Runtime->Track.voices.count()),int32(Sand::BattleScore::Tracks)),*Record);
+                TEXT("Rendered title, manuscript, game audio bank and opening are present. Voices=%d instruments=%d stands=1 preset=%d method=%s pct=%.2f cap=%d sm6=%d"),
+                int32(Runtime->Track.voices.count()),int32(Sand::BattleScore::Tracks),Runtime->Graphics.Preset,
+                *Runtime->Video.Label,Runtime->Video.Percent,Runtime->Graphics.LimitFPS(),
+                int32(GMaxRHIFeatureLevel>=ERHIFeatureLevel::SM6)),*Record);
         }else if(Sample>=99){
             FPlatformMisc::RequestExit(false);
         }

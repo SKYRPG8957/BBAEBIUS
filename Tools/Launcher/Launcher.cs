@@ -14,15 +14,24 @@ using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("BBAEBIUS")]
 [assembly: AssemblyProduct("BBAEBIUS Launcher")]
-[assembly: AssemblyVersion("1.2.0.0")]
-[assembly: AssemblyFileVersion("1.2.0.0")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyFileVersion("1.3.0.0")]
 namespace Bbaebius {
     internal sealed class Launcher : Window {
-        internal const int Build = 3;
-        static readonly string[] Modes = {"Default","Quality","Fast","Laptop"};
+        internal const int Build = 4;
+        static readonly string[] Modes = {"Default","Quality","Fast","Laptop","Lite"};
         static readonly string[] Flags = {"","-fullscreen -ArenaMax -NoSplash",
             "-ArenaFast -windowed -ForceRes -ResX=1920 -ResY=1080 -NoSplash",
-            "-windowed -ResX=1280 -ResY=720 -ForceRes -ArenaLaptop -NoSplash"};
+            "-windowed -ResX=1280 -ResY=720 -ForceRes -ArenaLaptop -NoSplash",
+            "-d3d11 -ngxdisable -ArenaNoDLSS -ArenaLite -windowed -ResX=1280 -ResY=720 -NoSplash"};
+
+        internal static int SelectMode(string saved,bool integrated) {
+            if(String.IsNullOrEmpty(saved)&&integrated)return Array.IndexOf(Modes,"Lite");
+            return Math.Max(0,Array.IndexOf(Modes,saved));
+        }
+        internal static string Arguments(int preset) {
+            return preset>=0 && preset<Flags.Length ? Flags[preset] : Flags[0];
+        }
         internal readonly Grid View;
         Library library;
         Installation active;
@@ -101,8 +110,8 @@ namespace Bbaebius {
             active=library.Open(false);
             latest=Files.SavedFeed();
             if(active!=null && (latest==null || latest.Serial<active.Index.Serial))latest=active.Index;
-            mode=Array.IndexOf(Modes, Files.Setting("mode","Default"));
-            if(mode<0)mode=0;
+            string saved=Files.Setting("mode","");
+            mode=SelectMode(saved,saved.Length==0 && Adapters.PreferLite());
             View.MouseLeftButtonDown+=delegate(object o,MouseButtonEventArgs e) {
                 if(e.ButtonState==MouseButtonState.Pressed && drawer.Visibility!=Visibility.Visible)
                     DragMove();
@@ -150,7 +159,7 @@ namespace Bbaebius {
             main.IsDefault=!open;
             if(!open)return;
             Item<TextBlock>("Location").Text=library.Root;
-            Item<TextBlock>("Info").Text="런처 1.2    ·    "+(active==null?"설치 전":active.Index.Label)
+            Item<TextBlock>("Info").Text="런처 1.3    ·    "+(active==null?"설치 전":active.Index.Label)
                 +"\n게임 시작 전에 자동으로 업데이트합니다.";
             for(int i=0;i<Modes.Length;i++)
                 Btn(Modes[i]).Background=i==mode?new SolidColorBrush(Color.FromRgb(119,33,23)):Brushes.Transparent;
@@ -300,7 +309,7 @@ namespace Bbaebius {
             active=installer.Run(active,zip,repair);
         }
         internal static Process OpenGame(Installation launch,int preset) {
-            var start=new ProcessStartInfo(launch.StartFile,Flags[preset]) {
+            var start=new ProcessStartInfo(launch.StartFile,Arguments(preset)) {
                 UseShellExecute=false, WorkingDirectory=launch.DirectoryName
             };
 #if CHECKS
@@ -349,11 +358,17 @@ namespace Bbaebius {
         }
 #if CHECKS
         internal void Sample(int state) {
-            version.Text="v1.1.3";
+            if(state==3){
+                mode=SelectMode("Lite",false);Panel(true);
+                Item<TextBlock>("Location").Text=@"%LOCALAPPDATA%\BBAEBIUS\Game";
+                Item<TextBlock>("Info").Text="런처 1.3    ·    1.1.9\n게임 시작 전에 자동으로 업데이트합니다.";
+                return;
+            }
+            version.Text="v1.1.9";
             if(state==0){current=true;Ready();}
             else if(state==1)Fail(new WebException());
             else {Busy("게임 다운로드 중");rate.Text="22.8 MB/s    64%";}
-            version.Text="v1.1.3"; line.Width=state==2?224:state==0?350:0;
+            version.Text="v1.1.9"; line.Width=state==2?224:state==0?350:0;
         }
 #endif
     }

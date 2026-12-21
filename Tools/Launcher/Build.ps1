@@ -4,9 +4,9 @@ $ErrorActionPreference='Stop'
 $fw="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler=Join-Path $fw 'csc.exe'
 if(!(Test-Path $compiler)){throw '.NET Framework 4.8 x64 is required'}
-$out=Join-Path $PSScriptRoot '../../Saved/Delivery/Release-1.1.3'
+$out=Join-Path $PSScriptRoot '../../Saved/Delivery/Release-1.1.9'
 
-if($Check){$out=Join-Path $PSScriptRoot '../../Saved/Perf/PublicCheck63'}
+if($Check){$out=Join-Path $PSScriptRoot '../../Saved/Perf/PublicCheck62Lite'}
 New-Item -Type Directory -Force -Path $out |Out-Null
 $resource=$null
 Push-Location $PSScriptRoot
@@ -15,7 +15,7 @@ try {
     $exe=Join-Path $out 'BBAEBIUS-Launcher.exe'
     $opts=@('/nologo','/platform:x64','/optimize+','/codepage:65001','/warn:4','/warnaserror+',
         "/out:$exe","/lib:$fw\WPF",'/r:PresentationCore.dll,PresentationFramework.dll,WindowsBase.dll,System.Xaml.dll',
-        '/r:System.IO.Compression.dll,System.Windows.Forms.dll,System.Drawing.dll',
+        '/r:System.IO.Compression.dll,System.Windows.Forms.dll,System.Drawing.dll,System.Management.dll',
         '/resource:Window.xaml,Window','/resource:Art/Gate.png,Gate','/resource:PublisherKey.txt,PublisherKey')
     # All users get the same executable. This new pack key only opens public builds.
     $key = & (Join-Path $PSScriptRoot 'Publisher/PublicPackKey.ps1') -CreateIfMissing

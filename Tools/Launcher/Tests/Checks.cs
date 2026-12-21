@@ -34,10 +34,27 @@ namespace Bbaebius {
                 }
             }
         }
+        static void Modes() {
+            Ensure(Adapters.IntelOnly(new[]{"Intel(R) UHD Graphics 620"}));
+            Ensure(Adapters.IntelOnly(new[]{"Intel(R) Iris(R) Xe Graphics","Virtual Display"}));
+            Ensure(Adapters.IntelOnly(new[]{"Intel(R) Arc(TM) 140V GPU"}));
+            Ensure(!Adapters.IntelOnly(new[]{"Intel(R) UHD Graphics","NVIDIA GeForce RTX 4050 Laptop GPU"}));
+            Ensure(!Adapters.IntelOnly(new[]{"AMD Radeon RX 7600","Intel HD Graphics 520"}));
+            Ensure(!Adapters.IntelOnly(new[]{"Intel(R) Arc(TM) A770 Graphics"}));
+            Ensure(!Adapters.IntelOnly(new string[0]));
+            Ensure(Launcher.SelectMode("",true)==4&&Launcher.SelectMode("",false)==0);
+            Ensure(Launcher.SelectMode("Default",true)==0&&Launcher.SelectMode("Laptop",true)==3);
+            Ensure(Launcher.SelectMode("Lite",false)==4&&Launcher.SelectMode("garbage",true)==0);
+            string flags=Launcher.Arguments(4);
+            foreach(string arg in new[]{"-d3d11","-ngxdisable","-ArenaNoDLSS","-ArenaLite","-windowed","-ResX=1280","-ResY=720"})
+                Ensure(Array.IndexOf(flags.Split(' '),arg)>=0);
+            for(int i=0;i<4;i++)Ensure(!Launcher.Arguments(i).Contains("-ArenaLite"));
+            Ensure(Launcher.Arguments(-1)=="" && Launcher.Arguments(5)=="");
+        }
         static void Screens(string root) {
             var app=new Application();
             var window=new Launcher();
-            foreach(int i in new int[]{0,1,2}) {
+            foreach(int i in new int[]{0,1,2,3}) {
                 window.Sample(i);
                 window.View.Measure(new Size(1024,576));
                 window.View.Arrange(new Rect(0,0,1024,576));
@@ -55,6 +72,7 @@ namespace Bbaebius {
         public static int Main(string[] args) {
             ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
             try {
+                Modes();
                 if (args.Length==1 && args[0]=="public") {
                     Ensure(PublicPack.Key.Length==32 && typeof(Launcher).Assembly.GetManifestResourceInfo("TeamPass")==null);
                     Console.WriteLine("Standard launcher, no private resource");
@@ -145,8 +163,9 @@ namespace Bbaebius {
                     var install=new Installer(lib,feed,pack,delegate{},CancellationToken.None).Run(null,null,false);
                     Ensure(install.Matches(true,CancellationToken.None));
                     Console.WriteLine("Fresh no-login install, resume and every installed file verified");
-                    if(args.Length>3 && args[3]=="play"){
-                        using(var game=Launcher.OpenGame(install,0)) {
+                    if(args.Length>3 && (args[3]=="play" || args[3]=="play-lite")){
+                        int preset=Launcher.SelectMode(args[3]=="play-lite"?"Lite":"Default",false);
+                        using(var game=Launcher.OpenGame(install,preset)) {
                             Ensure(game.WaitForExit(180000) && game.ExitCode==0);
                             Console.WriteLine("Live game title rendered.");
                         }

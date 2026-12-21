@@ -99,8 +99,8 @@ struct FGallery{
         Ring({1,0,H+28},{1,0,H+35},10.3,6,Hair,10,1,1,1.18);
         Ring({1,0,H+35},{1,0,H+36},6,.01,Hair,10,1,1);
     }
-    void Build(AActor* Stage){
-        if(Actors.Build(Stage))return;
+    void Build(AActor* Stage,bool Low){
+        if(Actors.Build(Stage,Low))return;
         using namespace Sand;
         auto* Mat=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/BBAEBIUS/Generated/M_GalleryWave.M_GalleryWave"));
         if(!Mat){
@@ -116,6 +116,7 @@ struct FGallery{
                     Tier=AudienceSeats::tierFor(Band,Row);
                     for(int Seat=0;Seat<Plan.seats;Seat++){
                         if(passage(Band,Row,Seat)||D.roll()<.083f)continue;
+                        if(Low&&!DisplayProfile::Foreground(Band,Sector,Row,Seat))continue;
                         const double Angle=AudienceSeats::galleryAngle(Band,Sector,Row,Seat,D.roll()*.21);
                         if(AudienceSeats::reserved(Band,Row,Angle))continue;
                         FVector Out(FMath::Cos(Angle),FMath::Sin(Angle),0);

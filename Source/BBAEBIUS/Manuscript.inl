@@ -273,16 +273,22 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             };
             FString Hint;
             if(Panel.Tab==0){
-                const int Cap=FArenaGraphics::Caps[R.Graphics.CapIndex];
+                const int Cap=R.Graphics.LimitFPS();
                 const TCHAR* Methods[]={TEXT("TSR"),TEXT("DLAA"),TEXT("DLSS 품질"),TEXT("DLSS 균형"),TEXT("TSR 원본")};
-                const TCHAR* Method=Methods[R.Graphics.Requested];
+                const bool Low=R.Graphics.IsLite();
+                const FString Method=Low?FString::Printf(TEXT("%s%d × %d"),
+                    R.Graphics.AutoScale()?TEXT("자동  "):TEXT(""),
+                    FMath::RoundToInt(R.Graphics.Size.X*R.Video.Percent*.01f),
+                    FMath::RoundToInt(R.Graphics.Size.Y*R.Video.Percent*.01f)):FString(Methods[R.Graphics.Requested]);
                 Option(Task::Quality,TEXT("그래픽 품질"),FArenaGraphics::Name(R.Graphics.Preset),282);
-                Option(Task::Scale,TEXT("업스케일링"),Method,336);
+                Option(Task::Scale,Low?TEXT("내부 해상도"):TEXT("업스케일링"),Method,336);
                 Option(Task::Cap,TEXT("프레임 제한"),Cap?FString::Printf(TEXT("%d FPS"),Cap):FString(TEXT("제한 없음")),390);
                 Toggle(Task::Sync,TEXT("수직 동기화"),R.Graphics.VSync,444);
                 Toggle(Task::Metrics,TEXT("성능 정보"),R.ShowDebug,498);
                 Option(Task::Sky,TEXT("날씨"),WeatherText,552);
-                Hint=FString::Printf(TEXT("%d × %d     ·     %s   %.1f%%"),R.Graphics.Size.X,R.Graphics.Size.Y,*R.Video.Label,R.Video.Percent);
+                if(Low&&Panel.Focus==Task::Scale)Hint=TEXT("자동은 전투 중 프레임이 낮아지면 해상도를 조절합니다.");
+                else if(Low)Hint=FString::Printf(TEXT("출력 %d × %d     ·     FXAA     ·     F5로 해상도 변경"),R.Graphics.Size.X,R.Graphics.Size.Y);
+                else Hint=FString::Printf(TEXT("%d × %d     ·     %s   %.1f%%"),R.Graphics.Size.X,R.Graphics.Size.Y,*R.Video.Label,R.Video.Percent);
             }else if(Panel.Tab==1){
                 Slider(Task::AimX,TEXT("수평 감도"),282);
                 Slider(Task::AimY,TEXT("수직 감도"),336);

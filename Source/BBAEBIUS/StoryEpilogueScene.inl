@@ -1574,7 +1574,7 @@ struct FStoryEpilogueScene {
         }
         if(Film.won){
             Veil.Draw(Figures,Film,Shot,Launch,Lip);
-            const bool fast=Host.Graphics.Preset==Host.Graphics.Fast;
+            const bool fast=Host.Graphics.Preset==Host.Graphics.Fast||Host.Graphics.IsLite();
             const bool street=Cut.beat>=Sand::SupperAct::Edit::Broth&&Cut.beat<=Sand::SupperAct::Edit::Escape;
             const auto& Original=PreviousLook.GetValue();
             Post.bOverride_ColorContrast=true;
