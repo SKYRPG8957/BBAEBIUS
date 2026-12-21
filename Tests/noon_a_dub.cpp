@@ -87,7 +87,9 @@ static void counter(const std::vector<unsigned char>& bank,int hz){
         assert(!id()||id()==440);
         assert(g.purse.tier(Armorer::Sword)==1&&g.purse.gold==15);
     }
-    assert(!id()&&v.stage==ShopView::Explore);
+    assert(!id()&&v.shopping());
+    tick(Back);for(int i=0;i<hz;++i)tick();
+    assert(v.stage==ShopView::Explore&&g.purse.gold==15);
     std::printf("%d Hz arrival, question, browsing, repeated refusal and single receipt OK\n",hz);
 }
 int main(int argc,char** argv){

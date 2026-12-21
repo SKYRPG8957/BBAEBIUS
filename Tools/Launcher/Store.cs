@@ -18,7 +18,7 @@ namespace Bbaebius {
             while (!string.IsNullOrEmpty(p)) {
                 try {
                     Check.Require((File.GetAttributes(p) & FileAttributes.ReparsePoint) == 0,
-                        "연결된 폴더 대신 일반 로컬 폴더를 선택하세요.");
+                        Words.Text("연결된 폴더 대신 일반 로컬 폴더를 선택하세요.","Choose a local folder without links."));
                 }
                 catch (FileNotFoundException) {}
                 catch (DirectoryNotFoundException) {}
@@ -48,7 +48,7 @@ namespace Bbaebius {
         internal static string ReadText(string path, string fallback) {
             Plain(path);
             if (!File.Exists(path)) return fallback;
-            Check.Require(new FileInfo(path).Length <= 2048, "설치 위치 정보를 읽을 수 없습니다.");
+            Check.Require(new FileInfo(path).Length <= 2048, Words.Text("설치 위치 정보를 읽을 수 없습니다.","Cannot read installation path."));
             return File.ReadAllText(path).Trim();
         }
         internal static string Setting(string name) { return Path.Combine(Home, name + ".txt"); }
@@ -59,7 +59,7 @@ namespace Bbaebius {
         internal static string LocalFolder(string path) {
             Check.Require(Regex.IsMatch(path, @"\A[A-Za-z]:\\") && Path.GetFullPath(path) == path &&
                 path.Length < 120 && Path.GetPathRoot(path) != path && path.IndexOf(':', 2) == -1,
-                "경로가 짧은 로컬 드라이브 폴더를 선택하세요.");
+                Words.Text("경로가 짧은 로컬 드라이브 폴더를 선택하세요.","Choose a shorter local path."));
             Plain(path);
             return path;
         }
@@ -72,7 +72,7 @@ namespace Bbaebius {
                 Check.Require(incoming.Serial >= current.Serial && incoming.AppBuild >= current.AppBuild &&
                     (incoming.AppBuild != current.AppBuild || incoming.AppHash == current.AppHash) &&
                     (incoming.Serial != current.Serial || incoming.ZipHash == current.ZipHash),
-                    "이전 배포 정보가 도착해 현재 설치를 유지합니다.");
+                    Words.Text("이전 배포 정보가 도착해 현재 설치를 유지합니다.","Outdated release data. Keeping current install."));
             }
             Write(Channel, incoming.Signed, null);
             return incoming;
@@ -80,7 +80,7 @@ namespace Bbaebius {
         internal static void Space(string directory, long need) {
             var disk = new DriveInfo(Path.GetPathRoot(directory));
             Check.Require(disk.AvailableFreeSpace > need + 128L*1024*1024,
-                String.Format(CultureInfo.InvariantCulture, "설치할 드라이브에 {0:F1} GB 이상을 확보하세요.",
+                String.Format(CultureInfo.InvariantCulture, Words.Text("설치할 드라이브에 {0:F1} GB 이상을 확보하세요.","Free at least {0:F1} GB on the destination drive."),
                     (need+210000000)/1e9));
         }
     }
@@ -128,7 +128,7 @@ namespace Bbaebius {
             string stage = Files.Folder(Path.Combine(Root, "pending", feed.ZipHash.Substring(0,16)));
             foreach (var file in feed.Files) {
                 string full = Path.Combine(stage, file.Name);
-                Check.Require(full.Length < 244, "설치 경로가 깁니다. 드라이브 바로 아래 폴더를 선택하세요.");
+                Check.Require(full.Length < 244, Words.Text("설치 경로가 깁니다. 드라이브 바로 아래 폴더를 선택하세요.","Path too long. Choose a top-level folder."));
                 Files.Plain(full);
             }
             return stage;

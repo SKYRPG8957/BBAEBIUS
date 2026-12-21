@@ -7,10 +7,12 @@ namespace Sand {
 // untouched. The same form index drives the smith, grip, edge and wardrobe.
 struct CampaignKit {
     int hand=0,coat=0,board=0,helm=0; // coat / board / helm zero means loan gear
+    // Derived from the inventory on equip and load. Not part of the mesh bits.
+    int helmetTier=0,shieldTier=0;
     static CampaignKit worn(const Armorer& p){
         return {p.model(p.weapon),p.tier(Armorer::Cuirass)?1+p.model(Armorer::Cuirass):0,
             p.tier(Armorer::Shield)?1+p.model(Armorer::Shield):0,
-            p.tier(Armorer::Helmet)?1+p.model(Armorer::Helmet):0};
+            p.tier(Armorer::Helmet)?1+p.model(Armorer::Helmet):0,p.tier(Armorer::Helmet),p.tier(Armorer::Shield)};
     }
     int flags()const{return (hand<<10)|(coat<<12)|(board<<14)|(helm<<16);}
     static CampaignKit read(int gear){return {(gear>>10)&3,(gear>>12)&3,(gear>>14)&3,(gear>>16)&3};}
@@ -44,8 +46,20 @@ struct CampaignKit {
         if(pole)return hand==1?(point?1.17f:.89f):(point?.96f:1.17f);
         return hand==1?(point?.96f:1.13f):(point?.83f:1.07f);
     }
-    float guardScale()const{return board==3?.83f:1.f;}
-    float headProtection()const{return helm==3?.38f:helm==2?.25f:helm==1?.16f:0.f;}
+    float guardScale()const{
+        const float grade=shieldTier<=1?0.f:.036f*(shieldTier>4?3:shieldTier-1);
+        return (board==3?.83f:1.f)*(1-grade);
+    }
+    float headProtection()const{
+        const float base=helm==3?.38f:helm==2?.25f:helm==1?.16f:0.f;
+        return base+(helm&&helmetTier>1?.035f*(helmetTier>8?7:helmetTier-1):0.f);
+    }
+    float resistance(int armorTier,int boardTier)const{
+        const float torso=armorTier>=6?.58f:.10f*armorTier;
+        const float boardBonus=boardTier>=4?.16f:.04f*boardTier;
+        const float total=torso+boardBonus+protection();
+        return total>.79f?.79f:total<0.f?0.f:total;
+    }
     float protection()const{return coat==3?.115f:coat==2?-.047f:0.f;}
 };
 }

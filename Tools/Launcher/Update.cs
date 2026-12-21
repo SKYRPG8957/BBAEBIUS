@@ -18,7 +18,7 @@ namespace Bbaebius {
             if (!valid) throw new UpdateError(reason);
         }
         internal static void Index(bool valid) {
-            Require(valid, "배포 정보가 올바르지 않습니다. 기존 설치를 유지합니다.");
+            Require(valid, Words.Text("배포 정보가 올바르지 않습니다. 기존 설치를 유지합니다.","Invalid release. Keeping current install."));
         }
         internal static string Hex(byte[] data) {
             return BitConverter.ToString(data).Replace("-", "").ToLowerInvariant();
@@ -108,7 +108,7 @@ namespace Bbaebius {
             string header = Encoding.ASCII.GetString(bytes, 0, p);
             Check.Index(Regex.IsMatch(header, @"\A[A-Za-z0-9+/]{512}\z"));
             Check.Require(Authenticated(bytes, p+1, Convert.FromBase64String(header)),
-                "업데이트 서명을 확인할 수 없습니다. 내려받기를 중단했습니다.");
+                Words.Text("업데이트 서명을 확인할 수 없습니다. 내려받기를 중단했습니다.","Cannot verify update signature. Download stopped."));
             string payload = new UTF8Encoding(false, true).GetString(bytes, p+1, bytes.Length-p-1);
             var feed = ReadVerified(payload);
             feed.Signed = bytes;

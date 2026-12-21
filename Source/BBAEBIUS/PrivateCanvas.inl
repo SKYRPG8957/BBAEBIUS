@@ -15,12 +15,12 @@ if(R.Lounge.Active()){
     const C Brass=Hue(0xe2b775),Ivory=Hue(0xfff3db),Shade=Hue(0xc7baa6),Faint=Hue(0x927e66);
     const C TeamColor[]={Hue(0x93cfe4),Hue(0xf1957f)};
     const C TeamFill[]={Hue(0x102636,.93f),Hue(0x381815,.93f)};
-    const TCHAR* Sky[]={TEXT("맑음"),TEXT("폭우"),TEXT("눈")};
-    const TCHAR* Weapon[]={TEXT("검"),TEXT("철퇴"),TEXT("창")};
-    const TCHAR* Teams[]={TEXT("청 팀"),TEXT("홍 팀")};
-    const TCHAR* Classes[]={TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("세쿠토르"),TEXT("프로보카토르"),TEXT("에퀴테스"),TEXT("민우")};
+    const TCHAR* Sky[]={BBA_TEXT("맑음","Clear"),BBA_TEXT("폭우","Storm"),BBA_TEXT("눈","Snow")};
+    const TCHAR* Weapon[]={BBA_TEXT("검","Sword"),BBA_TEXT("철퇴","Mace"),BBA_TEXT("창","Spear")};
+    const TCHAR* Teams[]={BBA_TEXT("청 팀","Blue"),BBA_TEXT("홍 팀","Red")};
+    const TCHAR* Classes[]={BBA_TEXT("무르밀로","Murmillo"),BBA_TEXT("트라엑스","Thraex"),BBA_TEXT("호플로마쿠스","Hoplomachus"),BBA_TEXT("세쿠토르","Secutor"),BBA_TEXT("프로보카토르","Provocator"),BBA_TEXT("에퀴테스","Eques"),BBA_TEXT("민우","Bbaebius")};
     static_assert(UE_ARRAY_COUNT(Classes)==Sand::Custom::ChampionCount);
-    const TCHAR* Arms[][2]={{TEXT("글라디우스"),TEXT("잎날검")},{TEXT("날개철퇴"),TEXT("별철퇴")},{TEXT("월계창"),TEXT("관통창")}};
+    const TCHAR* Arms[][2]={{BBA_TEXT("글라디우스","Gladius"),BBA_TEXT("잎날검","Leaf blade")},{BBA_TEXT("날개철퇴","Flanged mace"),BBA_TEXT("별철퇴","Morning star")},{BBA_TEXT("월계창","Laurel spear"),BBA_TEXT("관통창","Piercing spear")}};
     const C Edge=Hue(0xd8a967,.46f),Dark=Hue(0x0c0b0c,.94f),Quiet=Hue(0xf5e4cd,.08f);
     const auto Seal=[&](float X,float Y,float Size,C Col){
         for(int Side:{-1,1}){
@@ -82,12 +82,12 @@ if(R.Lounge.Active()){
         Ornament(Team?Illumination::Sheaf:Illumination::Eagle,X+13,Top+5,39,42);
         Text(Teams[Team],X+66,Top+27,20,Tint,false);
         Text(FString::Printf(TEXT("%d / %d"),Total,Room.limit),X+190,Top+28,16,Ivory);
-        if(Watch)Text(FString::Printf(TEXT("%d명 생존"),Battle.alive(Room,Team)),X+355,Top+28,15,Tint);
-        else if(Mine)Text(TEXT("내 팀"),X+360,Top+28,15,Shade);
-        else if(Total>=Room.limit)Text(TEXT("정원 마감"),X+355,Top+28,14,Shade);
+        if(Watch)Text(BBA_FORMAT("%d명 생존","%d alive",Battle.alive(Room,Team)),X+355,Top+28,15,Tint);
+        else if(Mine)Text(BBA_TEXT("내 팀","My team"),X+360,Top+28,15,Shade);
+        else if(Total>=Room.limit)Text(BBA_TEXT("정원 마감","Full"),X+355,Top+28,14,Shade);
         else{
             const bool Hover=Target(Room.stage==Phase::Lobby?Lobby::TeamChoice:Lobby::Idle,Team,X+355,Top+28,132,40);
-            Text(TEXT("팀 옮기기"),X+355,Top+28,15,Hover?Ivory:Brass);
+            Text(BBA_TEXT("팀 옮기기","Switch sides"),X+355,Top+28,15,Hover?Ivory:Brass);
         }
         int Row=0;
         for(int I=0;I<Sand::Custom::MaxPlayers;++I){
@@ -106,16 +106,16 @@ if(R.Lounge.Active()){
             Text(Classes[Seat.hero],X+233,Y,12,Shade,true,true,100);
             Text(Weapon[Seat.weapon],X+305,Y,12,Tint,true,true,36);
             if(Watch){
-                if(!Room.seats[I].present){Text(TEXT("퇴장"),X+382,Y,13,Shade);continue;}
+                if(!Room.seats[I].present){Text(BBA_TEXT("퇴장","Leave"),X+382,Y,13,Shade);continue;}
                 const auto& F=Battle.fighters[I];
                 const float Hp=Sand::cap(F.hp/F.maxHp);
                 if(Hp>0){
                     Box(X+339,Y-3,88,6,Quiet);
                     Box(X+339,Y-3,88*Hp,6,Tint);
-                }else Text(TEXT("전사"),X+382,Y,13,Faint);
+                }else Text(BBA_TEXT("전사","Fallen"),X+382,Y,13,Faint);
             }else{
-                Text(Room.stage==Phase::Loading?(Seat.ready?TEXT("준비"):TEXT("입장 중")):
-                    I==0?TEXT("방장"):Seat.ready?TEXT("준비 완료"):TEXT("대기"),X+367,Y,13,
+                Text(Room.stage==Phase::Loading?(Seat.ready?BBA_TEXT("준비","Ready"):BBA_TEXT("입장 중","Joining")):
+                    I==0?BBA_TEXT("방장","Host"):Seat.ready?BBA_TEXT("준비 완료","Ready"):BBA_TEXT("대기","Waiting"),X+367,Y,13,
                     I==0?Brass:Seat.ready?Hue(0xa0d9aa):Faint,true,true,78);
                 if(M.hosting&&I&&Room.stage==Phase::Lobby){
                     const bool Over=Target(Lobby::Kick,I,X+423,Y,32,31);
@@ -126,7 +126,7 @@ if(R.Lounge.Active()){
         for(;!Final&&Row<Room.limit;++Row){
             const float Y=Top+78+Row*35;
             Line(X+24,Y,X+Wide-24,Y,Quiet,1);
-            if(Row==Total)Text(TEXT("빈자리"),X+Wide*.5f,Y,13,Faint);
+            if(Row==Total)Text(BBA_TEXT("빈자리","Open slot"),X+Wide*.5f,Y,13,Faint);
         }
     };
     if(R.MatchCast&&R.MatchCast->Lineup&&L.Screen==Page::Joined){
@@ -140,14 +140,14 @@ if(R.Lounge.Active()){
             720,66,17,TeamColor[Side]);
         Gilt(519,89,402);
         if(Room.stage==Phase::Loading){
-            Text(FString::Printf(TEXT("경기장 입장     %d / %d"),Done,Total),720,118,22,Ivory);
+            Text(BBA_FORMAT("경기장 입장     %d / %d","Entering arena     %d / %d",Done,Total),720,118,22,Ivory);
         }else{
             const int Remaining=FMath::Max(1,FMath::CeilToInt(Room.countdown));
-            Text(FString::Printf(TEXT("경기 시작     %d"),Remaining),720,119,24,Brass);
+            Text(BBA_FORMAT("경기 시작     %d","Fight in     %d",Remaining),720,119,24,Brass);
         }
         if(M.hosting&&(Room.stage==Phase::Loading||Room.stage==Phase::Countdown))
-            Button(TEXT("시작 취소"),Lobby::CancelStart,0,1288,743,174,51);
-        Button(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,0,151,743,174,51);
+            Button(BBA_TEXT("시작 취소","Cancel start"),Lobby::CancelStart,0,1288,743,174,51);
+        Button(M.hosting?BBA_TEXT("방 닫기","Close room"):BBA_TEXT("방 나가기","Leave room"),Lobby::BackOut,0,151,743,174,51);
     }else if(L.Selecting&&L.Screen==Page::Joined&&M.joined()&&Room.stage==Phase::Lobby){
 #include "PrivateChoose.inl"
     }else if(!L.InBattle()){
@@ -168,39 +168,39 @@ if(R.Lounge.Active()){
 #include "PrivateDoor.inl"
         }else{
             Text(TEXT("B B A E B I U S"),76,48,14,Brass,false);
-            Text(TEXT("사설 대전"),74,90,34,Ivory,false);
+            Text(BBA_TEXT("사설 대전","Private match"),74,90,34,Ivory,false);
             const bool Edit=M.hosting&&Room.stage==Phase::Lobby;
             const auto& Me=Room.seats[M.local];
             if(M.hosting&&L.Direct){
-                Text(TEXT("초대 번호"),512,78,17,Shade);
+                Text(BBA_TEXT("초대 번호","Invite code"),512,78,17,Shade);
                 const FString Number=L.Ticket.Len()==6?L.Ticket.Left(3)+TEXT("  ")+L.Ticket.Right(3):FString(TEXT("—   —   —"));
                 Text(Number,696,77,29,Brass);
-                Plain(TEXT("번호 복사"),L.Ticket.IsEmpty()?Lobby::Idle:Lobby::Copy,931,78,184);
-                Text(TEXT("친구에게만 공유하세요"),1228,78,14,Shade);
+                Plain(BBA_TEXT("번호 복사","Copy code"),L.Ticket.IsEmpty()?Lobby::Idle:Lobby::Copy,931,78,184);
+                Text(BBA_TEXT("친구에게만 공유하세요","Share only with friends"),1228,78,14,Shade);
             }else if(M.hosting){
                 const FString Endpoint=FPrivateLink::Address(Link.Addresses[L.Network],Link.Port);
                 Text(Endpoint,568,77,18,Shade);
-                if(Link.Addresses.Num()>1)Plain(TEXT("주소 변경"),Lobby::Cycle,781,77,125);
-                Text(FString::Printf(TEXT("입장 번호   %06u"),Link.Code),996,77,19,Brass);
-                Button(TEXT("초대장 복사"),Lobby::Copy,0,1257,77,211,45);
+                if(Link.Addresses.Num()>1)Plain(BBA_TEXT("주소 변경","Edit address"),Lobby::Cycle,781,77,125);
+                Text(BBA_FORMAT("입장 번호   %06u","Room code   %06u",Link.Code),996,77,19,Brass);
+                Button(BBA_TEXT("초대장 복사","Copy invite"),Lobby::Copy,0,1257,77,211,45);
             }else Text(FString::Printf(TEXT("%s    ·    %s"),*Lobby::Player(Room,M.local),
-                L.Direct?TEXT("인터넷  ·  직접 연결"):TEXT("LAN")),1192,80,17,Shade);
+                L.Direct?BBA_TEXT("인터넷  ·  직접 연결","Internet  ·  Direct"):TEXT("LAN")),1192,80,17,Shade);
             Roster(0,false);Roster(1,false);
-            Text(TEXT("경기 규칙"),720,181,23,Ivory);
+            Text(BBA_TEXT("경기 규칙","Match rules"),720,181,23,Ivory);
             Gilt(565,212,310);
-            Text(TEXT("팀당 인원"),720,248,16,Shade);
+            Text(BBA_TEXT("팀당 인원","Per side"),720,248,16,Shade);
             Button(TEXT("−"),Edit?Lobby::Small:Lobby::Idle,0,609,294,72,40,false,false,21);
             Button(TEXT("+"),Edit?Lobby::Large:Lobby::Idle,0,831,294,72,40,false,false,21);
-            Text(FString::Printf(TEXT("%d명"),Room.limit),720,294,21,Ivory);
-            Text(TEXT("날씨"),720,359,16,Shade);
-            Text(TEXT("금지 무기"),720,465,16,Shade);
+            Text(BBA_FORMAT("%d명","%d players",Room.limit),720,294,21,Ivory);
+            Text(BBA_TEXT("날씨","Weather"),720,359,16,Shade);
+            Text(BBA_TEXT("금지 무기","Banned weapons"),720,465,16,Shade);
             for(int I=0;I<3;++I){
                 const float X=610+110*I;
                 Button(Sky[I],Edit?Lobby::WeatherChoice:Lobby::Idle,I,X,405,99,42,Room.weather==I);
                 Button(Weapon[I],Edit?Lobby::Ban:Lobby::Idle,I,X,512,99,42,false,!Room.allowed(I));
                 if(!Room.allowed(I))Line(X-22,526,X+22,498,TeamColor[1],2);
             }
-            if(!Room.bans)Text(TEXT("모든 무기 허용"),720,559,14,Shade);
+            if(!Room.bans)Text(BBA_TEXT("모든 무기 허용","All weapons allowed"),720,559,14,Shade);
             Gilt(75,609,1290);
             if(Room.stage==Phase::Lobby){
                 const bool Select=Target(Lobby::Choose,0,338,668,522,98);
@@ -210,28 +210,28 @@ if(R.Lounge.Active()){
                     DrawTexture(Icon,X0+96*S,Y0+630*S,78*S,78*S,0,0,1,1,C::White,BLEND_Opaque);
                 Text(Classes[Me.hero],202,648,21,Select?Brass:Ivory,false);
                 Text(Arms[Me.weapon][Me.variant],203,690,16,Shade,false);
-                Text(TEXT("검투사와 무기 변경"),538,667,16,Select?Ivory:Brass);
+                Text(BBA_TEXT("검투사와 무기 변경","Change fighter and gear"),538,667,16,Select?Ivory:Brass);
             }else Text(Classes[Me.hero],171,670,19,Ivory);
             if(Room.stage==Phase::Loading){
                 int Done=0;
                 for(const auto& Member:Room.seats)if(Member.present&&Member.ready)++Done;
                 const int Total=Room.count(0)+Room.count(1);
-                Text(FString::Printf(TEXT("전투 준비    %d / %d 명"),Done,Total),1060,661,21,Brass);
-                Text(L.Loaded<Total?FString::Printf(TEXT("내 PC에서 검투사 불러오는 중    %d / %d"),L.Loaded,Total):
-                    FString(TEXT("다른 참가자를 기다리고 있습니다.")),1060,704,14,Shade);
-                if(M.hosting)Plain(TEXT("시작 취소"),Lobby::CancelStart,1301,661,132);
+                Text(BBA_FORMAT("전투 준비    %d / %d 명","Ready    %d / %d",Done,Total),1060,661,21,Brass);
+                Text(L.Loaded<Total?BBA_FORMAT("내 PC에서 검투사 불러오는 중    %d / %d","Loading fighters    %d / %d",L.Loaded,Total):
+                    FString(BBA_TEXT("다른 참가자를 기다리고 있습니다.","Waiting for the other players.")),1060,704,14,Shade);
+                if(M.hosting)Plain(BBA_TEXT("시작 취소","Cancel start"),Lobby::CancelStart,1301,661,132);
             }else if(Room.stage==Phase::Countdown||Room.stage==Phase::Playing){
-                Text(FString::Printf(TEXT("경기 시작    %d"),FMath::Max(1,FMath::CeilToInt(Room.countdown))),M.hosting?1060:1135,670,28,Brass);
-                if(M.hosting&&Room.stage==Phase::Countdown)Plain(TEXT("시작 취소"),Lobby::CancelStart,1301,670,132);
+                Text(BBA_FORMAT("경기 시작    %d","Fight in    %d",FMath::Max(1,FMath::CeilToInt(Room.countdown))),M.hosting?1060:1135,670,28,Brass);
+                if(M.hosting&&Room.stage==Phase::Countdown)Plain(BBA_TEXT("시작 취소","Cancel start"),Lobby::CancelStart,1301,670,132);
             }else{
                 const bool CanStart=Room.canStart()==Lobby::Problem::Ok;
-                Button(M.hosting?TEXT("경기 시작"):Me.ready?TEXT("준비 취소"):TEXT("준비 완료"),
+                Button(M.hosting?BBA_TEXT("경기 시작","Start match"):Me.ready?BBA_TEXT("준비 취소","Unready"):BBA_TEXT("준비 완료","Ready"),
                     Lobby::Ready,0,1178,670,368,61,false,!M.hosting||CanStart,21);
                 if(M.hosting&&!CanStart)Text(L.Why(Room.canStart()),1178,731,15,Shade);
-                else if(!M.hosting)Text(TEXT("규칙이나 팀이 바뀌면 다시 준비하세요."),1178,731,14,Shade);
+                else if(!M.hosting)Text(BBA_TEXT("규칙이나 팀이 바뀌면 다시 준비하세요.","Ready up again if teams or rules change."),1178,731,14,Shade);
             }
         }
-        if(L.Screen==Page::Joined)Plain(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,136,764,143);
+        if(L.Screen==Page::Joined)Plain(M.hosting?BBA_TEXT("방 닫기","Close room"):BBA_TEXT("방 나가기","Leave room"),Lobby::BackOut,136,764,143);
     }else{
         const auto& Me=Room.seats[M.local];
         const auto& Self=Battle.fighters[M.local];
@@ -321,12 +321,12 @@ if(R.Lounge.Active()){
                 const auto Damage=[&](const TCHAR* Label,float Wear,bool Broken){
                     if(!Broken&&Wear<.50f)return;
                     const float Y=658.f-Notes++*27;
-                    Text(FString(Label)+(Broken?TEXT(" 파손"):TEXT(" 균열")),111,Y,14,Broken?TeamColor[1]:Brass,false);
+                    Text(FString(Label)+(Broken?BBA_TEXT(" 파손"," broken"):BBA_TEXT(" 균열"," cracked")),111,Y,14,Broken?TeamColor[1]:Brass,false);
                 };
-                Damage(TEXT("방패"),Self.gear.shieldWear,Self.gear.shieldBroken);
-                Damage(TEXT("무기"),Self.gear.weaponWear,Self.gear.weaponBroken);
-                if(Me.hero!=Sand::Custom::Minwoo)Damage(TEXT("투구"),Self.armorWear(Sand::Head),Self.armorBroken(Sand::Head));
-                Damage(TEXT("흉갑"),Self.armorWear(Sand::Chest),Self.armorBroken(Sand::Chest));
+                Damage(BBA_TEXT("방패","Shield"),Self.gear.shieldWear,Self.gear.shieldBroken);
+                Damage(BBA_TEXT("무기","Weapon"),Self.gear.weaponWear,Self.gear.weaponBroken);
+                if(Me.hero!=Sand::Custom::Minwoo)Damage(BBA_TEXT("투구","Helm"),Self.armorWear(Sand::Head),Self.armorBroken(Sand::Head));
+                Damage(BBA_TEXT("흉갑","Cuirass"),Self.armorWear(Sand::Chest),Self.armorBroken(Sand::Chest));
                 if(R.MatchCast->Cursor.show||Self.held||Self.swing){
                     const auto Selected=Self.swing?Self.cut:R.MatchCast->Cursor.line;
                     TravelMark(Selected,720,405,31,Brass);
@@ -348,8 +348,8 @@ if(R.Lounge.Active()){
                     }
                 }
             }else{
-                Text(TEXT("전사했습니다"),720,691,25,Ivory);
-                Text(TEXT("경기가 끝날 때까지 관전합니다."),720,735,16,Shade);
+                Text(BBA_TEXT("전사했습니다","You fell in battle"),720,691,25,Ivory);
+                Text(BBA_TEXT("경기가 끝날 때까지 관전합니다.","Spectating until the match ends."),720,735,16,Shade);
             }
         }else{
             DrawRect(Hue(0x060506,.68f),0,0,W,H);
@@ -360,31 +360,31 @@ if(R.Lounge.Active()){
                 // and survivor counts on the team rosters at the sides.
                 const bool Won=!Draw&&Room.winner==Me.team;
                 const C Accent=Draw?Brass:Won?Hue(0xf3cb7d):Hue(0xb73e2b);
-                Text(FString::Printf(TEXT("제%u전    /    %02d:%02d"),unsigned(Room.round),
+                Text(BBA_FORMAT("제%u전    /    %02d:%02d","Bout %u    /    %02d:%02d",unsigned(Room.round),
                     int(Battle.time)/60,int(Battle.time)%60),720,191,18,Brass);
-                Text(Draw?TEXT("무승부"):Won?TEXT("승리"):TEXT("패배"),720,291,62,Ivory);
+                Text(Draw?BBA_TEXT("무승부","Draw"):Won?BBA_TEXT("승리","Victory"):BBA_TEXT("패배","Defeat"),720,291,62,Ivory);
                 Line(581,354,710,354,Accent,1.6f);Line(730,354,859,354,Accent,1.6f);
                 Seal(720,354,5,Accent);
-                if(!Draw)Text(FString(Teams[Room.winner])+TEXT(" 승리"),720,405,22,TeamColor[Room.winner]);
+                if(!Draw)Text(FString(Teams[Room.winner])+BBA_TEXT(" 승리"," wins"),720,405,22,TeamColor[Room.winner]);
                 const int RemainingA=Battle.alive(Room,0),RemainingB=Battle.alive(Room,1);
-                Text(TEXT("생존"),720,479,15,Shade);
+                Text(BBA_TEXT("생존","Alive"),720,479,15,Shade);
                 Text(FString::FromInt(RemainingA),648,479,23,TeamColor[0]);
                 Text(FString::FromInt(RemainingB),792,479,23,TeamColor[1]);
                 if(!Sand::bodyActive(Self)&&Self.touchSerial){
                     const auto& Hit=Self.touch(Self.touchSerial);
                     if(!Hit.guarded&&!Hit.parried&&Hit.depth>0&&!Hit.measured.shield){
-                        const TCHAR* Part=Sand::DefeatScene::region(Hit);
-                        const TCHAR* How=Sand::DefeatScene::blow(Hit.action);
-                        Text(FString::Printf(TEXT("마지막 피격    %s %s"),Part,How),720,547,16,Shade);
+                        const TCHAR* Part=Sand::Language::authored(Sand::DefeatScene::region(Hit));
+                        const TCHAR* How=Sand::Language::authored(Sand::DefeatScene::blow(Hit.action));
+                        Text(BBA_FORMAT("마지막 피격    %s %s","Last hit    %s %s",Part,How),720,547,16,Shade);
                     }
                 }
-                if(M.hosting)Button(TEXT("대기실로 돌아가기"),Lobby::Ready,0,720,647,372,63,false,true,20);
-                else Text(TEXT("방장이 다음 경기를 준비하고 있습니다."),720,647,18,Shade);
-                Plain(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,720,733,152);
+                if(M.hosting)Button(BBA_TEXT("대기실로 돌아가기","Back to lobby"),Lobby::Ready,0,720,647,372,63,false,true,20);
+                else Text(BBA_TEXT("방장이 다음 경기를 준비하고 있습니다.","The host is preparing the next match."),720,647,18,Shade);
+                Plain(M.hosting?BBA_TEXT("방 닫기","Close room"):BBA_TEXT("방 나가기","Leave room"),Lobby::BackOut,720,733,152);
             }else{
                 Gilt(558,251,324);
-                Text(TEXT("생존 인원"),720,323,22,Shade);
-                Text(FString::Printf(TEXT("%d   대   %d"),Battle.alive(Room,0),Battle.alive(Room,1)),720,389,33,Ivory);
+                Text(BBA_TEXT("생존 인원","Survivors"),720,323,22,Shade);
+                Text(BBA_FORMAT("%d   대   %d","%d   vs   %d",Battle.alive(Room,0),Battle.alive(Room,1)),720,389,33,Ivory);
             }
         }
     }
@@ -395,12 +395,12 @@ if(R.Lounge.Active()){
     if(L.Modal>=0){
         DrawRect(Hue(0x050406,.83f),0,0,W,H);
         Gilt(419,275,602);
-        const FString Question=L.Modal?FString::Printf(TEXT("%s  (#%02d) 님을 내보낼까요?"),*Lobby::Player(Room,L.Modal),L.Modal+1):
-            M.hosting?TEXT("방을 닫을까요?"):TEXT("방을 나갈까요?");
+        const FString Question=L.Modal?BBA_FORMAT("%s  (#%02d) 님을 내보낼까요?","Remove %s  (#%02d)?",*Lobby::Player(Room,L.Modal),L.Modal+1):
+            M.hosting?BBA_TEXT("방을 닫을까요?","Close this room?"):BBA_TEXT("방을 나갈까요?","Leave this room?");
         Text(Question,720,341,28,Ivory);
-        if(!L.Modal)Text(M.hosting?TEXT("모든 참가자의 연결이 종료됩니다."):TEXT("경기 중에는 다시 들어올 수 없습니다."),720,403,17,Shade);
-        Button(TEXT("취소"),Lobby::ConfirmNo,0,573,491,239,56);
-        Button(L.Modal?TEXT("내보내기"):M.hosting?TEXT("방 닫기"):TEXT("나가기"),Lobby::ConfirmYes,0,867,491,239,56,false,true);
+        if(!L.Modal)Text(M.hosting?BBA_TEXT("모든 참가자의 연결이 종료됩니다.","All players will be disconnected."):BBA_TEXT("경기 중에는 다시 들어올 수 없습니다.","You cannot rejoin mid-match."),720,403,17,Shade);
+        Button(BBA_TEXT("취소","Cancel"),Lobby::ConfirmNo,0,573,491,239,56);
+        Button(L.Modal?BBA_TEXT("내보내기","Remove"):M.hosting?BBA_TEXT("방 닫기","Close room"):BBA_TEXT("나가기","Leave"),Lobby::ConfirmYes,0,867,491,239,56,false,true);
     }
     return;
 }

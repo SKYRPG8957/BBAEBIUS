@@ -9,12 +9,13 @@ static double energy(int score,int fx,bool title) {
     a.scene(true,-1);
     a.channels(score,fx);
     int16_t data[24000];
-    // The pause should settle gains without advancing the musical clock.
+    // Score keeps its place and plays a quieter bed under the menu.
     a.render(data,20000,0,false,Fight,true,false);
-    assert(a.clock==0);
+    const int advanced=score?20000:0;
+    assert(a.clock==advanced);
     if(!title)a.signal();
     a.render(data,24000,.4f,title,Fight,false,false);
-    assert(a.clock==24000);
+    assert(a.clock==advanced+24000);
     if(!title)assert(a.hornSamples>0);
     double total=0;
     for(int i=2000;i<24000;++i)total+=double(data[i])*double(data[i]);

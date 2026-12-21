@@ -95,7 +95,7 @@ void rideRival(float dt){
     const float reach=(a.mounted?3.04f:2.05f)+b.weaponBonus();
     const float timing=easyStory()?1.25f:hardStory()?.86f:1.f;
     const float wind=(.51f-.033f*b.rank)*timing+.11f*b.exhaustion();
-    const auto ground=mountGround(climate.water,climate.ice,0,1,false);
+    const auto footing=mountGround(climate.water,climate.ice,0,1,false);
     // Commit before reaching the shoulder. Passing a missed blow carries
     // the horse forward, leaving a visible opening before it can wheel back.
     passTime=fmaxf(0,passTime-dt);
@@ -125,7 +125,7 @@ void rideRival(float dt){
     if(b.p.len()>radius()-6.f&&dot(b.p,front)>0){want=(b.p*(-1)).unit();pace=1.8f;passTime=0;}
     if(opposing.brake>0)pace=fminf(pace,3.f);
     if(opposing.snare||roundTime<.42f||opposing.startled>.23f||scriptedOpponent)pace=0;
-    const auto step=rideMotion(b,front,dot(drift,front),want,pace,ground,dt,1.10f);
+    const auto step=rideMotion(b,front,dot(drift,front),want,pace,footing,dt,1.10f);
     b.face=step.front;enemyYaw=atan2f(step.front.y,step.front.x);
     drift=b.face*step.speed;
     walk(b,(front+b.face).unit()*(dt>0?step.distance/dt:0),dt);

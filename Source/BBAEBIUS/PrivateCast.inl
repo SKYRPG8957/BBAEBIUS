@@ -219,6 +219,16 @@ struct FPrivateCast {
         const int Self=M.local,Faction=M.room.seats[Self].team;
         Strike=FMath::Max(0.f,Strike-Dt);Hurt=FMath::Max(0.f,Hurt-Dt);
         G.clearAudioEvents();G.roundTime=B.time;G.time=G.elapsed=B.time;G.climate=B.climate;
+        // The host alone moves fighters. A remote view rebuilds residue
+        // from confirmed touches, including those outside its current lock.
+        if(M.hosting&&!Lineup)G.ground=B.ground;
+        else{
+            if(G.ground.bout!=M.room.round)G.ground.reset(M.room.round);
+            const float Frame=FMath::Min(.10f,Dt);
+            G.ground.advance(Frame,B.climate.rain);
+            for(int I=0;I<Count;++I)if(M.room.seats[I].present)
+                G.ground.collect(I,B.fighters[I],0,Frame);
+        }
         G.shake=FMath::Max(0.f,G.shake-Dt);G.cheer=FMath::Max(0.f,G.cheer-Dt*.58f);
         G.impact=FMath::Max(0.f,G.impact-Dt*4);
         Deflect=FMath::Max(0.f,Deflect-Dt);FocusFor=FMath::Max(0.f,FocusFor-Dt);

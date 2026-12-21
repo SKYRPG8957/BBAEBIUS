@@ -83,6 +83,8 @@ struct ImpactRoute {
             if(p.surface==Surface::Metal||p.rim>.67f)return Surface::Metal;
             return Surface::Wood;
         }
+        if(t.measured.cover==Contact::Cover::Plate&&t.protection>=1.f&&!t.depth)return Surface::Armor;
+        if(t.measured.cover==Contact::Cover::Skin)return Surface::Flesh;
         if(p.surface==Surface::Flesh||p.surface==Surface::Armor)return p.surface;
         // A breastplate does not wrap bare forearms or shins. Prefer the
         // equipment controller's explicit material whenever one is available.

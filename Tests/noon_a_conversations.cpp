@@ -101,6 +101,8 @@ static void live(const Data& b,int hz,bool fold,bool strike){
     s.begin(g,Room::Fight,false,false,90,100);s.voices.stop();
     if(fold)g.b.hp=g.b.maxHp*.30f;
     if(strike){
+        // The fear cue requires a penetrating blow. Intact mail absorbs the slash.
+        g.b.armorDamage[Fighter::armorIndex(Chest,false)]=255;
         g.a.p={-.88f,0,0};g.b.p={.88f,0,0};g.yaw=0;
         g.a.face={1,0,0};g.b.face={-1,0,0};
         g.think=1.36f;g.b.stun=.62f;

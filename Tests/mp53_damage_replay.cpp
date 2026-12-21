@@ -41,17 +41,27 @@ struct Run {
 void comparison(){
     Run helmet(0,0),uncovered(0,0,Minwoo);
     helmet.swing(17,BladeLine::High,false);uncovered.swing(17,BladeLine::High,false);
-    assert(helmet.victim().lastZone==Head&&uncovered.victim().lastZone==Head);
+    assert(helmet.victim().touch(1).zone==Head&&uncovered.victim().lastZone==Head);
+    assert(helmet.victim().hp==helmet.victim().maxHp&&!helmet.victim().touch(1).depth);
     assert(helmet.victim().armorWear(Head)>0&&!uncovered.victim().armorWear(Head));
     assert(uncovered.victim().hp<helmet.victim().hp);
     int arms=0,legs=0,heads=0,guards=0,plates=0;
     for(int hold:{12,17,21,26})for(float protection:{0.f,.18f,.32f}){
         for(auto line:{BladeLine::FromRight,BladeLine::LowRight,BladeLine::High}){
             Run g(0,protection);
+            // First exhaust the actual plate. Keep the four *exposed*
+            // swings in the original severing comparison after the breach.
+            for(int k=0;k<18;++k){
+                g.swing(hold,line,false);
+                auto& f=g.victim();const auto& t=f.touch(f.touchSerial);
+                assert(f.hp==f.maxHp&&!t.depth&&!t.guarded&&!f.bleed);
+                if(f.armorBroken(t.zone,t.right))break;
+                assert(k<17);
+            }
             for(int k=0;k<4&&g.battle.winner<0;++k)g.swing(hold,line,false);
             const auto& v=g.victim();
             arms+=int(v.severed);legs+=int(v.legLost);heads+=int(v.headLost);
-            plates+=int(v.armorBroken(v.lastZone));
+            const auto& t=v.touch(v.touchSerial);plates+=int(v.armorBroken(t.zone,t.right));
             assert(v.touchSerial>0&&!v.touch(v.touchSerial).measured.valid());
             if(hold==12)assert(!v.severed&&!v.legLost&&!v.headLost);
             if(hold==26&&protection==0)assert(v.severed||v.legLost||v.headLost);
@@ -70,9 +80,11 @@ void comparison(){
         std::printf("mace hold %d contacts %u board %.4f broken %d hp %.2f\n",hold,
                     g.victim().touchSerial,g.victim().gear.shieldWear,int(g.victim().gear.shieldBroken),g.victim().hp);
     }
-    std::printf("60Hz private battles, four aimed cuts: arm=%d/12 leg=%d/12 head=%d/12 plates=%d/36 | board=%d/4\n",
+    std::fprintf(stderr,"60Hz private battles, four aimed cuts after breach: arm=%d/12 leg=%d/12 head=%d/12 plates=%d/36 | board=%d/4\n",
                 arms,legs,heads,plates,guards);
-    assert(arms>=6&&legs>=6&&heads>=2&&heads<arms&&plates>=18&&guards==4);
+    // Every exposed part is now bare. Only the three longer holds in each
+    // protection group can remove it, and the weak hold must never do so.
+    assert(arms==9&&legs==9&&heads==9&&plates==36&&guards==4);
 }
 }
 int main(){comparison();}

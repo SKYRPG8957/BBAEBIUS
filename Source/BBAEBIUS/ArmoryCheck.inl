@@ -13,7 +13,7 @@ static int ShopVisitKeys(int N,int Level,float& Turn){
         if(N==198||N==309||N==419)return Right;
         if(N==256)return Light;
         if(N==363||N==601)return Aim;
-        if(N==478)return Heavy;
+        if(N==478||N==779)return Heavy;
         if(N==540||(N>=667&&N<=681)||N==897||N==1112)return Shove;
         if(N>=830&&N<=868)return Back;
         if(N>=870&&N<=892)return Right;

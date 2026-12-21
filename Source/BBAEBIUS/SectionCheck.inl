@@ -112,6 +112,17 @@ void SectionView(FVector& Eye,FVector& Aim,float& Lens,FPostProcessSettings& Pos
         if(Case==5&&(Rival.Fallen||Rival.Pose->Collapse.drop<1))++SectionFailures;
     }
     if(N==58&&Body){
+        // At 32/60 seconds the 0.47 s head reaction is over, while a
+        // 0.73 s chest blow must still be supported by the bent knees.
+        const bool Holding=Case==5||Case>=8;
+        const auto& Beat=Rival.Pose->Collapse;
+        if(Rival.Fallen==Holding||(Holding&&
+            !(Beat.span>.70f&&Beat.span<.75f&&Beat.age>.49f&&Beat.age<.58f&&Beat.drop>10)))
+            ++SectionFailures;
+        UE_LOG(LogTemp,Display,TEXT("ARENA_FALL_HOLD case=%d fallen=%d age=%.3f drop=%.1f"),
+            Case,int(Rival.Fallen),Beat.age,Beat.drop);
+    }
+    if(N==72&&Body){
         if(!Rival.Fallen)++SectionFailures;
         UE_LOG(LogTemp,Display,TEXT("ARENA_FALL_DONE case=%d fallen=%d"),Case,int(Rival.Fallen));
     }

@@ -21,7 +21,32 @@ struct LastBlow {
     unsigned bout=0;
     int phase=Fight;
     float call=0,span=0;
-    bool skipped=false,voiced=false;
+    bool skipped=false,voiced=false,attempted=false;
+    float farewell=0;
+    // The outgoing fighter has a single chance to speak. The cut, its
+    // subtitle and the later verdict share the same pauseable bout clock.
+    template<class Speak>
+    bool parting(const Game& g,Speak&& say){
+        if(attempted||skipped||!playing(g)||g.wait<.14f)return false;
+        attempted=true;
+        if(!g.b.touchSerial||g.wait>.62f||g.b.headLost||g.b.cuts[CutPlane::Waist].bone||
+           g.b.mounted||g.b.lastZone==Head||g.b.trauma.ending==Condition::Delayed)return false;
+        const float seconds=say();
+        if(!(seconds>0)||!std::isfinite(seconds))return false;
+        farewell=g.wait+cap(seconds,0,5.2f);
+        const float later=fmaxf(call,farewell+.22f);
+        span+=later-call;call=later;
+        return true;
+    }
+    bool portrait(const Game& g)const{
+        return !skipped&&farewell>0&&playing(g)&&g.wait>=.27f&&g.wait<call-.015f;
+    }
+    // A held breath between the initial reflex and the transfer to
+    // physics. Dialogue continues in real time, never slow down the world.
+    float gestureTime(const Game& g,float dt)const{
+        if(!playing(g)||skipped||farewell<=0||g.wait<.18f||g.wait>=farewell-.37f)return dt;
+        return dt*cap(.46f/fmaxf(.01f,farewell-.55f),.12f,.86f);
+    }
     static constexpr float Fade=.28f;
 
     static float ease(float u){u=cap(u);return u*u*(3.f-2.f*u);}
@@ -168,16 +193,18 @@ struct VictoryLens {
     unsigned bout=0;
     int take=0;
     float sign=1;
-    V axis{},spine{};
+    V axis{},spine{},focus{};
     template<class Sweep>
-    Shot frame(const Game& g,const LastBlow& ending,V body,float dt,Sweep&& sweep){
+    Shot frame(const Game& g,const LastBlow& ending,V body,float dt,Sweep&& sweep,
+               V face={},V look={}){
         const float t=g.wait;
         const V a=g.a.p,b=g.b.p;
         const bool mounted=g.a.mounted;
         const float height=mounted?1.06f:0;
         const float distance=(b-a).len();
         const bool single=distance>(mounted?5.6f:4.15f);
-        const int next=t>=ending.call-.015f?2:1;
+        const bool close=ending.portrait(g)&&look.len()>.5f&&(face-b).len()<4.f;
+        const int next=t>=ending.call-.015f?2:close?3:1;
         const bool edit=!take||bout!=g.boutId||next!=take;
         auto posture=g.a.trauma;
         const bool prone=g.a.prone()||g.a.legLost;
@@ -204,7 +231,22 @@ struct VictoryLens {
         // dollying through the arena to fit a distant pair into one frame.
         V center,advance,side;
         float lens;
-        if(take==1){
+        if(take==3){
+            // Cut to the actual head socket, including kneeling and resting
+            // poses. Keep the horizon level as the opponent rolls over.
+            const V gaze=look.unit();
+            const V mark=face+gaze*.067f;
+            if(edit)focus=mark;
+            const float follow=1.f-expf(-17.f*cap(dt,0,.10f));
+            focus=mix(focus,mark,follow);
+            if((focus-mark).len()>.24f)focus=mark+(focus-mark).unit()*.24f;
+            const float arc=LastBlow::between(t,.27f,ending.call);
+            center=focus+Up*.022f;
+            center.z=fmaxf(b.z+.11f,center.z);
+            side=axis.right()*(.93f-.14f*arc);
+            advance=axis*(-.59f-.036f*arc)+Up*(.157f+cap(.83f+b.z-center.z)*.67f);
+            lens=45.f-6.f*arc;
+        }else if(take==1){
             const float ease=LastBlow::between(t,0,ending.call);
             const float floor=b.z;
             const V partner=single?b:a;
@@ -229,6 +271,12 @@ struct VictoryLens {
             side=front.right()*(1.23f-.21f*rise+low*.86f);
             advance=front*(1.63f-.13f*rise)+Up*(-.23f+.083f*rise+1.92f*low);
             lens=49.f+low*14.f;
+        }
+        // A long lens crosses the near parapet on the raised bridge.
+        // Stay on the deck and look down through the gap between rails.
+        if(g.card.bridge()&&take!=3){
+            advance.z=fmaxf(advance.z,1.98f+b.z-center.z);
+            side=side*.80f;
         }
         auto room=[&](float mirror){
             const V arm=advance+side*mirror;

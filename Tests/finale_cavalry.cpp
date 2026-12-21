@@ -122,8 +122,11 @@ static void pointWork(){
         b.block=false;
         a.start(Thrust,.46f,false,BladeLine::Point);
         a.swing=.39f;g.strike(a,b,.02f);
-        assert(b.hp<b.maxHp&&b.touchSerial==1);
-        assert(b.touch(1).action==(d<1.65f?Swing:Thrust));
+        assert(b.touchSerial==1);
+        const auto& hit=b.touch(1);
+        assert(hit.action==(d<1.65f?Swing:Thrust));
+        if(d<1.65f)assert(b.hp<b.maxHp);
+        else assert(b.hp==b.maxHp&&b.armorWear(hit.zone,hit.right)>0&&hit.depth==0);
     }
     auto g=arena(17);
     g.a.school=School::Hoplomachus;

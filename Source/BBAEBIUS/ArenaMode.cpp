@@ -1,4 +1,6 @@
 #include "ArenaMode.h"
+#include "BbaLanguage.h"
+#include "PrologueWords.h"
 #include "Scalability.h"
 #include "GraphicsProfile.h"
 #include "RHIGlobals.h"
@@ -10,6 +12,8 @@
 #include "DefeatScene.h"
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
+#include "BloodPrint.h"
+#include "SurfaceHit.h"
 #include "SplashStrand.h"
 #include "WoundJet.h"
 #include "ImpactAcoustics.h"
@@ -117,10 +121,14 @@ int ReadButtons(APlayerController* PC)
 #include "Performer.inl"
 #include "ReactionProbe.inl"
 #include "Armory.inl"
-#include "SectionView.inl"
+#include "PortraitAct.inl"
 #include "CuirassContact.inl"
 #include "SkinImpact.inl"
+#include "SectionRim.inl"
+#include "SectionView.inl"
 #include "CourtPerformance.inl"
+#include "WornContact.inl"
+#include "ArcTransfer.inl"
 #include "EdgeRig.inl"
 #include "SteelPrint.inl"
 #include "GuardSurface.h"
@@ -161,7 +169,7 @@ struct FArenaGraphics : Sand::DisplayProfile {
     int Observed=0;
     static constexpr const TCHAR* Section=TEXT("BBAEBIUS.Play");
     static const TCHAR* Name(int Id){
-        static const TCHAR* Names[]={TEXT("성능"),TEXT("균형"),TEXT("높음"),TEXT("시네마틱"),TEXT("초저사양")};
+        static const TCHAR* Names[]={BBA_TEXT("성능","Performance"),BBA_TEXT("균형","Balanced"),BBA_TEXT("높음","High"),BBA_TEXT("시네마틱","Cinematic"),BBA_TEXT("초저사양","Low spec")};
         return Names[FMath::Clamp(Id,0,int(Lite))];
     }
     static int Preferred(int Level){return Level==Fast?3:Level==Cinema?1:2;}
@@ -543,6 +551,7 @@ struct FArenaRuntime
     Sand::ImpactAcoustics Impacts;
     Sand::ImpactCadence Cadence;
     FPerformer Hero, Rival;
+    FFighterFace HeroFace,FoeFace;
     TWeakObjectPtr<USkeletalMeshComponent> PoseSources[2];
     FCourtPerformance HeroPerformance,OtherPerformance;
     FTeamPerformers Team;
@@ -616,6 +625,21 @@ struct FArenaRuntime
     FFieldCamera Director;
     Sand::LastBlow Closing;
     Sand::VictoryLens LastView;
+    TArray<TWeakObjectPtr<UPrimitiveComponent>> InsertMatte;
+    void ClearInsert(APlayerController* Owner){
+        for(auto Component:InsertMatte)Owner->HiddenPrimitiveComponents.Remove(Component);
+        InsertMatte.Reset();
+    }
+    void ClearSight(APlayerController* Owner,UPrimitiveComponent* Piece){
+        if(!Piece)return;
+        const TWeakObjectPtr<UPrimitiveComponent> Component(Piece);
+        if(!Owner->HiddenPrimitiveComponents.Contains(Component)){
+            Owner->HiddenPrimitiveComponents.Add(Component);
+            InsertMatte.Add(Component);
+        }
+        for(USceneComponent* Child:Piece->GetAttachChildren())
+            if(auto* Part=Cast<UPrimitiveComponent>(Child))ClearSight(Owner,Part);
+    }
     Sand::DefeatScene Loss;
     FWestGate Passage;
     FSquall Weather;
@@ -633,6 +657,8 @@ struct FArenaRuntime
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
     Sand::WoundJet Jets;
+    Sand::BloodPrint Prints;
+    FArcTransfer ArcTransfer;
     FSteelPrint Steel[FPrivateCast::Count]{};
     Sand::BleedTrace Trace;
     FCuirassContact Cuirass;
@@ -2000,9 +2026,24 @@ struct FArenaRuntime
 #if !UE_BUILD_SHIPPING
                 if(Dailies.Active()&&Dailies.Drill==66&&Dailies.Number-Dailies.RoomAt==76)
                     Command=Market::FirstTab+Market::PrepTab;
+                if(Dailies.Active()&&Dailies.Drill==76&&Dailies.RoomAt){
+                    const int Index=Dailies.Number-Dailies.RoomAt;
+                    switch(Index){
+                        case 90: case 245: case 350:Command=Market::Buy;break;
+                        case 178:case 201:case 217:case 320:Command=Market::Improve;break;
+                        case 231:Command=Market::FirstTab+2;break;
+                        case 338:Command=Market::FirstTab+1;break;
+                        case 438:Command=Market::FirstTab+3;break;
+                        case 482:Command=Market::Leave;break;
+                    }
+                }
 #endif
                 Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel,Command);
 #if !UE_BUILD_SHIPPING
+                if(Dailies.Active()&&Dailies.Drill==76&&
+                   (Visit.cue!=Sand::Shop::Visit::Quiet||Dailies.Number%30==0))
+                    UE_LOG(LogTemp,Display,TEXT("ARENA_ORDER frame=%d stage=%d item=%d tier=%d gold=%d result=%d"),
+                        Dailies.Number,int(Visit.stage),Visit.display,Duel.purse.tier(Visit.display),Duel.purse.gold,int(Visit.receipt));
                 if(Dailies.Active()&&Dailies.Drill==66&&Visit.shopping()&&
                    (Visit.cue!=Sand::Shop::Visit::Quiet||Dailies.Number%20==0))
                     UE_LOG(LogTemp,Display,TEXT("ARENA_SUPPLIES frame=%d tab=%d item=%d packed=%u gold=%d cue=%d"),
@@ -2104,6 +2145,7 @@ struct FArenaRuntime
             auto C=V.color;
             FLinearColor L=FLinearColor::FromSRGBColor(FColor(C>>16,(C>>8)&255,C&255));
             L.A=(C==Sand::Gold||C==Sand::Brass||C==Sand::Silver||C==Sand::Iron)?.57f:0;
+            if(C>>24)L.A=float(C>>24)/255.f;
             Colors[i]=L.ToFColor(false);
             // Unreal uses clockwise triangle winding.
             Indices[i]=i%3==0?i:(i%3==1?i+1:i-1);
@@ -2227,6 +2269,11 @@ AArenaHUD::AArenaHUD()
 void AArenaHUD::BeginPlay()
 {
     Super::BeginPlay();
+    FString LanguageTag=FPlatformMisc::GetDefaultLanguage();
+    if(!FParse::Value(FCommandLine::Get(),TEXT("language="),LanguageTag))
+        FParse::Value(FCommandLine::Get(),TEXT("culture="),LanguageTag);
+    Sand::Language::english=Sand::Language::useEnglish(*LanguageTag);
+    UE_LOG(LogTemp,Display,TEXT("ARENA_LANGUAGE ui=%s speech=ko"),BBA_TEXT("ko","en"));
     if(!PlayerOwner)return;
     Runtime=new FArenaRuntime;
     Runtime->Dailies.Open();
@@ -2465,6 +2512,13 @@ bool AArenaHUD::TickPrologue(float DeltaSeconds)
     bool Skip=Press(EKeys::SpaceBar);
 #if !UE_BUILD_SHIPPING
     if(R.TeamTest){
+        if(R.FullBook){
+            for(int Cue:{5,10,25,43,51,61,66,75}){
+                if(R.Decoded<Cue&&Position>=Cue)
+                    FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/
+                        FString::Printf(TEXT("Book%d.png"),Cue),false,false);
+            }
+        }
         R.Decoded=FMath::Max(R.Decoded,Position);
         Skip=!R.FullBook&&Position>=1.6;
     }
@@ -2643,6 +2697,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Portrait.school=Choice->weapon==2?Sand::School::Hoplomachus:Sand::School::Open;
         Portrait.weapon=int(Choice->weapon==1);
     }
+    Runtime->ClearInsert(PlayerOwner);
     const bool FinalView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Closing.playing(Game);
     const bool LossView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Loss.owns(Game);
     Sand::LastBlow::Gesture Coda;
@@ -2689,7 +2744,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         PrivateCast->Others(*Runtime,GetWorld(),Dt);
     }else{
         Rival.Update(GetWorld(),ShownRival,Game.card.teams()?Runtime->Team.Costume(Game.b.slot):Game.style(),
-            Runtime->Clock,Dt,Runtime->Title,
+            Runtime->Clock,Runtime->Closing.gestureTime(Game,Dt),Runtime->Title,
             Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0,OtherHorse.Pose(),nullptr,false,Runtime->Graphics.IsLite());
         if(Rival.Pose)Rival.Pose->Stirrups.Set(Rival.Skin,Game.b.mounted&&Game.b.hp>0?OtherHorse.Horse:nullptr,OtherHorse.Facing);
         if(Rival.Pose)Rival.Pose->Coda=Reply;
@@ -3028,6 +3083,65 @@ void AArenaHUD::Tick(float DeltaSeconds)
         FreshCut(Game.b.slot+1,Game.b);
     }
 #endif
+#if !UE_BUILD_SHIPPING
+    // Receiver QA uses a marked ballistic fan. It submits neither damage
+    // nor stains. Only an intersection with a visible triangle can print.
+    if(Runtime->Dailies.Active()&&(Runtime->Dailies.Drill==77||Runtime->Dailies.Drill==78)&&
+       Runtime->Dailies.DuelAt&&Runtime->Dailies.Number==Runtime->Dailies.DuelAt+12){
+        auto& Fan=Runtime->Flow;
+        const auto Skull=Meters(Hero.Skin->GetSocketLocation(TEXT("head")));
+        for(int J=0;J<13;J++)for(int K=-7;K<=7;K++){
+            const float Across=K*(J>=10?.015f:.078f);
+            Fan.drop(1,Skull+Sand::V{.93f,Across,(J-10)*.068f},{-5.f,0,.74f},0,.0105f,.009f,.013f*J);
+        }
+    }
+#endif
+    // ContactDrops owns the clear. Everything mounted to a receiver and
+    // every liquid path is appended afterwards in the same upload.
+    Runtime->Drops.draw(Runtime->Characters,Game);
+    auto& Coat=Runtime->ArcTransfer;
+    Coat.Begin(Game);
+    const float SplashDt=Runtime->Paused?0.f:Sand::cap(Dt,0,.25f);
+    if(!OutOfField&&!Dressing&&!Game.trainingPell&&
+       (Runtime->Flow.emitted||Runtime->Jets.spray.emitted||Coat.Active)){
+        const bool EyesOnly=Runtime->Director.First&&!FinalView&&!LossView;
+        const bool Multi=PrivateCast&&Contest;
+        if(Multi){
+            for(int I=0;I<FPrivateCast::Count;++I){
+                if(!Contest->room.seats[I].present)continue;
+                auto& Seat=PrivateCast->Seats[I];
+                const bool Self=I==Contest->local;
+                if(Seat.Initialized)Coat.Actor(I,Self?Hero:Seat.Actor,Seat.Pose,Self&&EyesOnly);
+            }
+        }else{
+            Coat.Actor(0,Hero,Game.a,EyesOnly);
+            if(Game.card.teams()){
+                for(int I=0;I<9;++I)if(const auto* F=Game.bySlot(I))Coat.Actor(1+I,Runtime->Team.Member[I],*F,false);
+            }else Coat.Actor(Game.b.slot+1,Rival,Game.b,false);
+        }
+        auto Intercept=[&](Sand::ImpactFlow& Spray,bool Local){
+            if(!SplashDt||Spray.bout!=Game.boutId||Game.roundTime+.0001f<Spray.clock)return;
+            for(auto& Bead:Spray.arcs)if(Bead.width>.002f){
+                int Source=Bead.owner;
+                if(Multi&&Local)Source=Source==0?Contest->local:PrivateCast->Other;
+                Coat.Strike(Bead,SplashDt,Source);
+            }
+        };
+        Intercept(Runtime->Flow,true);
+        Intercept(Runtime->Jets.spray,false);
+        Coat.Paint(Runtime->Characters,SplashDt,Game.climate.rain);
+    }
+#if !UE_BUILD_SHIPPING
+    if(Runtime->Dailies.Active()&&Runtime->Dailies.Number%6==0&&
+       FParse::Param(FCommandLine::Get(),TEXT("ArenaJetStats"))){
+        float Area=0;
+        for(const auto& Stain:Game.ground.stains)Area+=Stain.area;
+        UE_LOG(LogTemp,Display,TEXT("ARENA_TRANSFER frame=%d active=%d visible=%d crown=%u chest=%u board=%u face=%u arm=%u leg=%u hero=%u,%u,%u faceTris=%d pools=%u area=%.4f slips=%u"),
+            Runtime->Dailies.Number,Coat.Active,Coat.Visible,Coat.Hits[0],Coat.Hits[1],Coat.Hits[6],Coat.Hits[7],Coat.Hits[2]+Coat.Hits[3]+Coat.Hits[8],
+            Coat.Hits[4]+Coat.Hits[5],Coat.OwnerHits[0][1],Coat.OwnerHits[0][6],Coat.OwnerHits[0][7],
+            int(Coat.Layers[0][7].Geometry.tris.size()),Game.ground.count,Area,Game.ground.slips);
+    }
+#endif
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
     // Film and runoff consume receipts only. Misses, a shield and the
     // wooden pell must leave the attacking edge dry.
@@ -3085,9 +3199,9 @@ void AArenaHUD::Tick(float DeltaSeconds)
         }
         return WoundPoint(Victim,Port.zone,Port.right);
     });
-    Runtime->Drops.draw(Runtime->Characters,Game);
-    Runtime->Flow.draw(Runtime->Characters);
-    Runtime->Jets.draw(Runtime->Characters);
+    Runtime->Prints.paint(Runtime->Characters,Game,Dt,Runtime->Flow,Runtime->Jets.spray);
+    Runtime->Flow.draw(Runtime->Characters,Sand::BloodPrint::Threshold);
+    Runtime->Jets.draw(Runtime->Characters,Sand::BloodPrint::Threshold);
 #if !UE_BUILD_SHIPPING
     if((Runtime->ImpactCheck||Runtime->TestTrips||Runtime->FootActionCheck||Runtime->ShieldCheck||
         ((Runtime->Dailies.Active()||Runtime->DirectionTest||PrivateCast)&&Runtime->Jets.opened&&FParse::Param(FCommandLine::Get(),TEXT("ArenaJetStats"))))&&
@@ -3321,7 +3435,24 @@ void AArenaHUD::Tick(float DeltaSeconds)
         const auto Other=FFallingWeapon::Point(Rival.Skin->GetSocketLocation(TEXT("spine_01")));
         const auto Shot=LossView?Runtime->Loss.frame(Game,
             FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("spine_01"))),Other,Dt,Clear):
-            Runtime->LastView.frame(Game,Runtime->Closing,Other,Dt,Clear);
+            Runtime->LastView.frame(Game,Runtime->Closing,Other,Dt,Clear,
+                FFallingWeapon::Point(Rival.Skin->GetSocketLocation(TEXT("head"))),
+                FFallingWeapon::Point(Rival.Skin->GetSocketTransform(TEXT("head")).GetUnitAxis(EAxis::X)*100.));
+        // The isolated reverse angle is a separate camera cut. Matte only
+        // foreground props in that view. The grip, collision and drops keep
+        // simulating, even when the player skips straight back to combat.
+        if(FinalView&&Runtime->LastView.take>=2&&(!Runtime->Dailies.Active()||!Runtime->Dailies.Angle)){
+            Runtime->ClearSight(PlayerOwner,Rival.Sword);
+            Runtime->ClearSight(PlayerOwner,Rival.Shield);
+            if(Runtime->LastView.take==3){
+                Runtime->ClearSight(PlayerOwner,Hero.Sword);
+                Runtime->ClearSight(PlayerOwner,Hero.Shield);
+            }
+        }
+        if(FinalView&&Runtime->LastView.take==3){
+            Post.ColorSaturation=FVector4(1,1,1,.84f);
+            Post.VignetteIntensity=.33f;
+        }
         if(LossView){
             const float Dusk=Sand::DefeatScene::fade(Game.wait,.12f,2.51f);
             Post.ColorSaturation=FVector4(1,1,1,.91f-.68f*Dusk);
@@ -3442,6 +3573,20 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
 #endif
     if(Runtime->Dailies.Active())Runtime->Dailies.Camera(*Runtime,Eye,Aim,Lens,Post);
+    if(!AtCourt&&!Runtime->Paused&&!PrivateCast&&!Runtime->Graphics.IsLite()&&!Game.trainingPell){
+        auto Visible=[&](const FPerformer& Actor){
+            if(!Actor.Skin)return false;
+            const FVector FromEye=Actor.Skin->GetSocketLocation(TEXT("head"))-Eye;
+            return FromEye.SizeSquared()<385.*385.&&(FromEye|(Aim-Eye))>0.;
+        };
+        const auto Line=Runtime->Track.voices.caption();
+        const bool Saying=FinalView&&Runtime->Closing.farewell>Game.wait;
+        const float Level=Saying?Runtime->Track.voices.articulation(Line.duration-Line.remaining):0.f;
+        if(!Eyes&&(Runtime->Title||Visible(Hero)))
+            Runtime->HeroFace.Drive(Hero,Game.a,Game.b,Game,Dt,0,false,Runtime->Title);
+        if(!Runtime->Title&&Visible(Rival))
+            Runtime->FoeFace.Drive(Rival,Game.b,Game.a,Game,Dt,Level,Saying);
+    }
     Runtime->FX.Frame(Geometry,Game,Eye,Aim,Runtime->Clock,Runtime->Impacts.panels);
     Runtime->Weather.Render(Geometry,Game,Eye,Aim,Runtime->Clock,Dt,AtCourt);
     FRotator Angle=(Aim-Eye).Rotation();
@@ -3569,15 +3714,22 @@ void AArenaHUD::DrawHUD()
 #include "ArenaCanvasTools.inl"
 #include "PrivateCanvas.inl"
 #include "TrainingCanvas.inl"
-    const TCHAR* Names[]={TEXT("마르쿠스 아틸리우스"),TEXT("켈라두스"),TEXT("우르비쿠스"),TEXT("힐라루스"),TEXT("플람마")};
+    const TCHAR* Names[]={BBA_TEXT("마르쿠스 아틸리우스","Marcus Atilius"),BBA_TEXT("켈라두스","Celadus"),BBA_TEXT("우르비쿠스","Urbicus"),BBA_TEXT("힐라루스","Hilarus"),BBA_TEXT("플람마","Flamma")};
     using StoryStage=Sand::Prologue::Stage;
     if(R.Story.stage==StoryStage::Playing||R.Story.stage==StoryStage::FadeOut){
         DrawRect(C::Black,0,0,W,H);
         if(StoryTexture&&R.Story.position>0.){
             DrawTexture(StoryTexture,X0,Y0,1440*S,810*S,0,0,1,1,C::White,BLEND_Opaque);
         }
+        if(StoryTexture&&Sand::Language::english){
+            const auto Now=R.Story.position;
+            if(Sand::Language::matte(Now))
+                DrawRect(C::Black,X0,Y0+S*725,1440*S,86*S);
+            if(const auto* Vow=Sand::Language::opening(Now))
+                Text(FString(Vow),720,758,22,Paper,true,true,1296);
+        }
         if(R.Story.position>.5&&R.Story.position<4.5)
-            Text(TEXT("SPACE   건너뛰기"),1322,774,13,Paper);
+            Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1322,774,13,Paper);
         DrawRect(C(0,0,0,R.Story.darkness()),0,0,W,H);
         return;
     }
@@ -3594,14 +3746,14 @@ void AArenaHUD::DrawHUD()
         Line.ReplaceInline(TEXT("배민우"),TEXT("배비우스"));
         Line.ReplaceInline(TEXT("민우야"),TEXT("배비우스야"));
         if(Line==TEXT("민우"))Line=TEXT("배비우스");
-        return Line;
+        return FString(Sand::Language::authored(*Line));
     };
     const FString SpokenLine=DisplayLine(Spoken.text);
     const FString Speaker=DisplayLine(Spoken.speaker);
     auto Say=[&](const FString& Name,const FString& LineText,float Y){
         const int Length=LineText.Len();
         if(!Length)return;
-        const bool Split=Length>38;
+        const bool Split=Length>(Sand::Language::english?66:38);
         int Cut=Split?FMath::Min(44,Length/2):Length;
         if(Split){
             const int Middle=Cut;
@@ -3631,13 +3783,13 @@ void AArenaHUD::DrawHUD()
         }
         if(ShotId==Shot::King||ShotId==Shot::Oath){
             const bool King=ShotId==Shot::King;
-            const FString Fallback=King?TEXT("내 검투사가 되겠느냐?  정상에 오르면 자유를 주마."):
-                TEXT("계약하겠습니다.  꼭 지켜야 할 약속이 있습니다.");
-            Say(Speaker.IsEmpty()?FString(King?TEXT("왕"):TEXT("배비우스")):Speaker,
+            const FString Fallback=King?BBA_TEXT("내 검투사가 되겠느냐?  정상에 오르면 자유를 주마.","Will you be my gladiator? Reach the top and I will set you free."):
+                BBA_TEXT("계약하겠습니다.  꼭 지켜야 할 약속이 있습니다.","I accept. I have a promise to keep.");
+            Say(Speaker.IsEmpty()?FString(King?BBA_TEXT("왕","King"):BBA_TEXT("배비우스","Bbaebius")):Speaker,
                 SpokenLine.IsEmpty()?Fallback:SpokenLine,699);
         }else if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,ShotId==Shot::Prepare?618:695);
-        if(ShotId==Shot::Seal&&R.Arrival.stamps)Text(TEXT("왕의 인장이 계약서에 찍혔다."),720,691,17,Paper);
-        if(ShotId==Shot::Prepare)Text(TEXT("콜로세움    ·    서문"),720,687,18,Paper);
+        if(ShotId==Shot::Seal&&R.Arrival.stamps)Text(BBA_TEXT("왕의 인장이 계약서에 찍혔다.","The king sets his seal on the contract."),720,691,17,Paper);
+        if(ShotId==Shot::Prepare)Text(BBA_TEXT("콜로세움    ·    서문","Colosseum    ·    West Gate"),720,687,18,Paper);
         if(ShotId==Shot::Rival||ShotId==Shot::Minwoo){
             const bool Other=ShotId==Shot::Rival;
             const float X=Other?1160:280;
@@ -3648,11 +3800,11 @@ void AArenaHUD::DrawHUD()
             const auto RivalTitle=Sand::BossEntrance::titleFor(G.b.school);
             Text(Other?RivalTitle.inscription:TEXT("N O V I C I V S"),X,457,16,Gold);
             Line(X-92,479,X+92,479,Gold);
-            Text(Other?Names[G.style()]:TEXT("배비우스"),X,515,31,Paper);
-            Text(Other?RivalTitle.name:TEXT("훈련생"),X,557,17,Paper);
+            Text(Other?Names[G.style()]:BBA_TEXT("배비우스","Bbaebius"),X,515,31,Paper);
+            Text(Other?Sand::Language::authored(RivalTitle.name):BBA_TEXT("훈련생","Trainee"),X,557,17,Paper);
         }
         if(Time<3.5f||ShotId==Shot::Prepare)
-            Text(TEXT("SPACE   결투로 건너뛰기"),1262,771,13,Paper);
+            Text(BBA_TEXT("SPACE   결투로 건너뛰기","SPACE   Skip to the duel"),1262,771,13,Paper);
         DrawRect(C(0,0,0,R.Arrival.blackout()),0,0,W,H);
         return;
     }
@@ -3666,7 +3818,7 @@ void AArenaHUD::DrawHUD()
                 DrawRect(C::Black,0,H-Band-1,W,Band+1);
             }
             const auto* Words=R.Curtain.subtitle();
-            const FString LineText=Words?FString(Words):SpokenLine;
+            const FString LineText=Words?FString(Sand::Language::authored(Words)):SpokenLine;
             if(!LineText.IsEmpty()){
                 if(Band<S*46.f)
                     DrawRect(C(0,0,0,.68f),0,Y0+S*731.f,W,S*60.f);
@@ -3674,10 +3826,10 @@ void AArenaHUD::DrawHUD()
             }
         }else{
             if(!SpokenLine.IsEmpty()&&!R.Curtain.subtitle())Say(Speaker,SpokenLine,682);
-            if(const auto* Words=R.Curtain.subtitle())Text(FString(Words),720,684,22,Paper);
+            if(const auto* Words=R.Curtain.subtitle())Text(FString(Sand::Language::authored(Words)),720,684,22,Paper);
         }
         if(!R.Curtain.won||R.Curtain.time<2.85)
-            Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
+            Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1270,756,14,Paper);
         DrawRect(C(0,0,0,R.Curtain.fade()),0,0,W,H);
         return;
     }
@@ -3689,11 +3841,11 @@ void AArenaHUD::DrawHUD()
         }
         if(R.Boss.time>=R.Boss.plan().announce){
             const float T=Sand::cap(float(R.Boss.time-R.Boss.plan().announce)*3.6f);
-            Text(FString(R.Boss.title()),720,656,29,C(.99f,.831f,.50f,T));
+            Text(FString(Sand::Language::authored(R.Boss.title())),720,656,29,C(.99f,.831f,.50f,T));
             for(int D:{-1,1})Line(720+D*6,689,720+D*T*113,689,C(.74f,.438f,.174f,T),1.2f);
         }
         if(!SpokenLine.IsEmpty())Say(FString(),SpokenLine,735);
-        Text(TEXT("SPACE   건너뛰기"),1270,756,14,Paper);
+        Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1270,756,14,Paper);
         return;
     }
     // The wait threshold may be crossed on the last substep. Hold black for
@@ -3734,8 +3886,8 @@ void AArenaHUD::DrawHUD()
     }
     if(R.KingSpeaking()||(!SpokenLine.IsEmpty()&&Spoken.event!="gate.call")){
         const bool Royal=R.KingSpeaking();
-        const FString Words=SpokenLine.IsEmpty()?FString(UTF8_TO_TCHAR(R.Track.prompt)):SpokenLine;
-        const FString Who=Royal&&Speaker.IsEmpty()?FString(TEXT("왕")):Speaker;
+        const FString Words=SpokenLine.IsEmpty()?DisplayLine(R.Track.prompt):SpokenLine;
+        const FString Who=Royal&&Speaker.IsEmpty()?FString(BBA_TEXT("왕","King")):Speaker;
         const float Base=R.ShowDebug?644.f:671.f;
         const float Top=Base-76.f-(Words.Len()>38?30:0);
         for(int I=0;I<63;++I){
@@ -3748,46 +3900,46 @@ void AArenaHUD::DrawHUD()
     }
     if(G.phase==Sand::Reward||R.Closing.playing(G))return;
     const TCHAR* Ranks[]={TEXT("NOVICIUS"),TEXT("TIRO"),TEXT("GLADIATOR"),TEXT("VETERANUS"),TEXT("PRIMUS PALUS")};
-    const TCHAR* Titles[]={TEXT("훈련생"),TEXT("신인 검투사"),TEXT("일반 검투사"),TEXT("유명 검투사"),TEXT("최고 검투사")};
-    const TCHAR* Classes[]={TEXT("검투사"),TEXT("무르밀로"),TEXT("트라엑스"),TEXT("호플로마쿠스"),TEXT("레티아리우스"),TEXT("세쿠토르"),TEXT("투석병")};
+    const TCHAR* Titles[]={BBA_TEXT("훈련생","Trainee"),BBA_TEXT("신인 검투사","Novice"),BBA_TEXT("일반 검투사","Gladiator"),BBA_TEXT("유명 검투사","Veteran"),BBA_TEXT("최고 검투사","Champion")};
+    const TCHAR* Classes[]={BBA_TEXT("검투사","Gladiator"),BBA_TEXT("무르밀로","Murmillo"),BBA_TEXT("트라엑스","Thraex"),BBA_TEXT("호플로마쿠스","Hoplomachus"),BBA_TEXT("레티아리우스","Retiarius"),BBA_TEXT("세쿠토르","Secutor"),BBA_TEXT("투석병","Slinger")};
     const bool Story=G.series==Sand::Series::Story;
     const bool Infinite=G.series==Sand::Series::Infinite;
     const auto& Card=G.card;
     const FString RivalTitle=Card.ranked()?
-        FString::Printf(TEXT("%s   ·   %d단계"),Classes[int(G.b.school)],G.b.rank):FString(Names[G.style()]);
+        BBA_FORMAT("%s   ·   %d단계","%s   ·   Rank %d",Classes[int(G.b.school)],G.b.rank):FString(Names[G.style()]);
     if(R.ShowDebug){
         Text(FString::Printf(TEXT("%.0f FPS     %s     %s  %.0f%%     %s     %.1f m/s"),R.Graphics.LiveFPS,FArenaGraphics::Name(R.Graphics.Preset),*R.Video.Label,R.Video.Percent,
-            G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음"),G.a.speed),720,792,12,Paper);
+            G.climate.forced<0?BBA_TEXT("자동","Auto"):G.climate.sky==2?BBA_TEXT("눈","Snow"):G.climate.sky==1?BBA_TEXT("소나기","Showers"):BBA_TEXT("맑음","Clear"),G.a.speed),720,792,12,Paper);
     }
-    const TCHAR* Zones[]={TEXT("가슴"),TEXT("방패 팔"),TEXT("다리"),TEXT("머리")};
+    const TCHAR* Zones[]={BBA_TEXT("가슴","Chest"),BBA_TEXT("방패 팔","Shield arm"),BBA_TEXT("다리","Leg"),BBA_TEXT("머리","Head")};
     if(!G.playerView&&!R.Title && (R.Entrance>0 || (G.phase!=Sand::Fight && G.wait<.85f)) && !R.Paused){
         float Amount=Sand::cap((R.Entrance>0?R.Entrance:.85f-G.wait)*4);
         DrawRect(C::Black,0,0,W,H*.087f*Amount);
         DrawRect(C::Black,0,H*(1-.087f*Amount),W,H*.087f*Amount);
         if(R.Entrance>0){
             if(Story){
-                const TCHAR* Event=Card.teams()?TEXT("기마 단체전   5 대 5"):Card.bridge()?TEXT("교량 결투"):*RivalTitle;
+                const TCHAR* Event=Card.teams()?BBA_TEXT("기마 단체전   5 대 5","Mounted battle   5 v 5"):Card.bridge()?BBA_TEXT("교량 결투","Bridge duel"):*RivalTitle;
                 Text(FString::Printf(TEXT("%d-%d    %s    ·    %s    /    %s"),Card.stage,Card.bout,
                     Ranks[G.style()],Titles[G.style()],Event),720,754,17,Paper);
-            }else Text(FString::Printf(TEXT("%s    %02d     /     %s"),Infinite?TEXT("무한 도전"):TEXT("결 투"),G.level,*RivalTitle),720,754,17,Paper);
-            Text(TEXT("SPACE    건너뛰기"),1290,756,12,Ash);
+            }else Text(FString::Printf(TEXT("%s    %02d     /     %s"),Infinite?BBA_TEXT("무한 도전","Endless"):BBA_TEXT("결 투","Duel"),G.level,*RivalTitle),720,754,17,Paper);
+            Text(BBA_TEXT("SPACE    건너뛰기","SPACE    Skip"),1290,756,12,Ash);
         }
         return;
     }
     {
         // Share the same brief cue between combat and the expanded HUD.
-        const TCHAR* MountCue=G.mount.fled&&G.mount.escapeAge<2.2f?TEXT("군마 이탈   "):
-            G.a.mounted&&G.mount.snare>0?TEXT("군마가 그물에 묶임   "):
-            G.a.mounted&&G.mount.hits==2?TEXT("군마 이탈 임박   "):
-            G.a.mounted&&G.mount.startled>0?TEXT("군마 동요   "):nullptr;
+        const TCHAR* MountCue=G.mount.fled&&G.mount.escapeAge<2.2f?BBA_TEXT("군마 이탈   ","Horse fled   "):
+            G.a.mounted&&G.mount.snare>0?BBA_TEXT("군마가 그물에 묶임   ","Horse netted   "):
+            G.a.mounted&&G.mount.hits==2?BBA_TEXT("군마 이탈 임박   ","Horse about to bolt   "):
+            G.a.mounted&&G.mount.startled>0?BBA_TEXT("군마 동요   ","Horse restless   "):nullptr;
         if(G.playerView&&G.phase==Sand::Fight&&!R.Paused&&!PlayerOwner->IsInputKeyDown(EKeys::Tab)){
             const auto& A=G.a;
             if(A.flash>0)DrawRect(C(.50f,.025f,.015f,A.flash*.40f),0,0,W,H);
             if(G.entry.holding()&&!G.entry.moving){
                 Box(519,633,402,71,C(.013f,.009f,.006f,.77f));
                 Box(594,633,252,1.3f,Gold);
-                Text(TEXT("서 쪽   문"),720,652,12,Gold);
-                Text(TEXT("배비우스, 네 차례다. 문 앞으로."),720,679,17,Paper);
+                Text(BBA_TEXT("서 쪽   문","West Gate"),720,652,12,Gold);
+                Text(BBA_TEXT("배비우스, 네 차례다. 문 앞으로.","Bbaebius, you're up. To the gate."),720,679,17,Paper);
             }
             if(!G.entry.holding()){
                 R.Vitals.read(G);
@@ -3817,31 +3969,31 @@ void AArenaHUD::DrawHUD()
                 const auto& Own=R.Vitals.player;
                 const TCHAR* Name=Card.ranked()?Classes[int(G.b.school)]:Names[G.style()];
                 if(ChampionBout)for(const auto& RivalPlan:Sand::BossEntrance::roster){
-                    if(RivalPlan.level==G.level){Name=RivalPlan.name;break;}
+                    if(RivalPlan.level==G.level){Name=Sand::Language::authored(RivalPlan.name);break;}
                 }
                 Text(FString(Name),Plate.center(),37,ChampionBout?21:18,Paper);
-                const TCHAR* Condition=G.opposing.fled&&G.opposing.escapeAge<2.f?TEXT("적 기수 낙마"):
-                    Rival.broken&&!Rival.lost?TEXT("방패 파손"):
-                    G.b.gear.weaponBroken?TEXT("무기 파손"):G.b.broken?TEXT("방어 무너짐"):
-                    Rival.shield&&Rival.integrity<.32f?TEXT("방패 균열"):nullptr;
+                const TCHAR* Condition=G.opposing.fled&&G.opposing.escapeAge<2.f?BBA_TEXT("적 기수 낙마","Rider unhorsed"):
+                    Rival.broken&&!Rival.lost?BBA_TEXT("방패 파손","Shield broken"):
+                    G.b.gear.weaponBroken?BBA_TEXT("무기 파손","Weapon broken"):G.b.broken?BBA_TEXT("방어 무너짐","Guard broken"):
+                    Rival.shield&&Rival.integrity<.32f?BBA_TEXT("방패 균열","Shield cracked"):nullptr;
                 if(Condition)Text(Condition,Plate.center(),96,14,Gold);
                 FString Signs;
                 if(MountCue)Signs+=MountCue;
-                if(A.bleed)Signs+=TEXT("출혈   ");
-                if(A.prone())Signs+=TEXT("포복   ");
-                else if(A.legLost||A.slow)Signs+=TEXT("다리 부상   ");
-                if(!A.armed())Signs+=TEXT("무기 상실   ");
-                else if(A.passing)Signs+=TEXT("고쳐 잡는 중   ");
-                else if(A.leftGrip)Signs+=TEXT("왼손   ");
-                if(A.severed)Signs+=TEXT("왼팔 상실   ");
-                if(A.rightArmLost)Signs+=TEXT("오른팔 상실   ");
-                else if(Own.broken)Signs+=TEXT("방패 파손   ");
-                else if(Own.shield&&Own.integrity<.32f)Signs+=TEXT("방패 균열   ");
-                else if(A.trauma.grip>.4f)Signs+=TEXT("악력 저하   ");
-                if(A.gear.weaponBroken)Signs+=TEXT("무기 파손   ");
-                if(A.lung)Signs+=TEXT("호흡 곤란   ");
-                else if(A.breath<28)Signs+=TEXT("숨 고르기   ");
-                if(A.broken)Signs+=TEXT("방어 무너짐");
+                if(A.bleed)Signs+=BBA_TEXT("출혈   ","Bleeding   ");
+                if(A.prone())Signs+=BBA_TEXT("포복   ","Crawling   ");
+                else if(A.legLost||A.slow)Signs+=BBA_TEXT("다리 부상   ","Leg wound   ");
+                if(!A.armed())Signs+=BBA_TEXT("무기 상실   ","Disarmed   ");
+                else if(A.passing)Signs+=BBA_TEXT("고쳐 잡는 중   ","Changing grip   ");
+                else if(A.leftGrip)Signs+=BBA_TEXT("왼손   ","Left hand   ");
+                if(A.severed)Signs+=BBA_TEXT("왼팔 상실   ","Left arm lost   ");
+                if(A.rightArmLost)Signs+=BBA_TEXT("오른팔 상실   ","Right arm lost   ");
+                else if(Own.broken)Signs+=BBA_TEXT("방패 파손   ","Shield broken   ");
+                else if(Own.shield&&Own.integrity<.32f)Signs+=BBA_TEXT("방패 균열   ","Shield cracked   ");
+                else if(A.trauma.grip>.4f)Signs+=BBA_TEXT("악력 저하   ","Weak grip   ");
+                if(A.gear.weaponBroken)Signs+=BBA_TEXT("무기 파손   ","Weapon broken   ");
+                if(A.lung)Signs+=BBA_TEXT("호흡 곤란   ","Short of breath   ");
+                else if(A.breath<28)Signs+=BBA_TEXT("숨 고르기   ","Catching breath   ");
+                if(A.broken)Signs+=BBA_TEXT("방어 무너짐","Guard broken");
                 if(!Signs.IsEmpty())Text(Signs,51,693,14,Paper,false);
             }
             if(A.charging>0)Box(650,702,140*A.charging,3,Gold);
@@ -3851,7 +4003,7 @@ void AArenaHUD::DrawHUD()
                 if(Selected!=Sand::BladeLine::Free||A.held||R.Blade.cursor.capture)
                     TravelMark(Selected,720,405,31,A.held||A.swing?Gold:Paper);
             }
-            if(G.perfect>.25f)Text(TEXT("받아치기"),720,612,14,Gold);
+            if(G.perfect>.25f)Text(BBA_TEXT("받아치기","Riposte"),720,612,14,Gold);
             return;
         }
         for(int I=0;I<42;I++){
@@ -3869,34 +4021,34 @@ void AArenaHUD::DrawHUD()
             Fill(F.breath*.01f,100,5,Blue);
             FString Status;
             if(!RightSide&&MountCue)Status+=MountCue;
-            if(F.crawling())Status+=TEXT("포복  ");
-            else if(F.trauma.falling())Status+=TEXT("넘어짐  ");
-            else if(F.trauma.grip>.53f&&!F.severed)Status+=TEXT("악력 저하  ");
-            else if(F.trauma.dizzy>.53f)Status+=TEXT("휘청임  ");
-            else if(F.trauma.limp>.53f&&!F.prone())Status+=TEXT("절뚝임  ");
-            if(F.bleed)Status+=TEXT("출혈  ");
-            if(F.lung)Status+=TEXT("호흡 곤란  ");
-            if(F.severed)Status+=TEXT("왼팔 상실  ");
-            if(F.rightArmLost)Status+=TEXT("오른팔 상실  ");
-            if(F.root>0&&!RightSide)Status+=TEXT("그물에 묶임  ");
-            if(F.ankle)Status+=TEXT("발목 손상  ");
-            if(F.legLost)Status+=TEXT("균형 상실  ");
-            if(F.broken)Status+=TEXT("가드 붕괴  ");
-            if(F.block)Status+=TEXT("방어  ");
-            if(F.stun)Status+=TEXT("기절  ");
-            if(F.warmth<99)Status+=FString::Printf(TEXT("체온 %.0f%%"),F.warmth);
+            if(F.crawling())Status+=BBA_TEXT("포복  ","Crawling  ");
+            else if(F.trauma.falling())Status+=BBA_TEXT("넘어짐  ","Down  ");
+            else if(F.trauma.grip>.53f&&!F.severed)Status+=BBA_TEXT("악력 저하  ","Weak grip  ");
+            else if(F.trauma.dizzy>.53f)Status+=BBA_TEXT("휘청임  ","Staggered  ");
+            else if(F.trauma.limp>.53f&&!F.prone())Status+=BBA_TEXT("절뚝임  ","Limping  ");
+            if(F.bleed)Status+=BBA_TEXT("출혈  ","Bleeding  ");
+            if(F.lung)Status+=BBA_TEXT("호흡 곤란  ","Short of breath  ");
+            if(F.severed)Status+=BBA_TEXT("왼팔 상실  ","Left arm lost  ");
+            if(F.rightArmLost)Status+=BBA_TEXT("오른팔 상실  ","Right arm lost  ");
+            if(F.root>0&&!RightSide)Status+=BBA_TEXT("그물에 묶임  ","Netted  ");
+            if(F.ankle)Status+=BBA_TEXT("발목 손상  ","Ankle wound  ");
+            if(F.legLost)Status+=BBA_TEXT("균형 상실  ","Off balance  ");
+            if(F.broken)Status+=BBA_TEXT("가드 붕괴  ","Guard broken  ");
+            if(F.block)Status+=BBA_TEXT("방어  ","Guarding  ");
+            if(F.stun)Status+=BBA_TEXT("기절  ","Stunned  ");
+            if(F.warmth<99)Status+=BBA_FORMAT("체온 %.0f%%","Warmth %.0f%%",F.warmth);
             if(!Status.IsEmpty()){
                 Box(X,111,444,29,C(0,0,0,.56f));
                 Text(Status,X+222,125,12,Paper);
             }
         };
-        Bars(G.a,65,TEXT("배비우스"),false);
+        Bars(G.a,65,BBA_TEXT("배비우스","Bbaebius"),false);
         Bars(G.b,931,RivalTitle,true);
         Text(Story?Ranks[G.style()]:G.endless?TEXT("ENDLESS"):G.veteran?TEXT("VETERAN"):TEXT("D U E L"),720,38,14,Gold);
         Text(Story?FString::Printf(TEXT("%d-%d"),Card.stage,Card.bout):FString::Printf(TEXT("%02d"),G.level),720,79,29,Paper);
         if(Card.teams()){
-            Text(FString::Printf(TEXT("아군 %d    /    적군 %d"),G.standing(true),G.standing(false)),720,134,14,Paper);
-            Text(TEXT("G   상대 변경"),1260,707,15,Gold);
+            Text(BBA_FORMAT("아군 %d    /    적군 %d","Allies %d    /    Foes %d",G.standing(true),G.standing(false)),720,134,14,Paper);
+            Text(BBA_TEXT("G   상대 변경","G   Switch target"),1260,707,15,Gold);
         }
         for(int I=0;I<5;I++)Box(661+I*25,111,18,3,I<=G.style()?Gold:Ink);
         if(G.phase==Sand::Fight){
@@ -3908,23 +4060,23 @@ void AArenaHUD::DrawHUD()
                     Text(FString::Printf(TEXT("%.0f m"),G.distance()),X,Y-25,13,Paper);
                 }
             }
-            if(G.horseUnlocked())Text(G.a.mounted?TEXT("H   하마     Ctrl   천천히"):TEXT("H   군마 호출"),180,644,15,Gold);
-            if(G.climate.thunder>0&&G.climate.struck)Text(G.climate.struck==3?TEXT("양측 낙뢰 피격"):G.climate.struck==1?TEXT("낙뢰 피격"):TEXT("상대 낙뢰 피격"),720,214,18,Paper);
-            if(G.perfect>0)Text(TEXT("받아치기 성공"),720,175,20,Gold);
-            else if(G.countered>0)Text(TEXT("공격을 읽혔다   ·   방향을 바꿔라"),720,175,18,Paper);
+            if(G.horseUnlocked())Text(G.a.mounted?BBA_TEXT("H   하마     Ctrl   천천히","H   Dismount     Ctrl   Slow"):BBA_TEXT("H   군마 호출","H   Call horse"),180,644,15,Gold);
+            if(G.climate.thunder>0&&G.climate.struck)Text(G.climate.struck==3?BBA_TEXT("양측 낙뢰 피격","Both struck by lightning"):G.climate.struck==1?BBA_TEXT("낙뢰 피격","Struck by lightning"):BBA_TEXT("상대 낙뢰 피격","Lightning hit your opponent"),720,214,18,Paper);
+            if(G.perfect>0)Text(BBA_TEXT("받아치기 성공","Riposte landed"),720,175,20,Gold);
+            else if(G.countered>0)Text(BBA_TEXT("공격을 읽혔다   ·   방향을 바꿔라","Your attack was read. Change direction."),720,175,18,Paper);
             else if(G.missile.flying()){
-                Text(G.missile.type==Sand::Throw::Stone?TEXT("돌팔매   ·   회피"):TEXT("그물   ·   회피"),720,178,17,Paper);
+                Text(G.missile.type==Sand::Throw::Stone?BBA_TEXT("돌팔매   ·   회피","Sling   ·   Dodge"):BBA_TEXT("그물   ·   회피","Net   ·   Dodge"),720,178,17,Paper);
             }else if(G.b.swing>.38f){
-                const TCHAR* Moves[]={TEXT("베기"),TEXT("찌르기"),TEXT("휘두르기"),TEXT("강타"),TEXT("밀기"),TEXT("넘어뜨리기"),TEXT("그물")};
+                const TCHAR* Moves[]={BBA_TEXT("베기","Slash"),BBA_TEXT("찌르기","Thrust"),BBA_TEXT("휘두르기","Swing"),BBA_TEXT("강타","Smash"),BBA_TEXT("밀기","Bash"),BBA_TEXT("넘어뜨리기","Trip"),BBA_TEXT("그물","Net")};
                 Box(584,158,272,43,Wine);
-                Text(FString::Printf(TEXT("%s   /   %s"),G.b.throwing==Sand::Throw::Stone?TEXT("돌팔매"):Moves[G.b.move],Zones[G.b.target]),720,178,16,Paper);
+                Text(FString::Printf(TEXT("%s   /   %s"),G.b.throwing==Sand::Throw::Stone?BBA_TEXT("돌팔매","Sling"):Moves[G.b.move],Zones[G.b.target]),720,178,16,Paper);
                 Box(584,199,272*(1-(G.b.swing-.38f)/G.b.wind),4,Gold);
             }else if(R.Intro>0){
-                Text(G.finale()?TEXT("최종 결투"):Card.teams()?TEXT("기마 단체전"):Card.bridge()?TEXT("교량 결투"):TEXT("결투 시작"),720,181,22,Paper);
+                Text(G.finale()?BBA_TEXT("최종 결투","Final duel"):Card.teams()?BBA_TEXT("기마 단체전","Mounted battle"):Card.bridge()?BBA_TEXT("교량 결투","Bridge duel"):BBA_TEXT("결투 시작","Fight"),720,181,22,Paper);
             }
             if(G.veteran && G.exposed==G.a.target && G.readCooldown<=0 && !G.b.severed && !G.opening){
                 Box(42,666,294,39,Wine);
-                Text(TEXT("상대가 이 부위를 경계 중"),189,685,14,Paper);
+                Text(BBA_TEXT("상대가 이 부위를 경계 중","Your foe guards this spot"),189,685,14,Paper);
             }
             Sand::V Bearing=(G.b.p-G.a.p).unit();
             if(!G.focused && Sand::dot(G.forward(),Bearing)<.52f){
@@ -3933,24 +4085,24 @@ void AArenaHUD::DrawHUD()
                 Line(X,395,X-Side*16,379,Gold,5);
                 Line(X,395,X-Side*16,411,Gold,5);
                 Box(X-49,427,98,31,Ink);
-                Text(TEXT("휠 클릭"),X,442,13,Paper);
+                Text(BBA_TEXT("휠 클릭","Middle click"),X,442,13,Paper);
             }
             if(G.a.flash>0)DrawRect(C(.7f,.012f,0,G.a.flash*.59f),0,0,W,H);
             Box(42,708,294,65,Ink);
             Box(42,708,4,65,Gold);
-            Text(R.Director.First?TEXT("마우스   공격 방향"):TEXT("휠 홀드   공격 방향"),64,729,15,Paper,false);
-            Text(R.Director.First?TEXT("V   1인칭     휠   거리"):TEXT("V   시점     휠   거리"),64,754,13,Ash,false);
+            Text(R.Director.First?BBA_TEXT("마우스   공격 방향","Mouse   Aim strike"):BBA_TEXT("휠 홀드   공격 방향","Hold MMB   Aim strike"),64,729,15,Paper,false);
+            Text(R.Director.First?BBA_TEXT("V   1인칭     휠   거리","V   First person     Wheel   Zoom"):BBA_TEXT("V   시점     휠   거리","V   View     Wheel   Zoom"),64,754,13,Ash,false);
             Text(FString::Printf(TEXT("%.1f m"),(G.a.p-G.b.p).len()),272,741,15,Gold);
             Box(521,735,398,40,Ink);
             if(G.a.charging>0){
                 Box(521,735,398*G.a.charging,40,Wine);
-                Text(FString::Printf(TEXT("힘 모으기    %.0f%%"),G.a.charging*100),720,754,15,Paper);
+                Text(BBA_FORMAT("힘 모으기    %.0f%%","Charge    %.0f%%",G.a.charging*100),720,754,15,Paper);
             }else if(G.a.intactPole()){
                 const bool Close=G.a.boundBy(G.b.p-G.a.p);
-                Text(Close?TEXT("좌클릭  자루치기     우클릭  휘두르기     F  방어"):
-                     TEXT("좌클릭  찌르기     우클릭  휘두르기     F  방어"),720,754,15,Paper);
-            }else Text(G.a.weapon?TEXT("좌클릭  휘두르기     우클릭  강타     F  방어"):TEXT("좌클릭  베기     우클릭  찌르기     F  방어"),720,754,15,Paper);
-            Box(1120,735,280,40,Ink);Text(TEXT("F1  조작법      P  일시정지"),1260,754,13,Ash);
+                Text(Close?BBA_TEXT("좌클릭  자루치기     우클릭  휘두르기     F  방어","LMB  Haft strike     RMB  Sweep     F  Guard"):
+                     BBA_TEXT("좌클릭  찌르기     우클릭  휘두르기     F  방어","LMB  Thrust     RMB  Sweep     F  Guard"),720,754,15,Paper);
+            }else Text(G.a.weapon?BBA_TEXT("좌클릭  휘두르기     우클릭  강타     F  방어","LMB  Swing     RMB  Smash     F  Guard"):BBA_TEXT("좌클릭  베기     우클릭  찌르기     F  방어","LMB  Slash     RMB  Thrust     F  Guard"),720,754,15,Paper);
+            Box(1120,735,280,40,Ink);Text(BBA_TEXT("F1  조작법      P  일시정지","F1  Controls      P  Pause"),1260,754,13,Ash);
         }
     }
 }

@@ -15,17 +15,17 @@ struct FRunJournal {
     bool Has(int Slot)const{return Slot>=0&&Slot<=1&&Copy[Slot]>=0;}
     int Latest()const{return Entry[Manual].sequence>=Entry[Auto].sequence?Manual:Auto;}
     static const TCHAR* Difficulty(Sand::StoryDifficulty Level){
-        return Level==Sand::StoryDifficulty::Hard?TEXT("어려움"):
-            Level==Sand::StoryDifficulty::Easy?TEXT("쉬움"):TEXT("중간");
+        return Level==Sand::StoryDifficulty::Hard?BBA_TEXT("어려움","Hard"):
+            Level==Sand::StoryDifficulty::Easy?BBA_TEXT("쉬움","Easy"):BBA_TEXT("중간","Normal");
     }
     FString Label(int Slot)const{
         if(!Has(Slot))return {};
         const auto& Stamp=Entry[Slot];
         const FString Mode=Stamp.series==Sand::Series::Story?
-            FString::Printf(TEXT("스토리 %s"),Difficulty(Stamp.difficulty)):
-            Stamp.series==Sand::Series::Infinite?TEXT("무한 도전"):TEXT("고전 결투");
-        return FString::Printf(TEXT("%s  ·  %d전  ·  %s  ·  %d 금화"),*Mode,Stamp.level,
-            Stamp.room?TEXT("대장간"):TEXT("경기장"),Stamp.gold);
+            BBA_FORMAT("스토리 %s","Story %s",Difficulty(Stamp.difficulty)):
+            Stamp.series==Sand::Series::Infinite?BBA_TEXT("무한 도전","Endless"):BBA_TEXT("고전 결투","Classic duel");
+        return BBA_FORMAT("%s  ·  %d전  ·  %s  ·  %d 금화","%s  ·  Bout %d  ·  %s  ·  %d gold",*Mode,Stamp.level,
+            Stamp.room?BBA_TEXT("대장간","Forge"):BBA_TEXT("경기장","Arena"),Stamp.gold);
     }
     void Notify(const TCHAR* Message){Toast=Message;Until=FPlatformTime::Seconds()+2.7;}
     bool LoadFile(const FString& Path,Sand::Game& Game,Sand::Shop::Visit& Visit,State& Stamp)const{
@@ -74,12 +74,12 @@ struct FRunJournal {
             const int Pick=Copy[Slot]^I;
             if(LoadFile(File(Slot,Pick),Game,Visit,Entry[Slot])){
                 Copy[Slot]=Pick;
-                Notify(I?TEXT("이전 저장 기록을 복구했습니다"):TEXT("게임을 불러왔습니다"));
+                Notify(I?BBA_TEXT("이전 저장 기록을 복구했습니다","Previous save recovered"):BBA_TEXT("게임을 불러왔습니다","Game loaded"));
                 return true;
             }
         }
         Scan();
-        Notify(TEXT("저장 기록을 읽을 수 없습니다"));
+        Notify(BBA_TEXT("저장 기록을 읽을 수 없습니다","Could not read save"));
         return false;
     }
 };

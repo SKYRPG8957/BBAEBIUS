@@ -17,13 +17,14 @@ struct Input {
 struct Battle {
     Fighter fighters[MaxPlayers]{};
     Climate climate{};
+    BloodGround ground{};
     float time=0;
     int winner=-1;
     int sounds[MaxPlayers]{};
     int lastHitBy[MaxPlayers]{};
 
     void start(const Room& room){
-        roundId=room.round;
+        roundId=room.round;ground.reset(roundId);
         time=0;winner=-1;
         climate={};
         climate.random.seed^=roundId*2654435761u;
@@ -99,6 +100,7 @@ struct Battle {
         game.boutId=roundId;
         weather(room,game,dt);
         game.climate=climate;
+        game.ground=ground;game.ground.advance(dt,climate.rain);
         V before[MaxPlayers];
         float priorStep[MaxPlayers];
         for(int i=0;i<MaxPlayers;++i){
@@ -125,6 +127,9 @@ struct Battle {
                 lastHitBy[plan.victim]=i;
             }
         }
+        for(int i=0;i<MaxPlayers;++i)if(room.seats[i].present)
+            game.ground.collect(i,fighters[i],0,dt);
+        ground=game.ground;
         complete(room);
     }
 
@@ -233,6 +238,7 @@ private:
         const int ahead=!!(keys&Forward)-!!(keys&Back);
         const int across=!!(keys&Right)-!!(keys&Left);
         const V camera=std::isfinite(in.yaw)?dir(in.yaw):f.face;
+        c.turn.guide(f,camera,dt,in.cancel||(in.freeLook&&!in.firstPerson)||!std::isfinite(in.yaw));
         const V view=c.turn.axes(f.face,camera,in.freeLook&&!in.firstPerson,ahead||across);
         V wish=(view*float(ahead)+view.right()*float(across)).unit();
         const bool moving=game.stepAction(dt,keys,wish,!in.firstPerson&&ahead<0);
@@ -282,7 +288,7 @@ private:
             const float accel=(wish.len()<.1f||f.swing||distance2<sq(3.8f))?32.f:16.f;
             game.travel=game.travel+change.unit()*fminf(accel*climate.traction()*dt,change.len());
             if((!f.freeToAct()&&!f.swing)||f.root)game.travel={};
-            game.walk(f,game.travel*(1-.162f*climate.water-.04f*climate.ice),dt);
+            game.walk(f,game.travel*(1-.162f*climate.water-.04f*climate.ice),dt,i);
         }
         game.limitArena(f);
         c.travel=game.travel;c.run=game.dashBuild;
@@ -402,6 +408,8 @@ private:
         const V approach=f.face.right()*lateral-toward;
         side.right=dot(target.face.right(),approach)>0;
         if(!Game::fallPartPresent(target,side.zone,side.right,false))return {};
+        side.cover=(side.zone==Head&&target.bareHead)||target.armorBroken(side.zone,side.right)?
+            Contact::Cover::Skin:Contact::Cover::Plate;
         side.point=target.p-toward*.19f+Up*(side.zone==Head?1.74f:side.zone==Leg?.61f:1.28f);
         if(side.zone==Arm||side.zone==Leg)
             side.point=side.point+target.face.right()*((side.right?1.f:-1.f)*(side.zone==Arm?.3f:.14f));

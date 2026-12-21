@@ -14,7 +14,7 @@ int main(){
         bus.mix(samples,512,false);assert(bus.score.active==cue);
         const int pos=bus.score.cursor;
         bus.begin(g,room,true,false,60,85);
-        bus.mix(samples,512,false);assert(bus.score.cursor==pos);
+        bus.mix(samples,512,false);assert(bus.score.cursor!=pos&&bus.menuLevel<1);
         bus.begin(g,room,false,true,60,85);
         std::int16_t mute[1024]={};
         bus.mix(mute,512,true);

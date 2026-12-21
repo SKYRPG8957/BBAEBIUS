@@ -320,22 +320,34 @@ struct SceneVoices : ArenaBus {
             return;
         }
         const bool valid=purse&&Armorer::item(v.display);
-        if(v.cue==ShopVisit::Coins&&!sold){
+        if(v.cue==ShopVisit::Coins&&(!sold||v.receipt==Armorer::Result::Bought||
+                                         v.receipt==Armorer::Result::Tempered)){
+            // A temper is not a second handover. Keep a line in progress
+            // and let the hammer, receipt and coins confirm the work.
+            if(v.receipt==Armorer::Result::Tempered){
+                askPending=pitchPending=false;shownItem=product;
+                if(speaking.substr(0,11)=="shop.short."||speaking=="shop.insufficient")voices.stop();
+                return;
+            }
             // The existing fitting line mentions adjusting straps and fits both helmets and cuirasses.
             static constexpr const char* sale[]={"shop.sale.0","shop.sale.1","shop.sale.2","","shop.sale.4","shop.sale.5","shop.sale.2"};
             static_assert(sizeof(sale)/sizeof(*sale)==Armorer::Count);
             // Never defer the confirmation or speak a stale offer after payment.
-            askPending=pitchPending=false;voices.stop();sold=true;
+            askPending=pitchPending=false;shownItem=product;sold=true;visitNext=v.age+6.f;
+            if(speaking.substr(0,9)=="shop.sale")return;
+            voices.stop();
             if(!valid||!line(sale[v.display],true))line("shop.sale",true);
             return;
         }
         if(purse&&v.stage==ShopVisit::Exchange){
+            if(v.catalog&&v.sold&&product==shownItem)return;
             if(!welcome)voices.stop();
             pitchPending=true;return;
         }
         if(v.cue==ShopVisit::Refuse&&v.stage==ShopVisit::Inspect){
             askPending=pitchPending=false;shownItem=product;
             const int need=purse&&valid?purse->quote(v.display,v.form)-purse->gold:0;
+            if(v.receipt==Armorer::Result::Failed||(purse&&need<=0))return;
             const char* key=nullptr;
             switch(need){
                 case 1:key="shop.short.1";break;
@@ -416,6 +428,24 @@ struct SceneVoices : ArenaBus {
                 if(line(i?"rival.spent":"hero.spent"))break;
             }
         }
+    }
+    float parting(const Game& g){
+        if(input.paused||space!=Space::Result||g.b.hp>0||g.a.hp<=0||g.b.headLost)return 0;
+        const auto source=Lines::role(stageBoss);
+        const auto& last=g.b.touch(g.b.touchSerial);
+        const bool point=last.serial?last.action==Thrust:g.a.move==Thrust;
+        const char* key=nullptr;
+        // A concession already has its own recording on the victory beat.
+        if(spared&&(source==Role::Marcus||storyFinal))return 0;
+        if(source==Role::Marcus&&point)key="mentor.last";
+        if(source==Role::Celadus)key="show.last";
+        if(source==Role::Hilarus)key="net.last";
+        if(source==Role::Flamma)key="hammer.last";
+        if(!key&&g.b.lastZone==Arm)key="rival.arm";
+        if(!key&&g.b.lastZone==Leg)key="rival.leg";
+        if(!key)key=spared||g.boutId%4==1?"rival.plead":"rival.wounded";
+        if(!line(key,true)&&!line("rival.wounded",true))return 0;
+        return voices.caption().duration;
     }
     template<class Landing>
     void audience(const Spectacle& c,Landing&& playStone,bool deferWinner=false){

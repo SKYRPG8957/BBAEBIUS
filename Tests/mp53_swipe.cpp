@@ -233,9 +233,10 @@ void host(const Stroke& s,L captured,bool first,bool cancel){
         assert(!player.swingSerial&&!rival.touchSerial&&rival.hp==rival.maxHp);
         return;
     }
-    assert(rival.touchSerial==1&&rival.hp<rival.maxHp&&battle.lastHitBy[1]==0);
+    assert(rival.touchSerial==1&&rival.hp==rival.maxHp&&battle.lastHitBy[1]==0);
     const auto& touch=rival.touch(1);
-    assert(touch.zone==s.aim&&rival.lastZone==s.aim&&!touch.measured.valid());
+    assert(touch.zone==s.aim&&!touch.measured.valid());
+    assert(!touch.depth&&!touch.guarded&&touch.protection==1&&rival.armorWear(s.aim,touch.right)>0);
     if(s.cut==L::High)assert(touch.zone==Head&&rival.armorWear(Head)>0);
     if(s.aim==Arm)assert(touch.right==(s.x>0)&&rival.armorWear(Arm,touch.right)>0);
 }

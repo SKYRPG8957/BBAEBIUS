@@ -16,6 +16,6 @@ inline void fitPlayer(Game& g){
         g.a.fittings.board==1&&!p.mace?School::Murmillo:School::Open;
     // The final shop selection can change after round() issues the loaner.
     g.equipGear(g.a,1);
-    g.a.armor=cap(cap(.10f*g.upgrades[1],0,.58f)+cap(.04f*guard,0,.16f)+g.a.fittings.protection(),0,.79f);
+    g.a.armor=g.a.fittings.resistance(g.upgrades[1],guard);
 }
 } // namespace Sand::Shop

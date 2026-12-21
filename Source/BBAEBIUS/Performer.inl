@@ -600,7 +600,7 @@ struct FPerformer {
         FVector Part=FVector::ZeroVector,PartNormal=FVector::ZeroVector,PartAlong=FVector::ZeroVector;
         float Seconds=0,Width=0;
         bool Ankle=false;
-        TWeakObjectPtr<UProceduralMeshComponent> Surface;
+        TWeakObjectPtr<UProceduralMeshComponent> Surface,Backing[2];
         Sand::LooseCut Colour;
         void Retire(){
             if(auto* Node=Surface.Get())Node->DestroyComponent();
@@ -608,6 +608,7 @@ struct FPerformer {
         }
         void Hide(){
             if(auto* Node=Surface.Get())if(Node->IsVisible())Node->SetVisibility(false);
+            for(auto& Cap:Backing)if(auto* Rim=Cap.Get())if(Rim->IsVisible())Rim->SetVisibility(false);
         }
         // DuringPhysics can sample before Chaos publishes its final pose.
         // The attached mesh follows that pose through the last turn just
@@ -656,6 +657,10 @@ struct FPerformer {
         void Bind(const FTransform& Body,const FTransform& PieceFrame,USceneComponent* PieceBody,
                   const FVector& Joint,FVector Away,bool IsAnkle){
             Retire();
+            for(auto& Cap:Backing){
+                if(auto* Previous=Cap.Get())Previous->DestroyComponent();
+                Cap.Reset();
+            }
             if(!Away.Normalize())Away=PieceFrame.GetUnitAxis(EAxis::Z);
             const FVector Across=FRotationMatrix::MakeFromZ(Away).GetUnitAxis(EAxis::X);
             Offset=Body.InverseTransformPosition(Joint);
@@ -729,6 +734,7 @@ struct FPerformer {
             if(Edge.Parent.IsNone()||Edge.Normal.IsNearlyZero()){Edge.Hide();continue;}
             const int Zone=I==Sand::ImpactSite::RightLeg?int(Sand::Leg):
                 I==Sand::ImpactSite::RightArm?int(Sand::Arm):I;
+            for(auto& Cap:Edge.Backing)if(auto* Rim=Cap.Get())if(!Rim->IsVisible())Rim->SetVisibility(true);
             const auto Base=Skin->GetSocketTransform(Edge.Parent);
             const auto AtBody=Base.TransformPosition(Edge.Offset);
             const auto AxisBody=Base.TransformVectorNoScale(Edge.Normal);
@@ -932,6 +938,7 @@ struct FPerformer {
     // Only component handles and stage counters survive the equipment pass.
     // A severed limb is no longer a permissible target for a mesh refresh.
     TWeakObjectPtr<UProceduralMeshComponent> Worn[Sand::ArenaWear::Count];
+    TWeakObjectPtr<UProceduralMeshComponent> UpperGuard;
     int32 WornStage[Sand::ArenaWear::Count]{};
     bool FieldPlate=false;
     int32 FringeStart=-1;
@@ -1056,9 +1063,17 @@ struct FPerformer {
             const FVector Push=WorldPoint(F.push.len()>.1f?F.push:F.face*(-1));
             const double Drive=F.trauma.kick;
             FVector Carry=WorldPoint(F.trauma.arrival).GetClampedToMaxSize(540.);
-            Skin->SetAllPhysicsLinearVelocity(Push*(1.65*Drive)+Carry*.65+FVector(0,0,38));
+            const bool Planted=Collapse.span>0;
+            // After a supported buckle the impact is already in the pose.
+            // Don't apply it a second time, or launch a resting body uphill.
+            const FVector Residual=(Push*(.39*Drive)+Carry*.24).GetClampedToMaxSize(81.);
+            Skin->SetAllPhysicsLinearVelocity(Planted?
+                FVector(Residual.X,Residual.Y,-61.):Push*(1.65*Drive)+Carry*.65+FVector(0,0,5));
             FName Bone=F.lastZone==Sand::Head&&!Head?"head":F.lastZone==Sand::Leg&&!OtherLeg?"thigh_r":"spine_01";
-            Skin->AddImpulse(Push*(2.8*Drive)+FVector(0,0,40),Bone,true);
+            if(Planted){
+                Skin->AddImpulse(FVector(0,0,-48),TEXT("pelvis"),true);
+                Skin->AddImpulse((Push*Drive*.35).GetClampedToMaxSize(42.),Bone,true);
+            }else Skin->AddImpulse(Push*(1.85*Drive),Bone,true);
             if(F.headLost||F.bothLegsLost){
                 // The pelvis drops first. Preserve momentum without driving missing joints.
                 Skin->AddImpulse(FVector(0,0,-145),TEXT("pelvis"),true);

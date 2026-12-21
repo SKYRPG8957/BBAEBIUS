@@ -44,7 +44,8 @@ bool fallHit(Fighter& source,Fighter& victim,const Contact& hit){
     // not absorb a blow that actually passed underneath its rim.
     const unsigned PreviousTouch=victim.touchSerial;
     const float depth=victim.receive(action,hit.zone,source.power*force,load,
-                                     hit.shield,int(hit.right),hit.foot);
+                                     hit.shield,int(hit.right),hit.foot,
+                                     cap(hit.closing/fmaxf(hit.velocity,.01f)),hit.cover);
     if(depth<0)return false;
     // The falling edge is already a resolved sweep. Keep its real bone,
     // side, velocity and shield flag for the same consumers as a hand strike.
@@ -69,7 +70,7 @@ bool fallHit(Fighter& source,Fighter& victim,const Contact& hit){
 
     const int struck=voiceBit(victim);
     contacts|=struck;
-    if(!depth)blocks|=struck;
+    if(!depth&&hit.shield)blocks|=struck;
     if(!depth&&parried)deflections|=struck;
     strikeSpeed[struck-1]=hit.velocity;
     sounds|=depth>0?Gasp|Hit:Clash;

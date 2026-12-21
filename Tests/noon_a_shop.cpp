@@ -16,6 +16,7 @@ static int oldRoute(int n,float& turn){
     if(n==256)return Light;
     if(n==310)return Left;
     if(n>=375&&n<434)return Shove;
+    if(n==488)return Heavy;
     const int t=n-536;
     if(t>=0&&t<30)return Back;
     if(t>=30&&t<62)turn=Tau/(4*32);

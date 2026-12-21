@@ -1399,7 +1399,7 @@ void FPerformer::Equip(){
         Sand::Mesh Lower;
         M.size=0;
         if(Wear::swordArm(M,Lower,Equipment,0)){
-            ForgePiece(Skin,"upperarm_r",M);
+            UpperGuard=ForgePiece(Skin,"upperarm_r",M);
             Worn[Wear::RightArm]=ForgePiece(Skin,"lowerarm_r",Lower);
         }
         M.size=0;Wear::offHand(M,Equipment,HeavyShell,0);

@@ -158,9 +158,12 @@ static void continuous(const Bytes& bank){
         assert(stereo==a);
         if(n>6)assert(energy(stereo,0)>1.e6&&energy(stereo,1)>1.e6);
     }
-    f.tick(Space::Result,true);
-    assert(onset(f.read(1536))==-1);
-    f.tick(Space::Result);
+    f.tick(Space::Result,true);g.tick(Space::Result,true);
+    const auto menu=f.read(1536);
+    assert(onset(menu)>=0&&menu==g.read(1536));
+    const auto low=f.read(22000);
+    assert(energy(low,0)>1.e6&&low==g.read(22000));
+    f.tick(Space::Result);g.tick(Space::Result);
     assert(f.read(100)==g.read(100));
     assert(onset(f.read(2048,true))==-1);
     g.s.mix(nullptr,2048,false);

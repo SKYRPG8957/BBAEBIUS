@@ -1,10 +1,12 @@
 #pragma once
 #include "Duel.h"
 #include "Market.h"
+#include "SmithQuote.h"
+#include "BbaLanguage.h"
 
 namespace Sand::Shop {
-// Free first-person navigation and the one transaction the merchant is
-// willing to make after a bout. The combat simulation never sees shop input.
+// A visit may contain multiple quotes. Settlement and spending are separate:
+// gold is awarded once, while the counter stays open until the player leaves.
 struct Visit {
     enum Stage {Explore,Approach,Inspect,Exchange,Handover,Withdraw,Depart,Recline,Night,Dawn,Wake,SitUp};
     enum Cue {Quiet,Foot,Slide,Refuse,Coins,Take,Latch};
@@ -35,7 +37,21 @@ struct Visit {
     bool supplies=false;
     int supply=0;
     int tab()const{return supplies?Market::PrepTab:Market::page(display);}
-    bool shopping()const{return stage==Inspect&&catalog&&(!sold||supplies);}
+    using Result=Armorer::Result;
+    Result receipt=Result::Idle;
+    float receiptTime=0;
+    int spent=0;
+    bool shopping()const{return stage==Inspect&&catalog;}
+    void clearNote(){receiptTime=0;denial=0;receipt=Result::Idle;spent=0;}
+    // A failed temper consumes materials only. This local roll does not
+    // advance the combat or climate streams. Resuming the same quote
+    // preserves its outcome, including immediately after a failed attempt.
+    static int appraisal(const Game& g,const Armorer::Offer& o){
+        Dice die;
+        die.seed=g.rng.seed^(o.bout*0x9e3779b9u)^(unsigned(o.item+1)*0x85ebca6bu)^
+            (unsigned(o.balance)*0x27d4eb2du)^(unsigned(o.tier+1)*997u)^(unsigned(o.form)*41u);
+        die.roll();die.roll();return int(100.f*die.roll());
+    }
     // Do not turn the input that accepted a weapon into a second visit
     // before the seller has even drawn his hands back.
     bool canSpeak()const{return !sold||(catalog&&elapsed>=.55f);}
@@ -49,7 +65,7 @@ struct Visit {
     }
     void show(int id,int model){
         if(!Armorer::item(id)||model<0||model>=Armorer::forms(id))return;
-        if(id!=display||model!=form)cue=Slide;
+        if(id!=display||model!=form){cue=Slide;clearNote();}
         display=wanted=id;form=pendingForm=model;denial=0;
     }
     int sample()const{return Armorer::shelf(display,form);}
@@ -113,7 +129,7 @@ struct Visit {
         form=pendingForm=g.purse.model(display);
     }
     static bool atLimit(const Armorer& p,int id){
-        return p.tier(id)>=(id==Armorer::Shield?4:Armorer::MaxTier);
+        return p.tier(id)>=Armorer::limit(id);
     }
     void browse(int tap,int step){
         const bool extra=wanted>=Armorer::Shield;
@@ -254,7 +270,8 @@ struct Visit {
         }
         *this=v;return true;
     }
-    bool hasProduct()const{return !resting()&&!supplies&&(!sold||(stage==Handover&&lift<1));}
+    bool hasProduct()const{return !resting()&&!supplies&&lift<1&&
+        (!sold||stage==Handover||(catalog&&stage>=Approach&&stage<=Withdraw));}
     float focus()const{return resting()?0.f:rackPan>0?ease(rackPan):blend;}
     // The camera owns the view during rest. Commit the final aim only on wake.
     struct View {
@@ -314,7 +331,8 @@ struct Visit {
     float registerView()const{
         if(!catalog||resting()||stage==Explore||stage==Depart)return 0;
         if(stage==Handover)return 1-ease(elapsed/.55f);
-        return sold&&!supplies?0.f:ease(reach);
+        if(stage==Exchange&&sold)return ease((elapsed-.25f)/.43f);
+        return ease(reach);
     }
     View view()const{
         const auto stand=walkView();
@@ -332,11 +350,13 @@ struct Visit {
             return entry.toward(stand,ease((age-.42f+steerTime*2.5f)/.70f));
         }
         if(blend<=0)return stand;
-        const auto at=View::look({-1.525f-.26f*push,0,1.655f+.12f*push},
-                                 {-.25f-.43f*push,0,1.11f+(display==2?.064f:0)*reach});
+        // Follow the gift down over the counter as the hands approach.
+        // Keep the upper edge of the frame inside the hatch during the lean.
+        const auto at=View::look({-1.525f+.343f*push,0,1.655f+.728f*push},
+                                 {-.25f-.577f*push,0,1.11f+(display==2?.064f:0)*reach});
         // Pull back to fit the whole weapon. The scene shifts the camera sideways
         // with the visible catalogue without rotating the blade.
-        const auto wide=View::look({-2.69f,0,1.655f},{-.25f,0,1.19f+(display==2?.064f:0)});
+        const auto wide=View::look({-2.41f,0,1.745f},{-.25f,0,1.17f+(display==2?.042f:0)});
         const auto normal=stand.toward(at.toward(wide,registerView()),blend);
         if(inspectWeight<=0)return normal;
         const V eye={-.695f,inspectPan-.075f,1.686f};
@@ -388,7 +408,7 @@ struct Visit {
         }
     }
     // Return true only after the player used the exit. Settlement happens
-    // in Game on victory and payment happens here once, at the counter.
+    // in Game on victory and each order requires a new input at the counter.
     bool advance(Game& g,float dt,int keys,float dx=0,float dy=0,int wheel=0,int command=Market::NoHit){
         cue=Quiet;
         if(g.phase!=Reward||g.wait<=.85f||g.purse.paidBout!=g.boutId)return false;
@@ -400,11 +420,11 @@ struct Visit {
             // A click on a row only selects. A fresh click on the order seal pays.
             use=false;
             if(command==Market::Leave)tap=Back;
-            else if(command==Market::Buy)use=true;
+            else if(command==Market::Buy){keys&=~Dodge;use=true;}
             else if(command>=Market::FirstTab&&command<Market::FirstTab+Market::Tabs){
                 const int page=command-Market::FirstTab;
-                supplies=sold||page==Market::PrepTab;
-                denial=0;
+                supplies=page==Market::PrepTab;
+                clearNote();
                 if(!supplies&&page!=Market::page(display)){
                     const int id=Market::family(page,0);
                     show(id,g.purse.model(id));
@@ -422,6 +442,7 @@ struct Visit {
         }
         dt=cap(dt,0,.10f);age+=dt;elapsed+=dt;
         denial=fmaxf(0,denial-dt);
+        receiptTime=fmaxf(0,receiptTime-dt);
         const bool close=stage==Inspect&&catalog&&hasProduct()&&
             Armorer::primary(display)&&(keys&Guard)&&!use&&
             !(tap&(Left|Right|Back|Heavy|Forward|Aim|One|Two|Three))&&!wheel;
@@ -437,7 +458,7 @@ struct Visit {
                 g.purse.cancel();next(Depart);cue=Latch;
             }
             else if(use&&atCounter()&&canSpeak()){
-                supplies=sold;next(Approach);seen=true;cue=Slide;
+                supplies=false;clearNote();next(Approach);seen=true;cue=Slide;
             }
         }else if(resting()){
             if(stage==Recline&&(tap&(Heavy|Back))){
@@ -487,8 +508,19 @@ struct Visit {
                 const bool owned=p.has(display,form);
                 if(owned&&!(keys&Dodge)){
                     if(!wearing(p,display,form)&&p.wear(display,form)){
-                        denial=p.denied=0;cue=Slide;stock(p);
+                        clearNote();p.denied=0;cue=Slide;stock(p);
+                        receipt=Result::Equipped;receiptTime=1.1f;
                     }
+                }else if(catalog){
+                    const auto bill=p.offer(bout,display,form);
+                    receipt=p.commission(bill,g.upgrades,appraisal(g,bill));
+                    spent=bill.balance-p.gold;receiptTime=2.2f;
+                    if(receipt==Result::Bought||receipt==Result::Tempered){
+                        stock(p);sold=true;cue=Coins;denial=0;
+                        // Keep the counter, camera, selection and keyboard
+                        // focus in place. A held interaction cannot pay again.
+                        if(receipt==Result::Bought)next(Handover);
+                    }else{cue=Refuse;denial=receipt==Result::Refused?1.65f:0.f;}
                 }else if((!atLimit(p,display)||!owned)&&p.order(bout,display,tier+1,g.upgrades,form)){
                     sold=true;cue=Coins;next(Handover);
                 }else{denial=1.65f;cue=Refuse;}
@@ -497,6 +529,10 @@ struct Visit {
                 // Swap behind the wall. Queued browsing never substitutes
                 // a product out in the open or accepts a trailing click.
                 reach=ease(fabsf(elapsed-.34f)/.34f);
+                if(catalog&&lift>=1){
+                    push=ease(1-elapsed/.31f);
+                    if(elapsed>=.30f){push=0;lift=0;}
+                }
                 if(elapsed>=.30f&&elapsed<=.4f){display=wanted;form=pendingForm;}
                 if(elapsed>=.68f){
                     if(display==wanted&&form==pendingForm)next(Inspect);
@@ -507,7 +543,12 @@ struct Visit {
             push=ease((elapsed-.12f)/.73f);
             if(!lift&&elapsed>.97f)cue=Take;
             lift=ease((elapsed-.97f)/.55f);
-            if(elapsed>=1.84f){drawBack=1;next(Withdraw);cue=Slide;}
+            if(catalog&&(tap&(Heavy|Back))){
+                drawBack=reach;next(Withdraw);cue=Slide;
+            }else if(catalog&&elapsed>=1.84f){
+                g.purse.cancel();wanted=display;pendingForm=form;
+                receiptTime=1.95f;next(Exchange);cue=Slide;
+            }else if(!catalog&&elapsed>=1.84f){drawBack=1;next(Withdraw);cue=Slide;}
         }else if(stage==Withdraw){
             reach=drawBack*(1-ease(elapsed/.65f));
             blend=1-ease((elapsed-.12f)/.58f);

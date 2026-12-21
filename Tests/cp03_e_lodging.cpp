@@ -57,7 +57,13 @@ struct Play {
         for(int i=0;i<hz&&game.phase==Reward;i++)key(Shove);
         assert(game.phase==Fight&&departures==before+1);
     }
+    void closeCounter(){
+        assert(visit.shopping());
+        tap(Back);hold(0,.74f);
+        assert(visit.stage==Visit::Explore);
+    }
     void bed(bool skip){
+        closeCounter();
         hold(Back,.65f);hold(Right,.40f);key();
         assert(visit.atBed()&&visit.canRest());
         tap(Shove);hold(0,.31f);
@@ -93,7 +99,7 @@ static void merchant(){
         if(n>=1070&&n<=1104)keys=Forward;
         if(n==256)keys=Light;
         if(n==363||n==601)keys=Aim;
-        if(n==478)keys=Heavy;
+        if(n==478||n==779)keys=Heavy;
         if(n>=830&&n<=868)keys=Back;
         if(n==965)keys=Jump;
         p.key(keys);
@@ -132,6 +138,7 @@ static void journeys(int hz){
     assert(!v.sold&&a.weapon==Armorer::Sword&&a.gold==balance&&p.coins==2);
     p.tap(Dodge|Shove);p.hold(0,2.7f);
     assert(v.sold&&a.gold==balance-85&&a.tier(0)==2&&g.upgrades[0]==3);
+    p.closeCounter();
     p.hold(Back,.65f);p.hold(Right,1);p.key();p.leave();
     assert(!v.rested&&p.refused==0);
     assert(g.level==5&&p.coins==3&&p.departures==4);

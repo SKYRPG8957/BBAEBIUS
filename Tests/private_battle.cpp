@@ -27,6 +27,9 @@ struct Match {
         assert(room.stage==Stage::Playing);
         battle.start(room);
     }
+    // Original wound/kill assertions start on the far side of a breach.
+    // Other cases below exercise new intact-plate exchanges on the same host.
+    void breach(int seat){for(auto& part:at(seat).armorDamage)part=255;}
     void pair(float gap=1.75f){at(0).p={};at(1).p={gap,0,0};}
     void run(int n=1){while(n-->0)battle.step(room,in,Tick);}
     int hit(int key=Light,BladeLine line=BladeLine::Free,int stance=0){
@@ -50,7 +53,9 @@ static void duel(){
     assert(m.at(0).p.x==-6&&m.at(1).p.x==6&&m.at(1).swingSerial==0);
     assert((m.hit()&Whoosh)&&!m.at(1).touchSerial);
     m.pair();
-    assert((m.hit()&Hit)&&m.at(1).hp<100&&m.at(1).touchSerial==1);
+    assert((m.hit()&Clash)&&m.at(1).hp==100&&m.at(1).touchSerial==1);
+    const auto& stopped=m.at(1).touch(1);
+    assert(!stopped.depth&&!stopped.guarded&&stopped.protection==1&&m.at(1).armorWear(stopped.zone,stopped.right)>0);
     assert(m.battle.lastHitBy[1]==0&&m.battle.lastHitBy[0]==-1);
     assert(!m.battle.sounds[0]&&!m.battle.sounds[1]);
     m.in[0].yaw=.5f*Tau;
@@ -61,7 +66,7 @@ static void duel(){
     guarded.run(20);
     assert((guarded.hit()&Clash)&&guarded.at(1).hp==100&&guarded.at(1).guard<100);
     assert(guarded.at(1).touch(1).guarded&&!guarded.at(1).touch(1).parried);
-    guarded.in[1].yaw=0;
+    guarded.in[1].yaw=0;guarded.breach(1);
     assert((guarded.hit()&Hit)&&guarded.at(1).hp<100);
 
     Match parry;
@@ -85,11 +90,11 @@ static void weapons(){
     assert(!(sword.hit(Heavy)&Hit));
     Match spear(1,2);spear.pair(2.77f);
     assert(spear.at(0).issuedPrimary==WeaponRemnant::Kind::Spear);
-    assert((spear.hit()&Hit)&&spear.at(1).touch(1).action==Thrust);
+    assert((spear.hit()&Clash)&&spear.at(1).touch(1).action==Thrust&&spear.at(1).hp==100);
     spear.at(0).gear.weaponBroken=true;
     assert(!(spear.hit()&Hit)&&spear.at(1).touchSerial==1);
 
-    Match arms;arms.pair();
+    Match arms;arms.pair();arms.breach(1);
     assert(arms.hit(Light,BladeLine::FromLeft)&Hit);
     assert(arms.at(1).lastZone==Arm&&arms.at(1).lastSide==1);
     assert(arms.at(1).rightArmInjury>0&&arms.at(1).injury[Arm]==0);
@@ -100,10 +105,10 @@ static void weapons(){
     arms.in[1].keys=Guard;
     assert(!(arms.hit(Light,BladeLine::FromRight)&Hit)&&!arms.at(1).block);
     assert(arms.hit(Light,BladeLine::FromLeft)&Hit);
-    Match low;low.pair();
+    Match low;low.pair();low.breach(1);
     assert((low.hit(Light,BladeLine::High,Crouch)&Hit)&&low.at(1).lastZone==Leg);
     assert(low.at(1).slow>0&&low.at(0).lowStrike());
-    Match high;high.pair();
+    Match high;high.pair();high.breach(1);
     assert((high.hit(Light,BladeLine::LowRight,Jump)&Hit)&&high.at(1).lastZone==Head);
     Match bash;bash.pair(1.3f);
     assert((bash.hit(Shove)&Hit)&&bash.at(1).touch(1).action==Bash);
@@ -138,7 +143,8 @@ static void squad(){
     for(auto& input:m.in)input.keys=0;
     m.run(50);
     for(int i=0;i<MaxPlayers;++i){
-        assert(m.at(i).hp<100&&m.at(i).touchSerial==1&&m.battle.lastHitBy[i]==(i^1));
+        assert(m.at(i).hp==100&&m.at(i).touchSerial==1&&m.battle.lastHitBy[i]==(i^1));
+        assert(m.at(i).touch(1).protection==1&&!m.at(i).touch(1).depth);
     }
     m.room.leave(1);
     m.run();
@@ -159,7 +165,7 @@ static void squad(){
 
 static void outcomes(){
     Match m;m.pair();
-    m.at(0).hp=m.at(1).hp=1;
+    m.at(0).hp=m.at(1).hp=1;m.breach(0);m.breach(1);
     m.in[0].keys=m.in[1].keys=Light;m.run();
     m.in[0].keys=m.in[1].keys=0;m.run(20);
     assert(m.battle.winner==2&&!m.at(0).hp&&!m.at(1).hp);
@@ -269,7 +275,7 @@ static void integrity(){
 }
 
 static void stanceAndCost(){
-    Match raised;raised.pair();
+    Match raised;raised.pair();raised.breach(1);
     raised.in[1].keys=Guard;raised.in[1].elevation=-.25f;raised.run(20);
     assert((raised.hit(Light,BladeLine::LowLeft)&Hit)&&raised.at(1).lastZone==Leg);
     Match duck;duck.pair();
@@ -313,12 +319,13 @@ void shaftActions(){
     for(float range:{1.22f,1.71f,2.37f})for(int key:{int(Light),int(Heavy)}){
         Match m(1,2);m.pair(range);
         assert(m.at(0).school==School::Hoplomachus);
-        assert(m.hit(key)&Hit);
+        assert(m.hit(key)&(range<1.78f?Hit:Clash));
         const auto& victim=m.at(1);
         assert(victim.touchSerial==1);
         const auto& contact=victim.touch(1);
         assert(contact.action==(range<1.78f?Swing:key==Light?Thrust:Slash));
-        assert(!contact.measured.valid()&&contact.depth>0);
+        assert(!contact.measured.valid()&&bool(contact.depth>0)==(range<1.78f));
+        assert(range<1.78f?victim.hp<100:victim.hp==100);
     }
     Match closing(1,2);closing.pair(2.44f);
     closing.in[0].keys=Light;closing.run(7);

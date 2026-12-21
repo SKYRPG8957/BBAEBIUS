@@ -32,7 +32,8 @@ int main(){
         for(int j=0;j<30;++j){
             v.advance(g,1.f/60,Guard,-.032f,.7f);
             assert(v.stage==Visit::Inspect&&v.display==id&&v.form==type);
-            assert(v.eye().z>=stand.eye.z-.001f&&v.eye().z<1.7f);
+            // Inspection descends from the wider ledger view to the hilt.
+            assert(v.eye().z>=1.685f&&v.eye().z<=stand.eye.z+.001f);
         }
         if(Armorer::primary(id)){
             assert(v.detail()==1&&v.inspectPan<-.42f);

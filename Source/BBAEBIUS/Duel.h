@@ -137,18 +137,22 @@ struct Fighter {
     }
     // A stage is visible to the *next* hit. Even a plate that opens on
     // impact has resisted this strike. The six counters never wrap or heal.
-    void stressPlate(int action,int zone,bool right,float load,float charge,float square){
+    void stressPlate(int action,int zone,bool right,float load,float charge,float square,bool solid=false){
         const int i=armorIndex(zone,right);
-        if((zone==Head&&bareHead)||i<0||armorDamage[i]==255||load<=.26f)return;
+        if((zone==Head&&bareHead)||i<0||armorDamage[i]==255||load<=(solid?0.f:.26f))return;
         const float weight=action==Smash?.81f:action==Swing?.65f:action==Thrust?.63f:
                            action==Slash?.56f:action==Bash?.20f:0.f;
         if(!weight)return;
         const float shell=zone==Chest?.86f:zone==Head?.95f:1.05f;
+        const float padding=armor+(zone==Head?(1-armor)*fittings.headProtection():0.f);
         const float dose=weight*shell*cap((load-.26f)/.74f)*(.3f+.7f*square)*
-                         (1-.30f*cap(armor))*(1+.15f*armorWear(zone,right));
-        const int maximum=charge<.20f||square<.45f?143:255;
+                         (1-.30f*cap(padding))*(1+.15f*armorWear(zone,right));
+        // A confirmed strike can always finish a cracked fitting. A glancing
+        // blow chips it much more slowly, but there is no invulnerable tier.
+        const int maximum=!solid&&(charge<.20f||square<.45f)?143:255;
         if(armorDamage[i]>=maximum)return;
-        const int wear=armorDamage[i]+int(255.f*fminf(.74f,dose)+.5f);
+        const float chip=solid?weight*cap(load*1.8f)*(.068f+.195f*square):0.f;
+        const int wear=armorDamage[i]+int(255.f*fminf(.74f,fmaxf(chip,dose))+.5f);
         armorDamage[i]=static_cast<unsigned char>(wear<maximum?wear:maximum);
     }
     WeaponRemnant::Kind issuedPrimary=WeaponRemnant::Kind::None;
@@ -480,7 +484,7 @@ struct Fighter {
     }
     // Fictional, normalized gameplay depth. Not a medical model.
     float receive(int action,int zone,float strength,float charge,bool frontal=true,int side=-1,bool foot=false,
-                  float square=1.f){
+                  float square=1.f,Contact::Cover cover=Contact::Cover::Unspecified){
         if(dodge>.08f||hp<=0||headLost||trauma.ending!=Condition::Active||
            zone<Chest||zone>Head||action<Slash||action>Net)return -1;
         // Explicit contacts cannot migrate to another limb after a loss.
@@ -497,7 +501,17 @@ struct Fighter {
         auto rule=Rules[action][broken>0?2:1];
         const float incomingLoad=(.34f+charge*.66f)*strength;
         square=cap(square);
-        const float support=zone==Head&&bareHead?0.f:plateSupport(armorStage(zone,right));
+        const bool gap=cover==Contact::Cover::Skin||foot||(zone==Head&&bareHead);
+        const float support=gap?0.f:plateSupport(armorStage(zone,right));
+        const bool solid=cover==Contact::Cover::Plate&&support>0;
+        if(solid&&(action==Slash||action==Thrust)){
+            stressPlate(action,zone,right,incomingLoad,charge,square,true);
+            auto& contact=note(zone,action,right,foot,incomingLoad);
+            contact.protection=1;contact.measured.cover=cover;
+            // No hit stun, haemorrhage, limb event, parry or shield fatigue.
+            // The opening belongs to the next swing, never the one that made it.
+            return 0;
+        }
         const float protection=cap(armor+(zone==Head?(1-cap(armor))*fittings.headProtection():0.f))*support;
         // Stock gear is already priced into Rules. An opening also matters
         // without a purchased armour upgrade. Glancing strokes part less.
@@ -508,7 +522,7 @@ struct Fighter {
         if(action==Net){root=rule.duration;return depth;}
         auto& hit=note(zone,action,right,foot,incomingLoad);
         hit.depth=depth;hit.protection=protection;
-        stressPlate(action,zone,right,incomingLoad,charge,square);
+        if(!gap)stressPlate(action,zone,right,incomingLoad,charge,square,solid);
         returnDenied=true;
         if(passing)stopPass();
         const bool armBefore=lostArm(right),legBefore=legLost,secondBefore=bothLegsLost;
@@ -658,6 +672,7 @@ struct Particle {
     bool rightSide=false;
 };
 #include "ImpactLook.inl"
+#include "BloodGround.inl"
 struct Climate {
     Dice random;
     enum Sky{Clear,Storm,Winter};
@@ -725,6 +740,7 @@ struct Game {
     unsigned boutId=0,hurtHero=0,hurtRival=0,roundParries=0;
     Dice effects;
     ImpactLook lastContact;
+    BloodGround ground{};
     // Accumulate transient events over all substeps. Bits 0/1 identify
     // Minwoo and the current opponent for the team's spatial mixer.
     int steps=0,rightStep=0,swishes=0,contacts=0,blocks=0,deflections=0;
@@ -811,6 +827,38 @@ struct Game {
                 // immediately, even after dragging the camera through 180 degrees.
                 rate=0;f.face=camera;
             }else step(f,wish,dt);
+        }
+        // A cut carries its release heading. Add only subsequent mouse motion,
+        // never the pre-existing difference between travel and the camera.
+        // The angular budget belongs to the committed stroke, including when
+        // its user looks away and comes back. This never opens a second trace.
+        V sight{};
+        float pull=0,arc=0;
+        unsigned stroke=0;
+        void guide(Fighter& f,V camera,float dt,bool orbit){
+            const V old=sight;
+            const bool yielding=orbit||f.mounted||f.turningCut()||f.prone()||
+                f.headLost||f.hp<=0||f.stun||f.knock||f.broken||f.dodge||f.root;
+            sight=yielding?V{}:camera;
+            if(!f.swing||stroke!=f.swingSerial){
+                arc=0;pull=0;stroke=f.swingSerial;
+            }
+            if(yielding||!f.swing||old.len()<.5f||sight.len()<.5f){
+                pull=0;return;
+            }
+            const bool heavy=f.move==Smash||f.move==Swing;
+            const float budget=f.move==Thrust?.86f:heavy?1.02f:1.24f;
+            const float balance=cap(1-.34f*f.trauma.limp-.20f*f.exhaustion());
+            const float speed=(heavy?3.85f:5.55f)*balance*cap(f.swing/.30f,.16f,1.f);
+            const float left=fmaxf(0.f,budget-arc);
+            const float delta=atan2f(dot(old.right(),sight),dot(old,sight));
+            // A quick reversal brakes immediately. Bank at most a short
+            // catch-up, so a mouse flick cannot keep steering indefinitely.
+            pull=cap((delta*pull<0.f?0.f:pull)+delta,-.46f,.46f);
+            const float stride=fminf(left,speed*dt);
+            const float turn=cap(pull,-stride,stride);
+            pull-=turn;arc+=fabsf(turn);
+            if(turn!=0)f.face=(f.face*cosf(turn)+f.face.right()*sinf(turn)).unit();
         }
         // A fighter already stepping out may finish a strike on the back
         // foot. Don't turn a stationary swing into an instant reverse dash.
@@ -1196,7 +1244,7 @@ struct Game {
     Game(){round();}
     void round(){
         if(++boutId==0){boutId=1;purse.paidBout=purse.boughtBout=0;}
-        hurtHero=hurtRival=roundParries=0;lastContact={};
+        hurtHero=hurtRival=roundParries=0;lastContact={};ground.reset(boutId);
         if(series==Series::Infinite)endless=true;
         card=longStory()?storyFixture(level):fixture(series,level);
         arrangeCard();beginTrial();reconcileContract();
@@ -1420,13 +1468,21 @@ struct Game {
             const float strength=mountedPower(f,toward)*(measured?contactWeight(*edge):extension)*bonus*lever;
             const unsigned prior=t.touchSerial;
             const bool loose=measured&&edge->shield&&!t.guarding(true)&&polePanel(f,t);
+            auto cover=edge?edge->cover:Contact::Cover::Unspecified;
+            // Mounted, grouped and remote exchanges have no evaluated socket
+            // mesh. Estimate the centre of the targeted piece, never the feet.
+            if(!measured&&cover==Contact::Cover::Unspecified&&(traceMelee||extendedStory)&&!trainingPell)
+                cover=Contact::Cover::Plate;
             const float d=loose?t.shieldImpact(action,Arm,strength,f.force,false,false,true):
-                t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square);
-            if(d<=0||(edge&&edge->shield))f.returnDenied=true;
+                t.receive(action,zone,strength,f.force,frontal,side,edge&&edge->foot,square,cover);
+            const bool armorStop=d==0&&t.touchSerial!=prior&&!t.touch(t.touchSerial).guarded&&
+                t.touch(t.touchSerial).measured.cover==Contact::Cover::Plate;
+            // A rebound off the shell still permits the opposite return stroke.
+            if((d<=0&&!armorStop)||(edge&&edge->shield))f.returnDenied=true;
             if(edge&&t.touchSerial!=prior)t.touches[t.touchSerial%Fighter::TouchCount].measured=*edge;
             // The UE sweep passes the actual shield frame to GearStress::strike
             // separately. Only a block without a sweep uses the stance model.
-            if(!measured&&!timed&&d==0&&action!=Net&&action!=Trip&&action!=Bash){
+            if(!armorStop&&!measured&&!timed&&d==0&&action!=Net&&action!=Trip&&action!=Bash){
                 const auto tool=GearStress::weaponFor(f.school,f.weapon!=0);
                 const int sector=Fighter::armorIndex(zone,side==1);
                 if(f.gear.stanceBlock(t.gear,f.swingSerial,tool,sector,f.force,strength,square))
@@ -1456,7 +1512,7 @@ struct Game {
             sounds|=d>0?Hit:Clash;
             const int struck=voiceBit(t);
             contacts|=struck;
-            if(!d)blocks|=struck;
+            if(!d&&!armorStop)blocks|=struck;
             if(!d&&timed)deflections|=struck;
             if(struck)strikeSpeed[struck-1]=edge?edge->velocity:5.f+6.f*cap(f.force)+f.speed;
             if(t.lung>0)sounds|=Gasp;
@@ -1647,7 +1703,7 @@ struct Game {
         return !f.mounted&&!f.passing&&!f.prone()&&!f.hop&&!f.stun&&!f.broken&&!f.dodge&&!f.knock&&
             !f.root&&!f.legLost&&!f.ankle&&!f.bothLegsLost&&!f.trauma.falling()&&f.hp>0;
     }
-    void walk(Fighter& f,V v,float dt){
+    void walk(Fighter& f,V v,float dt,int seat=-1){
         if(f.prone())v=f.crawling()?v.unit()*.79f:V{};
         if(f.root>0||f.stun||f.broken)v={};
         if(!f.mounted&&(f.held||f.block))v=v*.44f;
@@ -1678,6 +1734,7 @@ struct Game {
             v=(v.len()>0?v.unit():f.face*(-1))*(bounce*1.56f);
         }
         v=v*((.55f+.0045f*f.warmth)*(1-.28f*f.trauma.limp-.12f*f.trauma.fatigue-.05f*f.trauma.strain));
+        if(ground.count&&ground.skate(seat>=0?seat:(&f==&a?0:f.slot+1),f,v))sounds|=StepDust;
         f.speed=v.len();
         if(f.speed>.05f)f.stride=v.unit();
         const V Was=f.p;
@@ -1791,7 +1848,11 @@ struct Game {
             if(focused)trackEnemy();
             else rotateView(dt*2.5f*(!!(keys&TurnRight)-!!(keys&TurnLeft)),0);
             const bool onFoot=playerView&&!firstView&&!a.mounted;
-            if(!onFoot)footTurn={};
+            if(!playerView||a.mounted)footTurn={};
+            else{
+                if(firstView)footTurn.basis={};
+                footTurn.guide(a,forward(),dt,(freeLook&&!firstView)||focused);
+            }
             const int ahead=!!(keys&Forward)-!!(keys&Back);
             const int across=!!(keys&Right)-!!(keys&Left);
             V view=onFoot?footTurn.axes(a.face,forward(),freeLook,ahead||across):
@@ -1806,7 +1867,7 @@ struct Game {
                 footTurn.steer(a,wish,view,facingAttack||focused,dt);
             }else{
                 footTurn.rate=0;
-                // Keep contact orientation fixed through the active swing.
+                // Travel uses the newly planted facing, as does the edge sweep.
                 if(onFoot&&a.swing)wish=footTurn.duringSwing(a,wish,travel);
                 else if(focused)a.face=view;
                 else if(a.freeToAct()){
@@ -1913,6 +1974,7 @@ struct Game {
                     if(veteran)b.cool-=.105f;
                 }
             }
+            setGuardHeight(dt);
             if(field){
                 bool Push=!traveling&&!a.posture.duck&&wish.len()>.1f && !a.block && !a.swing && !a.held && !(keys&Creep) && a.freeToAct();
                 dashBuild=cap(dashBuild+dt*(Push?1.27f:-4.f));
@@ -2006,6 +2068,18 @@ struct Game {
         nextBout();prev=0;
         return true;
     }
+    void runoff(float dt){
+        if(trainingPell||trainingRack||(!traceMelee&&!extendedStory))return;
+        if(ground.bout!=boutId)ground.reset(boutId);
+        if(!ground.count&&!a.touchSerial&&!b.touchSerial&&!card.teams()&&!a.bleed&&!b.bleed)return;
+        ground.advance(dt,climate.rain);
+        const float deck=card.bridge()?DeckZ:0;
+        ground.collect(0,a,deck,dt);ground.collect(b.slot+1,b,deck,dt);
+        if(card.teams())for(const auto& lane:lanes){
+            ground.collect(lane.rival.slot+1,lane.rival,deck,dt);
+            ground.collect(lane.ally.slot+1,lane.ally,deck,dt);
+        }
+    }
     void tick(float dt,int keys){
         clearAudioEvents();dt=cap(dt,0,.1f);
         // Avoid a tiny final update when the frame is almost a multiple of
@@ -2014,7 +2088,7 @@ struct Game {
         constexpr float h=1.f/90;
         while(dt>0){
             const float step=dt<=h?dt:dt<1.25f*h?.5f*dt:h;
-            update(step,keys);dt-=step;
+            update(step,keys);runoff(step);dt-=step;
         }
     }
 };

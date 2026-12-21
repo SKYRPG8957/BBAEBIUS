@@ -141,10 +141,10 @@ struct ArenaAudio {
         // Do not leak an immediate mono preview while waiting for that cell.
         // Explicit stand-alone Roar events still own the fallback envelope.
         const bool directional=venue&&returns&&(venue->count||(roar>0&&roarFloor==0));
-        const float gain=(mute?0:paused?.15f:.84f)*sceneGain;
+        const float gain=(mute?0:paused?.63f:.84f)*sceneGain;
         const float themeGain=liveMix?3.25f:1.f;
         for(int i=0;i<count;++i){
-            if(!paused){
+            if(!paused||music>0){
                 constexpr int pulse=Rate*3/8;
                 int step=(clock/pulse)%16;
                 if(clock%pulse==0){
@@ -188,7 +188,7 @@ struct ArenaAudio {
             const float rumble=venue?(paused?0:venue->thunder()):cap(thunder,0,.64f);
             mix+=rumble*deep*1.9f;
             mix*=1-.78f*shelter;
-            if(pace>.1f){
+            if(!paused&&pace>.1f){
                 rhythm+=pace/(Rate*7.25f);
                 float at=fmodf(rhythm,1.f);
                 for(float h:{.02f,.17f,.37f,.54f})if(at>=h&&at<h+pace/(Rate*7.25f))hoof=.84f;
@@ -212,6 +212,8 @@ struct ArenaAudio {
             mix+=musicLevel*themeGain*beat*(advance(drumPhase,47+beat*52)*.29f+.18f*deep);
             mix+=musicLevel*themeGain*bell*(.17f*advance(melodyPhase,pitch)+.074f*sinf(2*melodyPhase)
                        +.046f*sinf(3*melodyPhase)+.023f*sinf(5*melodyPhase));
+            // Entrance brass and its fallback score belong to the gated
+            // shot. The continuous in-game orchestra lives in ArenaBus.
             if(!paused){
                 mix+=musicLevel*score.sample(mid-low,callFrame>=0);
                 mix+=fxLevel*brass(mid-low);

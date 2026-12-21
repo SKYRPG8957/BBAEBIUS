@@ -283,11 +283,11 @@ struct WoundJet {
         }
         return true;
     }
-    void draw(Mesh& mesh){
+    void draw(Mesh& mesh,float archivedAbove=10.f){
         connections=0;reach=peak=0;
         if(!spray.emitted)return;
         const int first=mesh.size;
-        spray.draw(mesh);
+        spray.draw(mesh,archivedAbove);
         SplashStrand::draw(mesh,spray);
         // Very small wet marks use Mesh::tri. Its epsilon leaves their
         // initially sub-centimetre horizontal faces with short normals.

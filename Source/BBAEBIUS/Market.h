@@ -22,13 +22,15 @@ struct Market {
         return tab==2?A::Helmet:tab==1?(col?A::Shield:A::Cuirass):
             col==0?A::Sword:col==1?A::Mace:A::Spear;
     }
-    static constexpr Rect tab(int i){return {139.f+i*172.f,134,168,60};}
-    static constexpr Rect service(int i){return {396,239.f+i*87.f,686,81};}
+    static constexpr Rect tab(int i){return {108.f+i*126.f,128,124,52};}
+    static constexpr Rect service(int i){return {297,222.f+i*116.f,510,107};}
     static constexpr Rect cell(int tabIndex,int col,int row){
-        const float width=690.f/count(tabIndex);
-        return {53+(col+.5f)*width,249.f+row*(tabIndex?111.f:87.f),width-12,tabIndex?97.f:79.f};
+        // One order book, grouped by weapon or armour family. This keeps
+        // the smith and the actual item on the right of the counter visible.
+        const float step=tabIndex==2?108.f:tabIndex==1?77.f:39.f;
+        return {297,173.f+step*(row+.5f)+col*(step*(tabIndex?3:4)+13.f),510,step};
     }
-    static constexpr Rect Order{1112,654,340,58},Upgrade{1112,714,340,48},Back{144,735,186,50};
+    static constexpr Rect Order{1214,658,314,57},Upgrade{1214,725,314,54},Back{124,742,164,56};
     static int hit(int item,float x,float y,bool supplies=false){
         for(int i=0;i<Tabs;++i)if(tab(i).contains(x,y))return FirstTab+i;
         if(supplies){

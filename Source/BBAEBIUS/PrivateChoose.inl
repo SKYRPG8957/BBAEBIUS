@@ -24,7 +24,7 @@
         const bool Open=Arming==bool(I);
         const float X=I?276:142;
         const bool Hot=Target(I?Lobby::PageGear:Lobby::PageRole,0,X,118,133,66);
-        Text(I?TEXT("무기"):TEXT("검투사"),X,115,Open?25:21,Open?Ivory:Hot?Leaf:Shade);
+        Text(I?BBA_TEXT("무기","Weapon"):BBA_TEXT("검투사","Gladiator"),X,115,Open?25:21,Open?Ivory:Hot?Leaf:Shade);
         if(Open)Line(X-56,151,X+56,151,Leaf,2);
     }
     Wash(79,151,363,1,Leaf.CopyWithNewOpacity(.56f),Clear);
@@ -53,10 +53,10 @@
             const bool Hot=Open&&Target(Lobby::Kit,I,251,Y,365,76);
             if(Active)Lance(98,Y,335,65,Leaf);
             Text(Weapon[I],110,Y,22,Active?Leaf:Hot?Ivory:Open?Shade:Faint,false);
-            if(!Open)Text(TEXT("사용 금지"),353,Y,14,Faint);
+            if(!Open)Text(BBA_TEXT("사용 금지","Banned"),353,Y,14,Faint);
         }
         Wash(83,457,350,1,Leaf.CopyWithNewOpacity(.68f),Clear);
-        Text(TEXT("무기 종류"),93,490,15,Shade,false);
+        Text(BBA_TEXT("무기 종류","Weapon class"),93,490,15,Shade,false);
         for(int I=0;I<2;++I){
             const float Y=556.f+I*72;
             const bool Active=Me.variant==I,Hot=Target(Lobby::Skin,I,251,Y,365,67);
@@ -69,13 +69,13 @@
     Text(Classes[Me.hero],Info,519,30,Ivory,false);
     Text(Arms[Me.weapon][Me.variant],Info,578,18,Paper,false);
     Wash(Info,608,236,1,Brass.CopyWithNewOpacity(.8f),Clear);
-    Text(TEXT("체력"),Info,637,15,Shade,false); Text(FString::FromInt(Stats.health),1297,637,16,Paper);
-    Text(TEXT("공격력"),Info,672,15,Shade,false);
+    Text(BBA_TEXT("체력","Health"),Info,637,15,Shade,false); Text(FString::FromInt(Stats.health),1297,637,16,Paper);
+    Text(BBA_TEXT("공격력","Attack"),Info,672,15,Shade,false);
     Text(FString::Printf(TEXT("%d%%"),Stats.impact),1297,672,16,Stats.impact>100?Leaf:Paper);
-    Text(Me.hero==Principal?TEXT("투구 없음"):Stats.plate?TEXT("중갑   방호 +12%"):TEXT("투구 착용"),Info,710,15,Shade,false);
+    Text(Me.hero==Principal?BBA_TEXT("투구 없음","No helm"):Stats.plate?BBA_TEXT("중갑   방호 +12%","Heavy armour   +12% defence"):BBA_TEXT("투구 착용","Helmet"),Info,710,15,Shade,false);
     const bool Hover=Target(Lobby::CloseChoice,0,184,748,246,72);
     Text(TEXT("Enter"),79,748,17,Hover?Ivory:Leaf,false);
-    Text(TEXT("선택 완료"),160,748,18,Hover?Leaf:Paper,false);
+    Text(BBA_TEXT("선택 완료","Confirm"),160,748,18,Hover?Leaf:Paper,false);
     const bool Change=Target(Arming?Lobby::PageRole:Lobby::PageGear,0,377,748,137,65);
-    Text(Arming?TEXT("Tab   검투사"):TEXT("Tab   무기"),377,748,15,Change?Leaf:Shade);
-    if(!L.Turning&&FMath::Abs(L.PoseAngle)<.01f)Text(TEXT("드래그로 회전"),792,752,14,Shade);
+    Text(Arming?BBA_TEXT("Tab   검투사","Tab   Fighter"):BBA_TEXT("Tab   무기","Tab   Weapon"),377,748,15,Change?Leaf:Shade);
+    if(!L.Turning&&FMath::Abs(L.PoseAngle)<.01f)Text(BBA_TEXT("드래그로 회전","Drag to turn"),792,752,14,Shade);

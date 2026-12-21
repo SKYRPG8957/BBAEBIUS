@@ -237,6 +237,8 @@ private:
     }
     // No forced LOD, readback, animation refresh or rendering flush. Do not
     // retain any pointer into a streamed mesh between frames.
+public:
+    // Read-only LOD view shared with the swept spray receiver.
     struct FView {
         USkeletalMesh* Model=nullptr;
         const FSkeletalMeshLODRenderData* LOD=nullptr;
@@ -294,6 +296,7 @@ private:
 
     // A shared, incrementally built index of rest-space triangle blocks.
     // It stores no mesh copies or actor-specific coordinates in content.
+private:
     struct FSpan {
         int32 Section=0;
         uint32 Begin=0,End=0;

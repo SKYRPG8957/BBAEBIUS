@@ -51,7 +51,7 @@ namespace Bbaebius {
                     if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {
                         Uri next;
                         Check.Require(Uri.TryCreate(current, rsp.Headers["Location"], out next) && Permitted(next),
-                            "GitHub에서 다운로드 주소를 확인할 수 없습니다.");
+                            Words.Text("GitHub에서 다운로드 주소를 확인할 수 없습니다.","Could not find the download on GitHub."));
                         current = next;
                         continue;
                     }
@@ -60,11 +60,11 @@ namespace Bbaebius {
                         string want = String.Format(CultureInfo.InvariantCulture, "bytes {0}-{1}/{2}",
                             offset, offset+count-1, size);
                         Check.Require(status == 206 && rsp.Headers["Content-Range"] == want,
-                            "받은 파일 구간이 일치하지 않습니다. 다시 시도하세요.");
-                    } else Check.Require(status == 200, "GitHub에서 파일을 받지 못했습니다.");
+                            Words.Text("받은 파일 구간이 일치하지 않습니다. 다시 시도하세요.","Download range mismatch. Try again."));
+                    } else Check.Require(status == 200, Words.Text("GitHub에서 파일을 받지 못했습니다.","Could not download from GitHub."));
                     if (rsp.ContentLength >= 0)
                         Check.Require(feed ? rsp.ContentLength <= count : rsp.ContentLength == count,
-                            "파일 크기가 배포 정보와 다릅니다.");
+                            Words.Text("파일 크기가 배포 정보와 다릅니다.","File size differs from the release."));
                     using (Stream input = rsp.GetResponseStream()) {
                         byte[] buffer = new byte[128*1024];
                         long received = 0;
@@ -82,7 +82,7 @@ namespace Bbaebius {
                     return;
                 }
             }
-            throw new UpdateError("다운로드 경로가 너무 많이 바뀌었습니다.");
+            throw new UpdateError(Words.Text("다운로드 경로가 너무 많이 바뀌었습니다.","Too many redirects."));
         }
         internal static Feed Latest(CancellationToken stop) {
             using (var data = new MemoryStream()) {

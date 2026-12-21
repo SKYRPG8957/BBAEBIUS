@@ -529,8 +529,8 @@ struct ImpactFlow {
             put(i+1);put(i+2);put(i+3);
         }
     }
-    void draw(Mesh& mesh)const{
-        for(const auto& m:marks)if(m.width>0)stain(mesh,m);
+    void draw(Mesh& mesh,float archivedAbove=10.f)const{
+        for(const auto& m:marks)if(m.width>0&&m.width<archivedAbove)stain(mesh,m);
         for(const auto& body:roster)if(body.seen)
             for(const auto& s:body.streams)if(s.life>0)s.thread.draw(mesh,s.prev,s.age);
         for(const auto& a:arcs)if(a.width>0&&a.age>=0)bead(mesh,a);

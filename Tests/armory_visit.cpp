@@ -27,7 +27,10 @@ struct Client {
         g.tick(dt,0);
         assert(v.position.x>=-3.92f&&v.position.x<=-1.355f);
         assert(v.position.y>=-1.52f&&v.position.y<=2.105f);
-        assert(v.eye().z>1.45f&&v.eye().z<1.80f&&fabsf(v.direction().len()-1)<.001f);
+        // The tray comes forward under a high insert only during handover.
+        const float ceiling=v.push>0?2.384f:1.80f;
+        assert(v.eye().z>1.45f&&v.eye().z<ceiling&&fabsf(v.direction().len()-1)<.001f);
+        if(v.stage==Visit::Handover&&v.push>.99f)assert(v.direction().z<-.94f);
         if(leave)assert(g.leaveArmory());
     }
     void hold(float seconds,int keys=0){

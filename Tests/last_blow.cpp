@@ -71,7 +71,40 @@ static void through(int hz,int move,BladeLine line,Style style){
     assert(g.wait>=end.span&&g.wait<end.span+.101f&&g.leaveArmory());
     assert(!end.playing(g)&&!end.owns(g)&&g.boutId!=id&&!g.a.swing);
 }
+static void farewell(){
+    auto g=arena();
+    LastBlow end;
+    close(g,end,Slash,BladeLine::FromLeft);
+    int calls=0;
+    auto say=[&](){++calls;return 2.74f;};
+    assert(!end.parting(g,say)&&!calls);
+    g.wait=.16f;
+    auto decap=g;decap.b.headLost=true;
+    auto quiet=end;
+    assert(!quiet.parting(decap,say)&&!calls);
+    quiet=end;
+    const float call=quiet.call;
+    assert(!quiet.parting(g,[](){return 0.f;})&&quiet.call==call);
+    assert(end.parting(g,say)&&!end.parting(g,say)&&calls==1);
+    assert(end.call>2.9f&&end.span>end.call+1);
+    g.wait=.7f;
+    assert(end.portrait(g)&&end.defer(g)&&end.gestureTime(g,.02f)<.02f);
+    VictoryLens cam;
+    auto shot=cam.frame(g,end,{1.36f,0,1.2f},.02f,[](V,V){return 1.f;},
+                        {1.36f,0,1.66f},{-1,0,0});
+    assert(cam.take==3&&shot.fov>33&&shot.eye.z>0);
+    auto skip=end;
+    assert(skip.skip(g)&&!skip.portrait(g)&&skip.gestureTime(g,.02f)==.02f);
+    g.wait=end.call+.01f;
+    assert(!end.portrait(g)&&!end.defer(g));
+    end.speech(g,2.22f);
+    assert(end.span>g.wait+2.22f);
+    ++g.boutId;
+    assert(!end.playing(g)&&!end.parting(g,say)&&calls==1);
+}
+
 int main(){
+    farewell();
     for(int hz:{24,30,60,120}){
         through(hz,Slash,BladeLine::ChopRight,Style::Cut);
         through(hz,Thrust,BladeLine::Point,Style::Draw);

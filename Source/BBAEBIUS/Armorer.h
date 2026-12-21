@@ -62,12 +62,50 @@ struct Armorer {
         gold=gold>MaxGold-earned?MaxGold:gold+earned;
         cancel();
     }
-    // Explicit product + tier, so replaying an old quote cannot buy a new tier.
+    // The classic reward shortcut also advances the round. The walk-in
+    // shop can instead commission more work with fresh, priced requests.
     bool order(unsigned bout,int id,int wanted,int (&upgrades)[3],int form=0){
+        if(boughtBout==bout){denied=1.35f;return false;}
+        return deliver(bout,id,wanted,upgrades,form);
+    }
+    enum class Result { Idle, Refused, Bought, Equipped, Tempered, Failed };
+    struct Offer {
+        unsigned bout=0;
+        int item=-1,form=-1,tier=0,balance=0,price=-1,success=0,fee=0;
+        bool improve=false;
+    };
+    static constexpr int limit(int id){
+        return id==Shield?4:id==Helmet?8:MaxTier;
+    }
+    Offer offer(unsigned bout,int id,int form)const{
+        const int rank=tier(id),cost=quote(id,form);
+        const bool upgrade=has(id,form);
+        const int odds=!upgrade||rank<=1?100:rank==2?85:rank==3?70:rank==4?60:rank==5?50:45;
+        return {bout,id,form,rank,gold,cost,odds,odds==100?0:(cost+3)/4,upgrade};
+    }
+    Result commission(Offer request,int (&upgrades)[3],int roll){
+        const auto o=offer(request.bout,request.item,request.form);
+        if(!o.bout||o.bout!=paidBout||!item(o.item)||o.price<1||o.price>gold||
+           o.tier!=request.tier||o.price!=request.price||o.balance!=request.balance||
+           o.improve!=request.improve||o.success!=request.success||o.fee!=request.fee||
+           (o.improve&&o.tier>=limit(o.item))||o.tier>=MaxTier||roll<0||roll>=100){
+            denied=1.35f;return Result::Refused;
+        }
+        if(o.improve&&roll>=o.success){
+            // Only the material fee is spent. Keep all prior work and the
+            // previous loadout, including if this form was not equipped.
+            gold-=o.fee;denied=0;
+            return Result::Failed;
+        }
+        if(!deliver(o.bout,o.item,o.tier+1,upgrades,o.form))return Result::Refused;
+        return o.improve?Result::Tempered:Result::Bought;
+    }
+private:
+    bool deliver(unsigned bout,int id,int wanted,int (&upgrades)[3],int form){
         const int cost=quote(id,form);
         const bool valid=id==Pass?wanted==0:
             item(id)&&wanted==tier(id)+1&&wanted<=MaxTier;
-        if(!bout||paidBout!=bout||boughtBout==bout||!valid||cost<0||gold<cost||(id==Pass&&form!=0)){
+        if(!bout||paidBout!=bout||!valid||cost<0||gold<cost||(id==Pass&&form!=0)){
             denied=1.35f;return false;
         }
         boughtBout=bout;
@@ -82,17 +120,18 @@ struct Armorer {
         denied=0;
         return true;
     }
+public:
     // The original reward controls explicitly advance one tier per victory.
     bool buy(unsigned bout,int (&upgrades)[3]){
         return order(bout,selected,selected==Pass?0:tier(selected)+1,upgrades);
     }
     Save save()const{
-        Save data{2,paidBout,boughtBout,gold,earned,weapon,levels,masks,models};
+        Save data{3,paidBout,boughtBout,gold,earned,weapon,levels,masks,models};
         for(int id=0;id<Count;++id)data.masks[id]=static_cast<unsigned char>(owned(id));
         return data;
     }
     bool restore(const Save& data,unsigned currentBout,int (&upgrades)[3]){
-        if((data.version!=1&&data.version!=2)||data.paid>currentBout||data.bought>data.paid||
+        if((data.version<1||data.version>3)||data.paid>currentBout||data.bought>data.paid||
            data.gold<0||data.gold>MaxGold||data.earned<0||data.earned>220||
            data.levels[Pass]!=0)return false;
         int total=0;
@@ -100,11 +139,11 @@ struct Armorer {
             if(n<0||n>MaxTier)return false;
             total+=n;
         }
-        if(unsigned(total)>data.bought)return false;
+        if((data.version<3&&unsigned(total)>data.bought)||(total&&!data.bought))return false;
         const int arms=data.levels[Sword]+data.levels[Mace]+data.levels[Spear];
         Armorer next;
         next.levels=data.levels;
-        if(data.version==2){
+        if(data.version>=2){
             for(int id=0;id<Count;++id){
                 const int mask=data.masks[id],form=data.models[id];
                 const int copies=(mask&1)+((mask>>1)&1)+((mask>>2)&1)+((mask>>3)&1);

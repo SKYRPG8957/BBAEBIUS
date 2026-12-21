@@ -155,12 +155,14 @@ public:
         locate(crowd.frameDt);
     }
 
-    // Null and muted buffers advance the same clock. Pausing freezes it.
+    // Let the stands breathe under Esc. No new calls are scheduled until
+    // play resumes. A bank without a continuous bed holds its one-shots.
     void mix(std::int16_t* stereo,int frames,bool muted){
-        if(!valid||frozen||frames<=0)return;
+        if(!valid||(frozen&&!continuous)||frames<=0)return;
         for(auto& group:groups)group.rest=std::max(0,group.rest-frames);
         quiet=std::max(0,quiet-frames);
         for(int i=0;i<frames;++i){
+            menuLevel+=((frozen?.48f:1.f)-menuLevel)*.00082f;
             if(hush)--hush;
             const float target=strike?.57f:1.f;
             focus+=((hush?.48f:1.f)-focus)*.00055f;
@@ -177,7 +179,7 @@ public:
                 if((voice.fade&&!--voice.fade)||(!direct&&!echo))drop(voice);
             }
             if(!stereo||muted||volume<=0)continue;
-            const float gain=1.19f*volume*duck*focus;
+            const float gain=1.19f*volume*duck*focus*menuLevel;
             stereo[2*i]=combine(stereo[2*i],l*gain);
             stereo[2*i+1]=combine(stereo[2*i+1],r*gain);
         }
@@ -294,7 +296,7 @@ private:
     bool valid=false,frozen=false,started=false,awarded=false;
     Space space=Space::Title;
     unsigned seed=1,bout=0,cursor=0,hero=0,rival=0,parry=0;
-    float volume=1,duck=1;
+    float volume=1,duck=1,menuLevel=1;
     int strike=0,quiet=0,hush=0;
     CrowdAcoustics::Listener camera{};
     CrowdAcoustics room{};

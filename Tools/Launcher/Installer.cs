@@ -54,11 +54,11 @@ namespace Bbaebius {
         void VerifyZip(string zip) {
             Files.Plain(zip);
             long n=0;
-            Show("압축 파일 확인 중", 0,target.ZipSize,false,true);
+            Show(Words.Text("압축 파일 확인 중","Checking archive"), 0,target.ZipSize,false,true);
             using(var f=File.OpenRead(zip)) {
                 Check.Require(f.Length==target.ZipSize && Check.Digest(f,stop,delegate(int add) {
-                    n+=add; Show("압축 파일 확인 중",n,target.ZipSize,false);
-                })==target.ZipHash, "원본 ZIP과 다릅니다. 다시 내려받아 주세요.");
+                    n+=add; Show(Words.Text("압축 파일 확인 중","Checking archive"),n,target.ZipSize,false);
+                })==target.ZipHash, Words.Text("원본 ZIP과 다릅니다. 다시 내려받아 주세요.","ZIP mismatch. Please download again."));
             }
         }
         // Offsets, output lengths and hashes come exclusively from the
@@ -86,7 +86,7 @@ namespace Bbaebius {
                         count(n);
                     }
                     sha.TransformFinalBlock(buf,0,0);
-                    Check.Require(Check.Hex(sha.Hash)==file.Hash,"파일 검증에 실패했습니다. 기존 설치는 유지됩니다.");
+                    Check.Require(Check.Hex(sha.Hash)==file.Hash,Words.Text("파일 검증에 실패했습니다. 기존 설치는 유지됩니다.","Verification failed. Current install kept."));
                     output.Flush(true);
                 }
                 if(File.Exists(dest)) File.Delete(dest);
@@ -101,7 +101,7 @@ namespace Bbaebius {
             foreach(var f in missing) {
                 string part=Chunk(f);
                 Receive(source,part,f.Offset,f.Packed,delegate(long pos) {
-                    Show("변경 파일 받는 중",done+pos,total,true);
+                    Show(Words.Text("변경 파일 받는 중","Downloading changes"),done+pos,total,true);
                 },stop);
                 stop.ThrowIfCancellationRequested();
                 try {
@@ -116,7 +116,7 @@ namespace Bbaebius {
         void Full(string stage, List<GameFile> missing, string imported) {
             string zip=imported ?? Path.Combine(library.Cache,target.ZipHash.Substring(0,16)+".zip.part");
             if(imported==null) Receive(source,zip,0,target.ZipSize,delegate(long n) {
-                Show("게임 다운로드 중",n,target.ZipSize,true);
+                Show(Words.Text("게임 다운로드 중","Downloading game"),n,target.ZipSize,true);
             },stop);
             try { VerifyZip(zip); }
             catch (UpdateError) { if (imported==null) File.Delete(zip); throw; }
@@ -126,7 +126,7 @@ namespace Bbaebius {
                 foreach(var file in missing) {
                     src.Position=file.Offset;
                     Extract(src,file,Path.Combine(stage,file.Name),delegate(int n) {
-                        done+=n; Show("게임 설치 중",done,total,false);
+                        done+=n; Show(Words.Text("게임 설치 중","Installing game"),done,total,false);
                     }, true);
                 }
             }
@@ -137,7 +137,7 @@ namespace Bbaebius {
             long size=0, bytes=0, examined=0;
             var required=new List<GameFile>();
             var reuse=new List<GameFile>();
-            Show("설치 파일 확인 중",0,target.InstalledSize,false,true);
+            Show(Words.Text("설치 파일 확인 중","Checking files"),0,target.InstalledSize,false,true);
             foreach(var f in target.Files) {
                 stop.ThrowIfCancellationRequested();
                 string path=Path.Combine(stage,f.Name);
@@ -147,7 +147,7 @@ namespace Bbaebius {
                     else { required.Add(f); bytes+=f.Packed; }
                 }
                 examined+=f.Size;
-                Show("설치 파일 확인 중",examined,target.InstalledSize,false);
+                Show(Words.Text("설치 파일 확인 중","Checking files"),examined,target.InstalledSize,false);
             }
             if(repair && current!=null && current.Index.ZipHash==target.ZipHash &&
                 reuse.Count==target.Files.Count) return current;
@@ -171,7 +171,7 @@ namespace Bbaebius {
             foreach(var f in reuse) {
                 using(var input=File.OpenRead(current.PathFor(f)))
                     Extract(input,f,Path.Combine(stage,f.Name),delegate(int n) {
-                        copied+=n; Show("기존 파일 옮기는 중",copied,total,false);
+                        copied+=n; Show(Words.Text("기존 파일 옮기는 중","Moving existing files"),copied,total,false);
                     },false);
             }
             stop.ThrowIfCancellationRequested();
@@ -181,7 +181,7 @@ namespace Bbaebius {
             // leave just the signed receipt and copied save records.
             library.ResetActivation(stage,target);
             VerifyTree(stage,expected);
-            Check.Require(expected.Count==0,"설치 파일이 누락되었습니다.");
+            Check.Require(expected.Count==0,Words.Text("설치 파일이 누락되었습니다.","Missing installation files."));
             stop.ThrowIfCancellationRequested();
             return library.Activate(target,stage,current);
         }
@@ -189,7 +189,7 @@ namespace Bbaebius {
             foreach(var p in Directory.EnumerateFileSystemEntries(folder)) {
                 Files.Plain(p);
                 if (Directory.Exists(p)) VerifyTree(p,expected);
-                else Check.Require(expected.Remove(p), "설치 대기 폴더에서 예상하지 못한 파일을 발견했습니다.");
+                else Check.Require(expected.Remove(p), Words.Text("설치 대기 폴더에서 예상하지 못한 파일을 발견했습니다.","Unexpected file in staging folder."));
             }
         }
     }

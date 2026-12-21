@@ -65,7 +65,8 @@ void tempo(){
         if(where==1)h.extendedStory=false;
         if(where==2)h.scriptedOpponent=true;
         for(int i=0;i<6;++i)beat(h,2.f+i);
-        assert(!h.practice.chain&&h.practice.predict<0);
+        if(where==0)assert(h.practice.chain>=2&&h.practice.predict>h.roundTime);
+        else assert(!h.practice.chain&&h.practice.predict<0);
     }
 }
 void cuts(){

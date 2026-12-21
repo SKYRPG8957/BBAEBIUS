@@ -93,6 +93,10 @@ int main(){
         assert(g.b.hp==before&&!g.hits);
     }
     auto g=arena();g.a.mounted=true;g.a.start(Slash,.2f,false);g.a.swing=.39f;
+    // The mounted fallback should reach an exposed target even without
+    // a live socket, independently of the intact-plate test.
+    g.b.armorDamage[g.b.armorIndex(g.a.target,false)]=255;
+    g.b.armorDamage[g.b.armorIndex(g.a.target,true)]=255;
     g.strike(g.a,g.b,.02f);assert(!g.a.edgeDriven&&g.hits==1);
     g=arena();g.traceMelee=false;g.tick(.01f,Aim);assert(g.a.target==Arm);
     g=arena();g.a.start(Bash,.2f,false);g.a.swing=.39f;

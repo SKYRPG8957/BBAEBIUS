@@ -18,7 +18,7 @@ struct ArenaBus {
     unsigned bout=0;
     Space space=Space::Title;
     int remaining=0,step=-1;
-    float depth=1,duck=1,music=1,dialogue=1;
+    float depth=1,duck=1,music=1,dialogue=1,menuLevel=1;
     const char* prompt=nullptr;
     int promptFrames=0;
     bool initialized=false;
@@ -85,28 +85,38 @@ struct ArenaBus {
         return std::int16_t(std::copysign(26112.f+6400.f*over/(6400.f+over),x));
     }
     void mix(std::int16_t* stereo,int frames,bool muted){
-        if(frames<=0||input.paused)return;
+        if(frames<=0)return;
+        // Esc stops the story clock, not the orchestra. Do not restart a
+        // movement, repeat a transient or run dialogue ahead of subtitles.
+        auto clock=input;
+        clock.paused=false;
         std::int16_t dry[1024];
         // A muted device still consumes time. This matters for -nosound and
         // for subtitle-only lines during automated UE playback.
         while(frames>0){
             const int n=std::min(frames,512);
-            score.render(dry,n,input);
+            score.render(dry,n,clock);
             if(ownsMusic()){
                 for(int i=0;i<n;++i){
-                    if(remaining>0)--remaining;else depth=1.f;
-                    duck+=(depth-duck)*(depth<duck?.009f:.000205f);
+                    menuLevel+=((input.paused?.53f:1.f)-menuLevel)*.00082f;
+                    if(input.paused)duck+=(1.f-duck)*.00082f;
+                    else{
+                        if(remaining>0)--remaining;else depth=1.f;
+                        duck+=(depth-duck)*(depth<duck?.009f:.000205f);
+                    }
                     if(!stereo||input.muted||muted)continue;
-                    const float scale=duck*music;
+                    const float scale=music*menuLevel*duck;
                     for(int ear=0;ear<2;++ear){
                         const int k=i*2+ear;
                         if(dry[k])stereo[k]=limit(stereo[k]+dry[k]*scale);
                     }
                 }
             }
-            voices.mix(stereo,n,dialogue,muted,false);
-            promptFrames=std::max(0,promptFrames-n);
-            if(!promptFrames)prompt=nullptr;
+            if(!input.paused){
+                voices.mix(stereo,n,dialogue,muted,false);
+                promptFrames=std::max(0,promptFrames-n);
+                if(!promptFrames)prompt=nullptr;
+            }
             if(stereo)stereo+=n*2;
             frames-=n;
         }

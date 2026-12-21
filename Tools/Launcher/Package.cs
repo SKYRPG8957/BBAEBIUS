@@ -81,7 +81,7 @@ namespace Bbaebius {
                 int result=BCryptDecrypt(key,IntPtr.Add(src,28),size,ref info,IntPtr.Zero,0,
                     output,size,out n,0);
                 Check.Require(result==0 && n==size,
-                    "설치 파일 검증에 실패했습니다. 업데이트를 다시 시도하세요.");
+                    Words.Text("설치 파일 검증에 실패했습니다. 업데이트를 다시 시도하세요.","Verification failed. Try updating again."));
             } finally {
                 bytes.Free();context.Free();
             }
@@ -103,10 +103,10 @@ namespace Bbaebius {
             long aligned=offset-offset%Chunk;
             long start=aligned+aligned/Chunk*Overhead;
             long end=Stored(Math.Min(feed.ZipSize, ((offset+count+Chunk-1)/Chunk)*Chunk));
-            Check.Require(!feed.Legacy && feed.AppBuild>=3, "새 배포 정보가 도착하지 않았습니다. 잠시 후 다시 확인하세요.");
+            Check.Require(!feed.Legacy && feed.AppBuild>=3, Words.Text("새 배포 정보가 도착하지 않았습니다. 잠시 후 다시 확인하세요.","No new release data yet. Try again shortly."));
             using(var stream=new Blocks(feed,aligned,offset,count,output,progress,stop)) {
                 remote.Transfer(start,end-start,stream,null,stop);
-                Check.Require(stream.Complete,"본편의 마지막 파일 구간을 확인할 수 없습니다.");
+                Check.Require(stream.Complete,Words.Text("본편의 마지막 파일 구간을 확인할 수 없습니다.","Cannot verify the last game chunk."));
             }
         }
         sealed class Blocks : Stream {

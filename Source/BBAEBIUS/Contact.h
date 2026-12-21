@@ -31,6 +31,11 @@ struct Contact {
     V point,normal,relative;
     float along=-1;
     V plane{};
+    // Only the contact producer knows whether there was a solid fitted
+    // surface at the point. Unspecified keeps uninstrumented injury tests
+    // and old event history distinct from a measured gap in the armour.
+    enum class Cover : unsigned char { Unspecified, Skin, Plate };
+    Cover cover=Cover::Unspecified;
     void section(Segment shaft,V bladeLine){
         const V segment=shaft.b-shaft.a;
         const float length=segment.len();

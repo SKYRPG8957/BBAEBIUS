@@ -76,6 +76,10 @@ void SyncTrack(){
 }
 void SpectatorSound(){
     SyncTrack();
+    if(!Paused&&!MatchCast){
+        Closing.parting(Duel,[&](){return Track.parting(Duel);});
+        if(Closing.owns(Duel)&&Closing.skipped&&(Closing.farewell||Closing.voiced))Track.voices.stop();
+    }
     Track.audience(Spectators,[&](const Sand::Spectacle::Event& E){
         const Sand::V Offset=E.point-Duel.a.p;
         const float Distance=Offset.len();

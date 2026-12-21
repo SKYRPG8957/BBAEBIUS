@@ -120,7 +120,8 @@ void rightSide(){
         assert(g.b.ankle==(charge==1)&&!g.b.legLost);
     }
     assert(g.b.rightFoot&&g.b.touch(2).foot&&g.b.touch(2).detached);
-    assert(g.b.armorWear(Leg,true)>0&&!g.b.armorWear(Leg,false));
+    // Exposed feet do not wear the unrelated shin plates.
+    assert(!g.b.armorWear(Leg,true)&&!g.b.armorWear(Leg,false));
     assert(!Game::fallPartPresent(g.b,Leg,true,true)&&Game::fallPartPresent(g.b,Leg,false,true));
 }
 

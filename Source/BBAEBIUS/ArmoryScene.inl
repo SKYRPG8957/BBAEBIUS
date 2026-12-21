@@ -76,14 +76,14 @@ inline Arm solve(const Visit& v,float side,float breath,Gesture g){
     const float back=.023f*q+.079f*fade(q,.45f,1);
     a.wrist=a.handle-a.x*(.013f+.019f*fade(q,.51f,1))-a.y*(side*(.04319f+lift))+a.z*(.073196f+back);
     // The merchant leans down and over the counter as the hands extend.
-    const float sx=base+.68f;
+    const float sx=base+.695f;
     const float limit=.819f;
     const float x=.5f*(sx+limit-sqrtf(sq(sx-limit)+.0016f));
-    a.shoulder={x+.006f*side,side*.239f,1.303f+.0065f*side+.007f*breath};
+    a.shoulder={x+.006f*side,side*.238f,1.337f+.0065f*side+.007f*breath};
     const V line=a.wrist-a.shoulder;
     const float length=line.len();
     const V aim=line.unit();
-    const V pole={.065f,side,.36f+.123f*side+.225f*g.load+.055f*sinf(2.2f*v.age-side)};
+    const V pole={.42f,side,-.45f+.112f*side+.174f*g.load+.050f*sinf(2.2f*v.age-side)};
     const V outside=(pole-aim*dot(pole,aim)).unit();
     const float along=(sq(Upper)-sq(Fore)+sq(length))/(2*length);
     a.elbow=a.shoulder+aim*along+outside*sqrtf(fmaxf(0,sq(Upper)-sq(along)));
@@ -210,13 +210,14 @@ inline void bracer(Mesh& m,float side){
 inline float shutter(const Visit& v){
     return serving(v)?fade(.28f-trayX(v.reach,v.push),.041f,.148f):0.f;
 }
-inline void shadeCloth(Mesh& m,bool shutterPanel){
+#include "SmithWardrobe.inl"
+inline void shadeCloth(Mesh& m){
     m.size=0;
     auto at=[=](float u,float t){
         const float a=Tau*u;
         const float fold=.55f*cosf(19*a+.4f*t)+.24f*sinf(7*a+.9f*t)+.21f*sinf(33*a-2*t);
-        const float x=shutterPanel?-.064f+.019f*fold:.48f*sq(2*u-1)+.041f*fold;
-        const float hem=shutterPanel?.012f*cosf(3*a+.47f):.019f*fold;
+        const float x=-.064f+.019f*fold;
+        const float hem=.012f*cosf(3*a+.47f);
         return V{x,2.32f*(u-.5f),.994f+hem+(.605f-hem)*t};
     };
     constexpr int N=114;
@@ -224,10 +225,9 @@ inline void shadeCloth(Mesh& m,bool shutterPanel){
         const float u=float(i)/N,v=float(i+1)/N;
         for(int j=0;j<12;j++){
             const float t=j/12.f,h=(j+1)/12.f;
-            const unsigned tone=shutterPanel?(j==1?0xb2876e:0x976765):0x110c0e;
+            const unsigned tone=j==1?0xb2876e:0x976765;
             m.quad(at(u,t),at(u,h),at(v,h),at(v,t),shade(tone,.95f+.053f*cosf(12.7f*i+.3f*j)));
         }
-        if(!shutterPanel)continue;
         for(float t:{.066f,.14f,.162f}){
             const auto a=at(u,t)-ForwardAxis*.002f,b=at(v,t)-ForwardAxis*.002f;
             m.rod(a,b,.00165f,.00165f,0xfad28b,5,Up);
@@ -273,11 +273,10 @@ struct FArmorerSleeve {
         for(int I=0;I<=Rows;++I)for(int J=0;J<=Sides;++J){
             const int A=At(I,J),B=A+1,C=A+Sides+1,D=C+1;
             const float T=float(I)/Rows,Theta=Sand::Tau*(J%Sides)/Sides;
-            // Occlusion under the counter canopy. End the dye gradient
-            // behind the turn of the elbow, before it meets the hanging.
-            const float Opening=1.f-Sand::Shop::Merchant::fade(T,.04f,.44f);
+            // The light falls off sharply past the wrist inside the recessed hatch.
+            const float Opening=1.f-Sand::Shop::Merchant::fade(T,.015f,.405f);
             const float Stain=.041f*sinf(7*Theta+T*15)+.043f*cosf(3*Theta+Side*9*T)+.018f*sinf(16*Theta-T*43);
-            const float Wash=(.02f+.95f*Opening)*(.89f+Stain);
+            const float Wash=(.012f+.97f*Opening)*(.89f+Stain);
             Pigment[A]=FLinearColor(Wash,Wash*(1.f-Stain*.37f),Wash*(.93f-Stain),1).ToFColor(false);
             UV[A]=FVector2D(float(J)/Sides*.40f,float(I)/Rows*.81f);
             if(I<Rows&&J<Sides)Faces.Append({A,C,B,B,C,D});
@@ -298,7 +297,7 @@ struct FArmorerSleeve {
         const V Before=A.elbow-X*.087f,After=A.elbow+Upper*.087f;
         auto Path=[&](float T){
             if(T<.31f)return mix(Start,Before,T/.31f);
-            if(T>.61f)return mix(After,A.shoulder+Upper*.014f,(T-.61f)/.39f);
+            if(T>.61f)return mix(After,A.shoulder+Upper*.062f,(T-.61f)/.39f);
             const float U=(T-.31f)/.30f;
             return mix(mix(Before,A.elbow,U),mix(A.elbow,After,U),U);
         };
@@ -389,19 +388,18 @@ struct FArmoryScene {
 #if defined(WITH_ENGINE) && WITH_ENGINE
     USkeletalMeshComponent* Hands=nullptr;
     UAnimationAsset* Take=nullptr;
-    UProceduralMeshComponent *Shade=nullptr,*Shutter=nullptr;
+    UProceduralMeshComponent *Apron=nullptr,*Shutter=nullptr;
     FArmorerSleeve Sleeves[2];
     float LastAge=-1;
     Sand::Shop::Merchant::Gesture History[2]{};
     int32 Bones[2][3]{};
     void FitMerchant(USceneComponent* Root,Sand::Mesh& M){
         using namespace Sand::Shop::Merchant;
-        shadeCloth(M,true);Shutter=ForumPiece(Root,M);
-        shadeCloth(M,false);Shade=ForumPiece(Root,M);
+        shadeCloth(M);Shutter=ForumPiece(Root,M);
+        tunic(M);Apron=ForumPiece(Root,M);
+        if(auto* Umber=ArenaFinish(TEXT("M_ArenaVertex")))Apron->SetMaterial(0,Umber);
+        counterHood(M);ForumPiece(Root,M);
         if(auto* Weave=ArenaFinish(TEXT("M_ClothShade"))){
-            auto* Dye=UMaterialInstanceDynamic::Create(Weave,Shade);
-            Dye->SetVectorParameterValue(TEXT("Variation"),FLinearColor(.017f,.009f,.012f));
-            Shade->SetMaterial(0,Dye);
             auto* Damask=UMaterialInstanceDynamic::Create(Weave,Shutter);
             Damask->SetVectorParameterValue(TEXT("Variation"),FLinearColor(.86f,.59f,.49f));
             Shutter->SetMaterial(0,Damask);
@@ -449,7 +447,7 @@ struct FArmoryScene {
     void Serve(const Sand::Shop::Visit& V,bool Visible){
         using namespace Sand::Shop::Merchant;
         Shutter->SetRelativeLocation(FVector(0,0,60.f*shutter(V)));
-        Hands->SetVisibility(Visible,false);Shade->SetVisibility(Visible,false);
+        Hands->SetVisibility(Visible,false);Apron->SetVisibility(Visible,false);
         for(auto& Sleeve:Sleeves)Sleeve.Show(Visible);
         if(!Visible){LastAge=-1;return;}
         if(LastAge==V.age)return;
@@ -476,7 +474,9 @@ struct FArmoryScene {
         // forward lean. The six solved link positions stay in room space.
         const FTransform Space(Facing,Target+FVector(14,0,0)-Facing.RotateVector(Mid));
         Hands->SetRelativeTransform(Space);
-        Shade->SetRelativeLocation(FVector(Target.X-21.,0,0));
+        // Only the forearms reach past the serving slot. The lower
+        // garment stays behind the inner lip as the smith leans.
+        Apron->SetRelativeLocation(Target+FVector(12.5*V.push,0,0));
         // Work from freshly evaluated motion. Preserve forearm roll from
         // the take, rotate into each solved chain and seat the palm last.
         for(int K=0;K<2;++K){
@@ -520,7 +520,7 @@ struct FArmoryScene {
         if(Room)Room->Destroy();
         Room=nullptr;Tray=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
-        Shade=Shutter=nullptr;Hands=nullptr;Take=nullptr;
+        Apron=Shutter=nullptr;Hands=nullptr;Take=nullptr;
         for(auto& Item:Preparation)Item=nullptr;
         for(auto& Sleeve:Sleeves)Sleeve=FArmorerSleeve{};
 #endif
@@ -585,7 +585,7 @@ struct FArmoryScene {
         for(int I=0;I<2;++I)
             Lamp[I]=Light(WorldPoint(Sand::Shop::Light[I]),FLinearColor(1.f,.52f,.23f),430,510,18,true);
         // Diffuse skylight leaking in from the arena door. The aperture
-        // behind the counter stays dark, with only hands and sleeves lit.
+        // at the counter stays warmer than the daylight by the door.
         DoorLight=Light(FVector(-300,162,208),FLinearColor(.58f,.76f,1.f),215,390,75,false);
         CounterLight=Light(FVector(-99,-24,185),FLinearColor(1.f,.83f,.61f),213,232,23,true);
         Clerestory=Light(FVector(-416,132,276),FLinearColor(.87f,.91f,1.f),155,325,48,false);
@@ -650,13 +650,13 @@ struct FArmoryScene {
         Post.VignetteIntensity=FMath::Lerp(.37f,.63f,V.prone());
         Post.ColorSaturation=FVector4(1,1,1,.92f);
         const float Detail=V.detail();
-        Post.DepthOfFieldFocalDistance=FMath::Lerp(FMath::Lerp(255.f,FMath::Lerp(140.f,241.f,V.registerView()),V.focus()),75.f,Detail);
+        Post.DepthOfFieldFocalDistance=FMath::Lerp(FMath::Lerp(255.f,FMath::Lerp(140.f,219.f,V.registerView()),V.focus()),75.f,Detail);
         Post.DepthOfFieldFstop=FMath::Lerp(FMath::Lerp(6.f,3.2f,V.focus()),5.6f,Detail);
         const float Lens=FMath::Lerp(FMath::Lerp(81.f,69.f,V.focus()),46.f,Detail);
         Camera->SetFieldOfView(2.f*FMath::RadiansToDegrees(FMath::Atan(
             FMath::Tan(FMath::DegreesToRadians(Lens*.5f))*FMath::Clamp(Aspect/1.77778f,1.f,1.48f))));
         View->GateOffset=FVector2D::ZeroVector;
-        const float Slide=.893f*V.registerView()*(1-Detail)*FMath::Clamp(Aspect/1.77778f,1.f,1.48f);
+        const float Slide=.598f*V.registerView()*(1-Detail)*FMath::Clamp(Aspect/1.77778f,1.f,1.48f);
         View->SetActorLocationAndRotation(Origin()+WorldPoint(V.eye())-FVector(0,100*Slide,0),WorldPoint(V.direction()).Rotation());
     }
 };

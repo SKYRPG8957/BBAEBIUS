@@ -12,7 +12,7 @@ namespace Sand {
 struct RunSave {
     using Bytes=std::vector<std::uint8_t>;
     using Visit=Shop::Visit;
-    static constexpr unsigned Version=3,MaxBytes=256*1024;
+    static constexpr unsigned Version=4,MaxBytes=256*1024;
     struct Info {
         std::uint64_t sequence=0;
         Series series=Series::Story;
@@ -127,7 +127,7 @@ struct RunSave {
         if(g.phase==Fight)return g.b.hp>0;
         if(!BoutSupplies::valid(v.supply)||(v.supplies&&(!v.catalog||
            (v.stage!=Visit::Approach&&v.stage!=Visit::Inspect&&v.stage!=Visit::Withdraw)))||
-           (v.sold&&v.stage==Visit::Inspect&&!v.supplies))return false;
+           (v.sold&&v.stage==Visit::Inspect&&!v.catalog))return false;
         if(g.purse.paidBout!=g.boutId||v.bout!=g.boutId||v.sold!=(g.purse.boughtBout==v.bout)||
            v.departed||v.stage==Visit::Depart||v.position.x< -3.93f||v.position.x> -1.34f||
            v.position.y< -1.54f||v.position.y>2.12f||v.position.z!=0||v.elapsed<0||
@@ -150,9 +150,41 @@ struct RunSave {
            p.wheelAt,p.plantUntil,p.counter,g.packed.mask,g.a.supplies.mask);
         if(g.phase==Reward)io(v.supplies,v.supply);
     }
+    // The encounter extension follows every v3 byte. Saves made before
+    // first contact or a committed swing remain readable by v3 clients.
+    static bool hasGround(const Game& g){
+        if(g.ground.count||g.a.swing||g.a.touchSerial||g.b.touchSerial)return true;
+        for(const auto& s:g.ground.runoff)if(s.area>0)return true;
+        return false;
+    }
+    template<class IO> static void floorState(IO& io,Game& g){
+        auto& b=g.ground;
+        io(b.count,b.entries,b.slips,b.die.seed);
+        for(auto& s:b.stains)io(s.center,s.axis,s.area,s.water,s.age,s.grain);
+        for(auto& s:b.feet)io(s.seen,s.seep,s.tail,s.inside,s.rest,s.skid,s.along);
+        for(auto& s:b.runoff)io(s.center,s.axis,s.area,s.delay);
+        io(g.footTurn.sight,g.footTurn.pull,g.footTurn.arc,g.footTurn.stroke);
+    }
+    static bool safeGround(const Game& g){
+        const auto& b=g.ground;
+        if(b.slips>b.entries||g.footTurn.arc<0||g.footTurn.arc>1.241f||
+           std::abs(g.footTurn.pull)>.461f||g.footTurn.sight.len()>1.01f)return false;
+        auto validPoint=[&](V p,V axis,float area){
+            return p.len()<500&&axis.len()<1.02f&&area>=0&&area<=sq(BloodGround::MaxRadius)&&
+                (!area||(axis.z==0&&(p.z==0||(p.z==DeckZ&&g.card.bridge()))));
+        };
+        for(const auto& s:b.stains)if(!validPoint(s.center,s.axis,s.area)||s.water<0||s.water>1||
+            s.age<0||s.age>600||(s.area>0&&!b.count))return false;
+        for(const auto& s:b.feet)if(s.seep<0||s.seep>1||s.tail<0||s.tail>3.26f||
+            s.inside<0||s.inside>.25f||s.rest<0||s.rest>7.51f||s.skid<0||s.skid>.22f||
+            s.along.len()>4.21f)return false;
+        for(const auto& s:b.runoff)if(!validPoint(s.center,s.axis,s.area)||s.delay<0||s.delay>1)return false;
+        return true;
+    }
     static Bytes encode(Game& g,Visit& v,std::uint64_t serial){
-        if(!serial||!valid(g,v))return {};
-        Bytes out{'B','B','R','S',Version};
+        if(!serial||!valid(g,v)||!safeGround(g))return {};
+        const std::uint8_t version=hasGround(g)?Version:3;
+        Bytes out{'B','B','R','S',version};
         out.reserve(65536);
         Archive<false> writer{&out};
         writer(serial,g);
@@ -162,6 +194,7 @@ struct RunSave {
         auto& p=g.practice;
         writer(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
         extras(writer,g,v);
+        if(version>=4)floorState(writer,g);
         if(!writer.ok||out.size()+4>MaxBytes)return {};
         auto hash=digest(out.data(),out.size());
         writer(hash);
@@ -185,8 +218,18 @@ struct RunSave {
             reader(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
         }
         if(data[4]>=3)extras(reader,g,v);
+        g.ground.reset(g.boutId);
+        if(data[4]>=4)floorState(reader,g);
+        else{
+            // Do not spill an old wound again when loading an older journal.
+            g.ground.feet[0].seen=g.a.touchSerial;
+            for(int i=0;i<9;++i)if(const auto* f=g.bySlot(i))g.ground.feet[1+i].seen=f->touchSerial;
+        }
+        if(!safeGround(g))return false;
         g.restoreStoryRules();
         if(!reader.ok||reader.left||!serial||!valid(g,v))return false;
+        g.a.fittings.helmetTier=g.purse.tier(Armorer::Helmet);
+        g.a.fittings.shieldTier=g.purse.tier(Armorer::Shield);
         // New input edges and world references belong to the receiving session.
         g.posts=game.posts;g.horsePairContact=game.horsePairContact;g.mountedContact=game.mountedContact;
         g.a.held=0;g.a.charging=g.a.chamber=0;g.a.block=false;g.a.parry=0;

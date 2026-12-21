@@ -2,7 +2,7 @@
 // simulation, so loading cannot replay either a reward or the previous hit.
 FRunJournal Journal;
 unsigned SavedBout=0;
-int SavedProgress=-1;
+int64 SavedProgress=-1;
 bool LocalSession()const{
     return !Verify&&!InputTest&&!Reel&&!TeamTest&&!NoonCheck&&!TrialReview&&
         !Meter.Run&&Probe.Frame<0&&!Practice.Reviewing&&!Dailies.Active()&&!Lounge.Active()&&!MatchCast;
@@ -17,30 +17,32 @@ void ShowRecords(){
     CanContinue=Journal.Has(0)||Journal.Has(1);
     SaveLabel=CanContinue?Journal.Label(Journal.Latest()):FString();
 }
-int ProgressMark()const{
+int64 ProgressMark()const{
     if(Duel.phase==Sand::Fight)return 0;
-    return 1+int(Visit.sold)+2*int(Visit.rested)+4*int(Duel.trials.answered)+8*int(Duel.packed.mask);
+    int64 Inventory=Duel.purse.gold*8LL+Duel.purse.weapon+1;
+    for(int Id:Sand::Shop::Visit::slots)Inventory=4*Inventory+Duel.purse.model(Id);
+    return 1+int(Visit.sold)+2*int(Visit.rested)+4*int(Duel.trials.answered)+8*int(Duel.packed.mask)+128*Inventory;
 }
 void SaveProgress(bool Manual){
     if(!Recordable()){
-        if(Manual)Journal.Notify(TEXT("장면이 끝난 뒤 저장할 수 있습니다"));
+        if(Manual)Journal.Notify(BBA_TEXT("장면이 끝난 뒤 저장할 수 있습니다","Save after the scene ends"));
         return;
     }
     if(!Manual){
         if(Paused||(SavedBout==Duel.boutId&&SavedProgress==ProgressMark()))return;
-        // Supplies settle in the catalogue. Equipment is only recorded
-        // once the merchant has released the tray.
-        if(InArmory()&&Visit.stage!=Sand::Shop::Visit::Explore&&
-           !(Visit.shopping()&&Visit.supplies&&Visit.cue==Sand::Shop::Visit::Coins))return;
+        // Snapshot every accepted debit, including a materials-only failure.
+        // The catalogue resumes after handover without replaying the charge.
+        if(InArmory()&&Visit.stage!=Sand::Shop::Visit::Explore&&!Visit.shopping()&&
+           Visit.stage!=Sand::Shop::Visit::Handover)return;
         if(Duel.phase==Sand::Fight&&Duel.roundTime<.1f)return;
-        SavedBout=Duel.boutId;SavedProgress=ProgressMark();
     }
     if(!Journal.Write(Manual?FRunJournal::Manual:FRunJournal::Auto,Duel,Visit)){
-        Journal.Notify(Manual?TEXT("저장 실패  ·  이전 기록이 유지됩니다"):TEXT("자동 저장 실패  ·  이전 기록이 유지됩니다"));
+        Journal.Notify(Manual?BBA_TEXT("저장 실패  ·  이전 기록이 유지됩니다","Save failed  ·  Previous save kept"):BBA_TEXT("자동 저장 실패  ·  이전 기록이 유지됩니다","Autosave failed  ·  Previous save kept"));
         return;
     }
+    SavedBout=Duel.boutId;SavedProgress=ProgressMark();
     ShowRecords();
-    if(Manual)Journal.Notify(TEXT("게임을 저장했습니다"));
+    if(Manual)Journal.Notify(BBA_TEXT("게임을 저장했습니다","Game saved"));
 }
 void RestoreRun(int Slot,int Keys){
     if(!Title||!LocalSession()||!Journal.Load(Slot,Duel,Visit)){

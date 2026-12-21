@@ -80,7 +80,7 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         if(!Painted)Rect(720-DX*.5f,405-DY*.5f,DX,DY,RGB(0xeed7a9));
         Paint(Small?Art::Brief:Art::Charter,720-DX*.5f,405-DY*.5f,DX,DY);
     };
-    const TCHAR* WeatherText=G.climate.forced<0?TEXT("자동"):G.climate.sky==2?TEXT("눈"):G.climate.sky==1?TEXT("소나기"):TEXT("맑음");
+    const TCHAR* WeatherText=G.climate.forced<0?BBA_TEXT("자동","Auto"):G.climate.sky==2?BBA_TEXT("눈","Snow"):G.climate.sky==1?BBA_TEXT("소나기","Showers"):BBA_TEXT("맑음","Clear");
     if(R.Title&&!R.Help&&!R.Confirm&&!R.Paused){
         // A gradual shadow keeps the running portrait in frame on every aspect ratio.
         if(R.PortraitFade<1.f)
@@ -118,18 +118,18 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         }
         Paint(Art::Pin,329,95,22,22);
         Lit(TEXT("BBAEBIUS"),Mid,210,60,GoldLeaf,484);
-        Lit(TEXT("배 비 우 스 의    콜 로 세 움"),Mid,278,18,Ivory,380);
+        Lit(BBA_TEXT("배 비 우 스 의    콜 로 세 움","THE COLOSSEUM"),Mid,278,18,Ivory,380);
         Rule(334,241,R.StartMenu.choosing?82.f:0.f);
         using Start=Folio::StartBook;
         const auto& Book=R.StartMenu;
-        const TCHAR* Names[]={TEXT("게임 시작"),TEXT("이어하기"),TEXT("스토리"),TEXT("멀티플레이"),TEXT("훈련장"),
-            TEXT("무한 도전"),TEXT("고전 결투"),TEXT("돌아가기"),TEXT("수동 저장"),TEXT("자동 저장"),TEXT("쉬움"),TEXT("중간"),TEXT("어려움")};
+        const TCHAR* Names[]={BBA_TEXT("게임 시작","Play"),BBA_TEXT("이어하기","Continue"),BBA_TEXT("스토리","Story"),BBA_TEXT("멀티플레이","Multiplayer"),BBA_TEXT("훈련장","Training"),
+            BBA_TEXT("무한 도전","Endless"),BBA_TEXT("고전 결투","Classic duel"),BBA_TEXT("돌아가기","Back"),BBA_TEXT("수동 저장","Manual save"),BBA_TEXT("자동 저장","Autosave"),BBA_TEXT("쉬움","Easy"),BBA_TEXT("중간","Normal"),BBA_TEXT("어려움","Hard")};
         if(Book.choosing){
-            Lit(TEXT("스토리 난이도"),Mid,334,17,GoldLeaf,370);
+            Lit(BBA_TEXT("스토리 난이도","Story difficulty"),Mid,334,17,GoldLeaf,370);
             const auto Pick=Book.over==Start::Nothing?Book.row(Book.selected):Book.over;
-            const TCHAR* Hint=Pick==Start::Easy?TEXT("상대가 천천히 공격하고 빈틈을 오래 보입니다."):
-                Pick==Start::Hard?TEXT("옆으로 파고들어 박자를 바꾸며 연달아 칩니다."):
-                Pick==Start::Normal?TEXT("상대가 거리를 재며 반격할 때를 노립니다."):TEXT("");
+            const TCHAR* Hint=Pick==Start::Easy?BBA_TEXT("상대가 천천히 공격하고 빈틈을 오래 보입니다.","Foes attack slowly and leave longer openings."):
+                Pick==Start::Hard?BBA_TEXT("옆으로 파고들어 박자를 바꾸며 연달아 칩니다.","Foes flank you, vary their timing and chain strikes."):
+                Pick==Start::Normal?BBA_TEXT("상대가 거리를 재며 반격할 때를 노립니다.","Foes judge the distance and wait to counter."):TEXT("");
             Lit(Hint,Mid,588,16,Smoke,465);
         }
         for(int I=0;I<Book.count(R.CanContinue);++I){
@@ -147,9 +147,9 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Lit(Names[Entry],A.x,A.y-1,Minor?17:Hot?25:22,Hot?Gold:Smoke,Minor?122:192);
         }
         if(!Book.loading&&!Book.open&&!Book.choosing&&R.CanContinue)Lit(R.SaveLabel,Mid,563,15,Smoke,430);
-        Lit(TEXT("환경 설정"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
-        if(G.veteran&&!Book.choosing)Lit(TEXT("상급"),Mid,331,14,GoldLeaf);
-        Lit(TEXT("종료"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);
+        Lit(BBA_TEXT("환경 설정","Settings"),R.TitleSettings.x,R.TitleSettings.y,16,R.OverSettings?Gold:Smoke);
+        if(G.veteran&&!Book.choosing)Lit(BBA_TEXT("상급","High"),Mid,331,14,GoldLeaf);
+        Lit(BBA_TEXT("종료","Quit"),Folio::Exit.x,Folio::Exit.y,16,R.Hover==Link::Exit?Gold:Smoke);
 #if ARENA_DLSS
         if(R.Clock<3.f)Lit(TEXT("NVIDIA RTX™    ·    NVIDIA DLSS Super Resolution"),1382,760,12,
             Smoke.CopyWithNewOpacity(FMath::Clamp((3.f-R.Clock)*1.5f,0.f,1.f)),500,1);
@@ -208,21 +208,21 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Lit(Label,X+51,Y,Font,Focus?Gold:Dim,Width-56,-1);
         };
         if(Page==View::Root){
-            const FString Context=R.Arrival.active()?(R.Arrival.court()?TEXT("서 막    ·    왕과의 계약"):TEXT("서 막    ·    콜로세움")):
-                R.InArmory()?TEXT("대 장 간"):
-                G.series==Sand::Series::Story?FString::Printf(TEXT("스 토 리    ·    %d – %d    ·    %s"),G.card.stage,G.card.bout,R.Journal.Difficulty(G.difficulty)):
-                FString::Printf(TEXT("%s    ·    %d전"),G.series==Sand::Series::Infinite?TEXT("무 한"):TEXT("고 전"),G.level);
-            Head(Context,TEXT("일시 정지"),115,155,354);
-            Choice(Task::Resume,TEXT("계속하기"),115,332,350);
-            Choice(Task::Options,TEXT("환경 설정"),115,402,350);
-            Choice(Task::Guide,TEXT("조작법"),115,472,350);
-            if(R.Recordable())Choice(Task::SaveRun,TEXT("진행 저장      F9"),115,542,350,19);
+            const FString Context=R.Arrival.active()?(R.Arrival.court()?BBA_TEXT("서 막    ·    왕과의 계약","Prologue    ·    The King's Contract"):BBA_TEXT("서 막    ·    콜로세움","Prologue    ·    The Colosseum")):
+                R.InArmory()?BBA_TEXT("대 장 간","The forge"):
+                G.series==Sand::Series::Story?BBA_FORMAT("스 토 리    ·    %d – %d    ·    %s","Story    ·    %d – %d    ·    %s",G.card.stage,G.card.bout,R.Journal.Difficulty(G.difficulty)):
+                BBA_FORMAT("%s    ·    %d전","%s    ·    Bout %d",G.series==Sand::Series::Infinite?BBA_TEXT("무 한","Endless"):BBA_TEXT("고 전","Classic"),G.level);
+            Head(Context,BBA_TEXT("일시 정지","Paused"),115,155,354);
+            Choice(Task::Resume,BBA_TEXT("계속하기","Resume"),115,332,350);
+            Choice(Task::Options,BBA_TEXT("환경 설정","Settings"),115,402,350);
+            Choice(Task::Guide,BBA_TEXT("조작법","Controls"),115,472,350);
+            if(R.Recordable())Choice(Task::SaveRun,BBA_TEXT("진행 저장      F9","Save game      F9"),115,542,350,19);
             Rule(115,591,304,.29f);
-            Choice(Task::Leave,TEXT("첫 화면으로"),115,632,350,18);
-            Lit(TEXT("Esc    계속하기"),116,722,13,Dim,290,-1);
+            Choice(Task::Leave,BBA_TEXT("첫 화면으로","Main menu"),115,632,350,18);
+            Lit(BBA_TEXT("Esc    계속하기","Esc    Resume"),116,722,13,Dim,290,-1);
         }else if(Page==View::Options){
-            Head(R.Title?TEXT("콜 로 세 움"):TEXT("일 시 정 지"),TEXT("환경 설정"),110,68,548);
-            const TCHAR* Names[]={TEXT("그래픽"),TEXT("조작"),TEXT("소리")};
+            Head(R.Title?BBA_TEXT("콜 로 세 움","COLOSSEUM"):BBA_TEXT("일 시 정 지","PAUSED"),BBA_TEXT("환경 설정","Settings"),110,68,548);
+            const TCHAR* Names[]={BBA_TEXT("그래픽","Graphics"),BBA_TEXT("조작","Controls"),BBA_TEXT("소리","Audio")};
             for(int I=0;I<3;++I){
                 Panel.Tabs[I]={177.f+I*181.f,214.f,129.f,45.f};
                 const auto& A=Panel.Tabs[I];
@@ -269,85 +269,85 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
                 if(Typing)Rect(570,Y+15,82,1,Panel.Edit.invalid?RGB(0xf48465):Gold);
             };
             auto Toggle=[&](Task Id,const TCHAR* Label,bool On,float Y){
-                Option(Id,Label,On?TEXT("켬"):TEXT("끔"),Y);
+                Option(Id,Label,On?BBA_TEXT("켬","On"):BBA_TEXT("끔","Off"),Y);
             };
             FString Hint;
             if(Panel.Tab==0){
                 const int Cap=R.Graphics.LimitFPS();
-                const TCHAR* Methods[]={TEXT("TSR"),TEXT("DLAA"),TEXT("DLSS 품질"),TEXT("DLSS 균형"),TEXT("TSR 원본")};
+                const TCHAR* Methods[]={TEXT("TSR"),TEXT("DLAA"),BBA_TEXT("DLSS 품질","DLSS Quality"),BBA_TEXT("DLSS 균형","DLSS Balanced"),BBA_TEXT("TSR 원본","Native TSR")};
                 const bool Low=R.Graphics.IsLite();
                 const FString Method=Low?FString::Printf(TEXT("%s%d × %d"),
-                    R.Graphics.AutoScale()?TEXT("자동  "):TEXT(""),
+                    R.Graphics.AutoScale()?BBA_TEXT("자동  ","Auto  "):TEXT(""),
                     FMath::RoundToInt(R.Graphics.Size.X*R.Video.Percent*.01f),
                     FMath::RoundToInt(R.Graphics.Size.Y*R.Video.Percent*.01f)):FString(Methods[R.Graphics.Requested]);
-                Option(Task::Quality,TEXT("그래픽 품질"),FArenaGraphics::Name(R.Graphics.Preset),282);
-                Option(Task::Scale,Low?TEXT("내부 해상도"):TEXT("업스케일링"),Method,336);
-                Option(Task::Cap,TEXT("프레임 제한"),Cap?FString::Printf(TEXT("%d FPS"),Cap):FString(TEXT("제한 없음")),390);
-                Toggle(Task::Sync,TEXT("수직 동기화"),R.Graphics.VSync,444);
-                Toggle(Task::Metrics,TEXT("성능 정보"),R.ShowDebug,498);
-                Option(Task::Sky,TEXT("날씨"),WeatherText,552);
-                if(Low&&Panel.Focus==Task::Scale)Hint=TEXT("자동은 전투 중 프레임이 낮아지면 해상도를 조절합니다.");
-                else if(Low)Hint=FString::Printf(TEXT("출력 %d × %d     ·     FXAA     ·     F5로 해상도 변경"),R.Graphics.Size.X,R.Graphics.Size.Y);
+                Option(Task::Quality,BBA_TEXT("그래픽 품질","Graphics quality"),FArenaGraphics::Name(R.Graphics.Preset),282);
+                Option(Task::Scale,Low?BBA_TEXT("내부 해상도","Render scale"):BBA_TEXT("업스케일링","Upscaling"),Method,336);
+                Option(Task::Cap,BBA_TEXT("프레임 제한","Frame limit"),Cap?FString::Printf(TEXT("%d FPS"),Cap):FString(BBA_TEXT("제한 없음","Unlimited")),390);
+                Toggle(Task::Sync,BBA_TEXT("수직 동기화","VSync"),R.Graphics.VSync,444);
+                Toggle(Task::Metrics,BBA_TEXT("성능 정보","Performance stats"),R.ShowDebug,498);
+                Option(Task::Sky,BBA_TEXT("날씨","Weather"),WeatherText,552);
+                if(Low&&Panel.Focus==Task::Scale)Hint=BBA_TEXT("자동은 전투 중 프레임이 낮아지면 해상도를 조절합니다.","Auto lowers render scale when the frame rate drops in combat.");
+                else if(Low)Hint=BBA_FORMAT("출력 %d × %d     ·     FXAA     ·     F5로 해상도 변경","Output %d × %d     ·     FXAA     ·     F5   Resolution",R.Graphics.Size.X,R.Graphics.Size.Y);
                 else Hint=FString::Printf(TEXT("%d × %d     ·     %s   %.1f%%"),R.Graphics.Size.X,R.Graphics.Size.Y,*R.Video.Label,R.Video.Percent);
             }else if(Panel.Tab==1){
-                Slider(Task::AimX,TEXT("수평 감도"),282);
-                Slider(Task::AimY,TEXT("수직 감도"),336);
-                Toggle(Task::Link,TEXT("감도 연동"),R.Tune.linked,390);
-                Slider(Task::Tracking,TEXT("휠 방향 감도"),444);
-                Toggle(Task::FlipX,TEXT("좌우 반전"),R.Tune.flipX,498);
-                Toggle(Task::FlipY,TEXT("상하 반전"),R.Tune.flipY,552);
-                if(Panel.Focus==Task::Tracking)Hint=TEXT("휠 버튼을 누른 채 공격 방향을 바꾸는 감도를 조절합니다.");
-                else if(Panel.Focus==Task::Link)Hint=TEXT("연동을 켜면 수평 감도를 두 축에 적용합니다.");
-                else Hint=TEXT("막대를 끌거나 숫자를 선택해 직접 입력하세요.");
+                Slider(Task::AimX,BBA_TEXT("수평 감도","Horizontal sensitivity"),282);
+                Slider(Task::AimY,BBA_TEXT("수직 감도","Vertical sensitivity"),336);
+                Toggle(Task::Link,BBA_TEXT("감도 연동","Link sensitivity"),R.Tune.linked,390);
+                Slider(Task::Tracking,BBA_TEXT("휠 방향 감도","Strike sensitivity"),444);
+                Toggle(Task::FlipX,BBA_TEXT("좌우 반전","Invert horizontal"),R.Tune.flipX,498);
+                Toggle(Task::FlipY,BBA_TEXT("상하 반전","Invert vertical"),R.Tune.flipY,552);
+                if(Panel.Focus==Task::Tracking)Hint=BBA_TEXT("휠 버튼을 누른 채 공격 방향을 바꾸는 감도를 조절합니다.","Adjust direction control while holding the middle mouse button.");
+                else if(Panel.Focus==Task::Link)Hint=BBA_TEXT("연동을 켜면 수평 감도를 두 축에 적용합니다.","Use horizontal sensitivity for both axes.");
+                else Hint=BBA_TEXT("막대를 끌거나 숫자를 선택해 직접 입력하세요.","Drag the slider or click the value to edit it.");
             }else{
-                Slider(Task::Master,TEXT("전체 음량"),282);
-                Slider(Task::Score,TEXT("음악"),336);
-                Slider(Task::Effects,TEXT("효과음"),390);
-                Slider(Task::Movie,TEXT("서막 영상"),444);
-                Toggle(Task::Audio,TEXT("음소거"),R.Muted,498);
-                Hint=R.Muted?TEXT("음소거를 해제하면 설정한 음량으로 재생됩니다."):
-                    TEXT("나팔과 관중 소리는 효과음에 포함됩니다.");
+                Slider(Task::Master,BBA_TEXT("전체 음량","Master volume"),282);
+                Slider(Task::Score,BBA_TEXT("음악","Music"),336);
+                Slider(Task::Effects,BBA_TEXT("효과음","Effects"),390);
+                Slider(Task::Movie,BBA_TEXT("서막 영상","Prologue"),444);
+                Toggle(Task::Audio,BBA_TEXT("음소거","Mute"),R.Muted,498);
+                Hint=R.Muted?BBA_TEXT("음소거를 해제하면 설정한 음량으로 재생됩니다.","Unmute to restore your volume settings."):
+                    BBA_TEXT("나팔과 관중 소리는 효과음에 포함됩니다.","Effects include the horn and crowd.");
             }
             if(Panel.Edit.active){
-                if(Panel.Edit.invalid)Hint=Sand::CameraTuning::decimal(Panel.Edit.key)?TEXT("0.01부터 10.00까지 입력하세요."):
-                    Panel.Edit.key==Sand::CameraTuning::Value::Tracking?TEXT("1부터 100까지 입력하세요."):TEXT("0부터 100까지 입력하세요.");
-                else Hint=TEXT("Enter   적용             Esc   취소");
+                if(Panel.Edit.invalid)Hint=Sand::CameraTuning::decimal(Panel.Edit.key)?BBA_TEXT("0.01부터 10.00까지 입력하세요.","Enter a value from 0.01 to 10.00."):
+                    Panel.Edit.key==Sand::CameraTuning::Value::Tracking?BBA_TEXT("1부터 100까지 입력하세요.","Enter a value from 1 to 100."):BBA_TEXT("0부터 100까지 입력하세요.","Enter a value from 0 to 100.");
+                else Hint=BBA_TEXT("Enter   적용             Esc   취소","Enter   Apply             Esc   Cancel");
             }
             Rule(110,608,548);
             Lit(Hint,113,639,14,Panel.Edit.invalid?RGB(0xff9e81):Brass,545,-1);
-            Choice(Task::Return,TEXT("Esc    돌아가기"),110,712,254,16);
-            if(Panel.Tab&&!Panel.Edit.active)Choice(Task::Defaults,TEXT("R    기본값 복원"),420,712,238,16);
+            Choice(Task::Return,BBA_TEXT("Esc    돌아가기","Esc    Back"),110,712,254,16);
+            if(Panel.Tab&&!Panel.Edit.active)Choice(Task::Defaults,BBA_TEXT("R    기본값 복원","R    Reset defaults"),420,712,238,16);
         }else if(Page==View::Leaving){
-            Head(R.Title?TEXT("B B A E B I U S"):TEXT("일 시 정 지"),R.Title?TEXT("게임을 종료할까요?"):TEXT("첫 화면으로 돌아갈까요?"),116,203,538);
-            if(!R.Title)Lit(TEXT("마지막 저장 이후의 진행은 사라집니다."),116,362,17,Dim,535,-1);
-            Choice(Task::Return,TEXT("취소"),116,432,350);
-            Choice(Task::Accept,R.Title?TEXT("게임 종료"):TEXT("도전 종료"),116,503,350);
+            Head(R.Title?TEXT("B B A E B I U S"):BBA_TEXT("일 시 정 지","PAUSED"),R.Title?BBA_TEXT("게임을 종료할까요?","Quit the game?"):BBA_TEXT("첫 화면으로 돌아갈까요?","Return to the main menu?"),116,203,538);
+            if(!R.Title)Lit(BBA_TEXT("마지막 저장 이후의 진행은 사라집니다.","Progress since your last save will be lost."),116,362,17,Dim,535,-1);
+            Choice(Task::Return,BBA_TEXT("취소","Cancel"),116,432,350);
+            Choice(Task::Accept,R.Title?BBA_TEXT("게임 종료","Quit game"):BBA_TEXT("도전 종료","End run"),116,503,350);
         }else{
-            Head(TEXT("콜 로 세 움"),TEXT("조작법"),126,87,1170);
+            Head(BBA_TEXT("콜 로 세 움","COLOSSEUM"),BBA_TEXT("조작법","Controls"),126,87,1170);
             auto Row=[&](float X,int I,const TCHAR* Key,const TCHAR* Label){
-                const float Y=252+I*51;
+                const float Y=245+I*48;
                 Lit(Key,X,Y,15,Gold,192,-1);
                 Lit(Label,X+212,Y,16,Milk,305,-1);
             };
             const float A=128,B=753;
-            Row(A,0,TEXT("W A S D"),TEXT("이동"));
-            Row(A,1,TEXT("마우스  /  휠"),TEXT("시점 회전  /  거리 조절"));
-            Row(A,2,TEXT("V  /  Alt"),TEXT("시점 전환  /  둘러보기"));
-            Row(A,3,TEXT("휠 클릭"),TEXT("상대 쪽 바라보기"));
-            Row(A,4,TEXT("Shift  /  Ctrl"),TEXT("회피  /  걷기 · 달리다 Ctrl로 슬라이딩"));
-            Row(A,5,TEXT("C 유지  /  Space"),TEXT("앉기  /  점프"));
-            Row(A,6,TEXT("H  /  G"),TEXT("승하마  /  단체전 상대 전환"));
-            Row(B,0,TEXT("좌클릭  /  J"),G.a.intactPole()?TEXT("찌르기  ·  근접 시 자루치기"):G.purse.mace?TEXT("휘두르기"):TEXT("베기"));
-            Row(B,1,TEXT("우클릭  /  K"),G.a.intactPole()?TEXT("창 휘두르기"):G.purse.mace?TEXT("강타"):TEXT("찌르기"));
-            Row(B,2,TEXT("공격 길게 누르기"),TEXT("힘 모으기  ·  방향 바꾸기"));
-            Row(B,3,TEXT("F"),TEXT("방어  ·  타격 직전 받아치기"));
-            Row(B,4,TEXT("E"),TEXT("방패 밀기  /  상점 상호작용"));
-            Row(B,5,TEXT("X"),TEXT("둔기 쥔 손 바꾸기"));
-            Row(B,6,TEXT("Tab  /  Esc 또는 P"),TEXT("전투 정보  /  일시 정지"));
-            Rule(126,605,1170);
-            Lit(TEXT("1인칭은 마우스로, 3인칭은 휠 버튼을 누른 채 베기 방향을 정합니다."),128,620,16,Milk,1150,-1);
-            Lit(TEXT("휘두른 직후 반대로 끌면 검은 되베고, 둔기는 반대 손에 넘겨 칩니다."),128,647,16,Milk,1150,-1);
-            Choice(Task::Return,TEXT("돌아가기"),126,666,285,17);
+            Row(A,0,TEXT("W A S D"),BBA_TEXT("이동","Move"));
+            Row(A,1,BBA_TEXT("마우스  /  휠","Mouse  /  Wheel"),BBA_TEXT("시점 회전  /  거리 조절","Look  /  Zoom"));
+            Row(A,2,TEXT("V  /  Alt"),BBA_TEXT("시점 전환  /  둘러보기","Switch view  /  Free look"));
+            Row(A,3,BBA_TEXT("휠 클릭","Middle click"),BBA_TEXT("상대 쪽 바라보기","Face opponent"));
+            Row(A,4,TEXT("Shift  /  Ctrl"),BBA_TEXT("회피  /  걷기 · 달리다 Ctrl로 슬라이딩","Dodge  /  Walk or slide"));
+            Row(A,5,BBA_TEXT("C 유지  /  Space","Hold C  /  Space"),BBA_TEXT("앉기  /  점프","Crouch  /  Jump"));
+            Row(A,6,TEXT("H  /  G"),BBA_TEXT("승하마  /  단체전 상대 전환","Ride  /  Switch target"));
+            Row(B,0,BBA_TEXT("좌클릭  /  J","LMB  /  J"),G.a.intactPole()?BBA_TEXT("찌르기  ·  근접 시 자루치기","Thrust  ·  Haft strike up close"):G.purse.mace?BBA_TEXT("휘두르기","Swing"):BBA_TEXT("베기","Slash"));
+            Row(B,1,BBA_TEXT("우클릭  /  K","RMB  /  K"),G.a.intactPole()?BBA_TEXT("창 휘두르기","Spear sweep"):G.purse.mace?BBA_TEXT("강타","Smash"):BBA_TEXT("찌르기","Thrust"));
+            Row(B,2,BBA_TEXT("공격 길게 누르기","Hold attack"),BBA_TEXT("힘 모으기  ·  방향 바꾸기","Charge  ·  Change direction"));
+            Row(B,3,TEXT("F"),BBA_TEXT("방어  ·  타격 직전 받아치기","Guard  ·  Parry on impact"));
+            Row(B,4,TEXT("E"),BBA_TEXT("방패 밀기  /  상점 상호작용","Shield bash  /  Trade"));
+            Row(B,5,TEXT("X"),BBA_TEXT("둔기 쥔 손 바꾸기","Switch mace hand"));
+            Row(B,6,BBA_TEXT("Tab  /  Esc 또는 P","Tab  /  Esc or P"),BBA_TEXT("전투 정보  /  일시 정지","Fight details  /  Pause"));
+            Rule(126,567,1170);
+            Lit(BBA_TEXT("1인칭은 마우스로, 3인칭은 휠 버튼을 누른 채 베기 방향을 정합니다.","Aim with the mouse in first person. In third person, hold the middle button to aim."),128,590,16,Milk,1150,-1);
+            Lit(BBA_TEXT("휘두른 직후 반대로 끌면 검은 되베고, 둔기는 반대 손에 넘겨 칩니다.","Drag back after a swing to reverse your cut or pass a mace to your other hand."),128,618,16,Milk,1150,-1);
+            Choice(Task::Return,BBA_TEXT("돌아가기","Back"),126,666,285,17);
             Lit(TEXT("War Horse  /  vinish.dev  ·  CC BY 4.0  ·  Adapted coat, mane and riding"),1295,705,12,Dim,805,1);
 #if ARENA_DLSS
             Lit(TEXT("NVIDIA RTX™    ·    NVIDIA DLSS Super Resolution"),1295,735,12,Dim,805,1);
@@ -378,11 +378,11 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         };
         const int AlignLeft=-1;
         const bool Story=G.series==Sand::Series::Story;
-        const TCHAR* Mode=Story?TEXT("스토리"):G.series==Sand::Series::Infinite?TEXT("무한 도전"):TEXT("고전");
-        const FString Battle=FString::Printf(TEXT("%s     /     제%d전"),Mode,G.level);
+        const TCHAR* Mode=Story?BBA_TEXT("스토리","Story"):G.series==Sand::Series::Infinite?BBA_TEXT("무한 도전","Endless"):BBA_TEXT("고전","Classic");
+        const FString Battle=BBA_FORMAT("%s     /     제%d전","%s     /     Bout %d",Mode,G.level);
         const float Rise=14.f*(1-Ease(T,0,.56f));
         Lit(Battle,101,125+Rise,17,Bronze,468,AlignLeft);
-        Lit(TEXT("패배"),92,222+Rise,80,Chalk,406,AlignLeft);
+        Lit(BBA_TEXT("패배","Defeat"),92,222+Rise,80,Chalk,406,AlignLeft);
         // A single tapered cut below the title.
         for(int I=0;I<31;++I){
             const float Q=I/31.f;
@@ -391,16 +391,16 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         const auto Ending=G.a.trauma.ending;
         const auto& Strike=R.Loss.last;
         const bool Witnessed=R.Loss.owns(G)&&Strike.swing&&Strike.touch==G.a.touchSerial;
-        const TCHAR* Cause=Ending==Sand::Condition::Immediate?TEXT("치명상"):
-            Ending==Sand::Condition::Delayed?TEXT("출혈"):TEXT("전투 불능");
+        const TCHAR* Cause=Ending==Sand::Condition::Immediate?BBA_TEXT("치명상","Fatal wound"):
+            Ending==Sand::Condition::Delayed?BBA_TEXT("출혈","Blood loss"):BBA_TEXT("전투 불능","Incapacitated");
         FString Last(Cause);
         if(Witnessed){
             const auto& Hit=G.a.touch(Strike.touch);
-            const TCHAR* Where=Sand::DefeatScene::region(Hit);
-            const TCHAR* How=Sand::DefeatScene::blow(Strike.move);
+            const TCHAR* Where=Sand::Language::authored(Sand::DefeatScene::region(Hit));
+            const TCHAR* How=Sand::Language::authored(Sand::DefeatScene::blow(Strike.move));
             Last=FString::Printf(TEXT("%s %s   ·   %s"),Where,How,Cause);
         }
-        const FString Opponent=G.card.teams()?FString(TEXT("단체전")):
+        const FString Opponent=G.card.teams()?FString(BBA_TEXT("단체전","Team battle")):
             FString(Sand::BossEntrance::school(G.b.school));
         Lit(Opponent,99,353,24,Chalk,456,AlignLeft);
         Lit(Last,101,397,18,Dim,476,AlignLeft);
@@ -410,10 +410,10 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Lit(Value,X,516,24,Chalk,Limit,AlignLeft);
         };
         const int Seconds=int(G.elapsed);
-        Stat(101,TEXT("연승"),FString::Printf(TEXT("%llu"),G.totalWins()),100);
-        Stat(217,TEXT("전투 시간"),FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60),122);
-        Stat(369,TEXT("명중"),FString::FromInt(G.hits),86);
-        Stat(481,TEXT("받아치기"),FString::FromInt(G.parries),102);
+        Stat(101,BBA_TEXT("연승","Win streak"),FString::Printf(TEXT("%llu"),G.totalWins()),100);
+        Stat(217,BBA_TEXT("전투 시간","Time"),FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60),122);
+        Stat(369,BBA_TEXT("명중","Hits"),FString::FromInt(G.hits),86);
+        Stat(481,BBA_TEXT("받아치기","Riposte"),FString::FromInt(G.parries),102);
         auto Command=[&](Folio::Area Hit,Link Action,const TCHAR* Key,const TCHAR* Label){
             const float Left=Hit.x-Hit.w*.5f;
             const bool Hot=R.Hover==Action,Main=Action==Link::Again;
@@ -427,9 +427,9 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
             Lit(Key,Left+28,Hit.y-1,18,Hot?Ivory:Bronze);
             Lit(Label,Left+59,Hit.y-1,18,Hot?C::White:Chalk,Hit.w-71,AlignLeft);
         };
-        Command(Folio::NewGame,Link::Again,TEXT("R"),TEXT("처음부터 다시"));
-        Command(Folio::DefeatHome,Link::Home,TEXT("T"),TEXT("시작 화면"));
-        Lit(TEXT("다시 시작하면 금화와 장비가 초기화됩니다."),101,694,15,Dim,518,AlignLeft);
+        Command(Folio::NewGame,Link::Again,TEXT("R"),BBA_TEXT("처음부터 다시","New run"));
+        Command(Folio::DefeatHome,Link::Home,TEXT("T"),BBA_TEXT("시작 화면","Main menu"));
+        Lit(BBA_TEXT("다시 시작하면 금화와 장비가 초기화됩니다.","Starting over resets your gold and gear."),101,694,15,Dim,518,AlignLeft);
         const float Veil=1-Ease(T,0,.38f);
         if(Veil>0)HUD.DrawRect(C(0,0,0,Veil),0,0,W,H);
         return;
@@ -440,25 +440,25 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         Paint(Art::Eagle,667,142,106,113);
         Paint(Art::Twig,454,191,180,49);
         Paint(Art::Twig,986,191,-180,49);
-        Inscribe(TEXT("콜로세움의 챔피언"),720,293,32,Rubric,702);
-        const FString Cause=Ending==Sand::Condition::Immediate?TEXT("치명타"):Ending==Sand::Condition::Delayed?
-            TEXT("출혈로 쓰러짐"):TEXT("전투 불능");
+        Inscribe(BBA_TEXT("콜로세움의 챔피언","Champion of the Colosseum"),720,293,32,Rubric,702);
+        const FString Cause=Ending==Sand::Condition::Immediate?BBA_TEXT("치명타","Killing blow"):Ending==Sand::Condition::Delayed?
+            BBA_TEXT("출혈로 쓰러짐","Bled out"):BBA_TEXT("전투 불능","Incapacitated");
         Inscribe(Cause,720,338,17,Brown,650);
         Paint(Art::Divider,401,359,638,33);
         const auto Stat=[&](float X,const TCHAR* Label,const FString& Value){
             Inscribe(Label,X,415,15,Brown,158);
             Inscribe(Value,X,452,19,Ink,164);
         };
-        Stat(449,TEXT("연승"),FString::Printf(TEXT("%llu"),G.totalWins()));
-        Stat(629,TEXT("전투 시간"),FString::Printf(TEXT("%02d분 %02d초"),int(G.elapsed)/60,int(G.elapsed)%60));
-        Stat(811,TEXT("명중"),FString::FromInt(G.hits));
-        Stat(991,TEXT("받아치기"),FString::FromInt(G.parries));
+        Stat(449,BBA_TEXT("연승","Win streak"),FString::Printf(TEXT("%llu"),G.totalWins()));
+        Stat(629,BBA_TEXT("전투 시간","Time"),BBA_FORMAT("%02d분 %02d초","%02d min %02d s",int(G.elapsed)/60,int(G.elapsed)%60));
+        Stat(811,BBA_TEXT("명중","Hits"),FString::FromInt(G.hits));
+        Stat(991,BBA_TEXT("받아치기","Riposte"),FString::FromInt(G.parries));
         for(float X : {539.f,720.f,901.f})Paint(Art::Pin,X-8,424,16,16);
-        Inscribe(FString::Printf(TEXT("우승 상금  +%d 금화    ·    무한 도전으로 잔액과 장비를 이어갑니다"),G.purse.earned),
+        Inscribe(BBA_FORMAT("우승 상금  +%d 금화    ·    무한 도전으로 잔액과 장비를 이어갑니다","Prize  +%d gold    ·    Keep your gold and gear in Endless",G.purse.earned),
                  720,508,16,Rubric,720);
-        Button(Folio::Endless,Link::Resume,TEXT("Enter    상점과 무한 도전"));
-        Button(Folio::Restart,Link::Again,TEXT("R    새 도전"));
-        Inscribe(TEXT("새 도전을 시작하면 금화와 장비가 초기화됩니다"),720,633,14,Brown,677);
+        Button(Folio::Endless,Link::Resume,BBA_TEXT("Enter    상점과 무한 도전","Enter    Shop and enter Endless"));
+        Button(Folio::Restart,Link::Again,BBA_TEXT("R    새 도전","R    New run"));
+        Inscribe(BBA_TEXT("새 도전을 시작하면 금화와 장비가 초기화됩니다","A new run resets your gold and gear"),720,633,14,Brown,677);
     }
 }
 } // namespace Illumination

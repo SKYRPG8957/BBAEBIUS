@@ -38,6 +38,9 @@ static void purchase(int id,int form,int w,int h){
     assert(v.sold&&g.purse.has(id,form)&&g.purse.gold==(price>100?0:100-price));
     const int remaining=g.purse.gold;
     for(int i=0;i<180;++i)v.advance(g,1.f/60,Shove);
+    assert(v.shopping()&&g.purse.gold==remaining);
+    click(point(Market::Back));
+    for(int i=0;i<56;++i)v.advance(g,1.f/60,0);
     assert(v.stage==Visit::Explore&&g.purse.gold==remaining);
     assert(v.stored(id));
     v.advance(g,.03f,0);v.position={-2.63f,1.97f,0};

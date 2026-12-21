@@ -135,7 +135,7 @@ void order(int hz,int id){
     v.stage=Visit::Inspect;v.blend=v.reach=1;v.display=v.wanted=id;
     bool leading=false,braced=false,released=false,closed=false,withdrawn=false;
     for(int n=0;n<3*hz;++n){
-        v.advance(g,dt,n%5==0?Shove:0);
+        v.advance(g,dt,n==int(hz*1.88f)?Back:n%5==0?Shove:0);
         if(v.stage==Visit::Handover){
             const Pose r=Merchant::pose(v,-1,-1),l=Merchant::pose(v,1,1);
             if(v.elapsed<.4f&&r.load>l.load+.1f)leading=true;

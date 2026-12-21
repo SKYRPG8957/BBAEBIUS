@@ -14,41 +14,7 @@ bool seesThreat(float range)const{
     const V to=(b.p-a.p).unit();
     return dot(b.face,to)<-.42f&&dot(a.face,to)>.5f;
 }
-// One appraisal per visible draw. A player can bait this step by cancelling,
-// delaying release, or changing the line. Never slide out of a committed cut.
-bool readDraw(float range){
-    auto& p=practice;
-    if(!a.charging||a.swing){p.raised=false;return false;}
-    if(p.raised||a.charging<.22f||a.chamber<.65f||
-       !seesThreat(range)||b.breath<22||!sureFooted())return false;
-    p.raised=true;
-    const float choice=p.random.roll(),skill=ringSkill();
-    if(choice>skill*(hardStory()?.94f:.78f))return false;
-    if(p.links){
-        // Break a rehearsed follow-up only if pressure warrants it.
-        if(!hardStory()||(!p.repeats&&b.guard>34)||choice>.52f)return false;
-        p.breakSequence(roundTime);
-    }
-    const bool point=a.cut==BladeLine::Point||a.cut==BladeLine::High;
-    if(point||a.cut==BladeLine::Free)p.side=p.random.roll()<.5f?1.f:-1.f;
-    else p.side=a.cut==BladeLine::FromRight?1.f:-1.f;
-    // After observing a real swing, a fighter under pressure may commit
-    // early. Holding the weapon instead of releasing can bait this step.
-    const bool pressured=p.repeats>0&&roundTime-p.lastStrike<2.4f;
-    if(pressured&&(point||range>=1.95f+a.weaponBonus())&&range<a.reach()+.22f&&
-       choice<skill*(p.repeats>=2?.64f:.42f)&&
-       slipLine(point))return true;
-    if(nerve.pushing())nerve.settle(.52f);
-    p.nextStep=roundTime+.64f;
-    p.retreat=roundTime+(point?.32f:.47f);
-    p.reenter=p.retreat+.32f;
-    const bool shield=b.canBlock()&&b.guard>24;
-    b.block=shield&&choice>.34f;
-    if(b.block)b.guardZone=a.cut==BladeLine::High?Head:
-        a.lowStrike()||a.cut==BladeLine::LowLeft||a.cut==BladeLine::LowRight?Leg:Chest;
-    think=fmaxf(think,.39f+.11f*p.random.roll());
-    return true;
-}
+#include "RivalTell.inl"
 // A lateral pass clears a point, a diagonal retreat clears a wide sweep.
 // Both consume the same stamina and run through the player's evade animation.
 // Probe the whole step (including the braking margin) on both sides.
@@ -65,35 +31,43 @@ bool slipLine(bool straight){
     if(step.len()<.9f)return false;
     study.feint=false;b.charging=0;b.parry=0;b.block=false;
     b.dashDir=step;b.dodge=.265f;b.breath-=14;
-    p.nextEvade=roundTime+1.18f+.52f*p.random.roll();
+    p.nextEvade=roundTime+1.18f+.52f*p.random.roll()-.43f*command();
     p.nextStep=roundTime+.69f;p.retreat=0;p.reenter=roundTime+.94f;
     p.predict=-1;think=.21f;
     return true;
 }
 bool evadeOrCatch(float range,bool learned){
     auto& p=practice;
+    const int height=presentation(a);
+    const bool low=height==Leg;
     const bool point=a.move==Thrust||a.cut==BladeLine::High||a.move==Smash;
     const bool shield=b.canBlock()&&b.guard>17;
     const float skill=ringSkill(),left=a.swing-.38f;
     // Long mace wind-ups must not exhaust the dodge window before contact.
     if(left>.161f){
         p.readAt=roundTime+left-.142f;
-        if(shield){b.block=true;b.guardZone=a.cut==BladeLine::High?Head:Chest;}
+        if(shield){b.block=true;b.guardZone=height;}
+        else if(low){p.retreat=roundTime+left+.07f;p.reenter=p.retreat+.32f;}
         think=fmaxf(think,left);
         return true;
     }
     p.replied=true;
     const float agility=b.school==School::Thraex?.14f:b.school==School::Secutor?-.12f:0;
     const bool edge=range>a.strikeReach(b)-.43f;
-    const float prefer=.33f+agility+(point?.14f:edge?.23f:0)+(learned?.19f:0);
+    const float prefer=.27f+agility+(point?.14f:edge?.23f:0)+(learned?.19f:0)+
+        (low&&b.guard>40?-.18f:0)+(a.force>.72f&&b.guard<40?.25f:0);
     const float choice=p.random.roll();
-    if((!shield||choice<prefer)&&slipLine(point))return true;
-    if(!shield)return false;
+    if((!shield||choice<prefer)&&slipLine(point&&!low))return true;
+    if(!shield){
+        if(!sureFooted()||!safeStep(b.face*(-1),.75f))return false;
+        p.retreat=roundTime+left+.17f;p.reenter=p.retreat+.42f;
+        think=fmaxf(think,left+.08f);
+        return true;
+    }
     if(nerve.pushing())nerve.settle(.34f);
     b.block=true;
-    b.guardZone=a.lowStrike()||a.cut==BladeLine::LowLeft||a.cut==BladeLine::LowRight?Leg:
-        a.cut==BladeLine::High?Head:a.move==Thrust?a.pointZone():learned?p.lastZone:Chest;
-    const float catchRate=skill*(learned?.89f:.58f);
+    b.guardZone=height;
+    const float catchRate=fminf(.985f,skill*(learned?.89f:.58f)+.25f*command());
     if(!b.cool&&left<=.145f&&p.random.roll()<catchRate){
         b.parry=.145f;b.cool=.33f;
     }
@@ -113,7 +87,7 @@ void markOpening(const Fighter& source,float depth,bool timely){
        (nerve.move==DuelNerve::Move::GiveGround||nerve.move==DuelNerve::Move::Turn))
         nerve.settle(.86f);
     p.counter=source.swingSerial;
-    p.counterAt=roundTime+(timely?.084f:.117f)+.065f*p.random.roll();
+    p.counterAt=roundTime+(timely?.084f:.117f)+.065f*p.random.roll()*(1-.75f*command());
     p.retreat=0;p.reenter=roundTime+.73f;
     p.nextStep=p.reenter;
     think=fminf(think,p.counterAt-roundTime);
@@ -138,6 +112,7 @@ bool counterStep(float range){
     p.counter=0;study.feint=false;b.charging=0;
     b.target=action==Bash?Chest:a.block&&a.guardZone!=Leg&&!a.legLost?Leg:
         a.stun||a.broken?Head:action==Thrust?Chest:Arm;
+    b.target=exploitOpening(action,b.target,p.roll);
     if(b.target==Arm&&a.rightArmLost&&a.severed)b.target=Chest;
     b.start(action,storyCharge(.53f),true);
     b.aimRivalPoint();
@@ -146,7 +121,9 @@ bool counterStep(float range){
         p.side>0?BladeLine::FromRight:BladeLine::FromLeft;
     b.wind=.244f+(1.f-ringSkill())*.122f+.067f*p.random.roll()+
         .16f*b.trauma.grip+.08f*b.trauma.dizzy+.17f*b.exhaustion();
-    b.swing=b.wind+.38f;b.cool=b.swing+.214f+.12f*p.random.roll();
+    b.wind=fmaxf(.17f,b.wind-.079f*endlessSchool());
+    if(b.overhandMace(action,b.cut))b.wind=fmaxf(b.wind,Fighter::MaceLift+Fighter::MaceFall);
+    b.swing=b.wind+.38f;b.cool=b.swing+.214f+.12f*p.random.roll()-.094f*endlessSchool();
     think=b.wind+.14f;p.answerUntil=0;
     return true;
 }

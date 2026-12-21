@@ -30,7 +30,8 @@ int main(){
         // Buy with the real counter. Recover the sword after a later purchase.
         v.position={-1.7f,0,0};tick(Shove);wait();tick(Shove);
         assert(v.sold&&p.gold==15);wait();wait();wait();
-        assert(v.stored(Armorer::Sword)&&v.canRest());
+        assert(v.stored(Armorer::Sword)&&v.canRest()&&v.shopping());
+        tick(Back);wait();
         tick(Aim);wait();tick(Shove);assert(v.rackId==Armorer::Sword&&p.gold==15);
         tick(Aim);wait();assert(v.atCounter()&&!v.rack);
         for(int id:{Armorer::Pass,Armorer::Mace,Armorer::Cuirass,Armorer::Shield,Armorer::Spear}){

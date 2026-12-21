@@ -49,28 +49,28 @@ struct FPrivateLobby {
     const TCHAR* Why(Problem E)const{
         switch(E){
         case Problem::Ok:return TEXT("");
-        case Problem::Busy:return TEXT("경기가 진행 중입니다.");
-        case Problem::Denied:return TEXT("방장만 바꿀 수 있습니다.");
-        case Problem::TeamFull:return TEXT("팀 인원 제한을 확인하세요.");
-        case Problem::Banned:return TEXT("이 방에서 금지된 무기입니다.");
-        case Problem::LastWeapon:return TEXT("무기 하나는 허용해야 합니다.");
-        case Problem::EmptyTeam:return TEXT("두 팀에 한 명씩 있어야 합니다.");
-        case Problem::NotReady:return TEXT("참가자 모두 준비를 마쳐야 합니다.");
-        default:return TEXT("현재 선택할 수 없습니다.");
+        case Problem::Busy:return BBA_TEXT("경기가 진행 중입니다.","Match in progress.");
+        case Problem::Denied:return BBA_TEXT("방장만 바꿀 수 있습니다.","Only the host can change this.");
+        case Problem::TeamFull:return BBA_TEXT("팀 인원 제한을 확인하세요.","Check the team size limit.");
+        case Problem::Banned:return BBA_TEXT("이 방에서 금지된 무기입니다.","This weapon is banned.");
+        case Problem::LastWeapon:return BBA_TEXT("무기 하나는 허용해야 합니다.","Allow at least one weapon.");
+        case Problem::EmptyTeam:return BBA_TEXT("두 팀에 한 명씩 있어야 합니다.","Each side needs at least one player.");
+        case Problem::NotReady:return BBA_TEXT("참가자 모두 준비를 마쳐야 합니다.","All players must be ready.");
+        default:return BBA_TEXT("현재 선택할 수 없습니다.","Unavailable right now.");
         }
     }
     static const TCHAR* Explain(Fault F){
         switch(F){
-        case Fault::Timeout:return TEXT("응답이 없습니다. 주소와 방화벽을 확인하세요.");
-        case Fault::WrongCode:return TEXT("입장 번호가 일치하지 않습니다.");
-        case Fault::Full:return TEXT("빈자리가 없습니다.");
-        case Fault::Busy:return TEXT("경기가 끝나고 다시 참가하세요.");
-        case Fault::Kicked:return TEXT("방장이 내보냈습니다.");
-        case Fault::Bind:return TEXT("방을 열 수 없습니다. 이미 켜 둔 방이 있는지 확인하세요.");
-        case Fault::Connect:return TEXT("주소와 방장의 접속 상태를 확인하세요.");
-        case Fault::Overload:return TEXT("접속 요청이 많습니다. 잠시 뒤에 시도하세요.");
-        case Fault::Version:case Fault::Malformed:return TEXT("서로 같은 버전의 게임인지 확인하세요.");
-        default:return TEXT("방장과의 연결이 종료됐습니다.");
+        case Fault::Timeout:return BBA_TEXT("응답이 없습니다. 주소와 방화벽을 확인하세요.","No response. Check the address and firewall.");
+        case Fault::WrongCode:return BBA_TEXT("입장 번호가 일치하지 않습니다.","Incorrect room code.");
+        case Fault::Full:return BBA_TEXT("빈자리가 없습니다.","Room full.");
+        case Fault::Busy:return BBA_TEXT("경기가 끝나고 다시 참가하세요.","Rejoin after the match.");
+        case Fault::Kicked:return BBA_TEXT("방장이 내보냈습니다.","Removed by the host.");
+        case Fault::Bind:return BBA_TEXT("방을 열 수 없습니다. 이미 켜 둔 방이 있는지 확인하세요.","Cannot host. Check for another open room.");
+        case Fault::Connect:return BBA_TEXT("주소와 방장의 접속 상태를 확인하세요.","Check the host's address and connection.");
+        case Fault::Overload:return BBA_TEXT("접속 요청이 많습니다. 잠시 뒤에 시도하세요.","Too many requests. Try again shortly.");
+        case Fault::Version:case Fault::Malformed:return BBA_TEXT("서로 같은 버전의 게임인지 확인하세요.","All players need the same game version.");
+        default:return BBA_TEXT("방장과의 연결이 종료됐습니다.","Disconnected from the host.");
         }
     }
     void ScreenTo(Page Next){
@@ -113,7 +113,7 @@ struct FPrivateLobby {
         }
         Sand::Custom::Wire::Invite Parsed;
         if(S.Len()>30||!Sand::Custom::Wire::Invite::parse(TCHAR_TO_UTF8(*S),Parsed,false)){
-            Toast(TEXT("방장이 복사한 초대장이나 IPv4 주소를 붙여 넣으세요."));return;
+            Toast(BBA_TEXT("방장이 복사한 초대장이나 IPv4 주소를 붙여 넣으세요.","Paste the host's invite or IPv4 address."));return;
         }
         Address=FPrivateLink::Address(Parsed.ip,Parsed.port);
         Pin=Parsed.pin?FString::Printf(TEXT("%06u"),Parsed.pin):FString();
@@ -123,7 +123,7 @@ struct FPrivateLobby {
         Sand::Custom::Wire::Invite Parsed;
         FString Whole=Address+TEXT("#")+Pin;
         if(!Sand::Custom::Wire::Invite::parse(TCHAR_TO_UTF8(*Whole),Parsed)){
-            Toast(TEXT("IPv4 주소와 여섯 자리 입장 번호를 확인하세요."));return;
+            Toast(BBA_TEXT("IPv4 주소와 여섯 자리 입장 번호를 확인하세요.","Check the IPv4 address and six-digit code."));return;
         }
         EndDirect();Internet=false;
         Link=MakeUnique<FPrivateLink>();UseName();
@@ -139,7 +139,7 @@ struct FPrivateLobby {
             if(Task==ConfirmYes){
                 if(Seat==0)Back();
                 else if(Screen==Page::Joined&&Link&&(!Link->Match.sameGuest(Seat,SelectedGeneration)||
-                        Link->Command(Command::Kick,Seat)!=Problem::Ok))Toast(TEXT("참가자가 바뀌어 내보내기를 취소했습니다."));
+                        Link->Command(Command::Kick,Seat)!=Problem::Ok))Toast(BBA_TEXT("참가자가 바뀌어 내보내기를 취소했습니다.","Removal cancelled. The player changed."));
             }
             return;
         }
@@ -159,7 +159,7 @@ struct FPrivateLobby {
             case MakeRoom:if(Internet)HostDirect();else Listen();return;
             case FindRooms:
                 PageIndex=0;UseName();Internet=false;
-                if(!Link->Search())Toast(TEXT("방 검색을 시작할 수 없습니다. 직접 참가를 이용하세요."));
+                if(!Link->Search())Toast(BBA_TEXT("방 검색을 시작할 수 없습니다. 직접 참가를 이용하세요.","Search unavailable. Join directly."));
                 return;
             case PinField:case AddressField:UseName();EditCode=Task==PinField;SelectAll=true;return;
             case Paste:UseName();if(Internet)ClipboardKey();else PasteInvite();return;
@@ -193,7 +193,7 @@ struct FPrivateLobby {
         case Skin:Link->Command(Command::Variant,Value);return;
         case Copy:if(M.hosting&&!InviteText().IsEmpty()){
             FPlatformApplicationMisc::ClipboardCopy(*InviteText());
-            Toast(TEXT("초대장을 복사했습니다. 함께할 사람에게 전달하세요."));
+            Toast(BBA_TEXT("초대장을 복사했습니다. 함께할 사람에게 전달하세요.","Invite copied. Share it with your friends."));
         }return;
         case Cycle:if(M.hosting&&Link->Addresses.Num()>1)Network=(Network+1)%Link->Addresses.Num();return;
         case TeamChoice:Link->Command(Command::Team,Value);return;
@@ -354,7 +354,7 @@ struct FPrivateLobby {
         if(Screen==Page::Connecting&&M.joined())ScreenTo(Page::Joined);
         if(M.room.stage!=Phase::Lobby)Selecting=false;
         if(Modal>0&&(!M.sameGuest(Modal,SelectedGeneration)||M.room.stage!=Phase::Lobby)){
-            Modal=-1;Toast(TEXT("참가자나 경기 상태가 바뀌어 내보내기를 취소했습니다."));
+            Modal=-1;Toast(BBA_TEXT("참가자나 경기 상태가 바뀌어 내보내기를 취소했습니다.","Removal cancelled. The player or match changed."));
         }
         if(M.noticeSerial!=LastNotice){LastNotice=M.noticeSerial;Toast(Why(M.notice));}
     }

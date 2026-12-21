@@ -8,17 +8,16 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
 [assembly: AssemblyTitle("BBAEBIUS")]
 [assembly: AssemblyProduct("BBAEBIUS Launcher")]
-[assembly: AssemblyVersion("1.3.0.0")]
-[assembly: AssemblyFileVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
 namespace Bbaebius {
     internal sealed class Launcher : Window {
-        internal const int Build = 4;
+        internal const int Build = 5;
         static readonly string[] Modes = {"Default","Quality","Fast","Laptop","Lite"};
         static readonly string[] Flags = {"","-fullscreen -ArenaMax -NoSplash",
             "-ArenaFast -windowed -ForceRes -ResX=1920 -ResY=1080 -NoSplash",
@@ -55,7 +54,7 @@ namespace Bbaebius {
                     bool locked;
                     try { locked=instance.WaitOne(7000); }
                     catch(AbandonedMutexException) { locked=true; }
-                    if (!locked) { MessageBox.Show("이미 런처가 열려 있습니다.","BBAEBIUS"); return 0; }
+                    if (!locked) { MessageBox.Show(Words.Text("이미 런처가 열려 있습니다.","Launcher is already open."),"BBAEBIUS"); return 0; }
                     try {
                         var app=new Application();
                         var window=new Launcher();
@@ -65,7 +64,7 @@ namespace Bbaebius {
                 }
                 return NextBuild;
             } catch(Exception e) {
-                MessageBox.Show(e is UpdateError ? e.Message : "런처를 시작할 수 없습니다. Windows의 설치 폴더와 .NET Framework 4.8을 확인하세요.","BBAEBIUS");
+                MessageBox.Show(e is UpdateError ? e.Message : Words.Text("런처를 시작할 수 없습니다. Windows의 설치 폴더와 .NET Framework 4.8을 확인하세요.","Can't open launcher. Check the install folder and .NET Framework 4.8."),"BBAEBIUS");
                 return 1;
             }
         }
@@ -85,7 +84,7 @@ namespace Bbaebius {
             Run(Refresh);
         }
         internal Launcher() {
-            Title="BBAEBIUS  ·  배비우스의 콜로세움";
+            Title=Words.Text("BBAEBIUS  ·  배비우스의 콜로세움","BBAEBIUS  ·  The Colosseum");
             WindowStyle=WindowStyle.None;
             ResizeMode=ResizeMode.NoResize;
             WindowStartupLocation=WindowStartupLocation.CenterScreen;
@@ -94,7 +93,7 @@ namespace Bbaebius {
                 SystemParameters.WorkArea.Height*.95*16/9));
             Height=Width*9/16;
             var asm=Assembly.GetExecutingAssembly();
-            using(var x=asm.GetManifestResourceStream("Window")) View=(Grid)XamlReader.Load(x);
+            using(var x=asm.GetManifestResourceStream("Window")) View=(Grid)Words.Layout(x);
             var image=new BitmapImage();
             using(var data=asm.GetManifestResourceStream("Gate")){
                 image.BeginInit(); image.CacheOption=BitmapCacheOption.OnLoad;
@@ -150,7 +149,7 @@ namespace Bbaebius {
                 if(names.Length==1 && String.Equals(Path.GetExtension(names[0]),".zip",StringComparison.OrdinalIgnoreCase))
                     Run(delegate(CancellationToken t){Install(t,names[0],false);});
             };
-            Display("업데이트 확인 중","확인 중",null,null,null);
+            Display(Words.Text("업데이트 확인 중","Checking for updates"),Words.Text("확인 중","Checking"),null,null,null);
         }
 
         void Panel(bool open) {
@@ -159,8 +158,8 @@ namespace Bbaebius {
             main.IsDefault=!open;
             if(!open)return;
             Item<TextBlock>("Location").Text=library.Root;
-            Item<TextBlock>("Info").Text="런처 1.3    ·    "+(active==null?"설치 전":active.Index.Label)
-                +"\n게임 시작 전에 자동으로 업데이트합니다.";
+            Item<TextBlock>("Info").Text=Words.Text("런처 1.4    ·    ","Launcher 1.4    ·    ")+(active==null?Words.Text("설치 전","Not installed"):active.Index.Label)
+                +Words.Text("\n게임 시작 전에 자동으로 업데이트합니다.","\nUpdates are installed before play.");
             for(int i=0;i<Modes.Length;i++)
                 Btn(Modes[i]).Background=i==mode?new SolidColorBrush(Color.FromRgb(119,33,23)):Brushes.Transparent;
             Btn("Repair").IsEnabled=active!=null && latest!=null && !latest.Legacy;
@@ -170,7 +169,7 @@ namespace Bbaebius {
         }
         void Browse() {
             using(var picker=new System.Windows.Forms.FolderBrowserDialog()) {
-                picker.Description="선택한 위치에 BBAEBIUS 게임 폴더를 만듭니다.";
+                picker.Description=Words.Text("선택한 위치에 BBAEBIUS 게임 폴더를 만듭니다.","A BBAEBIUS folder will be created here.");
                 if(picker.ShowDialog()!=System.Windows.Forms.DialogResult.OK)return;
                 var chosen=new Library(Path.Combine(picker.SelectedPath,"BBAEBIUS","Game"));
                 Files.Folder(chosen.Root); Files.Save("location",chosen.Root);
@@ -208,15 +207,15 @@ namespace Bbaebius {
         void Busy(string title) {
             Panel(false); Btn("Settings").IsEnabled=false;
             speed.Reset();
-            Display(title,"일시 정지",delegate{
-                if(job!=null){job.Cancel();label.Text="중지 중";main.IsEnabled=false;}
+            Display(title,Words.Text("일시 정지","Pause"),delegate{
+                if(job!=null){job.Cancel();label.Text=Words.Text("중지 중","Pausing");main.IsEnabled=false;}
             },null,null);
         }
         async void Run(Action<CancellationToken> fn) {
             if(job!=null || closing)return;
             var task=new CancellationTokenSource();
             job=task;
-            Busy("버전 확인 중");
+            Busy(Words.Text("버전 확인 중","Checking version"));
             Exception error=null;
             try { await Task.Run(delegate{fn(task.Token);}); }
             catch(Exception ex){ error=ex; }
@@ -225,7 +224,7 @@ namespace Bbaebius {
             task.Dispose();
             if(closing || NextBuild>0){Close();return;}
             if(cancelled || error!=null)current=false;
-            if(cancelled){resume=true;Retry("다운로드를 일시 정지했습니다.");}
+            if(cancelled){resume=true;Retry(Words.Text("다운로드를 일시 정지했습니다.","Download paused."));}
             else if(error!=null)Fail(error);
             else Ready();
         }
@@ -238,7 +237,7 @@ namespace Bbaebius {
                     if(!p.MainModule.FileName.StartsWith(root,StringComparison.OrdinalIgnoreCase))continue;
                 } catch(InvalidOperationException) { continue; }
                   catch(System.ComponentModel.Win32Exception) { /* Conservatively assume the game is running. */ }
-                throw new UpdateError("게임을 종료한 뒤 다시 시도하세요.");
+                throw new UpdateError(Words.Text("게임을 종료한 뒤 다시 시도하세요.","Close the game and try again."));
             }
         }
         void Refresh(CancellationToken stop) {
@@ -246,10 +245,10 @@ namespace Bbaebius {
             var incoming=PublicGitHub.Latest(stop);
             latest=Files.Accept(incoming,latest);
             if(latest.AppBuild>Build){Upgrade(stop);return;}
-            Check.Require(!latest.Legacy && latest.AppBuild>=3,"새 버전 정보를 다시 확인하세요.");
+            Check.Require(!latest.Legacy && latest.AppBuild>=3,Words.Text("새 버전 정보를 다시 확인하세요.","Check for updates again."));
             if(active==null || active.Index.ZipHash!=latest.ZipHash || !active.Matches(false,stop))
                 UpdateGame(stop);
-            Check.Require(active!=null && active.Index.ZipHash==latest.ZipHash,"게임을 업데이트하지 못했습니다.");
+            Check.Require(active!=null && active.Index.ZipHash==latest.ZipHash,Words.Text("게임을 업데이트하지 못했습니다.","Could not update the game."));
             current=true;
             if(launchAfterUpdate){
                 launchAfterUpdate=false;
@@ -264,7 +263,7 @@ namespace Bbaebius {
                 var home = AppDomain.CurrentDomain.BaseDirectory;
                 foreach (string file in Directory.EnumerateFiles(home,"BBAEBIUS-*-Win64.zip")) {
                     if (new FileInfo(file).Length != latest.ZipSize) continue;
-                    Progress("본편 설치 파일 확인 중",0,0,false);
+                    Progress(Words.Text("본편 설치 파일 확인 중","Checking game files"),0,0,false);
                     if (Check.FileMatches(file,latest.ZipSize,latest.ZipHash,stop)) { bundled=file; break; }
                 }
             }
@@ -277,15 +276,15 @@ namespace Bbaebius {
                 var src=new PublicGitHub(PublicGitHub.Api+latest.AppAsset,latest.AppSize);
                 string part=exe+".part";
                 Installer.Receive(src,part,0,latest.AppSize,delegate(long done){
-                    Progress("런처 업데이트 중",done,latest.AppSize,true);
+                    Progress(Words.Text("런처 업데이트 중","Updating launcher"),done,latest.AppSize,true);
                 },stop);
                 if(!Check.FileMatches(part,latest.AppSize,latest.AppHash,stop)) {
-                    File.Delete(part); throw new UpdateError("런처 파일이 손상되었습니다. 다시 시도하세요.");
+                    File.Delete(part); throw new UpdateError(Words.Text("런처 파일이 손상되었습니다. 다시 시도하세요.","Damaged launcher file. Try again."));
                 }
                 if(File.Exists(exe))File.Replace(part,exe,null);else File.Move(part,exe);
             }
             Check.Require(!String.Equals(Assembly.GetExecutingAssembly().Location,exe,StringComparison.OrdinalIgnoreCase),
-                "런처 버전을 확인할 수 없습니다.");
+                Words.Text("런처 버전을 확인할 수 없습니다.","Unknown launcher version."));
             // Hold the verified file open against replacement until the OS
             // has created the child. No key material on the command line.
             using(var verified=File.OpenRead(exe)) {
@@ -295,15 +294,15 @@ namespace Bbaebius {
                     WorkingDirectory=dir, UseShellExecute=false
                 };
                 using(var child=Process.Start(start))
-                    Check.Require(child!=null,"업데이트된 런처를 시작하지 못했습니다.");
+                    Check.Require(child!=null,Words.Text("업데이트된 런처를 시작하지 못했습니다.","Could not start the updated launcher."));
             }
             NextBuild=1;
         }
         void Install(CancellationToken stop,string zip,bool repair) {
             Idle();
             var feed=latest ?? (active==null ? null : active.Index);
-            Check.Require(feed!=null,"온라인에서 배포 정보를 한 번 확인하세요.");
-            Check.Require(!feed.Legacy && feed.AppBuild==Build,"업데이트를 먼저 확인하세요.");
+            Check.Require(feed!=null,Words.Text("온라인에서 배포 정보를 한 번 확인하세요.","Connect to check for updates once."));
+            Check.Require(!feed.Legacy && feed.AppBuild==Build,Words.Text("업데이트를 먼저 확인하세요.","Check for updates first."));
             ISource from = new PackSource(feed);
             var installer=new Installer(library,feed,from,Progress,stop);
             active=installer.Run(active,zip,repair);
@@ -319,11 +318,11 @@ namespace Bbaebius {
             return Process.Start(start);
         }
         void StartGame(Installation launch,CancellationToken stop) {
-            Progress("실행 파일 확인 중",0,0,false);
+            Progress(Words.Text("실행 파일 확인 중","Checking game"),0,0,false);
             Idle();
-            Check.Require(launch.Matches(false,stop),"게임 파일이 손상되었습니다. 설정에서 복구하세요.");
+            Check.Require(launch.Matches(false,stop),Words.Text("게임 파일이 손상되었습니다. 설정에서 복구하세요.","Damaged game files. Repair in settings."));
             stop.ThrowIfCancellationRequested();
-            using(var game=OpenGame(launch,mode)) { Check.Require(game!=null,"게임 시작에 실패했습니다."); }
+            using(var game=OpenGame(launch,mode)) { Check.Require(game!=null,Words.Text("게임 시작에 실패했습니다.","Could not start game.")); }
             Dispatcher.Invoke(new Action(delegate{WindowState=WindowState.Minimized;}));
         }
         // An older installation may only start on an explicit offline or rollback action.
@@ -340,35 +339,35 @@ namespace Bbaebius {
         }
         void Ready(){
             resume=false;
-            Display(current?"최신 버전입니다.":"시작할 때 최신 버전을 확인합니다.",
-                "게임 시작",PlayLatest,"업데이트 확인",delegate{Run(Refresh);});
+            Display(current?Words.Text("최신 버전입니다.","Up to date."):Words.Text("시작할 때 최신 버전을 확인합니다.","Checks for updates on startup."),
+                Words.Text("게임 시작","Play"),PlayLatest,Words.Text("업데이트 확인","Check for updates"),delegate{Run(Refresh);});
         }
         void Retry(string message) {
-            Display(message,resume?"이어받기":launchAfterUpdate?"업데이트 후 실행":"다시 시도",
-                delegate{Run(Refresh);},active!=null?"v"+active.Index.Label+" 오프라인 실행":null,
+            Display(message,resume?Words.Text("이어받기","Resume"):launchAfterUpdate?Words.Text("업데이트 후 실행","Update & play"):Words.Text("다시 시도","Retry"),
+                delegate{Run(Refresh);},active!=null?"v"+active.Index.Label+Words.Text(" 오프라인 실행"," Play offline"):null,
                 delegate{Play(active);});
         }
         void Fail(Exception ex) {
             Panel(false);
             if(ex is UpdateError)Retry(ex.Message);
-            else if(ex is UnauthorizedAccessException)Retry("이 폴더에 설치할 수 없습니다. 설치 위치를 확인하세요.");
-            else if(ex is WebException || ex is EndOfStreamException)Retry("GitHub에 연결하지 못했습니다. 연결을 확인하세요.");
-            else if(ex is IOException)Retry("디스크 여유 공간과 파일 사용 여부를 확인하세요.");
-            else Retry("업데이트를 마치지 못했습니다. 다시 확인하세요.");
+            else if(ex is UnauthorizedAccessException)Retry(Words.Text("이 폴더에 설치할 수 없습니다. 설치 위치를 확인하세요.","Check the installation folder."));
+            else if(ex is WebException || ex is EndOfStreamException)Retry(Words.Text("GitHub에 연결하지 못했습니다. 연결을 확인하세요.","Cannot reach GitHub. Check your connection."));
+            else if(ex is IOException)Retry(Words.Text("디스크 여유 공간과 파일 사용 여부를 확인하세요.","Check disk space and files in use."));
+            else Retry(Words.Text("업데이트를 마치지 못했습니다. 다시 확인하세요.","Update incomplete. Try again."));
         }
 #if CHECKS
         internal void Sample(int state) {
             if(state==3){
                 mode=SelectMode("Lite",false);Panel(true);
                 Item<TextBlock>("Location").Text=@"%LOCALAPPDATA%\BBAEBIUS\Game";
-                Item<TextBlock>("Info").Text="런처 1.3    ·    1.1.9\n게임 시작 전에 자동으로 업데이트합니다.";
+                Item<TextBlock>("Info").Text=Words.Text("런처 1.4    ·    1.2.2\n게임 시작 전에 자동으로 업데이트합니다.","Launcher 1.4    ·    1.2.2\nUpdates are installed before play.");
                 return;
             }
-            version.Text="v1.1.9";
+            version.Text="v1.2.2";
             if(state==0){current=true;Ready();}
             else if(state==1)Fail(new WebException());
-            else {Busy("게임 다운로드 중");rate.Text="22.8 MB/s    64%";}
-            version.Text="v1.1.9"; line.Width=state==2?224:state==0?350:0;
+            else {Busy(Words.Text("게임 다운로드 중","Downloading game"));rate.Text="22.8 MB/s    64%";}
+            version.Text="v1.2.2"; line.Width=state==2?224:state==0?350:0;
         }
 #endif
     }

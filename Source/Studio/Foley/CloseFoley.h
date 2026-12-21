@@ -244,7 +244,7 @@ struct CloseFoley {
                     r+=s%2?value.r:(value.r+prior.r)*.5f;
                     prior=value;
                 }
-                level+=((mute?0.f:paused?.12f:1.f)-level)*.006f;
+                level+=((mute?0.f:paused?.70f:1.f)-level)*.006f;
                 *pcm++=out((l+al*early+bl*late)*level);
                 *pcm++=out((r+ar*early+br*late)*level);
             }

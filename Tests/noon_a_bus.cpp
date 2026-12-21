@@ -18,8 +18,14 @@ static PCM record(int block,int music,bool muted,bool pause=false){
     PCM pcm(2*96000);
     if(pause){
         bus.context(g,Place::Fight,true,muted,music,100);
-        bus.mix(pcm.data(),1000,muted);
-        assert(bus.duck==1);
+        const int start=bus.score.cursor;
+        const int frames=24000;
+        for(int i=0;i<frames;i+=block)bus.mix(pcm.data()+i*2,std::min(block,frames-i),muted);
+        assert(bus.duck==1&&bus.score.cursor!=start);
+        assert(bus.menuLevel>.529f&&bus.menuLevel<.531f);
+        int peak=0;
+        for(int k=0;k<2*frames;++k)peak=std::max(peak,std::abs(int(pcm[k])));
+        if(muted||!music)assert(!peak);else assert(peak>100);
         bus.context(g,Place::Fight,false,muted,music,100);
     }
     for(int i=0;i<96000;i+=block)bus.mix(pcm.data()+2*i,std::min(block,96000-i),muted);
@@ -28,7 +34,10 @@ static PCM record(int block,int music,bool muted,bool pause=false){
 }
 int main(){
     auto pcm=record(512,100,false);
-    assert(pcm==record(1600,100,false)&&pcm==record(103,100,false,true));
+    assert(pcm==record(1600,100,false)&&pcm==record(103,100,false));
+    const auto resumed=record(103,100,false,true);
+    assert(resumed!=pcm&&resumed==record(512,100,false,true));
+    assert(PCM(pcm.size())==record(512,100,true,true));
     int peak=0;
     for(auto s:pcm)peak=std::max(peak,std::abs(int(s)));
     assert(peak>300&&peak<32767);

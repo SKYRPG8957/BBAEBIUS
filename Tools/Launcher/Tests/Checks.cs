@@ -78,6 +78,14 @@ namespace Bbaebius {
                     Console.WriteLine("Standard launcher, no private resource");
                     return 0;
                 }
+                if(args.Length==1&&(args[0]=="en-US"||args[0]=="ko-KR"||args[0]=="fr-FR")){
+                    System.Threading.Thread.CurrentThread.CurrentUICulture=System.Globalization.CultureInfo.GetCultureInfo(args[0]);
+                    Ensure(Words.English==(args[0]!="ko-KR"));
+                    var pathUI=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,args[0]);
+                    Directory.CreateDirectory(pathUI);
+                    Screens(pathUI);
+                    return 0;
+                }
                 if(args.Length==0){Screens(AppDomain.CurrentDomain.BaseDirectory);return 0;}
                 foreach(string path in new[]{"/bad","../bad","c:foo","a/./bad","a\\..\\b","a/.","a/COM2.dat","Saved/x","a/PRN","a/aux .exe","a/b."})
                     Reject(delegate{Check.Relative(path);});

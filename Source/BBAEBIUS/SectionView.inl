@@ -118,6 +118,7 @@ bool FPerformer::Divide(const Sand::Fighter& F,int Id){
     // plane cuts a metal bracer, a greave or the belt without moving its owner.
     TArray<USceneComponent*> Parts;
     Skin->GetChildrenComponents(false,Parts);
+    auto* Opaque=ArenaFinish(TEXT("M_ArenaVertex"));
     int Panels=0;
     for(auto* Part:Parts){
         if(Part==Shield||Part==Sword||!Part->IsVisible())continue;
@@ -134,8 +135,13 @@ bool FPerformer::Divide(const Sand::Fighter& F,int Id){
             auto* Panel=Cast<UProceduralMeshComponent>(Part);
             if(!Panel||!Panel->GetNumSections())continue;
             UProceduralMeshComponent* Other=nullptr;
+            const int Existing=Panel->GetNumSections();
             UKismetProceduralMeshLibrary::SliceProceduralMesh(Panel,Start,-Axis,true,Other,
-                EProcMeshSliceCapOption::NoCap,nullptr);
+                EProcMeshSliceCapOption::CreateNewSectionForCap,Opaque);
+            if(Panel->GetNumSections()>Existing){
+                FSectionRim::Edge(Panel,Existing);
+                if(Other)FSectionRim::Edge(Other,Other->GetNumSections()-1);
+            }
             if(!Other)continue;
             Other->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             Other->AttachToComponent(Piece,FAttachmentTransformRules::KeepWorldTransform,Socket);
@@ -148,6 +154,12 @@ bool FPerformer::Divide(const Sand::Fighter& F,int Id){
     Source.Parent=Joint;
     Source.Bind(PoseAt,Frame,Shape,Start,Axis,End&&!Upper);
     Source.Width=Cut.width(Id);
+    FSectionRim Seam;
+    Seam.Trace(Skin,Id,Station(Cut,Id),WorldPoint(Cut.normal).GetSafeNormal(),Start,100.*Source.Width);
+    Source.Backing[0]=Seam.Seal(Skin,Joint,PoseAt,Start,Axis,Opaque);
+    Source.Backing[1]=Seam.Seal(Shape,NAME_None,Frame,Start,-Axis,Opaque);
+    UE_LOG(LogTemp,Display,TEXT("ARENA_RIM id=%d spans=%d skin=%d part=%d"),Id,Seam.Lines.Num(),
+        int(Source.Backing[0].IsValid()),int(Source.Backing[1].IsValid()));
     if(Body){
         const auto Across=PoseAt.GetUnitAxis(EAxis::Y);
         Source.Along=PoseAt.InverseTransformVectorNoScale(Across);

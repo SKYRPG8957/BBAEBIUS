@@ -2,7 +2,11 @@
 // No input files, save imports or external paths. Shipping slates never
 // author hits or force results. Development-only rehearsals are marked below.
 // Disabled for normal sessions, including interactive & network gameplay.
+#include "TakeFrames.inl"
 struct FArenaTake {
+#if !UE_BUILD_SHIPPING && PLATFORM_WINDOWS
+    FTakeFrames Frames;
+#endif
     int32 Scene=0,Angle=0,First=1,Last=270,Stride=1,Number=-60,Rate=30,Plan=0;
     FString Directory,Journal;
     TArray<uint8> Track;
@@ -16,9 +20,21 @@ struct FArenaTake {
     // 60..62 put an unshielded sparring partner on a mark. 63..65
     // repeat real Hard encounters with a stationary, attacking or guarding
     // player. Only the marked partner is frozen. No hits are injected.
+    // 70/71 use active defenders, 72..75 a stationary sparring partner.
+    // The same input and measured collision path is used as normal play.
+    bool PatinaCheck()const{return Drill>=70&&Drill<=75;}
     bool PointDrill()const{return Drill>=60&&Drill<=62;}
     bool ExchangeDrill()const{return (Drill>=63&&Drill<=65)||Drill==67||Drill==68;}
     void ObserveGrip(const FPerformer& Actor,const FPerformer& Rival,const Sand::Game& G)const{
+        if(PatinaCheck()&&DuelAt){
+            const auto& H=G.b.touch(G.b.touchSerial);
+            const auto Edge=Actor.Sword?Actor.Sword->GetUpVector():FVector::ZeroVector;
+            const double Height=Rival.Shield?Rival.Shield->GetComponentLocation().Z:0.;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_WORN f=%d swing=%u wind=%.3f draw=%.2f face=%.3f cam=%.3f blade=%.3f crouch=%.3f guard=%d shield=%.1f escape=%.3f d=%.3f event=%u plate=%d item=%d wear=%.3f bone=%d hp=%.3f block=%d"),
+                Number,G.a.swingSerial,G.a.swing,G.a.charging,FMath::Atan2(G.a.face.y,G.a.face.x),G.yaw,
+                FMath::Atan2(Edge.Y,Edge.X),G.b.posture.pose.duck,G.b.block?G.b.guardZone:-1,Height,
+                G.b.dodge,G.distance(),H.serial,int(H.measured.cover),H.zone,G.b.armorWear(H.zone,H.right),H.measured.bone,G.b.hp,int(H.guarded));
+        }
         if(PointDrill()&&DuelAt&&G.a.swing){
             const FVector Axis=Actor.Sword?Actor.Sword->GetUpVector():FVector::ZeroVector;
             const FVector Grip=Actor.Sword?Actor.Sword->GetComponentLocation():FVector::ZeroVector;
@@ -115,11 +131,14 @@ struct FArenaTake {
         HUD=FParse::Param(Cmd,TEXT("ArenaHUD"));
         Rate=FParse::Param(Cmd,TEXT("ArenaSixty"))?60:30;
         if(Slate<1||Slate>99999||First<1||Last<First||Last>1800||Last-First>960||
-                Stride<1||Stride>90||Angle<0||Angle>19||Plan<0||Plan>23)return;
+                Stride<1||Stride>90||Angle<0||Angle>39||Plan<0||Plan>23)return;
         Directory=FPaths::ProjectSavedDir()/FString::Printf(TEXT("Dailies/Take%05d"),Slate);
         if(IFileManager::Get().DirectoryExists(*Directory)||!IFileManager::Get().MakeDirectory(*Directory,true)){
             FPlatformMisc::RequestExitWithStatus(false,4);return;
         }
+#if !UE_BUILD_SHIPPING && PLATFORM_WINDOWS
+        if(!Frames.Listen(Cmd)){FPlatformMisc::RequestExitWithStatus(false,8);return;}
+#endif
         Scene=Id;
         FApp::SetFixedDeltaTime(1.0/Rate);FApp::SetUseFixedTimeStep(true);
         Journal=TEXT("frame,time,bout,phase,x1,y1,x2,y2,range,hp1,hp2,on1,on2,hits1,hits2,swing1,swing2,block1,block2,contact,parry,action1,action2,keys,weather,slot,armory,arrival,boss,cut,heroDamage,rivalDamage,blocked,heroClearanceMm,rivalClearanceMm,finish,wait,remain,view,word,span,curtain,ending,leftHand,transfer,reversal,gear,form,missingArm,missingLeg,enemyArm,enemyLeg,breath,edgeClock,swingForce,heroArmour,rivalArmour,touchZone,touchSide,touchDepth,armLossTime,selfZone,selfSide,selfDepth,armL,armR,faceX,faceY,headBeforeMm,headAfterMm\n");
@@ -137,7 +156,7 @@ struct FArenaTake {
         G.climate.forced=Skies[N];G.climate.random.seed=86+Scene;
         G.rng.seed=5311u+43u*Plan+unsigned(Scene)*107u;
 #if !UE_BUILD_SHIPPING
-        if(ExchangeDrill())G.difficulty=Sand::StoryDifficulty::Hard;
+        if(ExchangeDrill()||PatinaCheck())G.difficulty=Sand::StoryDifficulty::Hard;
 #endif
         G.restart();
         for(int I=1;I<Levels[N];++I){
@@ -159,7 +178,7 @@ struct FArenaTake {
 #if !UE_BUILD_SHIPPING
         // Use a real unshielded opponent to repeat the same drill with
         // a clear line to the arm. Keep the normal equipment and sweeps.
-        if(PointDrill()||(PoleCheck()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleOpen"))))
+        if(Drill==71||Drill==80||PointDrill()||(PoleCheck()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleOpen"))))
             G.train(G.b,G.b.rank,Sand::School::Retiarius,G.b.slot);
 #endif
     }
@@ -172,7 +191,8 @@ struct FArenaTake {
 #if !UE_BUILD_SHIPPING
             // Rehearse the post-victory sequence without playing the campaign.
             // This slate is for cinematic QA only, never for combat evidence.
-            if(Scene==2&&Drill==66){
+            if(Scene==2&&(Drill==66||Drill==76)){
+                if(Drill==76)R.Duel.purse.gold=1320;
                 // Inspect the shop after a rehearsed win, using ordinary
                 // movement, key taps and merchant transactions from here.
                 R.Duel.b.finish(Sand::Condition::Incapacitated);
@@ -184,6 +204,9 @@ struct FArenaTake {
 #endif
         }
         if(Number>Last+2){
+#if !UE_BUILD_SHIPPING && PLATFORM_WINDOWS
+            Frames.Stop();
+#endif
             const bool Ok=FFileHelper::SaveArrayToFile(Track,*(Directory/TEXT("sound.s16")))&&
                 FFileHelper::SaveStringToFile(Journal,*(Directory/TEXT("frames.csv")),FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
             FPlatformMisc::RequestExitWithStatus(false,Ok?0:5);
@@ -201,6 +224,7 @@ struct FArenaTake {
             const int F=(Number-RoomAt)*30/Rate;
             if(F<33)return Sand::Forward;
 #if !UE_BUILD_SHIPPING
+            if(Drill==76)return F==36?Shove:0;
             if(Drill==66){
                 if(F==36||F==104||F==147||F==160)return Shove;
                 if(F==93)return Two;
@@ -225,6 +249,52 @@ struct FArenaTake {
         if(G.phase!=Fight)return 0;
 #if !UE_BUILD_SHIPPING
         if(Scene==13&&Drill==50)return 0;
+        // 79..82 start with a wounded opponent. The outcome must still come
+        // from the player's blade path in the live socket sweep.
+        if(Drill>=79&&Drill<=82){
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;G.a.p={};G.yaw=0;G.drift={};
+                G.b.p={Drill==81?1.34f:1.49f,0,0};G.b.hp=Drill==82?G.b.maxHp:7.f;
+                G.scriptedOpponent=true;G.b.root=18;G.b.block=false;
+                G.b.armorDamage[1]=G.b.armorDamage[2]=G.b.armorDamage[3]=255;
+                G.trackEnemy();G.rotateView(0,(Drill==79?.045f:-.077f)-G.elevation);
+            }
+            const int F=(Number-DuelAt)*30/Rate;
+            return F%53>=5&&F%53<25?(Drill==79?Heavy:Light):0;
+        }
+        if(Drill==77||Drill==78){
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;G.a.p={};G.yaw=0;G.drift={};G.b.p={4,0,0};G.a.face={1,0,0};
+                G.scriptedOpponent=true;G.b.root=25;G.b.block=false;
+            }
+            if(Drill==78&&Number>DuelAt+Rate*3){
+                G.climate.forced=G.climate.sky=Climate::Storm;G.climate.rain=1.f;
+            }
+            return 0;
+        }
+        if(PatinaCheck()){
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;G.a.p={};G.yaw=0;G.drift={};
+                G.b.p=Drill>=74?dir(.77f)*1.63f:V{Drill>=72?1.48f:1.94f,0,0};
+                G.think=.34f;
+                if(Drill>=72){G.scriptedOpponent=true;G.b.root=16;G.b.block=false;}
+                G.resetNerve();
+            }
+            const int F=(Number-DuelAt)*30/Rate;
+            if(Drill==72||Drill==73){
+                G.trackEnemy();G.rotateView(0,(Drill==72?-.21f:.50f)-G.elevation);
+                return F%47>=6&&F%47<25?Heavy:0;
+            }
+            if(Drill>=74)return F>=6&&F<22?Heavy:0;
+            G.trackEnemy();
+            int K=G.distance()>1.69f?Sand::Forward:0;
+            if(F%56>=4&&F%56<32)K|=Crouch;
+            if(F%56>=1&&F%56<21)K|=Light;
+            return K;
+        }
         if(PointDrill()){
             G.scriptedOpponent=true;
             if(G.roundTime<=0)return 0;
@@ -384,6 +454,9 @@ struct FArenaTake {
     }
     void Drag(const Sand::Game& G,float& X,float& Y)const{
         X=Y=0;
+#if !UE_BUILD_SHIPPING
+        if(Drill==74&&G.a.swing>.38f)X=27.f*30/Rate;
+#endif
         if(!(Keys&Sand::Focus))return;
 #if !UE_BUILD_SHIPPING
         if(GripCheck()){
@@ -552,6 +625,75 @@ struct FArenaTake {
             if(Angle==19){Eye=A+Face*95.+Right*355.+Z*118.;Aim+=Face*44.;Lens=56;}
             break;
         }
+        case 25:case 26:case 27:case 28:case 29:case 30:case 31:case 32:case 33:
+        case 34:case 35:case 36:case 37:case 38:case 39:{
+            // Reframe the real performers with a camera-only dolly. No
+            // animation samples, props, lighting rigs or hits are replaced.
+            const bool Opposite=Angle==26||Angle==30||Angle==33||Angle==37||Angle==39;
+            const auto& Actor=Opposite?R.Team.Select(G,R.Rival):R.Hero;
+            if(!Actor.Skin)break;
+            const auto& F=Opposite?G.b:G.a;
+            const auto Skull=Actor.Skin->GetSocketTransform(TEXT("head"));
+            const FVector View=Skull.GetUnitAxis(EAxis::X);
+            const FVector Across=Skull.GetUnitAxis(EAxis::Y);
+            const FVector Up=Skull.GetUnitAxis(EAxis::Z);
+            const FVector Focus=Skull.GetLocation()+View*9.+Up*(Actor.Style<0?12.4:5.2);
+            const FVector ForwardAxis=WorldPoint(F.face).GetSafeNormal2D();
+            const FVector RightAxis=Z^ForwardAxis;
+            const double Arc=FMath::Sin(.73*Tm);
+            if(Angle>=34){
+                const bool IsPoster=Angle==34||Angle==37;
+                const bool IsFace=Angle>=38;
+                const double Flip=Angle==35||Angle==37?-1.:1.;
+                if(IsFace){
+                    Aim=Focus-Up*2.2;
+                    Eye=Focus+View*67.+Across*(Flip*27.+11.*Arc)+Up*(3.+4.*Arc);
+                    Lens=36;
+                }else{
+                    const FVector Ray=(ForwardAxis+RightAxis*(Flip*.67+.14*Arc)).GetSafeNormal();
+                    const FVector FilmRight=(Ray^Z).GetSafeNormal();
+                    Aim=Focus-Z*(IsPoster?25.:29.)+FilmRight*(IsPoster?-32.:0.);
+                    Eye=Aim+Ray*(IsPoster?176.:148.)-Z*(IsPoster?4.:3.);
+                    Lens=IsPoster?54.f:56.f;
+                }
+            }else if(Angle<=26){
+                Aim=Focus+Across*(1.1*Arc);
+                Eye=Focus+View*(53.-7.*u)+Across*(27.*Arc)+Up*1.4;
+                Lens=22.5f-5.4f*float(u);
+            }else if(Angle<=30){
+                const double Flip=Angle==28?-1.:1.;
+                const bool Wide=Angle==29;
+                Aim=Focus-Z*(Wide?41.:25.)+RightAxis*(Wide?-42.:0.);
+                Eye=Focus+ForwardAxis*(Wide?235.:147.)+RightAxis*Flip*(63.+29.*Arc)-Z*(Wide?88.:58.);
+                Lens=Wide?57.f:46.f;
+            }else if(Angle==31){
+                Aim=A+Z*(Mounted?176:137);
+                Eye=A+ForwardAxis*(457.-125.*u)-RightAxis*(119.+74.*u)+Z*43.;
+                Lens=54.f;
+            }else{
+                const FVector Hand=Actor.Skin->GetSocketLocation(TEXT("hand_r"));
+                const FVector Forearm=Actor.Skin->GetSocketLocation(TEXT("lowerarm_r"));
+                Aim=(Hand+Forearm)*.5;
+                Eye=Aim+ForwardAxis*27.+RightAxis*102.+Z*27.;
+                Lens=37.f;
+            }
+            Post.AutoExposureBias-=.09f;
+            Post.VignetteIntensity=.36f;
+            break;
+        }
+        case 20:case 21:case 22:case 23:case 24:{
+            const auto& Actor=Angle==21||Angle==23?R.Team.Select(G,R.Rival):R.Hero;
+            const auto& Fighter=Angle==21||Angle==23?G.b:G.a;
+            const FVector Facing=WorldPoint(Fighter.face).GetSafeNormal2D(),Right=Z^Facing;
+            const FVector Head=Actor.Skin?Actor.Skin->GetSocketLocation(TEXT("head")):WorldPoint(Fighter.p)+Z*161.;
+            Aim=Head+Facing*8.+Z*4.;
+            const bool Near=Angle>=22;
+            if(!Near)Aim-=Z*33.;
+            Eye=Aim+Facing*(Near?64.:178.)+Right*(Near?23.:25.)+Z*(Near?2.:13.);
+            Lens=Near?24.f:56.f;
+            if(Angle==24){Aim=Pivot+Z*4;Eye=Pivot+Side*236.+Z*126.;Lens=52.f;}
+            break;
+        }
         case 15:{
             const double T=.35*Tm-.81;
             const double Dist=FMath::Clamp(Gap*.86+197.0,Mounted?539.:368.,1580.);
@@ -563,7 +705,8 @@ struct FArenaTake {
         }
         Post.bOverride_DepthOfFieldFocalDistance=true;
         Post.bOverride_DepthOfFieldFstop=true;
-        Post.DepthOfFieldFstop=(Angle==7||Angle==6||Angle==12||Angle==13)?3.2f:8.0f;
+        Post.DepthOfFieldFstop=Angle==25||Angle==26?5.6f:Angle>=27?3.1f:
+            (Angle==7||Angle==6||Angle==12||Angle==13)?3.2f:8.0f;
         Post.DepthOfFieldFocalDistance=float((Aim-Eye).Length());
     }
 };

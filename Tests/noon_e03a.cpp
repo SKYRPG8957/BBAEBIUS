@@ -27,7 +27,11 @@ int main(){
             run(Forward,hz);show(Shove);
         };
         auto exit=[&](){
-            run(0,3*hz);run(Back,hz/2);run(Right,hz);run(Shove,hz);
+            run(0,3*hz);
+            assert(v.stage==Visit::Inspect);
+            run(Back,1);run(0,hz);
+            assert(v.stage==Visit::Explore);
+            run(Back,hz/2);run(Right,hz);run(Shove,hz);
             assert(g.phase==Fight);
         };
         visit();show(Aim);assert(v.display==Armorer::Shield);
@@ -46,7 +50,7 @@ int main(){
         run(0,1);run(Shove,hz);assert(g.purse.gold==cash);
         run(0,1);run(Dodge|Shove,hz*3);
         assert(g.purse.tier(Armorer::Sword)==2&&g.purse.gold==cash-85);
-        exit();assert(coins==4&&takes==4&&g.a.school==School::Murmillo);
+        exit();assert(coins==4&&takes==3&&g.a.school==School::Murmillo); // temper, no second handover
         printf("%d Hz: shield, sword, spear, free swap, upgrade, %d payments\n",hz,coins);
     }
 }

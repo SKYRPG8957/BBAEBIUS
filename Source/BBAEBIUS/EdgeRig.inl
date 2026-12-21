@@ -465,6 +465,7 @@ struct FFallingWeapon {
     static void ToBindPose(const FPerformer& Target,Sand::Contact& Hit){
         auto* Skin=Target.Skin;
         if(!Skin||Hit.shield||Hit.bone<1||Hit.bone>18||Hit.bone>=Skin->GetNumBones())return;
+        FWornContact::Sample(Target,Hit);
         const auto Current=Skin->GetSocketTransform(Skin->GetBoneName(Hit.bone));
         const FTransform Rest(Skin->GetSkeletalMeshAsset()->GetComposedRefPoseMatrix(Hit.bone));
         const auto Local=Current.InverseTransformVectorNoScale(WorldPoint(Hit.plane));

@@ -68,8 +68,9 @@ static void cycle(Series series,int w,int h){
     v.position={-1.6f,0,0};
     v.advance(g,.02f,Shove);
     for(int i=0;i<55;++i)v.advance(g,.02f,0);
-    assert(v.supplies&&v.shopping()&&v.sold);
-    click(Market::tab(0));assert(v.supplies);
+    assert(!v.supplies&&v.shopping()&&v.sold&&g.purse.gold==gold);
+    click(Market::tab(1));assert(!v.supplies&&v.tab()==1);
+    click(Market::tab(Market::PrepTab));assert(v.supplies);
     click(Market::service(Kit::Strap));click(Market::Order);
     click(Market::service(Kit::Laces));click(Market::Order);
     assert(g.purse.gold==gold-135&&g.packed.mask==15u);
