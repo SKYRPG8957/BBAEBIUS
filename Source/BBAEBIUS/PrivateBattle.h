@@ -271,7 +271,7 @@ private:
             for(int j=0;j<MaxPlayers;++j)if(active(room,j)&&room.seats[j].team!=room.seats[i].team&&
                 f.boundBy(before[j]-f.p)){crowded=true;break;}
         }
-        actions(f,c,keys,tap,view,wish,line,dt,crowded);
+        actions(f,c,keys,tap,view,wish,line,dt,crowded,in.elevation);
         if(!moving){
             const bool running=!f.posture.duck&&wish.len()>.1f&&!f.block&&!f.swing&&!f.held&&
                 !(keys&Creep)&&f.freeToAct()&&!f.root;
@@ -291,7 +291,7 @@ private:
         if(f.lung&&int(time*2)!=int((time-dt)*2))sounds[i]|=Gasp;
     }
 
-    static void actions(Fighter& f,Controls& c,int keys,int tap,V view,V wish,BladeLine line,float dt,bool crowded=false){
+    static void actions(Fighter& f,Controls& c,int keys,int tap,V view,V wish,BladeLine line,float dt,bool crowded=false,float look=0){
         if((tap&Guard)&&f.freeToAct()&&f.canBlock()&&!f.held&&!f.cool){
             f.parry=.145f;f.cool=.33f;
         }
@@ -324,8 +324,11 @@ private:
             move==Thrust?BladeLine::Point:line==BladeLine::Free?f.cut:line;
         if(next!=f.cut)f.chamber=0;
         f.cut=next;f.chamber=cap(f.chamber+dt/.15f);
+        if(move==Thrust)f.aimPoint(look);
+        else f.pointPitch=0;
         f.target=f.prone()||low||next==BladeLine::LowLeft||next==BladeLine::LowRight?Leg:
-            next==BladeLine::High?Head:next==BladeLine::FromLeft||next==BladeLine::FromRight?Arm:Chest;
+            next==BladeLine::High?Head:move==Thrust?f.pointZone():
+            next==BladeLine::FromLeft||next==BladeLine::FromRight?Arm:Chest;
         f.charging=cap(f.charging+dt*1.4f);
         if(!(keys&f.held)||f.charging>=1)f.start(move,f.charging,false,f.cut);
     }

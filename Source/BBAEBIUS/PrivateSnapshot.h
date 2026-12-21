@@ -164,7 +164,11 @@ private:
             }else unit(f.chamber);
             require(!f.leftGrip||(f.weapon&&f.school==School::Open&&!f.block));
             unit(f.charging);unit(f.armPain);unit(f.fall);
-            fixed(f.saddleAim.lateral,1,20,127,254);
+            // The saddle offset is unused during a foot thrust. Share the
+            // existing byte so old clients retain the packet size and hit zone.
+            if(!f.mounted&&f.cut==BladeLine::Point&&(f.held||f.move==Thrust))
+                fixed(f.pointPitch,1,112,127,254);
+            else fixed(f.saddleAim.lateral,1,20,127,254);
             id(f.swingSerial);
             for(float* v:{&f.wind,&f.swing,&f.maceHeld,&f.parry,&f.recoil,&f.shieldDelay,
                           &f.cool,&f.flash,&f.hitAge,&f.dodge,&e.duration,&e.elapsed,

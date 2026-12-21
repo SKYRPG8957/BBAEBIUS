@@ -209,7 +209,7 @@ struct BladeMount {
     static AttackMotion fromPalm(const Fighter& f,AttackMotion motion,V pivot){
         if(motion.line!=AttackMotion::Line::Point||f.mounted||f.prone()||
            !(f.swing>0&&f.wind>0)||f.gear.weaponBroken||
-           (f.school!=School::Hoplomachus&&f.school!=School::Retiarius))return motion;
+           (!f.intactPole()&&(f.weapon||f.pointPitch>=0)))return motion;
         const auto& stance=f.posture.pose;
         if(stance.duck+stance.slide+stance.jump+stance.land>0)return motion;
         const V front=V{f.face.x,f.face.y,0}.unit();
@@ -219,14 +219,23 @@ struct BladeMount {
         // crosses the fighter's sagittal plane. No victim or target bone
         // enters this solve. The point can still miss sideways or in close.
         const V side=front.right(),grip=pivot-f.p;
-        const float shaft=f.edgeSchool()==School::Retiarius?1.60f:1.68f;
+        const float shaft=f.intactPole()?(f.edgeSchool()==School::Retiarius?1.60f:1.68f):.81f;
         // Leave a low hand on its authored line. Fade into a level
         // thrust only as the palm rises from hip to chest height.
         const float weight=CombatStep::ease((grip.z-.82f)/.24f)*
                            CombatStep::ease((f.wind+.38f-f.swing)/(.76f*f.wind))*
                            CombatStep::ease((f.swing-.11f)/.185f);
-        const V offset=side*cap(-dot(grip,side)/shaft,-.36f,.36f)+Up*cap((1.24f-grip.z)/shaft,-.21f,.21f);
-        const V line=front*sqrtf(1-dot(offset,offset))+offset;
+        // Centre the point laterally without levelling an aimed thrust.
+        // The rig has already lowered the hand with the shoulder.
+        const float natural=cap((1.24f-.30f*sinf(f.pointPitch)-grip.z)/shaft,-.21f,.21f);
+        const float z=f.intactPole()?sinf(asinf(natural)-f.pointPitch):motion.axis.z;
+        // A low line extends out of the lead shoulder. Do not steer a
+        // descending spear back between the attacker's own feet. Lifted
+        // sword points cross towards the midline as the elbow extends.
+        const float loose=CombatStep::ease((f.pointPitch-.17f)/.23f);
+        const float inward=f.intactPole()?1.f:CombatStep::ease(-f.pointPitch/.22f);
+        const float across=cap((.15f*loose-dot(grip,side))*inward/shaft,-.36f,.36f);
+        const V line=front*sqrtf(fmaxf(0,1-sq(z)-sq(across)))+side*across+Up*z;
         motion.axis=mix(motion.axis,line,weight*.96f).unit();
         return motion;
     }
@@ -251,7 +260,8 @@ struct BladeMount {
             out.z=passKnee(front,pivot,out.z,local.blade,legs);
         const bool club=f.school==School::Open&&blunt&&!f.gear.weaponBroken;
         if(!f.lostArm(f.leftGrip)&&!out.avoid(local,other,front,club))return {};
-        if(footwork)out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
+        if(footwork||(motion.line==AttackMotion::Line::Point&&f.pointPitch>0))
+            out.z=clearTip(f,blunt,pivot.z-f.p.z,out.z);
         if(!out.align(front))return {};
         if(club&&f.fittings.hand==2){
             // The flat poll (+Y) is carried face down. An overhead blow

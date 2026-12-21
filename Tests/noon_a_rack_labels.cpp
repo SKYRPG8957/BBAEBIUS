@@ -36,4 +36,10 @@ int main(){
     auto& p=h.G.purse;p.levels[0]=2;p.levels[1]=1;p.equip(1);v.stock(p);v.rackId=0;
     h.render();assert(h.has(L"글라디우스")&&h.has(L"2단계")&&h.has(L"1 / 2")&&!h.has(L"금화"));
     v.rackId=1;h.render();assert(h.has(L"장착 중")&&h.has(L"군용 철퇴")&&!h.has(L"구매"));
+    v.rack=false;v.stage=V::Inspect;v.reach=1;v.catalog=v.supplies=true;v.supply=Sand::BoutSupplies::Wrap;
+    p.gold=45;v.denial=1;h.render();
+    assert(h.has(L"경기 준비")&&h.has(L"아마포 붕대")&&h.has(L"20개가 부족")&&!h.has(L"군용 철퇴"));
+    p.gold=105;assert(h.G.packed.pack(v.supply,p.gold));h.render();
+    assert(p.gold==40&&h.has(L"준비 완료")&&!h.has(L"부족합니다")&&!h.has(L"구매 후"));
+    v.supplies=false;h.render();assert(!h.has(L"아마포 붕대"));
 }

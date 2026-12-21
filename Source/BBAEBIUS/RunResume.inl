@@ -19,7 +19,7 @@ void ShowRecords(){
 }
 int ProgressMark()const{
     if(Duel.phase==Sand::Fight)return 0;
-    return 1+int(Visit.sold)+2*int(Visit.rested)+4*int(Duel.trials.answered);
+    return 1+int(Visit.sold)+2*int(Visit.rested)+4*int(Duel.trials.answered)+8*int(Duel.packed.mask);
 }
 void SaveProgress(bool Manual){
     if(!Recordable()){
@@ -28,8 +28,10 @@ void SaveProgress(bool Manual){
     }
     if(!Manual){
         if(Paused||(SavedBout==Duel.boutId&&SavedProgress==ProgressMark()))return;
-        // After the handover, wait for the merchant to release the tray.
-        if(InArmory()&&Visit.stage!=Sand::Shop::Visit::Explore)return;
+        // Supplies settle in the catalogue. Equipment is only recorded
+        // once the merchant has released the tray.
+        if(InArmory()&&Visit.stage!=Sand::Shop::Visit::Explore&&
+           !(Visit.shopping()&&Visit.supplies&&Visit.cue==Sand::Shop::Visit::Coins))return;
         if(Duel.phase==Sand::Fight&&Duel.roundTime<.1f)return;
         SavedBout=Duel.boutId;SavedProgress=ProgressMark();
     }
@@ -46,7 +48,7 @@ void RestoreRun(int Slot,int Keys){
     }
     Store.Close();TrialScene.Close();Ending.Close();
     RetireGear();SkinImpact.Reset();Cuirass.Reset();
-    Blade={};EdgeA={};EdgeB={};LastView={};Closing={};Cadence.reset();
+    Blade={};EdgeA={};EdgeB={};LastView={};Closing={};Loss={};Cadence.reset();
     Arrival={};Boss={};Boss.bout=Duel.boutId;
     Outcome.reset(Duel.boutId);Curtain={};ShowEpilogue=false;
     FallenBout=TraceBout=0;LastSlot=-1;LastFall={};

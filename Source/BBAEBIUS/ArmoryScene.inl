@@ -1,4 +1,5 @@
 #include "ArmorerGoods.h"
+#include "SupplyGoods.h"
 #include "ArmorerRoom.h"
 #include "ArmoryVisit.h"
 
@@ -371,6 +372,7 @@ struct FArmoryScene {
     AActor* Room=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
     UProceduralMeshComponent* Stored[Sand::Armorer::StockSize]={};
+    UProceduralMeshComponent* Preparation[Sand::BoutSupplies::Count]={};
     UPointLightComponent* RackLight=nullptr;
     TWeakObjectPtr<UCameraComponent> CounterCamera;
     bool SavedCrop=false,SavedOverride=false;
@@ -519,6 +521,7 @@ struct FArmoryScene {
         Room=nullptr;Tray=nullptr;
 #if defined(WITH_ENGINE) && WITH_ENGINE
         Shade=Shutter=nullptr;Hands=nullptr;Take=nullptr;
+        for(auto& Item:Preparation)Item=nullptr;
         for(auto& Sleeve:Sleeves)Sleeve=FArmorerSleeve{};
 #endif
         for(auto& Item:Goods)Item=nullptr;
@@ -541,6 +544,10 @@ struct FArmoryScene {
         Tray=ForumPiece(Root,M);
 #if defined(WITH_ENGINE) && WITH_ENGINE
         FitMerchant(Root,M);
+        for(int I=0;I<Sand::BoutSupplies::Count;++I){
+            Sand::Shop::supplyItem(M,I);
+            Preparation[I]=ForumPiece(Tray,M);
+        }
         Sand::Shop::Merchant::wallRail(M);
         ForumPiece(Root,M);
 #endif
@@ -600,13 +607,15 @@ struct FArmoryScene {
             Stored[Sand::Armorer::shelf(Id,Form)]->SetVisibility(V.stored(Id)&&V.shown[Id]==Form,false);
         RackLight->SetRelativeLocation(FVector(V.rackX*100,-168,261));
         RackLight->SetIntensity(98.f*V.rackPan);
+        for(int I=0;I<Sand::BoutSupplies::Count;++I)
+            Preparation[I]->SetVisibility(Visible&&V.supplies&&V.supply==I,false);
         Serve(V,Visible);
 #endif
         Tray->SetVisibility(Visible,false);
         auto* Active=Sand::Armorer::item(V.display)?SampleAt(V.sample()):nullptr;
         for(int I=0;I<Sand::Armorer::StockSize;++I){
             if(auto* Item=SampleAt(I))Item->SetVisibility(Visible&&Item==Active&&V.hasProduct(),false);
-            if(Pads[I].Empty)Pads[I].Empty->SetVisibility(Visible&&I==V.sample()&&!V.hasProduct(),false);
+            if(Pads[I].Empty)Pads[I].Empty->SetVisibility(Visible&&!V.supplies&&I==V.sample()&&!V.hasProduct(),false);
         }
         if(Visible){
             const float X=Sand::Shop::trayX(V.reach,V.push);

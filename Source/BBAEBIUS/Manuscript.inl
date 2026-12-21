@@ -363,8 +363,17 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         Paint(Art::Twig,454,191,180,49);
         Paint(Art::Twig,986,191,-180,49);
         Inscribe(Champion?TEXT("콜로세움의 챔피언"):TEXT("패배"),720,293,32,Rubric,702);
-        Inscribe(Ending==Sand::Condition::Immediate?TEXT("치명타"):Ending==Sand::Condition::Delayed?
-            TEXT("출혈로 쓰러짐"):TEXT("전투 불능"),720,338,17,Brown);
+        FString Cause=Ending==Sand::Condition::Immediate?TEXT("치명타"):Ending==Sand::Condition::Delayed?
+            TEXT("출혈로 쓰러짐"):TEXT("전투 불능");
+        if(!Champion&&R.Loss.owns(G)&&R.Loss.last.swing){
+            const auto& Strike=R.Loss.last;
+            const TCHAR* Where=Strike.zone==Sand::Head?TEXT("머리"):Strike.zone==Sand::Arm?TEXT("팔"):
+                Strike.zone==Sand::Leg?TEXT("다리"):TEXT("몸통");
+            const TCHAR* How=Strike.move==Sand::Thrust?TEXT("찌르기"):Strike.move==Sand::Slash?
+                TEXT("베기"):Strike.move==Sand::Smash?TEXT("내려찍기"):TEXT("후려치기");
+            Cause=FString::Printf(TEXT("%s    ·    %s %s"),*Cause,Where,How);
+        }
+        Inscribe(Cause,720,338,17,Brown,650);
         Paint(Art::Divider,401,359,638,33);
         const auto Stat=[&](float X,const TCHAR* Label,const FString& Value){
             Inscribe(Label,X,415,15,Brown,158);

@@ -32,7 +32,21 @@ struct Visit {
     int rackId=-1,form=0,pendingForm=0;
     Armorer::Index shown{};
     int hover=Market::NoHit;
-    bool shopping()const{return stage==Inspect&&catalog&&!sold;}
+    bool supplies=false;
+    int supply=0;
+    int tab()const{return supplies?Market::PrepTab:Market::page(display);}
+    bool shopping()const{return stage==Inspect&&catalog&&(!sold||supplies);}
+    // Do not turn the input that accepted a weapon into a second visit
+    // before the seller has even drawn his hands back.
+    bool canSpeak()const{return !sold||(catalog&&elapsed>=.55f);}
+    bool prepare(Game& g){
+        if(!shopping()||!supplies||bout!=g.boutId||g.phase!=Reward||g.wait<=.85f||
+           g.purse.paidBout!=bout||g.trainingPell||g.trainingRack||
+           !g.packed.pack(supply,g.purse.gold)){
+            denial=1.3f;cue=Refuse;return false;
+        }
+        denial=0;cue=Coins;return true;
+    }
     void show(int id,int model){
         if(!Armorer::item(id)||model<0||model>=Armorer::forms(id))return;
         if(id!=display||model!=form)cue=Slide;
@@ -240,7 +254,7 @@ struct Visit {
         }
         *this=v;return true;
     }
-    bool hasProduct()const{return !resting()&&(!sold||(stage==Handover&&lift<1));}
+    bool hasProduct()const{return !resting()&&!supplies&&(!sold||(stage==Handover&&lift<1));}
     float focus()const{return resting()?0.f:rackPan>0?ease(rackPan):blend;}
     // The camera owns the view during rest. Commit the final aim only on wake.
     struct View {
@@ -300,7 +314,7 @@ struct Visit {
     float registerView()const{
         if(!catalog||resting()||stage==Explore||stage==Depart)return 0;
         if(stage==Handover)return 1-ease(elapsed/.55f);
-        return sold?0.f:ease(reach);
+        return sold&&!supplies?0.f:ease(reach);
     }
     View view()const{
         const auto stand=walkView();
@@ -368,6 +382,7 @@ struct Visit {
         // Also handles the QA cut from a fully extended display. A
         // partial camera blend, merchant hand or item must not survive.
         if(to==Recline||to==Depart||to==Explore){
+            supplies=false;
             blend=reach=lift=push=bob=0;
             drawBack=1;wanted=display;
         }
@@ -386,11 +401,20 @@ struct Visit {
             use=false;
             if(command==Market::Leave)tap=Back;
             else if(command==Market::Buy)use=true;
-            else if(command==Market::Improve){
+            else if(command>=Market::FirstTab&&command<Market::FirstTab+Market::Tabs){
+                const int page=command-Market::FirstTab;
+                supplies=sold||page==Market::PrepTab;
+                denial=0;
+                if(!supplies&&page!=Market::page(display)){
+                    const int id=Market::family(page,0);
+                    show(id,g.purse.model(id));
+                }
+            }else if(supplies){
+                if(command>=Market::FirstSupply&&command<Market::FirstSupply+BoutSupplies::Count){
+                    supply=command-Market::FirstSupply;denial=0;
+                }
+            }else if(command==Market::Improve){
                 if(g.purse.has(display,form)&&!atLimit(g.purse,display)){keys|=Dodge;use=true;}
-            }else if(command>=Market::FirstTab&&command<Market::FirstTab+3){
-                const int id=Market::family(command-Market::FirstTab,0);
-                if(Market::page(id)!=Market::page(display))show(id,g.purse.model(id));
             }else if(command>=0&&command<Armorer::StockSize){
                 const int id=command%Armorer::Count;
                 if(Market::page(id)==Market::page(display))show(id,command/Armorer::Count);
@@ -412,7 +436,9 @@ struct Visit {
             else if(use&&atDoor()){
                 g.purse.cancel();next(Depart);cue=Latch;
             }
-            else if(use&&atCounter()&&!sold){next(Approach);seen=true;cue=Slide;}
+            else if(use&&atCounter()&&canSpeak()){
+                supplies=sold;next(Approach);seen=true;cue=Slide;
+            }
         }else if(resting()){
             if(stage==Recline&&(tap&(Heavy|Back))){
                 stage=SitUp;elapsed=fmaxf(0,elapsed-dt);
@@ -439,6 +465,13 @@ struct Visit {
                 if(stage==Exchange){wanted=display;pendingForm=form;}
                 g.purse.cancel();drawBack=reach;
                 next(Withdraw);cue=Slide;
+            }else if(shopping()&&supplies){
+                if(tap&(One|Two|Three|Four)){
+                    supply=(tap&One)?0:(tap&Two)?1:(tap&Three)?2:3;denial=0;
+                }else if(step||(tap&Forward)){
+                    supply=(supply+BoutSupplies::Count+(step<0?-1:1))%BoutSupplies::Count;
+                    denial=0;cue=Slide;
+                }else if(use)prepare(g);
             }else if(shopping()&&(tap&Four)){
                 show(Armorer::Helmet,g.purse.model(Armorer::Helmet));
             }else if(step||(tap&(One|Two|Three))||(catalog&&(tap&(Aim|Forward)))){

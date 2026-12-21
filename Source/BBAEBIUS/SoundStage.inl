@@ -120,5 +120,6 @@ void SceneSound(){
 }
 void MixVoices(int16* Stereo,int Frames){
     Stands.mix(Stereo,Frames,Muted);
+    Loss.hush(Duel,Stereo,Frames,Muted||Paused||Title||Curtain.active());
     Track.mix(Stereo,Frames,Muted);
 }

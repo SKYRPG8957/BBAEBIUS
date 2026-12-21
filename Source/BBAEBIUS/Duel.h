@@ -10,6 +10,7 @@
 #include "DirectionInput.h"
 #include "CombatStep.h"
 #include "DuelNerve.h"
+#include "BoutSupplies.h"
 
 namespace Sand {
 constexpr float Tau = 6.283185307f;
@@ -56,6 +57,7 @@ constexpr Career opponents[5]={{0,0,.13f},{3,3,.31f},{13,0,.72f},{14,14,.87f},{3
 struct Fighter {
     School school=School::Open;
     CampaignKit fittings{};
+    BoutSupplies supplies{};
     School boardSchool()const{return fittings.shield(school);}
     School edgeSchool()const{return school==School::Hoplomachus&&fittings.hand==2?School::Retiarius:school;}
     float bladeLength()const{
@@ -273,11 +275,35 @@ struct Fighter {
     // target change or a mount transition occurs mid-animation.
     BladeLine cut=BladeLine::Free;
     float chamber=0;
+    // Positive looks down. Snapshot the visible line at release. The middle
+    // of the shoulder camera (about five degrees) is a level point.
+    float pointPitch=0;
+    void aimPoint(float look){
+        if(mounted||prone()||!std::isfinite(look)){pointPitch=0;return;}
+        const float delta=look>.085f?look-.085f:fminf(0.f,look);
+        pointPitch=cap(delta*(intactPole()?(delta<0?1.29f:1.08f):(delta<0?1.72f:1.58f)),
+            intactPole()?-.52f:-.81f,intactPole()?.79f:1.08f);
+    }
+    int pointZone()const{
+        return lowStrike()||pointPitch>(intactPole()?.24f:.35f)?Leg:
+            pointPitch<(intactPole()?-.14f:-.23f)?Head:Chest;
+    }
+    void aimRivalPoint(){
+        if(move==Thrust&&!mounted&&!prone())aimPoint(target==Leg?.49f:target==Head?-.19f:0.f);
+    }
+    // One committed revolution about the planted foot. The same heading
+    // drives the mesh, the frontal guard test and the swept weapon.
+    int wheel=0;
+    bool turningCut()const{return wheel!=0&&swing>0&&wind>0&&(move==Slash||move==Swing);}
+    static float pivotPhase(float remaining,float span){
+        const float u=cap(1.f-(remaining-.38f)/span);
+        return u*u*(3.f-2.f*u);
+    }
     unsigned swingSerial=0,resolvedSwing=0;
     bool edgeDriven=false,edgeClosed=false;
     void interrupt(){
-        stopPass();riposte=false;returnDenied=true;
-        cut=BladeLine::Free;chamber=0;edgeClosed=true;
+        stopPass();riposte=false;returnDenied=true;wheel=0;
+        cut=BladeLine::Free;chamber=pointPitch=0;edgeClosed=true;
         held=0;charging=swing=0;stopEvade();block=false;
         throwing=Throw::None;finisher=false;parry=0;
     }
@@ -301,7 +327,7 @@ struct Fighter {
         if(bleed>0){
             const auto loss=advanceHemorrhage(wounds,bleed,dt,severed||rightArmLost||ankle||legLost||bothLegsLost);
             wounds=loss.next;
-            hp=fmaxf(0,hp-loss.hpLoss);
+            hp=fmaxf(0,hp-loss.hpLoss*supplies.bleed());
             warmth=fmaxf(0,warmth-loss.warmthLoss);
         }
         trauma.step(dt,prone());
@@ -402,7 +428,8 @@ struct Fighter {
         if(hp<=0||headLost||trauma.ending!=Condition::Active||(action==Bash&&!canBlock()))return;
         if(passing||(!armed()&&action!=Bash&&action!=Net))return;
         riposte=returnDenied=false;
-        ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};
+        ++swingSerial;edgeDriven=false;edgeClosed=false;saddleAim={};wheel=0;
+        if(npc||!held||action!=Thrust||mounted||prone())pointPitch=0;
         cut=(npc||prone()||action==Bash)?BladeLine::Free:line;
         if(cut==BladeLine::Free)
             chamber=!npc&&action==Swing&&weapon&&school==School::Open&&!gear.weaponBroken&&
@@ -420,7 +447,7 @@ struct Fighter {
         const float tired=exhaustion();
         if(!lung&&hp>0){
             const float cost=(action==Smash?19.f:action==Swing?14.f:action==Bash?12.f:9.f)+cap(charge)*9.f;
-            breath=fmaxf(0,breath-cost);
+            breath=fmaxf(0,breath-cost*(action<=Smash?supplies.grip():1.f));
         }
         // Finish lifting after a tap. A held attack pays only for time
         // still needed, and always keeps room for the forward stroke.
@@ -440,7 +467,7 @@ struct Fighter {
         recoil=loose?.26f:.18f;
         if(hit.parried){parry=0;guard=cap(guard+12,0,100);return 0;}
         const float cost=Rules[action][0].guard*strength*(1+charge*1.8f)*(1+.42f*trauma.grip)*
-            blockCost(boardSchool())*fittings.guardScale();
+            blockCost(boardSchool())*fittings.guardScale()*supplies.guard();
         if(loose){
             if(evade.duration)stopEvade();
             block=false;parry=0;returnDenied=true;
@@ -690,6 +717,7 @@ struct Game {
     Fighter a,b;
     Dice rng;
     Armorer purse;
+    BoutSupplies packed{};
     int level=1,phase=Fight,prev=0,sounds=0,count=0,upgrades[3]={};
     float time=0,wait=0,think=0,cheer=0,shake=0,impact=0,orbit=1,frame=0;
     float yaw=0,elevation=0,elapsed=0,perfect=0;
@@ -728,7 +756,7 @@ struct Game {
     void restart(){
         level=1;endless=series==Series::Infinite;elapsed=0;hits=parries=0;
         trials={};circuitBase=0;
-        purse={};
+        purse={};packed={};
         for(auto& n:upgrades)n=0;
         round();
     }
@@ -1138,6 +1166,7 @@ struct Game {
         b.target=b.rank==5||nerve.burst==1?Head:nerve.burst==2&&!a.legLost?Leg:Chest;
         if(!bodyAllows(b,move))return true;
         b.start(move,charge,true);
+        if(schooled())b.aimRivalPoint();
         b.finisher=b.rank==5;
         if(card.ranked()){
             const float timing=easyStory()?1.32f:hardStory()?.81f:1.f;
@@ -1211,6 +1240,7 @@ struct Game {
         for(auto& p:dust)p={};
         for(auto& item:debris)item={};
         prepareCard();tuneCard();restoreStoryRules();
+        a.supplies=packed;packed={};
         equipGear(a,1);equipGear(b,2+unsigned(b.slot));
         scriptedOpponent=trainingPell=trainingRack=false;resetNerve();
         a.headClock.reset(boutId);b.headClock.reset(boutId);
@@ -1311,6 +1341,11 @@ struct Game {
             f.saddleAim={nearby?dot(span,f.face.right()):0.f,nearby&&t.mounted};
         }
         f.swing=fmaxf(0,f.swing-dt);
+        if(f.turningCut()){
+            const float turn=f.wheel*Tau*(Fighter::pivotPhase(f.swing,f.wind)-Fighter::pivotPhase(old,f.wind));
+            f.face=(f.face*cosf(turn)+f.face.right()*sinf(turn)).unit();
+        }
+        if(!f.swing)f.wheel=0;
         if(!f.edgeClosed&&edgePair(f,t))f.edgeDriven=true;
         if(f.edgeDriven&&!f.edgeClosed&&!f.swing){
             f.edgeClosed=true;observeMelee(f,t,-1.f);
@@ -1625,7 +1660,8 @@ struct Game {
                     (f.school==School::Retiarius||f.school==School::Hoplomachus);
                 // Keep the point in front of the target. The wrist already
                 // travels through the lunge; a full extra step buries the head.
-                const float advance=pole?cap((distance()-2.15f)*6.f,0,2.7f):2.7f;
+                const float advance=f.turningCut()?cap((distance()-1.62f)*4.f,0,1.4f):
+                    pole?cap((distance()-2.15f)*6.f,0,2.7f):2.7f;
                 v=f.face*(f.swing>.38f && f.swing<.53f?advance:0.f);
             }
         }
@@ -1805,8 +1841,8 @@ struct Game {
             }
             a.block=(keys&Guard)&&a.freeToAct()&&a.canBlock()&&!a.held;
             if(a.freeToAct()){
-                if((tap&Dodge)&& !a.mounted && !a.ankle && !a.locked && !a.legLost && a.breath>=14 && !a.root){
-                    a.beginEvade(wish.len()?wish:view*(-1),.32f,dt);a.breath-=14;
+                if((tap&Dodge)&& !a.mounted && !a.ankle && !a.locked && !a.legLost && a.breath>=a.supplies.evade() && !a.root){
+                    a.beginEvade(wish.len()?wish:view*(-1),.32f,dt);a.breath-=a.supplies.evade();
                     a.block=false;a.held=0;a.charging=0;
                 }else if(!a.block && !a.cool){
                     if((tap&Shove)&&a.canBlock())a.start(Bash,0,false);
@@ -1828,7 +1864,9 @@ struct Game {
                                 a.cut=next;a.chamber=cap(a.chamber+dt/.15f);
                                 // Anticipation hint for the opponent. The actual region
                                 // is supplied later by the evaluated blade and body.
-                                a.target=next==BladeLine::High?Head:
+                                if(action==Thrust)a.aimPoint(elevation);
+                                else a.pointPitch=0;
+                                a.target=action==Thrust?a.pointZone():next==BladeLine::High?Head:
                                     next==BladeLine::LowLeft||next==BladeLine::LowRight?Leg:
                                     next==BladeLine::FromLeft||next==BladeLine::FromRight?Arm:Chest;
                             }
@@ -1842,7 +1880,8 @@ struct Game {
             }
             think-=dt;
             if(!b.freeToAct())b.block=false;
-            const bool deliberate=scriptedOpponent||b.mounted||rivalReply(dt,dist)||nerveDecision(dist)||rivalTurn(dist);
+            const bool deliberate=scriptedOpponent||b.mounted||rivalReply(dt,dist)||counterStep(dist)||
+                nerveDecision(dist)||rivalTurn(dist);
             if(!deliberate&&!liveDuel()&&!card.ranked() && reading() && !opening){
                 b.block=true;b.parry=.16f;think=.29f;readCooldown=2.35f;
             }
@@ -1901,7 +1940,7 @@ struct Game {
                 if(dist>6)Enemy=roundTime<1.15f?1.05f:(style()==3?5.62f:4.39f);
                 if(card.ranked())Enemy=pace(b,dist);
                 float Flank=orbit*(style()==3?1.05f:.52f)*(1-Rush)+sinf(roundTime*1.37f)*.57f*Rush;
-                V Want=nerveVelocity(rivalTravel(b.face*Enemy+b.face.right()*Flank,dist),dist);
+                V Want=recoveringWheel()?V{}:nerveVelocity(rivalTravel(b.face*Enemy+b.face.right()*Flank,dist),dist);
                 V Delta=Want-drift;
                 drift=drift+Delta.unit()*fminf(Delta.len(),dt*19*climate.traction());
                 if(entry.holding())drift={};

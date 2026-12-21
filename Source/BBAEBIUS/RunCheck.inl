@@ -3,10 +3,12 @@
 // tests cannot load or overwrite the user's save files.
 int JournalPass=0,JournalFrame=0,JournalStep=0,JournalWait=0;
 FKey JournalKey;
-bool JournalFilm=false,JournalGate=false;
+bool JournalFilm=false,JournalGate=false,JournalSupplies=false;
+int JournalBalance=0;
 void ConfigureJournalTest(){
     int32 Instance=0;
     if(!FParse::Value(FCommandLine::Get(),TEXT("ArenaJournalTest="),Instance)||Instance<1)return;
+    JournalSupplies=FParse::Param(FCommandLine::Get(),TEXT("JournalSupplies"));
     JournalPass=FParse::Param(FCommandLine::Get(),TEXT("JournalRead"))?2:1;
     Journal.Directory=FPaths::ProjectSavedDir()/TEXT("Tests")/FString::Printf(TEXT("Journal%d"),Instance);
     IFileManager::Get().MakeDirectory(*Journal.Directory,true);
@@ -64,7 +66,32 @@ void CheckJournal(APlayerController* PC){
         case 8:if(Journal.Has(0)&&JournalWait>=18){
             Capture(TEXT("Saved"));Next();
         }break;
-        case 9:if(JournalWait>=9){Press(EKeys::Escape);Next();}break;
+        case 9:if(JournalWait>=9){
+            if(JournalSupplies){
+                // Only the rehearsal victory is staged. Enter the actual
+                // shop, browse, pay and let the game write its auto slot.
+                Duel.b.finish(Sand::Condition::Incapacitated);JournalStep=12;JournalWait=0;
+            }else{Press(EKeys::Escape);Next();}
+        }break;
+        case 12:
+            if(ChoosingTrial()){if(JournalWait%6==0)Press(EKeys::Three);break;}
+            if(InArmory()&&Visit.bout==Duel.boutId){
+                if(!Visit.atCounter()){Press(EKeys::W);break;}
+                JournalBalance=Duel.purse.gold;Press(EKeys::E);Next();
+            }break;
+        case 13:
+            if(Visit.shopping()&&JournalWait%5==0){
+                if(!Visit.supplies)Press(EKeys::Tab);
+                else{Press(EKeys::Three);Next();}
+            }break;
+        case 14:
+            if(JournalWait>=5&&Visit.supply==Sand::BoutSupplies::Wrap){Press(EKeys::E);Next();}
+            break;
+        case 15:if(JournalWait>=12){
+            Capture(TEXT("Packed"));
+            End(Duel.packed.mask==4&&Duel.purse.gold==JournalBalance-65&&Journal.Latest()==1&&
+                Journal.Entry[1].room&&Journal.Entry[1].gold==Duel.purse.gold&&!Visit.sold);
+        }break;
         case 10:if(Paused&&JournalWait>=10){Capture(TEXT("Pause"));Next();}break;
         case 11:if(JournalWait>=10)End(JournalFilm&&JournalGate&&Journal.Entry[0].gold==173&&
             Journal.Entry[1].gold!=173&&Journal.Entry[0].difficulty==Sand::StoryDifficulty::Hard&&
@@ -81,7 +108,15 @@ void CheckJournal(APlayerController* PC){
         case 5:if(!Title&&JournalWait>=12){
             Capture(TEXT("Resumed"));Next();
         }break;
-        case 6:if(JournalWait>=12)End(!Title&&!Story.active()&&!Arrival.active()&&!Practice.Course.active&&
+        case 6:if(JournalSupplies){
+            if(JournalWait<12)break;
+            if(!InArmory()||!Visit.shopping()||!Visit.supplies||Visit.supply!=Sand::BoutSupplies::Wrap||
+               Duel.packed.mask!=4||Visit.sold||Duel.purse.gold!=Journal.Entry[1].gold){End(false);break;}
+            JournalBalance=Duel.purse.gold;Press(EKeys::E);Next();break;
+        }
+        if(JournalWait>=12)End(!Title&&!Story.active()&&!Arrival.active()&&!Practice.Course.active&&
             !Paused&&Duel.difficulty==Sand::StoryDifficulty::Hard&&Duel.a.hp<=79.01f&&Duel.a.hp>0&&Duel.purse.gold==173&&Duel.roundTime>.1f);break;
+        case 7:if(JournalWait>=8)End(Duel.packed.mask==4&&Visit.denial>0&&Duel.purse.gold==JournalBalance&&
+            !Visit.sold&&!Paused&&Duel.difficulty==Sand::StoryDifficulty::Hard);break;
     }
 }

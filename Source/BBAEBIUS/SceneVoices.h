@@ -307,6 +307,18 @@ struct SceneVoices : ArenaBus {
             }
             return;
         }
+        if(v.supplies&&v.stage==ShopVisit::Inspect){
+            // Supplies are independent of the weapon order. Do not latch
+            // sold, or quote a price from the weapon hidden below this tab.
+            if(shownItem>=0){
+                shownItem=-1;pitchPending=askPending=false;
+                if(!welcome&&speaking.substr(0,9)!="shop.sale")voices.stop();
+            }
+            if(v.cue==ShopVisit::Coins&&speaking!="shop.sale"){
+                voices.stop();line("shop.sale",true);
+            }
+            return;
+        }
         const bool valid=purse&&Armorer::item(v.display);
         if(v.cue==ShopVisit::Coins&&!sold){
             // The existing fitting line mentions adjusting straps and fits both helmets and cuirasses.

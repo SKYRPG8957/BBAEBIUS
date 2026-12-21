@@ -7,6 +7,7 @@
 #include "UObject/StrongObjectPtr.h"
 #include "Scene.h"
 #include "RivalRhythm.h"
+#include "DefeatScene.h"
 #include "ContactDrops.h"
 #include "ImpactFlow.h"
 #include "SplashStrand.h"
@@ -613,6 +614,7 @@ struct FArenaRuntime
     FFieldCamera Director;
     Sand::LastBlow Closing;
     Sand::VictoryLens LastView;
+    Sand::DefeatScene Loss;
     FWestGate Passage;
     FSquall Weather;
     FResolution Video;
@@ -693,7 +695,7 @@ struct FArenaRuntime
         const bool Busy=Story.active()||((Arrival.active()||Curtain.active()||Boss.active())&&!Paused)||Verify||Reel||InputTest||TeamTest;
         const auto Base=Folio::menu(Busy,Title,Paused,Help,Confirm);
         if(Busy||Base!=Page::Outside||Duel.wait<=.85f||Closing.playing(Duel)||
-           (ShowEpilogue&&Closing.owns(Duel)))return Base;
+           Loss.playing(Duel)||(ShowEpilogue&&(Closing.owns(Duel)||Loss.owns(Duel))))return Base;
         if(Duel.phase==Sand::Champion)return Page::Crown;
         if(Duel.phase==Sand::Defeat)return Page::Defeat;
         return Base;
@@ -1766,7 +1768,7 @@ struct FArenaRuntime
             if(!Paused&&!Arrival.active()&&!Story.active()){
                 const auto Start=Outcome.take(Duel);
                 if(Start.started())ShowEpilogue=Start.grandmother||Start.phase==Sand::Champion;
-                if(ShowEpilogue&&!Closing.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::SpaceBar)))ShowEpilogue=false;
+                if(ShowEpilogue&&!Closing.playing(Duel)&&!Loss.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::SpaceBar)))ShowEpilogue=false;
                 if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
             }
             if((Curtain.active()||Boss.active())&&!Paused){
@@ -1936,7 +1938,11 @@ struct FArenaRuntime
         // Only headless simulation fixtures can submit a selection directly.
         // All physical input, including held attacks from the killing blow,
         // goes through the same approach, dialogue and delivery sequence.
-        if(Closing.playing(Duel)&&!InArmory()){
+        if(Loss.playing(Duel)){
+            if(Press(EKeys::SpaceBar)&&Loss.skip(Duel))ShowEpilogue=false;
+            BlockedButtons|=PressedHere;
+            Keys=0;
+        }else if(Closing.playing(Duel)&&!InArmory()){
             if(Press(EKeys::SpaceBar))Closing.skip(Duel);
             // A skip can only close the shot, never continue the campaign,
             // purchase an item or dismiss the following story scene.
@@ -1976,12 +1982,22 @@ struct FArenaRuntime
                     int32 W=0,H=0;float X=0,Y=0;
                     PC->GetViewportSize(W,H);
                     if(Visit.detail()<.1f&&PC->GetMousePosition(X,Y))
-                        Visit.hover=Market::pointer(Visit.display,X,Y,W,H);
+                        Visit.hover=Market::pointer(Visit.display,X,Y,W,H,Visit.supplies);
                     if(Press(EKeys::LeftMouseButton)&&!(BlockedButtons&Sand::Light))Command=Visit.hover;
-                    if(Press(EKeys::Tab))Command=Market::FirstTab+(Market::page(Visit.display)+1)%3;
+                    if(Press(EKeys::Tab))Command=Market::FirstTab+(Visit.tab()+1)%Market::Tabs;
                     Keys&=~Sand::Light;
                 }
+#if !UE_BUILD_SHIPPING
+                if(Dailies.Active()&&Dailies.Drill==66&&Dailies.Number-Dailies.RoomAt==76)
+                    Command=Market::FirstTab+Market::PrepTab;
+#endif
                 Leaving=Visit.advance(Duel,Dt,Keys,Turn,Pitch,Wheel,Command);
+#if !UE_BUILD_SHIPPING
+                if(Dailies.Active()&&Dailies.Drill==66&&Visit.shopping()&&
+                   (Visit.cue!=Sand::Shop::Visit::Quiet||Dailies.Number%20==0))
+                    UE_LOG(LogTemp,Display,TEXT("ARENA_SUPPLIES frame=%d tab=%d item=%d packed=%u gold=%d cue=%d"),
+                        Dailies.Number,Visit.tab(),Visit.supply,Duel.packed.mask,Duel.purse.gold,int(Visit.cue));
+#endif
             }
             else if(!Verify&&Duel.wait>.55f&&Press(EKeys::SpaceBar)){
                 Duel.wait=FMath::Max(Duel.wait,VictorySpan()-.28f);
@@ -2007,6 +2023,7 @@ struct FArenaRuntime
         else Duel.tick(Dt,Keys);
         if(Before==Sand::Fight&&Duel.phase!=Sand::Fight){
             Closing.settle(Duel);
+            Loss.settle(Duel);
             LastView={};
         }
 #if !UE_BUILD_SHIPPING
@@ -2615,6 +2632,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Portrait.weapon=int(Choice->weapon==1);
     }
     const bool FinalView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Closing.playing(Game);
+    const bool LossView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Loss.playing(Game);
     Sand::LastBlow::Gesture Coda;
     if(FinalView){
         Portrait=Game.a;
@@ -2634,7 +2652,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     const bool AtCourt=Runtime->Arrival.court();
     const bool ShowingBoss=Runtime->Boss.active();
     const auto BossView=Runtime->Boss.frame(Game);
-    const auto& ShownRival=ShowingBoss?BossView.rival:Game.b;
+    Sand::LastBlow::Gesture Reply;
+    if(LossView){
+        Portrait=Game.b;
+        Reply=Runtime->Loss.pose(Game,Portrait);
+    }
+    const auto& ShownRival=ShowingBoss?BossView.rival:LossView?Portrait:Game.b;
     Hero.Update(GetWorld(),ShownHero,Choice?FPrivateCast::Style(*Choice,true):-1,Runtime->Clock,Dt,Runtime->Title||AtCourt,Gear,Runtime->Steed.Pose(),nullptr,Contest&&!Dressing,Runtime->Graphics.IsLite());
     if(Runtime->Title&&!Dressing)Runtime->OpenPortrait(Hero.Skin,Dt);
     Hero.Pose->Stirrups.Set(Hero.Skin,Game.a.mounted&&Game.a.hp>0?Runtime->Steed.Horse:nullptr,Runtime->Steed.Facing);
@@ -2657,6 +2680,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
             Runtime->Clock,Dt,Runtime->Title,
             Game.longStory()&&!Game.card.teams()&&Sand::storyBoss(Game.level)?32:0,OtherHorse.Pose(),nullptr,false,Runtime->Graphics.IsLite());
         if(Rival.Pose)Rival.Pose->Stirrups.Set(Rival.Skin,Game.b.mounted&&Game.b.hp>0?OtherHorse.Horse:nullptr,OtherHorse.Facing);
+        if(Rival.Pose)Rival.Pose->Coda=Reply;
         if(ShowingBoss&&Rival.Pose)Runtime->Boss.bind(*Rival.Pose);
     }
     // A mesh can finish its parallel pose after TG_DuringPhysics. Wait on the
@@ -2800,8 +2824,10 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Measured=Accepted;
         if((Accepted&1u)&&!Game.trainingPell)Runtime->ResolveGear(Runtime->EdgeA,Hero,Rival,Game.a,Game.b);
         if(Accepted&2u)Runtime->ResolveGear(Runtime->EdgeB,Rival,Hero,Game.b,Game.a);
-        if(!PrivateCast&&Game.phase==Sand::Fight)
+        if(!PrivateCast&&Game.phase==Sand::Fight){
             Runtime->Closing.record(Game,PreRival,Accepted);
+            Runtime->Loss.record(Game,PreHero,Accepted);
+        }
     }else Runtime->Blade.cancel();
     if(Runtime->Practice.Course.active){
         auto& Training=Runtime->Practice;
@@ -3113,7 +3139,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
 #endif
     }
     if(Runtime->Shade.Begin(Geometry->GetOwner(),Runtime->Graphics.IsLite()&&Game.field&&
-        !Runtime->Title&&!Runtime->Arrival.active()&&!FinalView,Game.card.bridge())){
+        !Runtime->Title&&!Runtime->Arrival.active()&&!FinalView&&!LossView,Game.card.bridge())){
         auto Add=[&](const FPerformer& Man,const Sand::Fighter& F){
             if((Game.a.p-F.p).len()<16.f)Runtime->Shade.Add(Man,F,Runtime->Terrain);
         };
@@ -3142,7 +3168,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Post.bOverride_DepthOfFieldMinFstop=Dressing;
     Post.DepthOfFieldFocalDistance=395;
     bool ShotChange=false;
-    const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head&&!FinalView;
+    const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head&&!FinalView&&!LossView;
     if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head&&Hero.Strands,false);
     if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
     if(Hero.CastHead&&!Hero.Head)Hero.CastHead->SetVisibility(!Eyes,false);
@@ -3223,7 +3249,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Director.Fresh=true;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
         Post.DepthOfFieldFstop=4;
-    }else if(FinalView){
+    }else if(FinalView||LossView){
         auto Clear=[&](Sand::V From,Sand::V To){
             FHitResult Wall;
             FCollisionQueryParams Params;
@@ -3233,12 +3259,20 @@ void AArenaHUD::Tick(float DeltaSeconds)
                 FQuat::Identity,ECC_Camera,FCollisionShape::MakeSphere(8.f),Params);
             return Blocked?FMath::Max(0.f,Wall.Time-.025f):1.f;
         };
-        const auto Shot=Runtime->LastView.frame(Game,Runtime->Closing,
-            FFallingWeapon::Point(Rival.Skin->GetSocketLocation(TEXT("spine_01"))),Dt,Clear);
+        const auto Other=FFallingWeapon::Point(Rival.Skin->GetSocketLocation(TEXT("spine_01")));
+        const auto Shot=LossView?Runtime->Loss.frame(Game,
+            FFallingWeapon::Point(Hero.Skin->GetSocketLocation(TEXT("spine_01"))),Other,Dt,Clear):
+            Runtime->LastView.frame(Game,Runtime->Closing,Other,Dt,Clear);
+        if(LossView){
+            const float Dusk=Sand::DefeatScene::fade(Game.wait,.12f,2.51f);
+            Post.ColorSaturation=FVector4(1,1,1,.91f-.68f*Dusk);
+            Post.AutoExposureBias-=.14f+.30f*Dusk;
+            Post.VignetteIntensity=.36f+.24f*Dusk;
+        }
         Eye=WorldPoint(Shot.eye);Aim=WorldPoint(Shot.aim);Lens=Shot.fov;
         ShotChange=Shot.edit;
         Runtime->Director.Fresh=true;
-        Post.DepthOfFieldFstop=Runtime->LastView.take==1?5.6f:3.8f;
+        Post.DepthOfFieldFstop=(LossView?Runtime->Loss.take:Runtime->LastView.take)==1?5.6f:3.8f;
         Post.DepthOfFieldFocalDistance=(Eye-Aim).Length();
     }else if(!Game.playerView&&Game.phase!=Sand::Fight){
         const bool PlayerDown=Game.a.hp<=0;
@@ -3605,7 +3639,16 @@ void AArenaHUD::DrawHUD()
     }
     // The wait threshold may be crossed on the last substep. Hold black for
     // that frame rather than flashing the champion menu under the edit.
-    if(!R.Paused&&R.ShowEpilogue&&R.Closing.owns(G)&&!R.Closing.playing(G)){
+    if(!R.Paused&&!R.Title&&R.Loss.playing(G)){
+        const float Border=.074f*H*Sand::DefeatScene::fade(G.wait,0,.24f);
+        DrawRect(C(0,0,0,1),0,0,W,Border);
+        DrawRect(C(0,0,0,1),0,H-Border,W,Border);
+        if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,694);
+        const float FadeOut=R.Loss.black(G);
+        if(FadeOut>0)DrawRect(C(0,0,0,FadeOut),0,0,W,H);
+        return;
+    }
+    if(!R.Paused&&R.ShowEpilogue&&(R.Closing.owns(G)||R.Loss.owns(G))&&!R.Closing.playing(G)){
         DrawRect(C(0,0,0,1),0,0,W,H);
         return;
     }

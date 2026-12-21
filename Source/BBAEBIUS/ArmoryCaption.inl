@@ -95,8 +95,8 @@ if(R.InArmory()){
         Text(Visit.atRack()?TEXT("E    무기고"):TEXT("Q    무기고"),119,70,19,Candle);
         const auto Guide=Visit.guide();
         // Give the nearby shopkeeper priority over distant door guidance.
-        if(Visit.atCounter()&&!Visit.sold){
-            Text(TEXT("E    말 걸기"),720,713,21,Candle);
+        if(Visit.atCounter()&&Visit.canSpeak()){
+            Text(Visit.sold?TEXT("E    경기 준비"):TEXT("E    대장장이와 거래하기"),720,713,21,Candle);
         }else if(Visit.canRest()&&Visit.atBed()){
             Text(TEXT("E    침대에 눕기     ·     문으로 바로 출정 가능"),720,713,21,Candle);
         }else if(Visit.atDoor()){
@@ -112,7 +112,7 @@ if(R.InArmory()){
 #endif
     }else if(Visit.stage==State::Depart){
         if(Visit.fade()<.35f)Text(TEXT("경기장으로 출정합니다."),720,713,20,Paper);
-    }else if(Visit.stage==State::Handover||(Visit.stage==State::Withdraw&&Visit.sold)){
+    }else if(Visit.stage==State::Handover||(Visit.stage==State::Withdraw&&Visit.sold&&!Visit.supplies)){
         if(!MerchantLine(709,true))Text(Item==0?TEXT("자, 받아.  날은 방금 갈아 뒀어."):
             Item==1?TEXT("손잡이는 꽉 쥐어.  꽤 묵직할 거야."):
             Item==4?TEXT("테두리 쪽으로 받아내게."):
@@ -131,8 +131,8 @@ if(R.InArmory()){
         }
         // A single register, set in columns. No redraw of the 3D scene or
         // round-trip to the merchant is required to compare two prices.
-        const int PageIndex=Market::page(Item);
-        const TCHAR* Pages[]={TEXT("무기"),TEXT("방어구"),TEXT("투구 상점")};
+        const int PageIndex=Visit.tab();
+        const TCHAR* Pages[]={TEXT("무기"),TEXT("방어구"),TEXT("투구 상점"),TEXT("경기 준비")};
         const TCHAR* Labels[]={TEXT("검"),TEXT("둔기"),TEXT("흉갑"),TEXT(""),TEXT("방패"),TEXT("창"),TEXT("머리 보호구")};
         const TCHAR* Detail[Stock::Forms][Stock::Count]={
             {TEXT("베기와 찌르기가 고른 짧은 검"),TEXT("방패를 두드려 자세를 무너뜨린다"),TEXT("가슴과 옆구리를 감싸는 청동판"),TEXT(""),
@@ -160,11 +160,51 @@ if(R.InArmory()){
             PanelRect(768+K*2,-Y0/S,2,H/S,C(.014f,.009f,.006f,.94f*(1-State::ease(K/60.f))));
 #endif
         Text(TEXT("무기고의 대장장이"),396,58,27,Paper);
-        for(int I=0;I<3;++I){
+        for(int I=0;I<Market::Tabs;++I){
             auto Tab=Market::tab(I);
+            if(Visit.sold&&I!=Market::PrepTab){
+                Text(Pages[I],Tab.x,Tab.y,18,C(.37f,.32f,.28f,1));
+                continue;
+            }
             if(Visit.hover==Market::FirstTab+I)TintCell(Tab,C(.43f,.32f,.18f,.19f));
             Text(Pages[I],Tab.x,Tab.y,I==PageIndex?22:19,I==PageIndex?Candle:Muted);
-            PanelRect(Tab.x-112,161,224,I==PageIndex?3:1,I==PageIndex?Candle:Bronze);
+            PanelRect(Tab.x-Tab.w*.5f,161,Tab.w,I==PageIndex?3:1,I==PageIndex?Candle:Bronze);
+        }
+        if(Visit.supplies){
+            using Kit=Sand::BoutSupplies;
+            const TCHAR* KitNames[]={TEXT("손잡이 송진"),TEXT("방패 받침끈"),TEXT("아마포 붕대"),TEXT("가죽 발목끈")};
+            const TCHAR* Effects[]={TEXT("무기 공격 시 기력 소모 −20%"),TEXT("막을 때 방어력 소모 −25%"),
+                TEXT("출혈 피해 −30%"),TEXT("회피 기력 소모 14 → 10")};
+            const auto I=Visit.supply;
+            const auto Seal=Market::Order;
+            const auto Price=Kit::price(I);
+            const bool Packed=G.packed.has(I),Enough=Wallet.gold>=Price;
+            for(int J=0;J<Kit::Count;++J){
+                const auto Row=Market::service(J);
+                const bool Active=I==J,Hover=Visit.hover==Market::FirstSupply+J;
+                const bool Done=G.packed.has(J);
+                if(Active||Hover)TintCell(Row,Active?C(.35f,.14f,.047f,.53f):C(.42f,.26f,.12f,.23f));
+                if(Active)PanelRect(53,Row.y-28,3,56,Candle);
+                PanelRect(53,Row.y+43,686,1,C(.57f,.39f,.20f,.26f));
+                Text(FString::Printf(TEXT("%d"),J+1),84,Row.y,16,Muted);
+                Text(KitNames[J],194,Row.y,21,Active?Candle:Paper);
+                Text(Effects[J],436,Row.y,16,Muted);
+                Text(Done?FString(TEXT("준비됨")):FString::Printf(TEXT("%d 금화"),Kit::price(J)),668,Row.y,18,Done?Candle:Paper);
+            }
+            Text(TEXT("다음 한 경기 동안 적용됩니다"),396,589,20,Paper);
+            if(Visit.denial>0&&!Packed&&!Enough)
+                Text(FString::Printf(TEXT("금화 %d개가 부족합니다"),Price-Wallet.gold),396,636,18,C(1,.57f,.38f,1));
+            else Text(TEXT("장비 주문과 별개로 종류마다 한 번씩 구매할 수 있습니다"),396,636,16,Muted);
+            Text(KitNames[I],Seal.x,583,26,Paper);
+            TintCell(Seal,Packed||!Enough?C(.055f,.037f,.024f,.91f):
+                Visit.hover==Market::Buy?C(.52f,.10f,.043f,.99f):C(.34f,.052f,.026f,.96f));
+            for(float Edge:{-1.f,1.f})PanelRect(Seal.x-Seal.w*.5f,Seal.y+Edge*Seal.h*.5f,Seal.w,1,Bronze);
+            const auto Offer=Packed?FString(TEXT("준비 완료")):FString::Printf(TEXT("E   구매     %d 금화"),Price);
+            Text(Offer,Seal.x,Seal.y,20,Packed||!Enough?Muted:Paper);
+            if(!Packed&&Enough)Text(FString::Printf(TEXT("구매 후    %d 금화"),Wallet.gold-Price),Seal.x,717,17,Candle);
+            Text(TEXT("S   돌아가기"),Market::Back.x,Market::Back.y,18,Visit.hover==Market::Leave?Candle:Paper);
+            Text(Visit.sold?TEXT("1 – 4   선택"):TEXT("Tab   매대       1 – 4   선택"),510,Market::Back.y,16,Muted);
+            return;
         }
         for(int Col=0;Col<Market::count(PageIndex);++Col){
             const int Id=Market::family(PageIndex,Col);

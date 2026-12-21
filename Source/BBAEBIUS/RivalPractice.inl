@@ -12,6 +12,9 @@ struct Practice {
     int chain=0;
     // Only a completed strike can invite the next one. The first whiff,
     // timed block, injury or change of kit ends this particular sequence.
+    bool raised=false;
+    float retreat=0,reenter=0,counterAt=0,wheelAt=0,plantUntil=0;
+    unsigned counter=0;
     int links=0;
     unsigned contactSwing=0;
     float linkUntil=0,resetUntil=0;
@@ -132,18 +135,39 @@ void linkAfterContact(bool incoming,float depth,bool special){
     ++p.links;p.side=-p.side;p.nextStep=roundTime+.92f;
     p.linkUntil=roundTime+fmaxf(b.cool,b.swing)+.44f;
 }
+#include "RivalExchange.inl"
 void watchExchange(const Fighter& source,const Fighter& victim,float depth,bool special){
     if(!liveDuel())return;
     const bool incoming=&source==&a && &victim==&b;
     if(!incoming&&!(&source==&b && &victim==&a))return;
     // A measured blade can land elsewhere than its intended target.
     const int zone=depth>=0&&victim.touchSerial?victim.touch(victim.touchSerial).zone:source.target;
-    if(incoming)learnCadence(source,zone);
+    if(incoming){
+        learnCadence(source,zone);
+        if(schooled())markOpening(source,depth,special);
+    }
     if(hardStory())linkAfterContact(incoming,depth,special);
     practice.record(roundTime,incoming,source.contactMove(),zone,depth,special);
 }
 void turnRival(V old,float dt){
-    if(!liveDuel()||!b.swing||nerve.withholding()||old.len()<.9f)return;
+    if(!liveDuel()||old.len()<.9f)return;
+    if(!b.swing){
+        // A sidestep should leave the attacker facing the missed line.
+        // Reacquire on the recovery step rather than snapping to the target.
+        if(practice.plantUntil>0&&roundTime<practice.plantUntil+.23f){
+            const float change=atan2f(dot(old.right(),b.face),dot(old,b.face));
+            const float speed=roundTime<practice.plantUntil?2.7f:7.6f;
+            const float turn=cap(change,-speed*dt,speed*dt);
+            b.face=(old*cosf(turn)+old.right()*sinf(turn)).unit();
+        }
+        return;
+    }
+    if(b.turningCut()){
+        if(!sureFooted()||!b.armed()||b.stun||b.broken||b.gear.weaponBroken)b.interrupt();
+        else b.face=old;
+        return;
+    }
+    if(nerve.withholding())return;
     // Once committed, a blade can follow a short step, not a full sidestep.
     const float change=atan2f(dot(old.right(),b.face),dot(old,b.face));
     const float bound=(b.swing>.38f?2.18f:1.13f)*dt;
@@ -172,34 +196,46 @@ bool rivalReply(float dt,float distance){
     auto& p=practice;
     if(p.own!=equipmentKey(b)||p.other!=equipmentKey(a))
         p.reset(equipmentKey(b),equipmentKey(a),p.random.seed);
+    if(recoveringWheel()){b.block=false;b.parry=0;return true;}
     const bool nearby=distance<(b.school==School::Slinger?14.5f:5.f);
     p.guardTime=a.block&&nearby?fminf(10.f,p.guardTime+dt):0.f;
     if(roundTime-p.lastStrike>3.5f)p.repeats=0;
     const float skill=ringSkill();
     const bool committed=a.swing>.38f&&!a.edgeClosed;
+    const bool duel=schooled();
+    if(!a.charging||a.swing)p.raised=false;
     // At most one reaction roll per release. Only finished exchanges grant
     // a faster read. An early tap still beats a slow or tired guard.
     if(committed&&p.observed!=a.swingSerial){
         p.observed=a.swingSerial;p.replied=false;p.roll=p.random.roll();
-        const float pattern=!easyStory()&&p.repeats>=2&&p.lastMove==a.contactMove()?.037f:0.f;
+        const bool seen=p.repeats>0&&p.lastMove==a.contactMove()&&roundTime-p.lastStrike<2.2f;
+        const float pattern=!easyStory()&&seen?(p.repeats>=2?.037f:.018f):0.f;
         const float settle=easyStory()?.32f:hardStory()?.16f:.19f;
         p.readAt=roundTime+fmaxf(hardStory()?.070f:.05f,settle-.10f*skill-pattern)+p.random.roll()*.035f;
+        // A trained guard keeps watching a familiar blade until the
+        // reaction delay elapses, instead of starting a new swing halfway.
+        if(duel&&seen&&p.roll<skill&&b.freeToAct()&&!b.charging&&
+           distance<=a.strikeReach(b)+.23f&&seesThreat(distance))
+            think=fmaxf(think,p.readAt-roundTime+.02f);
     }
     const bool shieldStep=coveredRetreat();
     if((nerve.withholding()&&!shieldStep)||!b.freeToAct()||b.prone()||b.trauma.falling()||think>2.f||
        opening>0||b.recoil>0||b.charging)return false;
     if(!shieldStep&&meetCadence(distance))return true;
+    if(duel&&!shieldStep&&readDraw(distance))return true;
     if(!shieldStep&&a.mounted&&a.speed>6.5f&&distance<2.5f+.22f*a.speed&&
        dot(a.stride,b.face)<-.91f&&distance>2.f&&stepAside(true))return true;
     if(!committed||p.replied||roundTime<p.readAt||distance>a.strikeReach(b)+.32f||
        dot(a.face,b.face)>-.24f)return false;
-    p.replied=true;
     const bool poleAnswer=extendedStory&&b.rank>=3&&!a.mounted&&a.school==School::Hoplomachus&&
         !a.gear.weaponBroken&&p.lastMove==Thrust&&a.contactMove()==Thrust;
     const bool learned=(p.repeats>=2&&p.lastMove==a.contactMove())||poleAnswer;
     const float chance=(easyStory()?.09f:hardStory()?.29f:.20f)+.63f*skill+
         (learned&&!easyStory()?.16f:0);
-    if(p.roll>fminf(.94f,chance))return false;
+    const bool read=p.roll<=fminf(.94f,chance);
+    if(read&&duel&&seesThreat(distance))return evadeOrCatch(distance,learned);
+    p.replied=true;
+    if(!read)return false;
     // Keep the trained shield available for a timed catch. Slip around
     // a repeated cut instead when the shield arm is nearly spent.
     const bool slip=(poleAnswer&&p.roll<.32f&&distance>2.14f)||
@@ -290,6 +326,11 @@ bool rivalTurn(float distance){
     if(!p.links&&hint.tactic==ReadOpponent::Tactic::SwitchGuard&&brace){
         b.block=true;b.guardZone=hint.zone;return true;
     }
+    // Show the wide cut when a defender camps behind a shield. The long
+    // commitment can be punished or stepped out of. Later turns remain
+    // opportunistic, so holding guard does not loop the same animation.
+    if(!p.links&&hardStory()&&!p.wheelAt&&p.guardTime>1.52f&&!a.swing&&
+       !a.charging&&startWheel(distance))return true;
     if(!follow&&!punish&&!easyStory()&&p.nextFeint<=roundTime&&distance<reach&&
        (hint.tactic==ReadOpponent::Tactic::Feint||p.denied>=2||
         (emptyGuard&&p.random.roll()<.45f)||(hardStory()&&p.random.roll()<.31f))){
@@ -299,6 +340,10 @@ bool rivalTurn(float distance){
         p.nextFeint=roundTime+2.6f;p.denied=0;
         return true;
     }
+    if(!follow&&schooled()&&!a.swing&&!a.charging&&roundTime>=p.wheelAt&&
+       (emptyGuard||punish||fabsf(dot(a.stride,b.face.right()))*a.speed>1.17f||
+        (b.swingSerial>0&&b.swingSerial%3==1))&&
+       p.random.roll()<(emptyGuard?.55f:hardStory()?.45f:.29f)&&startWheel(distance))return true;
     const bool master=card.ranked()&&b.rank==5;
     // A shield held continuously can be tested with a non-finishing blow.
     // Only an actual opening permits the master's knockdown.
@@ -349,6 +394,7 @@ bool rivalTurn(float distance){
     const float tired=b.exhaustion();
     b.target=zone;
     b.start(action,force,true);
+    if(schooled())b.aimRivalPoint();
     b.cut=action==Bash?BladeLine::Free:action==Thrust?BladeLine::Point:
         zone==Head?BladeLine::High:zone==Leg?(p.side>0?BladeLine::LowLeft:BladeLine::LowRight):
         p.side>0?BladeLine::FromLeft:BladeLine::FromRight;
@@ -385,6 +431,11 @@ V rivalTravel(V ordinary,float distance)const{
        b.legLost||b.trauma.falling()||distance>5.f||b.school==School::Slinger||
        think>2.f||b.root||b.stun||b.broken||drawingGuard())return ordinary;
     const float skill=ringSkill();
+    // A spinning strike plants the pivot foot. Do not orbit with the
+    // moving chest axis while the blade travels through the back arc.
+    if(b.turningCut())return {};
+    V step{};
+    if(playDistance(step,distance))return step;
     const bool close=practice.answerUntil>roundTime||practice.guardTime>.75f||hasOpening(a);
     const bool recovering=b.breath<23||b.guard<16||study.feint;
     // Close inside a spear after seeing the point. Attacking from the

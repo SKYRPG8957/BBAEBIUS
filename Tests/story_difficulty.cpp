@@ -103,13 +103,16 @@ void journal(){
         auto g=bout(mode,7);Shop::Visit v;
         g.b.power=1.79f;g.lanes[0].rival.power=1.52f;
         auto data=RunSave::encode(g,v,891);
-        assert(!data.empty()&&data[4]==2);
+        assert(!data.empty()&&data[4]==3);
         RunSave::Info info;Game loaded;
         assert(RunSave::decode(data.data(),data.size(),loaded,v,info));
         assert(loaded.difficulty==mode&&info.difficulty==mode);
         assert(loaded.b.power==1&&loaded.lanes[0].rival.power==1);
         loaded.restart();assert(loaded.difficulty==mode);
-        const size_t appendix=data.size()-17-4;
+        RunSave::Bytes tail;
+        RunSave::Archive<false> sizes{&tail};
+        RunSave::extras(sizes,g,v);
+        const size_t endV2=data.size()-4-tail.size(),appendix=endV2-17;
         auto seal=[&](){
             auto hash=RunSave::digest(data.data(),data.size()-4);
             for(int k=0;k<4;++k)data[data.size()-4+k]=std::uint8_t(hash>>(8*k));
@@ -120,6 +123,9 @@ void journal(){
             assert(!RunSave::decode(data.data(),data.size(),loaded,v,info)&&loaded.level==141&&info.level==15);
             data[appendix+offset]=old;
         }
+        data.resize(endV2+4);data[4]=2;seal();
+        assert(RunSave::decode(data.data(),data.size(),loaded,v,info));
+        assert(loaded.difficulty==mode&&info.difficulty==mode&&!loaded.packed.mask);
         data.resize(appendix+4);data[4]=1;seal();
         assert(RunSave::decode(data.data(),data.size(),loaded,v,info));
         assert(loaded.difficulty==Mode::Normal&&info.difficulty==Mode::Normal&&loaded.b.power==1);

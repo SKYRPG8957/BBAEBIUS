@@ -15,7 +15,7 @@ struct LastBlow {
         unsigned bout=0,swing=0,touch=0;
         int slot=-1,move=Slash,zone=Chest;
         BladeLine line=BladeLine::Free;
-        float remaining=0;
+        float remaining=0,pitch=0;
     } edge;
     Style style=Style::None;
     unsigned bout=0;
@@ -43,7 +43,7 @@ struct LastBlow {
         const auto& hit=b.touch(b.touchSerial);
         if(hit.serial!=b.touchSerial||!hit.finalBlow||!hit.measured.valid()||hit.guarded||
            hit.parried||hit.straw||hit.action!=a.move||!(hit.depth>0))return;
-        edge={g.boutId,a.swingSerial,b.touchSerial,b.slot,a.move,hit.zone,a.cut,a.swing};
+        edge={g.boutId,a.swingSerial,b.touchSerial,b.slot,a.move,hit.zone,a.cut,a.swing,a.pointPitch};
     }
     void settle(const Game& g){
         const Receipt r=edge;
@@ -134,7 +134,7 @@ struct LastBlow {
         if(style==Style::Fall)return p;
         actor.swing=remaining(t);
         if(actor.swing>0){
-            actor.cut=edge.line;
+            actor.cut=edge.line;actor.pointPitch=edge.pitch;
             actor.move=edge.move;
         }
         const bool draw=style==Style::Draw;

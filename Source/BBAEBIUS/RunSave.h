@@ -12,7 +12,7 @@ namespace Sand {
 struct RunSave {
     using Bytes=std::vector<std::uint8_t>;
     using Visit=Shop::Visit;
-    static constexpr unsigned Version=2,MaxBytes=256*1024;
+    static constexpr unsigned Version=3,MaxBytes=256*1024;
     struct Info {
         std::uint64_t sequence=0;
         Series series=Series::Story;
@@ -105,6 +105,11 @@ struct RunSave {
         return true;
     }
     static bool valid(const Game& g,const Visit& v){
+        if(!g.packed.sane()||!g.a.supplies.sane()||(g.phase==Fight&&g.packed.mask)||
+           std::abs(g.a.pointPitch)>1.1f||std::abs(g.b.pointPitch)>1.1f||
+           g.b.wheel< -1||g.b.wheel>1||(g.b.wheel&&(!g.b.turningCut()||g.b.mounted))||
+           g.practice.counterAt<0||g.practice.retreat<0||g.practice.reenter<0||g.practice.wheelAt<0||
+           g.practice.plantUntil<0||g.practice.plantUntil>g.roundTime+2.1f)return false;
         if(g.difficulty>StoryDifficulty::Hard||g.practice.links<0||g.practice.links>2||
            g.practice.linkUntil<0||g.practice.resetUntil<0)return false;
         if(!g.boutId||g.boutId>=0xfffffff0u||g.level<1||g.level>100000000||
@@ -120,6 +125,9 @@ struct RunSave {
            g.purse.selected<0||g.purse.selected>=Armorer::Count)return false;
         for(int upgrade:g.upgrades)if(upgrade<0||upgrade>Armorer::MaxTier*3)return false;
         if(g.phase==Fight)return g.b.hp>0;
+        if(!BoutSupplies::valid(v.supply)||(v.supplies&&(!v.catalog||
+           (v.stage!=Visit::Approach&&v.stage!=Visit::Inspect&&v.stage!=Visit::Withdraw)))||
+           (v.sold&&v.stage==Visit::Inspect&&!v.supplies))return false;
         if(g.purse.paidBout!=g.boutId||v.bout!=g.boutId||v.sold!=(g.purse.boughtBout==v.bout)||
            v.departed||v.stage==Visit::Depart||v.position.x< -3.93f||v.position.x> -1.34f||
            v.position.y< -1.54f||v.position.y>2.12f||v.position.z!=0||v.elapsed<0||
@@ -135,6 +143,13 @@ struct RunSave {
         for(std::size_t i=0;i<n;++i)h=(h^p[i])*16777619u;
         return h;
     }
+    // Preserve the entire v1/v2 prefix, including optional room fields.
+    template<class IO> static void extras(IO& io,Game& g,Visit& v){
+        auto& p=g.practice;
+        io(g.a.pointPitch,g.b.pointPitch,g.b.wheel,p.raised,p.retreat,p.reenter,p.counterAt,
+           p.wheelAt,p.plantUntil,p.counter,g.packed.mask,g.a.supplies.mask);
+        if(g.phase==Reward)io(v.supplies,v.supply);
+    }
     static Bytes encode(Game& g,Visit& v,std::uint64_t serial){
         if(!serial||!valid(g,v))return {};
         Bytes out{'B','B','R','S',Version};
@@ -146,13 +161,14 @@ struct RunSave {
         // stay byte-for-byte readable, including in-progress 1.1.4 saves.
         auto& p=g.practice;
         writer(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
+        extras(writer,g,v);
         if(!writer.ok||out.size()+4>MaxBytes)return {};
         auto hash=digest(out.data(),out.size());
         writer(hash);
         return out;
     }
     static bool decode(const std::uint8_t* data,std::size_t size,Game& game,Visit& visit,Info& info){
-        if(!data||size<18||size>MaxBytes||std::memcmp(data,"BBRS",4)||(data[4]!=1&&data[4]!=Version))return false;
+        if(!data||size<18||size>MaxBytes||std::memcmp(data,"BBRS",4)||(data[4]<1||data[4]>Version))return false;
         std::uint32_t expected=0;
         Archive<true> footer{nullptr,data+size-4,4};
         footer(expected);
@@ -168,6 +184,7 @@ struct RunSave {
             auto& p=g.practice;
             reader(g.difficulty,p.links,p.contactSwing,p.linkUntil,p.resetUntil);
         }
+        if(data[4]>=3)extras(reader,g,v);
         g.restoreStoryRules();
         if(!reader.ok||reader.left||!serial||!valid(g,v))return false;
         // New input edges and world references belong to the receiving session.

@@ -8,12 +8,34 @@ struct FArenaTake {
     TArray<uint8> Track;
     bool HUD=false;
 #if !UE_BUILD_SHIPPING
-    int32 Drill=0;
+    int32 Drill=0,FlankAt=0;
     // Scene 11, input 19, drills 5..8. Order each blunt form at the smith
     // and repeat the same retreat, plain attacks, drag, handoff and smash.
     bool GripCheck()const{return Scene==11&&Plan==19&&Drill>=5&&Drill<=8;}
     bool PoleCheck()const{return Scene==12&&Plan==19&&Drill>=10&&Drill<=33;}
+    // 60..62 put an unshielded sparring partner on a mark. 63..65
+    // repeat real Hard encounters with a stationary, attacking or guarding
+    // player. Only the marked partner is frozen. No hits are injected.
+    bool PointDrill()const{return Drill>=60&&Drill<=62;}
+    bool ExchangeDrill()const{return (Drill>=63&&Drill<=65)||Drill==67||Drill==68;}
     void ObserveGrip(const FPerformer& Actor,const Sand::Game& G)const{
+        if(PointDrill()&&DuelAt&&G.a.swing){
+            const FVector Axis=Actor.Sword?Actor.Sword->GetUpVector():FVector::ZeroVector;
+            const FVector Grip=Actor.Sword?Actor.Sword->GetComponentLocation():FVector::ZeroVector;
+            const auto& H=G.b.touch(G.b.touchSerial);
+            UE_LOG(LogTemp,Display,TEXT("ARENA_POINT f=%d move=%d pitch=%.3f aim=%.3f left=%.3f z=%.3f grip=%.3f range=%.3f touch=%u zone=%d bone=%d hitZ=%.3f depth=%.3f ax=%.3f ay=%.3f gx=%.3f gy=%.3f"),
+                Number,G.a.move,G.elevation,G.a.pointPitch,G.a.swing,Axis.Z,Grip.Z*.01,G.distance(),
+                G.b.touchSerial,H.zone,H.measured.bone,H.measured.point.z,H.depth,Axis.X,Axis.Y,Grip.X*.01,Grip.Y*.01);
+        }
+        if(ExchangeDrill()&&DuelAt){
+            const auto& B=G.b;
+            UE_LOG(LogTemp,Display,TEXT("ARENA_EXCHANGE f=%d hard=%d range=%.3f step=%.3f a=%u wind=%.3f b=%u reply=%.3f wheel=%d yaw=%.3f dodge=%.3f block=%d catch=%d damageA=%.2f damageB=%.2f phase=%d draw=%.2f ready=%d read=%d retreat=%.2f stamina=%.1f guard=%.1f cool=%.2f counter=%u parry=%.3f aim=%.2f sidestep=%.3f contact=%d"),
+                Number,int(G.hardStory()),G.distance(),B.speed*Sand::dot(B.face,B.stride),G.a.swingSerial,
+                G.a.swing,B.swingSerial,B.swing,B.wheel,atan2f(B.face.y,B.face.x),B.dodge,int(B.block),
+                G.deflections,G.a.maxHp-G.a.hp,B.maxHp-B.hp,G.phase,G.a.charging,int(B.freeToAct()&&G.sureFooted()),
+                int(G.practice.raised),G.practice.retreat-G.roundTime,B.breath,B.guard,B.cool,G.practice.counter,B.parry,
+                Sand::dot(G.a.face,B.face),G.a.dodge,G.contacts);
+        }
         if(PoleCheck()&&DuelAt&&G.a.swingSerial){
             const auto& B=G.b;
             const auto& H=B.touch(B.touchSerial);
@@ -79,6 +101,9 @@ struct FArenaTake {
         G.series=(Scene==7||Scene==8||Scene==10)?Sand::Series::Infinite:Sand::Series::Story;
         G.climate.forced=Skies[N];G.climate.random.seed=86+Scene;
         G.rng.seed=5311u+43u*Plan+unsigned(Scene)*107u;
+#if !UE_BUILD_SHIPPING
+        if(ExchangeDrill())G.difficulty=Sand::StoryDifficulty::Hard;
+#endif
         G.restart();
         for(int I=1;I<Levels[N];++I){
             G.purse.settle(G.boutId,I,G.card.teams());
@@ -99,7 +124,7 @@ struct FArenaTake {
 #if !UE_BUILD_SHIPPING
         // Use a real unshielded opponent to repeat the same drill with
         // a clear line to the arm. Keep the normal equipment and sweeps.
-        if(PoleCheck()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleOpen")))
+        if(PointDrill()||(PoleCheck()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPoleOpen"))))
             G.train(G.b,G.b.rank,Sand::School::Retiarius,G.b.slot);
 #endif
     }
@@ -112,6 +137,11 @@ struct FArenaTake {
 #if !UE_BUILD_SHIPPING
             // Rehearse the post-victory sequence without playing the campaign.
             // This slate is for cinematic QA only, never for combat evidence.
+            if(Scene==2&&Drill==66){
+                // Inspect the shop after a rehearsed win, using ordinary
+                // movement, key taps and merchant transactions from here.
+                R.Duel.b.finish(Sand::Condition::Incapacitated);
+            }
             if(Scene==13&&Drill==50){
                 R.Duel.b.finish(Sand::Condition::Incapacitated);
                 UE_LOG(LogTemp,Display,TEXT("ARENA_ENDING_REHEARSAL bout=%u"),R.Duel.boutId);
@@ -135,6 +165,15 @@ struct FArenaTake {
             if(!RoomAt)RoomAt=Number;
             const int F=(Number-RoomAt)*30/Rate;
             if(F<33)return Sand::Forward;
+#if !UE_BUILD_SHIPPING
+            if(Drill==66){
+                if(F==36||F==104||F==147||F==160)return Shove;
+                if(F==93)return Two;
+                if(F==130)return Four;
+                if(F==174)return Three;
+                return 0;
+            }
+#endif
             if(Plan==22||Plan==23){
                 // Follow the actual smith with F and a small mouse pan.
                 if(F==36)return Shove;
@@ -151,6 +190,41 @@ struct FArenaTake {
         if(G.phase!=Fight)return 0;
 #if !UE_BUILD_SHIPPING
         if(Scene==13&&Drill==50)return 0;
+        if(PointDrill()){
+            G.scriptedOpponent=true;
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;G.a.p={};G.b.p={G.a.intactPole()?2.05f:1.42f,0,0};G.drift={};
+                G.b.root=3.f;G.yaw=0;
+                G.rotateView(0,(Drill==60?-.21f:Drill==61?.06f:.53f)-G.elevation);
+            }
+            const int F=(Number-DuelAt)*30/Rate;
+            return F>=11&&F<22?(G.a.intactPole()?Light:Heavy):0;
+        }
+        if(ExchangeDrill()){
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt)DuelAt=Number;
+            G.trackEnemy();
+            if(Drill==63)return 0;
+            if(Drill==65)return Guard;
+            const float Dist=G.distance();
+            if(Drill==67){
+                // Bait the wide cut. Only step when the opponent's back
+                // becomes visible, then close on the recovery with a point.
+                if(!FlankAt&&G.b.turningCut()&&dot(G.a.face,G.b.face)>.65f)FlankAt=Number;
+                if(!FlankAt)return Guard;
+                const int Beat=(Number-FlankAt)*30/Rate;
+                if(Beat<4)return Guard;
+                if(Beat==4)return Right|Dodge;
+                if(Beat<20)return Right|Sand::Forward;
+                if(Beat<41)return (Dist>1.46f?Sand::Forward:0)|(Beat<29?Heavy:0);
+                return Guard;
+            }
+            int K=Dist>1.68f?Sand::Forward:0;
+            const float Hold=Drill==68?.065f:.63f;
+            if(Dist<2.24f&&G.a.freeToAct()&&!G.a.cool&&G.a.charging<Hold)K|=Light;
+            return K;
+        }
         if(PoleCheck()){
             G.scriptedOpponent=true;
             if(G.roundTime<=0)return 0;

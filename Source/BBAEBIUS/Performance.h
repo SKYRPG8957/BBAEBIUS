@@ -298,7 +298,7 @@ struct AttackMotion {
             case Line::LeftCut: yaw=arc;pitch=.055f*arc;break;
             case Line::Rise: yaw=-.71f*arc;pitch=.78f*arc-(f.cut==BladeLine::LowRight?.32f:.045f);break;
             case Line::Down: pitch=(f.cut==BladeLine::High?.17f:.055f)-arc;break;
-            case Line::Point: pitch=.13f*arc*arc+kick;break;
+            case Line::Point: pitch=.13f*arc*arc+kick-f.pointPitch;break;
             case Line::Low: yaw=arc;pitch=f.cut==BladeLine::LowLeft?-.56f:slide?-.39f:-.68f;break;
             case Line::Shield: yaw=.61f;pitch=.65f;break;
             default:break;
@@ -405,6 +405,25 @@ struct WristStop {
 struct SpearReach {
     V wrist{};
     float weight=0;
+    // The same two-bone solve also lifts or drops the sword hand. Fade out
+    // at level aim so the unmodified lunge keeps its authored wrist travel.
+    static SpearReach sword(const Fighter& f,float kick){
+        if(!f.swing||f.wind<=0||f.move!=Thrust||f.mounted||f.prone()||f.weapon||
+           f.gear.weaponBroken||f.leftGrip||f.intactPole()||!f.armed()||!f.pointPitch)return {};
+        const auto ease=[](float x){x=cap(x);return x*x*(3-2*x);};
+        const float t=AttackMotion::ContactAt-f.swing;
+        const float dip=sinf(f.pointPitch);
+        // Chamber beside the ribs. Reaching full extension before the
+        // sweep starts creates an initial overlap instead of a contact.
+        const float lead=fminf(.087f,f.wind*.54f);
+        const float draw=ease((t+f.wind)/fmaxf(.01f,f.wind-lead));
+        const float weight=ease(4*fabsf(dip))*draw*(1-ease((t-.059f)/.19f))*
+            (1-cap(f.posture.pose.duck+f.posture.pose.slide));
+        const float drive=ease((t+lead)/(lead+.043f));
+        const V rear{4,29,114-12*dip};
+        const V out{68.f-9.f*sq(dip)-8*cap(kick),16.f,126.f-34.f*dip};
+        return {mix(rear,out,drive),weight};
+    }
     static SpearReach read(const Fighter& f,AttackMotion::Line line,float kick){
         if(!f.armed()||f.hp<=0||f.headLost||
            f.gear.weaponBroken||f.weapon||f.mounted||f.prone()||f.hop||f.dodge||
@@ -450,7 +469,8 @@ struct SpearReach {
         const float drive=ease((t+lead)/(lead+.058f));
         const float withdraw=ease((t-.058f)/.190f);
         const float fatigue=cap(.56f*f.exhaustion()+.44f*f.trauma.grip);
-        const V out{69-9*fatigue,16,124-4*fatigue};
+        const float dip=sinf(f.pointPitch);
+        const V out{69-9*fatigue-6*sq(dip),16,124-4*fatigue-30*dip};
         const V grip=mix(mix(rear,out,drive),V{25,32,107},withdraw)-V{8,0,3}*cap(kick);
         return {grip,upright*hold*(1-ease((t-.128f)/.151f))};
     }
@@ -580,7 +600,8 @@ struct PerformanceCue {
                 cue.poseScale=1/retain;
             }
             cue.attack=swing.line;cue.kick=cap(pulse);
-            if(!slide)cue.spear=SpearReach::read(f,swing.line,pulse);
+            if(!slide)cue.spear=swing.line==AttackMotion::Line::Point&&!f.intactPole()?
+                SpearReach::sword(f,pulse):SpearReach::read(f,swing.line,pulse);
             if(AttackMotion::maceReady(f)&&!slide&&swing.line!=AttackMotion::Line::Shield){
                 cue.maceDraw=swing.draw;
                 const V facing=V{f.face.x,f.face.y,0}.unit();
