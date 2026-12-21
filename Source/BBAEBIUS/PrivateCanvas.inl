@@ -67,12 +67,15 @@ if(R.Lounge.Active()){
     };
     auto Roster=[&](int Team,bool Watch){
         const float X=Team?925:75,Wide=440,Top=Watch?141:152;
-        const int Total=Room.count(Team);
+        const bool Final=Watch&&Room.stage==Phase::Results;
+        const auto& Players=Final&&R.MatchCast&&R.MatchCast->Entrants.round==Room.round?
+            R.MatchCast->Entrants:Room;
+        const int Total=Players.count(Team);
         const bool Mine=Room.seats[M.local].team==Team;
         const C Tint=TeamColor[Team];
         // Size the team history to its seats. Portraits, aliases, class,
         // equipment and readiness each have their own measured column.
-        const float Panel=67+Room.limit*35.f;
+        const float Panel=67+(Final?FMath::Max(1,Total):Room.limit)*35.f;
         Wash(X,Top,Wide,Panel,Hue(0x090908,.83f),Hue(0x090908,.45f),true);
         Wash(X,Top,Wide,55,TeamFill[Team],TeamFill[Team].CopyWithNewOpacity(.18f));
         Wash(X,Top,Wide,2,Tint,Tint.CopyWithNewOpacity(.13f));
@@ -88,14 +91,14 @@ if(R.Lounge.Active()){
         }
         int Row=0;
         for(int I=0;I<Sand::Custom::MaxPlayers;++I){
-            const auto& Seat=Room.seats[I];
+            const auto& Seat=Players.seats[I];
             if(!Seat.present||Seat.team!=Team)continue;
             const float Y=Top+78+Row++*35;
             if(I==M.local){
                 Wash(X,Y-16,Wide,32,Tint.CopyWithNewOpacity(.20f),Tint.CopyWithNewOpacity(.04f));
                 Box(X,Y-16,3,32,Tint);
             }
-            const FString Tag=Lobby::Player(Room,I);
+            const FString Tag=Lobby::Player(Players,I);
             auto* Icon=L.Portraits.Images[Seat.hero].Get();
             if(Icon&&Icon->GetResource())DrawTexture(Icon,X0+(X+11)*S,Y0+(Y-14)*S,28*S,28*S,0,0,1,1,C::White,BLEND_Opaque);
             else Text(FString::Printf(TEXT("%02d"),I+1),X+24,Y,12,I==M.local?Brass:Faint);
@@ -103,6 +106,7 @@ if(R.Lounge.Active()){
             Text(Classes[Seat.hero],X+233,Y,12,Shade,true,true,100);
             Text(Weapon[Seat.weapon],X+305,Y,12,Tint,true,true,36);
             if(Watch){
+                if(!Room.seats[I].present){Text(TEXT("퇴장"),X+382,Y,13,Shade);continue;}
                 const auto& F=Battle.fighters[I];
                 const float Hp=Sand::cap(F.hp/F.maxHp);
                 if(Hp>0){
@@ -119,7 +123,7 @@ if(R.Lounge.Active()){
                 }
             }
         }
-        for(;Row<Room.limit;++Row){
+        for(;!Final&&Row<Room.limit;++Row){
             const float Y=Top+78+Row*35;
             Line(X+24,Y,X+Wide-24,Y,Quiet,1);
             if(Row==Total)Text(TEXT("빈자리"),X+Wide*.5f,Y,13,Faint);
@@ -350,15 +354,35 @@ if(R.Lounge.Active()){
         }else{
             DrawRect(Hue(0x060506,.68f),0,0,W,H);
             Roster(0,true);Roster(1,true);
-            Gilt(558,251,324);
             if(Results){
-                const bool Draw=Room.winner==2;
-                Text(Draw?TEXT("무승부"):Room.winner==Me.team?TEXT("승리"):TEXT("패배"),720,328,46,Ivory);
+                const bool Draw=Room.winner!=0&&Room.winner!=1;
+                // The middle third belongs to the outcome. Keep names
+                // and survivor counts on the team rosters at the sides.
+                const bool Won=!Draw&&Room.winner==Me.team;
+                const C Accent=Draw?Brass:Won?Hue(0xf3cb7d):Hue(0xb73e2b);
+                Text(FString::Printf(TEXT("제%u전    /    %02d:%02d"),unsigned(Room.round),
+                    int(Battle.time)/60,int(Battle.time)%60),720,191,18,Brass);
+                Text(Draw?TEXT("무승부"):Won?TEXT("승리"):TEXT("패배"),720,291,62,Ivory);
+                Line(581,354,710,354,Accent,1.6f);Line(730,354,859,354,Accent,1.6f);
+                Seal(720,354,5,Accent);
                 if(!Draw)Text(FString(Teams[Room.winner])+TEXT(" 승리"),720,405,22,TeamColor[Room.winner]);
+                const int RemainingA=Battle.alive(Room,0),RemainingB=Battle.alive(Room,1);
+                Text(TEXT("생존"),720,479,15,Shade);
+                Text(FString::FromInt(RemainingA),648,479,23,TeamColor[0]);
+                Text(FString::FromInt(RemainingB),792,479,23,TeamColor[1]);
+                if(!Sand::bodyActive(Self)&&Self.touchSerial){
+                    const auto& Hit=Self.touch(Self.touchSerial);
+                    if(!Hit.guarded&&!Hit.parried&&Hit.depth>0&&!Hit.measured.shield){
+                        const TCHAR* Part=Sand::DefeatScene::region(Hit);
+                        const TCHAR* How=Sand::DefeatScene::blow(Hit.action);
+                        Text(FString::Printf(TEXT("마지막 피격    %s %s"),Part,How),720,547,16,Shade);
+                    }
+                }
                 if(M.hosting)Button(TEXT("대기실로 돌아가기"),Lobby::Ready,0,720,647,372,63,false,true,20);
                 else Text(TEXT("방장이 다음 경기를 준비하고 있습니다."),720,647,18,Shade);
                 Plain(M.hosting?TEXT("방 닫기"):TEXT("방 나가기"),Lobby::BackOut,720,733,152);
             }else{
+                Gilt(558,251,324);
                 Text(TEXT("생존 인원"),720,323,22,Shade);
                 Text(FString::Printf(TEXT("%d   대   %d"),Battle.alive(Room,0),Battle.alive(Room,1)),720,389,33,Ivory);
             }

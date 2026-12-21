@@ -11,6 +11,7 @@ struct FPrivateCast {
         Sand::Fighter Pose{};
         bool Initialized=false;
         unsigned Seen=0;
+        Sand::Fighter::Touch Transfer{};
         int Level=-1;
         float LastDistance=-100;
         void Detail(float Distance,bool Close){
@@ -30,7 +31,7 @@ struct FPrivateCast {
                 Actor.ResetGearView();
                 Actor.Skin->GetOwner()->Destroy();
             }
-            Actor=FPerformer{};Ground=FGroundContact{};Drop={};Initialized=false;Seen=0;
+            Actor=FPerformer{};Ground=FGroundContact{};Drop={};Initialized=false;Seen=0;Transfer={};
         }
     };
     // SK_Levy is generated from the same recorded performer. Some older
@@ -69,6 +70,7 @@ struct FPrivateCast {
     Sand::ReturnGesture ReturnInput;
     Sand::DirectionInput::Result Cursor{};
     unsigned Round=0;
+    Sand::Custom::Room Entrants{};
     int Blocked=0;
     using Participant=Sand::Custom::Seat;
     static_assert(Sand::ArenaKit::Count==Sand::Custom::ChampionCount);
@@ -150,6 +152,11 @@ struct FPrivateCast {
         G.yaw=M.room.seats[M.local].team?Sand::Tau*.5f:0;
         G.elevation=.085f;G.phase=Sand::Fight;G.traceMelee=false;
         Round=M.room.round+unsigned(Preview);
+        // Keep the lineup for the results even after the last rival quits.
+        // Never restore a departed actor or insert an old seat into play.
+        if(Entrants.round!=Round||!Entrants.seats[M.local].present){
+            Entrants=M.room;Entrants.round=Round;
+        }
         if(Preview){
             LoadRevision=M.revision;
             auto Setup=M.room;Setup.round=Round;
@@ -252,6 +259,11 @@ struct FPrivateCast {
                 Fresh[I]=true;
                 const auto& Touch=Current.touch(Current.touchSerial);
                 const bool Guard=Touch.guarded||Touch.parried;
+                // The host resolves a stance, not a client socket sweep.
+                // Attribute the print to the confirmed attacker, not focus.
+                const int Source=B.lastHitBy[I];
+                if(Source>=0&&Source<Count&&Source!=I&&M.room.seats[Source].present&&
+                   Sand::WetEdge::cut(Touch))Seats[Source].Transfer=Touch;
                 if(I==Self){
                     if(Guard)Deflect=.24f;
                     else Hurt=.32f;
@@ -275,7 +287,6 @@ struct FPrivateCast {
             const auto& Pose=Seats[Other].Pose;
             const unsigned Seen=Pose.touchSerial-unsigned(Fresh[Other]&&Pose.touchSerial);
             R.Flow.roster[1]={};R.Flow.roster[1].seen=Seen;
-            R.Jets.bodies[1]={};R.Jets.bodies[1].seen=Seen;
             R.Drops.outlets[1]={};
             R.Impacts.route.seen[1]=Seen;
             R.Impacts.route.swing[1]=Pose.swingSerial-unsigned(Pose.swingSerial&&(M.sounds[Other<Count?Other:Self]&Sand::Whoosh));

@@ -84,7 +84,8 @@ constexpr Link choices[]={Link::Start,Link::InfiniteMode,Link::ClassicMode};
 constexpr Area Exit{420,699,164,52};
 constexpr Area Resume{578,621,231,54},Home{859,621,229,54},Close{720,621,240,54};
 constexpr Area Yes{593,465,206,51},No{850,465,201,51};
-constexpr Area NewGame{720,570,362,62},Endless{559,570,340,62},Restart{890,570,276,62};
+constexpr Area NewGame{224,616,270,62},DefeatHome{479,616,198,62};
+constexpr Area Endless{559,570,340,62},Restart{890,570,276,62};
 
 inline Link hit(Page page,float mx,float my,int w,int h){
     if(page==Page::Front&&Sand::Prologue::hit(mx,my,float(w),float(h)))return Link::Start;
@@ -111,7 +112,10 @@ inline Link hit(Page page,float mx,float my,int w,int h){
             if(over(Endless))return Link::Resume;
             if(over(Restart))return Link::Again;
             break;
-        case Page::Defeat:if(over(NewGame))return Link::Again;break;
+        case Page::Defeat:
+            if(over(NewGame))return Link::Again;
+            if(over(DefeatHome))return Link::Home;
+            break;
         default:break;
     }
     return Link::NoneHere;

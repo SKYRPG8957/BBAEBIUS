@@ -1,6 +1,7 @@
 #include "../Source/BBAEBIUS/DefeatScene.h"
 #include <cassert>
 #include <cstdio>
+#include <cwchar>
 #include <limits>
 using namespace Sand;
 static Game arena(Series mode){
@@ -49,6 +50,18 @@ static void story(int hz,Series mode){
     }
     assert(frames/hz==3&&edits==2&&end.black(g)>.99f);
     assert(g.boutId==bout&&g.purse.gold==gold&&!g.purse.paidBout);
+    for(int i=0;i<hz;++i){
+        Fighter idle=g.b;
+        const auto gesture=end.pose(g,idle);
+        assert(!idle.swing&&gesture.rest==1&&!gesture.gaze);
+        auto s=end.frame(g,{0,0,.28f},{1.53f,0,1.24f},dt,[](V,V){return 1.f;});
+        assert(s.edit==(i==0)&&end.take==3);
+        // The verdict occupies the left third. Both actors must stay to its right.
+        const auto right=(s.aim-s.eye).right().unit();
+        assert(dot(g.a.p-s.eye,right)>0&&dot(g.b.p-s.eye,right)>0);
+        g.tick(dt,0);
+    }
+    assert(g.a.touchSerial==touches&&g.b.swingSerial==serial&&!g.purse.paidBout);
     g.tick(dt,Restart);
     assert(g.phase==Fight&&!end.owns(g)&&!end.playing(g));
 }
@@ -67,6 +80,13 @@ int main(){
     assert(end.skip(g)&&!end.skip(g));
     for(int i=0;i<5;++i)g.tick(.1f,0);
     assert(!end.playing(g)&&g.phase==Defeat);
+    auto idle=g.b;
+    assert(end.pose(g,idle).rest==1&&!idle.swing);
+    Fighter::Touch h;
+    h.zone=Arm;h.right=true;assert(!std::wcscmp(end.region(h),L"오른팔"));
+    h.zone=Leg;h.right=false;assert(!std::wcscmp(end.region(h),L"왼다리"));
+    h.foot=h.right=true;assert(!std::wcscmp(end.region(h),L"오른발"));
+    assert(!std::wcscmp(end.blow(Thrust),L"찌르기")&&!std::wcscmp(end.blow(Slash),L"베기"));
     g.a.trauma.ending=Condition::Delayed;g.wait=.2f;end.settle(g);
     assert(end.playing(g)&&!end.last.swing);
     auto actor=g.b;end.pose(g,actor);assert(!actor.swing);

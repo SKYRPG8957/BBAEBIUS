@@ -54,13 +54,91 @@ Run check(int hz,float base,bool hero,int zone,int mode){
     assert(f.hp==hp&&f.bleed==bleed&&f.touchSerial==1&&g.rng.seed==rng);
     for(auto& a:jet.spray.arcs)assert(!a.width);
     out.total=jet.spray.emitted;out.landed=jet.spray.landed;out.pulses=jet.shots;
-    assert(jet.opened==1&&jet.shots==(detached?5u:1u)&&out.landed>0);
+    assert(jet.opened==1&&jet.shots==(detached?5u:3u)&&out.landed>0);
     assert(out.peak>(detached?(zone==Leg?.53f:1.f):.10f)&&out.reach>(detached?.39f:.06f));
     g.round();jet.step(g,.1f,base,anchor);mesh.size=0;jet.draw(mesh);
     assert(!jet.opened&&!jet.spray.emitted&&!jet.spray.landed&&!mesh.size);
     return out;
 }
+static void paired(){
+    Game g;g.round();
+    J jet;
+    auto locate=[](const Fighter& f,const J::Emitter& e){return f.p+Up*(e.zone==Arm?1.34f:.64f);};
+    auto& a=g.a.note(Arm,Slash,false,false,1.f);
+    a.depth=1;a.detached=true;
+    auto& b=g.a.note(Leg,Thrust,false,false,1.f);
+    b.depth=.75f;b.measured.time=.44f;b.measured.relative={0,4,-3};b.measured.normal={1,0,0};
+    auto& c=g.b.note(Arm,Slash,true,false,1.f);
+    c.depth=.39f;c.protection=.22f;
+    jet.step(g,0,0,locate);
+    assert(jet.opened==3&&jet.shots==3);
+    const auto& first=jet.bodies[0].ports[0];
+    assert(first.detached&&first.serial==1&&jet.bodies[0].ports[1].point);
+    assert(J::pressure(first,.06f)>J::pressure(first,.06f+J::Period));
+    assert(J::pressure(first,.43f)==0&&J::pressure(first,first.life)==0);
+    auto& guard=g.a.note(Arm,Slash,false,false,1.f);
+    guard.detached=guard.guarded=true;guard.depth=1;
+    jet.step(g,.03f,0,locate);
+    assert(first.detached&&first.age>0&&jet.opened==3);
+    for(int i=0;i<100;++i)jet.step(g,1.f/60,0,locate);
+    assert(jet.shots>=7&&jet.spray.landed>0);
+    Fighter::Touch probe{};
+    probe.action=Slash;probe.serial=22;probe.depth=.18f;
+    assert(J::launch(probe)>0);
+    probe.protection=.9f;assert(J::launch(probe)==0);
+    probe.action=Thrust;probe.protection=0;assert(J::launch(probe)==0);
+    probe.depth=.36f;const auto shallow=J::launch(probe);
+    probe.depth=.79f;assert(shallow>0&&shallow<J::launch(probe));
+}
+static void room(){
+    Game g;g.round();
+    J jet;
+    Fighter players[J::Seats]{};
+    const Fighter* roster[J::Seats]{};
+    int visits[J::Seats]{};
+    for(int i=0;i<J::Seats;++i){
+        auto& f=players[i];
+        f.p={float(i),0,0};f.face={1,0,0};
+        auto& h=f.note(Arm,Slash,false,false,.9f);
+        h.depth=.82f;
+        roster[i]=&f;
+    }
+    const auto locate=[&](int id,const Fighter& f,const J::Emitter& e){
+        assert(&f==&players[id]&&e.zone==Arm);
+        ++visits[id];return f.p+Up*1.44f;
+    };
+    jet.field(g,0,0,roster,locate);
+    assert(jet.opened==J::Seats);
+    for(int i=0;i<J::Seats;++i)assert(visits[i]==1&&jet.bodies[i].seen==1);
+    const unsigned before=jet.spray.emitted;
+    roster[6]=nullptr;
+    // A change of camera focus cannot transfer a live emitter to a new seat.
+    g.b=players[18];
+    jet.field(g,0,0,roster,locate);
+    assert(!jet.bodies[6].seen&&jet.bodies[19].seen==1&&jet.spray.emitted==before);
+    bool airborne=false;
+    for(const auto& a:jet.spray.arcs)if(a.width>0&&a.owner==6)airborne=true;
+    assert(airborne);
+    Mesh mesh;
+    for(int tick=0;tick<36;++tick){
+        g.roundTime+=1.f/60;
+        jet.field(g,1.f/60,0,roster,locate);
+        mesh.size=0;jet.draw(mesh);
+        assert(jet.connections<=J::MaxLinks);
+        for(const auto& a:jet.spray.arcs)if(a.width>0){
+            assert(a.owner>=0&&a.owner<J::Seats);
+            assert(fabsf(a.origin.x-a.owner)<.001f);
+        }
+    }
+    assert(jet.opened==J::Seats&&visits[6]==1&&visits[19]>1);
+    g.round();
+    for(auto& f:roster)f=nullptr;
+    jet.field(g,0,0,roster,locate);
+    assert(!jet.spray.emitted&&!jet.bodies[19].seen);
+}
 int main(){
+    room();
+    paired();
     for(float base:{0.f,DeckZ})for(bool hero:{false,true})for(int zone:{int(Arm),int(Leg),int(Head)})
     for(int mode:{0,1,2}){
         Run ref{};
@@ -78,9 +156,9 @@ int main(){
     J j;
     const auto locate=[](const Fighter& f,const J::Emitter&){return f.p+Up;};
     auto& f=g.a;
-    for(int type=0;type<7;++type){
+    for(int type=0;type<8;++type){
         auto& h=f.note(Arm,type==4?Swing:Slash,false,false,1.f);
-        h.depth=type==0?.56f:1.f;h.guarded=type==1;h.parried=type==2;h.measured.shield=type==3;
+        h.straw=type==7;h.depth=type==0?.11f:1.f;h.guarded=type==1;h.parried=type==2;h.measured.shield=type==3;
         if(type==5)h.depth=std::numeric_limits<float>::quiet_NaN();
         if(type==6)h.protection=2;
         j.step(g,.021f,0,locate);assert(!j.opened&&!j.spray.emitted);

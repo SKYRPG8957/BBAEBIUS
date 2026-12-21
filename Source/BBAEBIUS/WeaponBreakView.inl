@@ -354,6 +354,11 @@ public:
     // Game-thread observers only. References never survive Reset().
     Item* GripPart()const{return Grip.Get();}
     Item* TipPart()const{return Tip.Get();}
+    // Section vertices of a fragment are local to its centre of mass.
+    FVector SurfaceOrigin(bool TipSide)const{
+        if(!Model||!Model->Ready.load(std::memory_order_acquire))return FVector::ZeroVector;
+        return TipSide?Model->Tip.Center:Model->Grip.Center;
+    }
     float BendCm()const{
         auto* Original=Source.Get();
         if(!Straight||!Original||!Original->IsVisible()||Grip.Get())return 0;

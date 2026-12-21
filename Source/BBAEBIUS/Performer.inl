@@ -961,7 +961,10 @@ struct FPerformer {
             Init(W,Costume,AlternateBody,Low);
         }
         if(!Extra&&(Low||LowLOD)){
-            const int Level=Low?FMath::Min(Title?2:4,Skin->GetSkeletalMeshAsset()->GetLODNum()):0;
+            // The reduced field LOD drops the nape beneath the player's
+            // hair cards. Keep the camera-side mesh at portrait detail.
+            const bool Near=Title||Style==-1;
+            const int Level=Low?FMath::Min(Near?2:4,Skin->GetSkeletalMeshAsset()->GetLODNum()):0;
             if(Level!=LowLOD){
                 LowLOD=Level;
                 Skin->SetForcedLOD(Level);

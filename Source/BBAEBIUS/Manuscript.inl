@@ -355,24 +355,94 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         }
         return;
     }
-    if(!R.Title&&(G.phase==Sand::Champion||G.phase==Sand::Defeat)){
-        const bool Champion=G.phase==Sand::Champion;
-        const auto Ending=(Champion?G.b:G.a).trauma.ending;
+    if(!R.Title&&G.phase==Sand::Defeat){
+        // Stay in the arena. The left edge is burnt down to umber and
+        // falls away before the victor's silhouette. Use absolute pixel
+        // boundaries here so fractional HUD scales never leave seams.
+        const auto Ease=Sand::DefeatScene::fade;
+        const float T=FMath::Max(0.f,G.wait-FMath::Max(.85f,R.Loss.owns(G)?R.Loss.span:0.f));
+        const float EdgeX=X0+S*887;
+        const float ShadeStart=FMath::Max(0.f,X0+S*48);
+        if(ShadeStart>0)HUD.DrawRect(RGB(0x100a08,.97f),0,0,roundf(ShadeStart),H);
+        for(int I=0;I<112;++I){
+            const float L=roundf(FMath::Lerp(ShadeStart,EdgeX,I/112.f));
+            const float Right=roundf(FMath::Lerp(ShadeStart,EdgeX,(I+1)/112.f));
+            const float Shade=.97f-.1f*Ease(I+.5f,0,50)-.87f*Ease(I+.5f,39,112);
+            if(Right>L&&Shade>0)HUD.DrawRect(RGB(0x100a08,Shade),L,0,Right-L,H);
+        }
+        Wash(false,290,.63f);
+        const C Chalk=RGB(0xf4e9d1),Dim=RGB(0xc2b39a),Bronze=RGB(0xe8bd7c);
+        auto Rule=[&](float Y,float A){
+            for(int I=0;I<20;++I)
+                Rect(99+24*I,Y,24,1,RGB(0xc7a266,A*(1-Ease(I,11,20))));
+        };
+        const int AlignLeft=-1;
+        const bool Story=G.series==Sand::Series::Story;
+        const TCHAR* Mode=Story?TEXT("스토리"):G.series==Sand::Series::Infinite?TEXT("무한 도전"):TEXT("고전");
+        const FString Battle=FString::Printf(TEXT("%s     /     제%d전"),Mode,G.level);
+        const float Rise=14.f*(1-Ease(T,0,.56f));
+        Lit(Battle,101,125+Rise,17,Bronze,468,AlignLeft);
+        Lit(TEXT("패배"),92,222+Rise,80,Chalk,406,AlignLeft);
+        // A single tapered cut below the title.
+        for(int I=0;I<31;++I){
+            const float Q=I/31.f;
+            Rect(102+I*10,301-3*Q,10,1+4*(1-Q),RGB(I<7?0xbc3923:0x912316,1-Q*Q));
+        }
+        const auto Ending=G.a.trauma.ending;
+        const auto& Strike=R.Loss.last;
+        const bool Witnessed=R.Loss.owns(G)&&Strike.swing&&Strike.touch==G.a.touchSerial;
+        const TCHAR* Cause=Ending==Sand::Condition::Immediate?TEXT("치명상"):
+            Ending==Sand::Condition::Delayed?TEXT("출혈"):TEXT("전투 불능");
+        FString Last(Cause);
+        if(Witnessed){
+            const auto& Hit=G.a.touch(Strike.touch);
+            const TCHAR* Where=Sand::DefeatScene::region(Hit);
+            const TCHAR* How=Sand::DefeatScene::blow(Strike.move);
+            Last=FString::Printf(TEXT("%s %s   ·   %s"),Where,How,Cause);
+        }
+        const FString Opponent=G.card.teams()?FString(TEXT("단체전")):
+            FString(Sand::BossEntrance::school(G.b.school));
+        Lit(Opponent,99,353,24,Chalk,456,AlignLeft);
+        Lit(Last,101,397,18,Dim,476,AlignLeft);
+        Rule(441,.56f);
+        const auto Stat=[&](float X,const TCHAR* Label,const FString& Value,float Limit){
+            Lit(Label,X,474,15,Dim,Limit,AlignLeft);
+            Lit(Value,X,516,24,Chalk,Limit,AlignLeft);
+        };
+        const int Seconds=int(G.elapsed);
+        Stat(101,TEXT("연승"),FString::Printf(TEXT("%llu"),G.totalWins()),100);
+        Stat(217,TEXT("전투 시간"),FString::Printf(TEXT("%02d:%02d"),Seconds/60,Seconds%60),122);
+        Stat(369,TEXT("명중"),FString::FromInt(G.hits),86);
+        Stat(481,TEXT("받아치기"),FString::FromInt(G.parries),102);
+        auto Command=[&](Folio::Area Hit,Link Action,const TCHAR* Key,const TCHAR* Label){
+            const float Left=Hit.x-Hit.w*.5f;
+            const bool Hot=R.Hover==Action,Main=Action==Link::Again;
+            if(Hot||Main){
+                for(int I=0;I<24;++I){
+                    const float Opacity=(Hot?.99f:.77f)*(1-Ease(float(I),12,24));
+                    Rect(Left+I*Hit.w/24,Hit.y-27,Hit.w/24,54,RGB(Hot?0x9f3021:0x721811,Opacity));
+                }
+                Rect(Left,Hit.y-27,2.5f,54,Hot?Ivory:Gilt);
+            }
+            Lit(Key,Left+28,Hit.y-1,18,Hot?Ivory:Bronze);
+            Lit(Label,Left+59,Hit.y-1,18,Hot?C::White:Chalk,Hit.w-71,AlignLeft);
+        };
+        Command(Folio::NewGame,Link::Again,TEXT("R"),TEXT("처음부터 다시"));
+        Command(Folio::DefeatHome,Link::Home,TEXT("T"),TEXT("시작 화면"));
+        Lit(TEXT("다시 시작하면 금화와 장비가 초기화됩니다."),101,694,15,Dim,518,AlignLeft);
+        const float Veil=1-Ease(T,0,.38f);
+        if(Veil>0)HUD.DrawRect(C(0,0,0,Veil),0,0,W,H);
+        return;
+    }
+    if(!R.Title&&G.phase==Sand::Champion){
+        const auto Ending=G.b.trauma.ending;
         Sheet();
-        Paint(Champion?Art::Eagle:Art::Sheaf,667,142,106,113);
+        Paint(Art::Eagle,667,142,106,113);
         Paint(Art::Twig,454,191,180,49);
         Paint(Art::Twig,986,191,-180,49);
-        Inscribe(Champion?TEXT("콜로세움의 챔피언"):TEXT("패배"),720,293,32,Rubric,702);
-        FString Cause=Ending==Sand::Condition::Immediate?TEXT("치명타"):Ending==Sand::Condition::Delayed?
+        Inscribe(TEXT("콜로세움의 챔피언"),720,293,32,Rubric,702);
+        const FString Cause=Ending==Sand::Condition::Immediate?TEXT("치명타"):Ending==Sand::Condition::Delayed?
             TEXT("출혈로 쓰러짐"):TEXT("전투 불능");
-        if(!Champion&&R.Loss.owns(G)&&R.Loss.last.swing){
-            const auto& Strike=R.Loss.last;
-            const TCHAR* Where=Strike.zone==Sand::Head?TEXT("머리"):Strike.zone==Sand::Arm?TEXT("팔"):
-                Strike.zone==Sand::Leg?TEXT("다리"):TEXT("몸통");
-            const TCHAR* How=Strike.move==Sand::Thrust?TEXT("찌르기"):Strike.move==Sand::Slash?
-                TEXT("베기"):Strike.move==Sand::Smash?TEXT("내려찍기"):TEXT("후려치기");
-            Cause=FString::Printf(TEXT("%s    ·    %s %s"),*Cause,Where,How);
-        }
         Inscribe(Cause,720,338,17,Brown,650);
         Paint(Art::Divider,401,359,638,33);
         const auto Stat=[&](float X,const TCHAR* Label,const FString& Value){
@@ -384,19 +454,10 @@ static void DrawMenu(AArenaHUD& HUD,UCanvas* Canvas,UTexture2D* Pigments,UFont* 
         Stat(811,TEXT("명중"),FString::FromInt(G.hits));
         Stat(991,TEXT("받아치기"),FString::FromInt(G.parries));
         for(float X : {539.f,720.f,901.f})Paint(Art::Pin,X-8,424,16,16);
-        if(Champion){
-            Inscribe(FString::Printf(TEXT("우승 상금  +%d 금화    ·    무한 도전으로 잔액과 장비를 이어갑니다"),G.purse.earned),
-                     720,508,16,Rubric,720);
-            Button(Folio::Endless,Link::Resume,TEXT("Enter    상점과 무한 도전"));
-            Button(Folio::Restart,Link::Again,TEXT("R    새 도전"));
-        }else{
-            const TCHAR* Tip=G.a.breath<28&&!G.a.lung?
-                TEXT("기력이 떨어지면 공격이 느려집니다. 거리를 벌리고 잠시 숨을 고르세요."):
-                G.a.broken?TEXT("방어가 무너졌습니다. 큰 공격은 옆으로 피하고 반격하세요."):
-                TEXT("상대가 무기를 휘두르기 직전에 F를 눌러 받아치세요.");
-            Inscribe(Tip,720,508,16,Rubric,730);
-            Button(Folio::NewGame,Link::Again,TEXT("R    처음부터 다시 도전"));
-        }
+        Inscribe(FString::Printf(TEXT("우승 상금  +%d 금화    ·    무한 도전으로 잔액과 장비를 이어갑니다"),G.purse.earned),
+                 720,508,16,Rubric,720);
+        Button(Folio::Endless,Link::Resume,TEXT("Enter    상점과 무한 도전"));
+        Button(Folio::Restart,Link::Again,TEXT("R    새 도전"));
         Inscribe(TEXT("새 도전을 시작하면 금화와 장비가 초기화됩니다"),720,633,14,Brown,677);
     }
 }

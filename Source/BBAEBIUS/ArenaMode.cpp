@@ -122,6 +122,7 @@ int ReadButtons(APlayerController* PC)
 #include "SkinImpact.inl"
 #include "CourtPerformance.inl"
 #include "EdgeRig.inl"
+#include "SteelPrint.inl"
 #include "GuardSurface.h"
 #include "PoleHookView.inl"
 #include "DirectionLive.h"
@@ -555,6 +556,7 @@ struct FArenaRuntime
 #endif
     unsigned GearScene=0;
     void RetireGear(){
+        for(auto& Edge:Steel)Edge.Reset();
         Hero.ResetGearView();
         Rival.ResetGearView();
         for(auto& Soldier:Team.Member)Soldier.ResetGearView();
@@ -631,6 +633,7 @@ struct FArenaRuntime
     Sand::ContactDrops Drops;
     Sand::ImpactFlow Flow;
     Sand::WoundJet Jets;
+    FSteelPrint Steel[FPrivateCast::Count]{};
     Sand::BleedTrace Trace;
     FCuirassContact Cuirass;
     FSkinImpact SkinImpact;
@@ -677,7 +680,7 @@ struct FArenaRuntime
     TWeakObjectPtr<UAudioComponent> Output;
     bool Transition=false;
 
-    bool Title=true, Paused=false, Muted=false, Help=false, Confirm=false;
+    bool Title=true, Paused=false, Muted=false, Help=false, Confirm=false, LeaveResult=false;
     Sand::Prologue Story;
     Sand::StoryEntrance Arrival;
     FContractSet Chamber;
@@ -1229,11 +1232,12 @@ struct FArenaRuntime
         }else if(PC->GetMousePosition(X,Y))Side=Panel.Pointer(X,Y,W,H,Click);
 
         auto Resume=[&](){
-            Paused=Help=Confirm=false;
+            Paused=Help=Confirm=LeaveResult=false;
             Duel.prev=0;
             Panel.Close();
         };
         auto Back=[&](){
+            if(Confirm&&LeaveResult){Resume();return;}
             if(Confirm)Confirm=false;
             else if(Help)Help=false;
             else if(Panel.Settings){Panel.Settings=false;if(Title)Paused=false;}
@@ -1814,6 +1818,12 @@ struct FArenaRuntime
         BlockedButtons=Folio::blocked(Page,BlockedButtons,Keys,Sand::Light|Sand::Heavy);
         Keys&=~BlockedButtons;
         if(!Verify && !Reel && !Meter.Run){
+            if(Page==Folio::Page::Defeat&&Press(EKeys::T)){
+                // Share the pause menu's leave confirmation and cancel.
+                BlockedButtons|=Keys;Blade.cancel();Duel.clearAudioEvents();
+                Paused=Confirm=LeaveResult=true;Panel.Settings=false;Help=false;
+                return;
+            }
             bool ClosingMenu=Title||Paused;
             if(Title&&!Confirm&&!Help&&!InputTest&&!UserTitle){
                 if(Press(EKeys::Down)||Press(EKeys::Up)){
@@ -2542,7 +2552,9 @@ void AArenaHUD::Tick(float DeltaSeconds)
     auto* PrivateCast=Runtime->MatchCast.Get();
     const bool OutOfField=Runtime->Title||Runtime->InArmory()||Runtime->Curtain.active()||
         Runtime->Arrival.active()||Runtime->Boss.active();
-    if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField))Runtime->RetireGear();
+    if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField)){
+        Runtime->RetireGear();
+    }
     if(!OutOfField)Runtime->GearScene=Game.boutId;
     Runtime->Graphics.Count(!Runtime->Paused&&!OutOfField,Runtime->Video);
     const bool MouseMenu=Runtime->Lounge.Active()?Runtime->Lounge.WantsCursor():
@@ -2632,7 +2644,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Portrait.weapon=int(Choice->weapon==1);
     }
     const bool FinalView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Closing.playing(Game);
-    const bool LossView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Loss.playing(Game);
+    const bool LossView=!PrivateCast&&!OutOfField&&!Dressing&&Runtime->Loss.owns(Game);
     Sand::LastBlow::Gesture Coda;
     if(FinalView){
         Portrait=Game.a;
@@ -3017,7 +3029,53 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
 #endif
     Runtime->Flow.step(Game,Dt,ArenaFloor,WoundPoint);
-    Runtime->Jets.step(Game,Dt,ArenaFloor,[&](const Sand::Fighter& Victim,const Sand::WoundJet::Emitter& Port){
+    // Film and runoff consume receipts only. Misses, a shield and the
+    // wooden pell must leave the attacking edge dry.
+    auto InkEdge=[&](int I,FPerformer& Actor,const Sand::Fighter& F,
+                     const Sand::Fighter::Touch* Hit,int Piece,bool Stance){
+        if(I<0||I>=FPrivateCast::Count)return;
+        Runtime->Steel[I].Step(Actor,F,Game.boutId,Runtime->Paused?0.f:Dt,
+            Runtime->Flow,I,ArenaFloor,Game.climate.rain,Hit,Piece,Stance);
+    };
+    if(!OutOfField&&!Game.trainingPell&&!Dressing){
+        if(PrivateCast&&Contest){
+            for(int I=0;I<FPrivateCast::Count;++I){
+                auto& Seat=PrivateCast->Seats[I];
+                if(!Contest->room.seats[I].present){Runtime->Steel[I].Reset();continue;}
+                InkEdge(I,I==Contest->local?Hero:Seat.Actor,Seat.Pose,
+                    Seat.Transfer.serial?&Seat.Transfer:nullptr,0,true);
+                Seat.Transfer={};
+            }
+        }else{
+            auto Print=[&](int I,const Sand::Fighter& Before,const Sand::Fighter& Now){
+                if(!(Measured&(1u<<I))||Now.slot!=Before.slot||Before.touchSerial==Now.touchSerial)
+                    return static_cast<const Sand::Fighter::Touch*>(nullptr);
+                return &Now.touch(Now.touchSerial);
+            };
+            InkEdge(0,Hero,Game.a,Print(0,PreRival,Game.b),Runtime->Blade.piece[0],false);
+            InkEdge(Game.b.slot+1,Rival,Game.b,Print(1,PreHero,Game.a),Runtime->Blade.piece[1],false);
+            if(Game.card.teams())for(int Slot=0;Slot<9;++Slot){
+                if(Slot==Game.b.slot||!Runtime->Steel[Slot+1].Bout)continue;
+                if(const auto* F=Game.bySlot(Slot))
+                    InkEdge(Slot+1,Runtime->Team.Member[Slot],*F,nullptr,0,false);
+            }
+        }
+    }
+    if(PrivateCast&&Contest){
+        // Each peer animates its confirmed hits on the matching skinned
+        // performer. No new packet, contact, timing or damage is inferred.
+        const Sand::Fighter* Players[FPrivateCast::Count]{};
+        for(int I=0;I<FPrivateCast::Count;++I){
+            if(!Contest->room.seats[I].present)continue;
+            const auto& Seat=PrivateCast->Seats[I];
+            if(Seat.Initialized&&(I==Contest->local||IsValid(Seat.Actor.Skin)))Players[I]=&Seat.Pose;
+        }
+        Runtime->Jets.field(Game,Dt,ArenaFloor,Players,[&](int I,const Sand::Fighter& Victim,
+                                                           const Sand::WoundJet::Emitter& Port){
+            auto& Actor=I==Contest->local?Hero:PrivateCast->Seats[I].Actor;
+            return Meters(Actor.ImpactLocation(Port.zone,Victim,Port.right));
+        });
+    }else Runtime->Jets.step(Game,Dt,ArenaFloor,[&](const Sand::Fighter& Victim,const Sand::WoundJet::Emitter& Port){
         if(!Port.detached){
             Sand::WoundMark Origin{};
             Runtime->Trace.visible(Game,Victim,[&](const Sand::WoundMark& Hit){
@@ -3031,11 +3089,12 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Flow.draw(Runtime->Characters);
     Runtime->Jets.draw(Runtime->Characters);
 #if !UE_BUILD_SHIPPING
-    if((Runtime->ImpactCheck||Runtime->TestTrips||Runtime->FootActionCheck||Runtime->ShieldCheck)&&
+    if((Runtime->ImpactCheck||Runtime->TestTrips||Runtime->FootActionCheck||Runtime->ShieldCheck||
+        ((Runtime->Dailies.Active()||Runtime->DirectionTest||PrivateCast)&&Runtime->Jets.opened&&FParse::Param(FCommandLine::Get(),TEXT("ArenaJetStats"))))&&
         (Game.contacts||Runtime->CheckFrame%4==0)){
         const auto& Jet=Runtime->Jets;
         UE_LOG(LogTemp,Display,TEXT("ARENA_JET frame=%d opened=%u pulses=%u links=%d peak_cm=%.2f reach_cm=%.2f emitted=%u landed=%u"),
-               Runtime->CheckFrame,Jet.opened,Jet.shots,Jet.connections,100*Jet.peak,100*Jet.reach,Jet.spray.emitted,Jet.spray.landed);
+               Runtime->Dailies.Active()?Runtime->Dailies.Number:Runtime->CheckFrame,Jet.opened,Jet.shots,Jet.connections,100*Jet.peak,100*Jet.reach,Jet.spray.emitted,Jet.spray.landed);
     }
 #endif
     const int Streaks=Sand::SplashStrand::draw(Runtime->Characters,Runtime->Flow);
@@ -3646,6 +3705,12 @@ void AArenaHUD::DrawHUD()
         if(!SpokenLine.IsEmpty())Say(Speaker,SpokenLine,694);
         const float FadeOut=R.Loss.black(G);
         if(FadeOut>0)DrawRect(C(0,0,0,FadeOut),0,0,W,H);
+        return;
+    }
+    if(!R.Paused&&R.Loss.owns(G)&&G.wait<=.85f){
+        // A skip at the start of the shot can finish before the results
+        // accept input. Never flash the combat HUD during that interval.
+        DrawRect(C::Black,0,0,W,H);
         return;
     }
     if(!R.Paused&&R.ShowEpilogue&&(R.Closing.owns(G)||R.Loss.owns(G))&&!R.Closing.playing(G)){

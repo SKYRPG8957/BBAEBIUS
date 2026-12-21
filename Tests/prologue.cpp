@@ -69,7 +69,14 @@ int main(){
     }
     assert(hit(Page::Crown,440+Folio::Endless.x*4/3,760,2800,1080)==Link::Resume);
     assert(hit(Page::Crown,440+Folio::Restart.x*4/3,760,2800,1080)==Link::Again);
-    assert(hit(Page::Defeat,720,570,1440,810)==Link::Again);
+    assert(hit(Page::Defeat,720,570,1440,810)==Link::NoneHere);
+    for(auto area:{Folio::NewGame,Folio::DefeatHome}){
+        auto action=area.x==Folio::NewGame.x?Link::Again:Link::Home;
+        assert(hit(Page::Defeat,area.x,area.y,1440,810)==action);
+        assert(hit(Page::Defeat,440+area.x*4/3,area.y*4/3,2800,1080)==action);
+        assert(hit(Page::Defeat,area.x,area.y-33,1440,810)==Link::NoneHere);
+        assert(hit(Page::Outside,area.x,area.y,1440,810)==Link::NoneHere);
+    }
     for(int hz=24;hz<=144;hz+=6)
         for(int reason=0;reason<5;reason++)playback(hz,reason);
     puts("Story input, fades, completion, skip, failure, stalls and replay OK (24-144 Hz).");

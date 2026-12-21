@@ -12,7 +12,7 @@ EXPECTED = {
 
 def adapter():
     src = (Path(__file__).resolve().parents[1]/"Source/BBAEBIUS/ArenaMode.cpp").read_text(encoding="utf-8")
-    order = ["PC->GetInputMouseDelta", "Blade.input(Duel", "Duel.rotateView(Yaw,Look.pitch)", "Duel.tick(Dt,Keys)",
+    order = ["PC->GetInputMouseDelta", "Blade.input(Duel", "Duel.rotateView(Yaw,Look.pitch*LookShare)", "Duel.tick(Dt,Keys)",
              "Hero.Weapons(ShownHero", "Runtime->Blade.sample(Game", "Runtime->EdgeA.Check(Game"]
     positions = [src.index(t) for t in order]
     assert positions == sorted(positions), "evaluation order"
@@ -33,11 +33,13 @@ def review(log, directory):
     for t,_,_,held,yaw,pitch,_ in frames:
         n=int(t)
         assert bool(int(held))==(n in (54,65,139,147,230,296,363))
-        assert abs(float(pitch))<=.001
-        if n<100:
-            assert abs(float(yaw))<=.001, "wheel drag moved camera"
-        else:
-            assert abs(float(yaw)-float(frames[3][4]))<=.001, "first-person chamber moved camera"
+        # Chambering now deliberately preserves a share of camera motion.
+        assert abs(float(pitch))<=.20 and abs(float(yaw))<=.20
+        if n==54:assert abs(float(pitch))<.001
+        if n==65:assert .04<float(pitch)<.09
+        if n==147:assert float(yaw)<-.05
+        if n==363:assert .12<float(pitch)<.19
+        if n<100:assert abs(float(yaw))<.001
         picture=directory/f"Direction{n:03d}.png"
         with picture.open("rb") as png:
             head=png.read(24)

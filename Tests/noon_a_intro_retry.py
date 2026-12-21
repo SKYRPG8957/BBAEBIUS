@@ -14,7 +14,7 @@ assert mode.index("if(Click==Link::Again)Keys|=Sand::Restart;") < start
 cpp = r"""
 #include "Duel.h"
 #include "BossEntrance.h"
-#include "LastBlow.h"
+#include "DefeatScene.h"
 #include <cassert>
 #include <cstdio>
 namespace FMath {float Min(float a,float b){return fminf(a,b);}}
@@ -23,7 +23,7 @@ using namespace Sand;
 int main(){
     for(int hz:{30,60,75,90,100,120,144}){
         for(int scenario:{0,1,2,3}){
-            Game Duel;BossEntrance Boss;LastBlow Closing;VictoryLens LastView;Menu Meter,Probe,Arrival,Story;
+            Game Duel;BossEntrance Boss;LastBlow Closing;DefeatScene Loss;VictoryLens LastView;Menu Meter,Probe,Arrival,Story;
             Duel.field=Duel.playerView=Duel.extendedStory=true;
             Duel.series=scenario==0?Series::Infinite:Series::Story;
             Duel.restart();

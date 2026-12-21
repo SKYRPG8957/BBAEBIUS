@@ -14,6 +14,7 @@ struct DirectionLive {
     DirectionInput::Result cursor{};
     std::uint64_t poseTick=0;
     unsigned bout=0;
+    int piece[2]={0,0}; // section of the last accepted edge, per direction
     StrikeFeedback::Event response[6]{}; // player, then five opposing slots
 
     void cancel(){
@@ -90,6 +91,7 @@ struct DirectionLive {
             Fighter& t=index?game.a:game.b;
             if(h.owner!=id(game,f)||h.victim!=id(game,t)||
                !game.measuredHit(f,t,h.bout,h.swing,h.touch,h.haft&&f.intactPole()))continue;
+            piece[index]=h.piece;
             accepted|=1u<<index;
             // Game::resolveMelee owns the sound and damage. C07 supplies
             // the wrist impulse and a tiny translation, never another hit.
