@@ -391,7 +391,7 @@ struct FFallingWeapon {
         auto* EdgeMesh=Sand::MeasuredStrike::attachedEdge(Cast.Sword,Cast.WeaponView.GripPart(),Owner.gear.weaponBroken);
         if(!EdgeMesh)return Skip();
         Sample.remaining=Owner.swing;
-        Sample.motion=Sand::BladeMount::motion(Owner,Cast.Style,Cast.Pose->Cue);
+        Sample.motion=HeldMotion(Cast,Owner);
         Sample.ground=GroundZ;
         const auto Hand=Cast.Skin->GetSocketTransform(MainHand);
         const auto Pivot=Point(Cast.Sword->GetComponentLocation());

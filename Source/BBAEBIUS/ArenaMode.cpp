@@ -2755,7 +2755,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
        Hero.Sword&&Hero.Sword->IsVisible()&&Hero.Sword->GetAttachParent()==Hero.Skin&&
        Game.a.armed()&&!Game.a.passing&&
        (Game.a.lostArm(Game.a.leftGrip)||Hero.Skin->DoesSocketExist(Game.a.leftGrip?TEXT("hand_r"):TEXT("hand_l")))){
-        const auto Motion=Sand::BladeMount::motion(Game.a,Hero.Style,Hero.Pose->Cue);
+        const auto Motion=HeldMotion(Hero,Game.a);
         const auto Pivot=FFallingWeapon::Point(Hero.Sword->GetComponentLocation());
         const auto Other=Game.a.lostArm(Game.a.leftGrip)?Sand::V{}:
             FFallingWeapon::Point(Hero.Skin->GetSocketLocation(Game.a.leftGrip?TEXT("hand_r"):TEXT("hand_l")));
@@ -2853,7 +2853,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Runtime->Cadence.apply<FFallingWeapon,Sand::BladeMount>(Game,Hero,Rival);
     if(Runtime->Dailies.Active()){
 #if !UE_BUILD_SHIPPING
-        Runtime->Dailies.ObserveGrip(Hero,Game);
+        Runtime->Dailies.ObserveGrip(Hero,Rival,Game);
 #endif
         Runtime->Dailies.Clearance[0]=FArenaTake::Gap(Hero,Rival,Game.a,Game.b);
         Runtime->Dailies.Clearance[1]=FArenaTake::Gap(Rival,Hero,Game.b,Game.a);

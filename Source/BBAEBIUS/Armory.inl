@@ -157,6 +157,39 @@ struct BladeMount {
         if(!(out.x.len()>.99f&&out.z.len()>.99f)||!out.clear(blade,other))return {};
         return out;
     }
+    // Project the fitted shield onto the plane of the turn. The sword
+    // stays on the weapon side of a tangent to the padded front rim. Use
+    // a soft stop to ease the wrist through the last few degrees without
+    // moving the palm, changing the cut clock or reading another actor.
+    template<class Points,class WorldOffset>
+    static AttackMotion passRim(const Fighter& f,AttackMotion motion,bool blunt,
+                                const Points& hull,WorldOffset&& offset){
+        using Line=AttackMotion::Line;
+        if((motion.line!=Line::LeftCut&&motion.line!=Line::RightCut)||
+           !f.hasShield()||f.mounted||f.leftGrip||f.prone()||f.intactPole()||
+           f.gear.weaponBroken||f.posture.pose.duck+f.posture.pose.slide>0)return motion;
+        const V front=V{f.face.x,f.face.y,0}.unit(),side=front.right();
+        const float ahead=dot(motion.axis,front),across=dot(motion.axis,side);
+        if(!(ahead>.01f&&across<.24f))return motion;
+        const float yaw=atan2f(across,ahead);
+        const float margin=blunt?(f.fittings.hand==2?.231f:.118f):f.school==School::Thraex?.085f:.056f;
+        float limit=-1.57f;
+        for(const auto& p:hull){
+            const V edge=offset(p);
+            const float x=dot(edge,front),y=dot(edge,side);
+            if(!(x>0))continue;
+            const float r=sqrtf(x*x+y*y);
+            if(!(r>margin))continue;
+            limit=fmaxf(limit,atan2f(y,x)+asinf(margin/r));
+        }
+        limit=fminf(limit,.16f);
+        constexpr float blend=.072f;
+        if(yaw>=limit+blend)return motion;
+        const float extra=cap((yaw-limit+blend)/(2*blend));
+        const float turn=limit+blend*extra*extra;
+        motion.axis=(front*cosf(turn)+side*sinf(turn))*sqrtf(ahead*ahead+across*across)+Up*motion.axis.z;
+        return motion;
+    }
     // The leading shin moves through the path of an ordinary standing wind-up.
     // Carry the point outside that knee until the actual hand has passed it.
     // No target or enemy data enters this calculation. World space in metres.
@@ -1460,6 +1493,21 @@ void FPerformer::RefreshArmor(const Sand::Fighter& F){
         }
     }
 }
+// Re-evaluate the same armature for rendering and collision. Shield body
+// support points are stored in local centimetres, the blade uses metres.
+static Sand::AttackMotion HeldMotion(const FPerformer& Cast,const Sand::Fighter& F){
+    const auto Motion=Sand::BladeMount::motion(F,Cast.Style,Cast.Pose->Cue);
+    if(!Cast.Shield||!Cast.Sword||!F.hasShield()||!Cast.Shield->IsVisible()||
+       Cast.GroundShield.Released||Cast.Shield->GetAttachParent()!=Cast.Skin)return Motion;
+    const auto& Board=Cast.Shield->GetComponentTransform();
+    const FVector Origin=Cast.Sword->GetComponentLocation();
+    return Sand::BladeMount::passRim(F,Motion,Sand::BladeMount::mace(Cast.Equipment,Cast.Style),
+        Cast.GroundShield.Hull,[&](const FVector& P){
+            const FVector D=(Board.TransformPosition(P)-Origin)*.01;
+            return Sand::V{float(D.X),float(D.Y),float(D.Z)};
+        });
+}
+
 // The chamber, attached weapon and swept contact all use the evaluated legs.
 static Sand::BladeMount FitHeldBlade(const Sand::Fighter& F,const Sand::AttackMotion& Motion,
                                     bool Blunt,Sand::V Grip,Sand::V Other,const USkeletalMeshComponent* Mesh){
@@ -1583,6 +1631,13 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
         GroundShield.Hold(Shield);
     }else if(!Drop.active&&!GroundShield.Released&&!F.severed){
         FVector Dir=FMath::Lerp(Front*.49-Side,Front-Side*.15,double(Pose->Weight));
+        if(F.turningCut()&&F.hasShield()){
+            // Fold the board along the outside of the forearm while
+            // pivoting. Keep its socket on the hand, then open on recovery.
+            const float Enter=Sand::CombatStep::ease((F.wind+.38f-F.swing)/.21f);
+            const float Leave=Sand::CombatStep::ease(F.swing/.28f);
+            Dir=FMath::Lerp(Dir,-Side-Front*.09+Up*.04,double(Enter*Leave));
+        }
         if(Pose->Body.release>.001f)
             Dir=FMath::Lerp(Dir,Front*.10-Side-Up*(.48+.22*Pose->Body.sway),double(Pose->Body.release));
         if(F.block&&F.guardZone==Sand::Head)Dir+=Up*.24;
@@ -1649,7 +1704,7 @@ void FPerformer::Weapons(const Sand::Fighter& F,const Sand::Fighter&,const Sand:
             Lateral=WorldPoint(Grip.x)*.01;
         }else if(Show>0){FollowParent(Sword);return;}
     }else if((F.swing>0||RaisingMace)&&!(Equipment&8)){
-        const auto Motion=Sand::BladeMount::motion(F,Style,Pose->Cue);
+        const auto Motion=HeldMotion(*this,F);
         if(Motion.line!=Sand::AttackMotion::Line::None&&Motion.line!=Sand::AttackMotion::Line::Shield){
             const FName FreeHand=F.leftGrip?TEXT("hand_r"):TEXT("hand_l");
             if(!F.lostArm(F.leftGrip)&&!Skin->DoesSocketExist(FreeHand)){FollowParent(Sword);return;}

@@ -1,4 +1,6 @@
-#include "../Source/BBAEBIUS/Performance.h"
+#define BBAEBIUS_GRIP_TEST
+#include "../Source/BBAEBIUS/Armory.inl"
+#include "../Source/BBAEBIUS/ShieldHull.h"
 #include "../Source/BBAEBIUS/RunSave.h"
 #include <cassert>
 #include <cstdio>
@@ -119,6 +121,46 @@ void train(int hz){
     step.b.stopEvade();assert(!step.slipLine(true));
     step.roundTime=step.practice.nextEvade+.01f;assert(step.slipLine(true));
 }
+// Use complete authored shield geometry as a reference, including the boss
+// and rim. A cross-body wind-up used to put the sword through the scutum.
+void guards(){
+    int blocked=0,checked=0;
+    Mesh mesh;
+    for(auto school:{School::Secutor,School::Murmillo,School::Thraex,School::Open}){
+        mesh.size=0;secondaryGear(mesh,school,1);
+        ShieldHull support;support.fit(mesh);
+        assert(mesh.size&&support.points.size()>3);
+        Fighter f;f.school=school;f.weapon=school==School::Open;
+        const float radius=f.weapon?.097f:.033f;
+        for(float angle:{0.f,1.77f,-2.7f}){
+            f.face=dir(angle);
+            const V side=f.face.right(),normal=(f.face*.49f-side).unit();
+            const V offset=f.face*.19f-side*.57f;
+            auto local=[&](V p){return offset+Up*p.x+cross(normal,Up)*p.y+normal*p.z;};
+            AttackMotion cut;
+            cut.line=AttackMotion::Line::LeftCut;
+            cut.axis=(f.face*.36f-side*.93f+Up*.07f).unit();
+            auto clean=BladeMount::passRim(f,cut,f.weapon,support.points,local);
+            assert(clean.axis.len()>.9999f&&fabsf(cut.axis.z-clean.axis.z)<.00001f);
+            const V original=cross(Up,cut.axis).unit(),away=cross(Up,clean.axis).unit();
+            bool crossed=false;
+            for(int i=0;i<mesh.size;++i){
+                const V vertex=local(mesh.data[i].p);
+                if(dot(vertex,cut.axis)>0&&dot(vertex,original)>-radius)crossed=true;
+                if(dot(vertex,clean.axis)>0)assert(dot(vertex,away)<-radius);
+            }
+            blocked+=crossed;
+            auto lost=f;lost.severed=true;
+            auto free=BladeMount::passRim(lost,cut,f.weapon,support.points,local);
+            assert((free.axis-cut.axis).len()<1.e-5f);
+            auto centred=cut;centred.axis=f.face;
+            assert((BladeMount::passRim(f,centred,f.weapon,support.points,local).axis-f.face).len()<1.e-5f);
+            ++checked;
+        }
+    }
+    assert(checked==12&&blocked>=6);
+    std::printf("Shield clearance: %d real shield poses, %d incoming overlaps cleared\n",checked,blocked);
+}
 void wheel(int hz){
     auto g=bout();
     g.a.p={};g.b.p={1.62f,0,0};
@@ -168,6 +210,6 @@ void wheel(int hz){
 }
 }
 int main(){
-    safety();response();
+    safety();response();guards();
     for(int fps:{30,60,120}){train(fps);wheel(fps);}
 }

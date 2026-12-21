@@ -18,7 +18,7 @@ struct FArenaTake {
     // player. Only the marked partner is frozen. No hits are injected.
     bool PointDrill()const{return Drill>=60&&Drill<=62;}
     bool ExchangeDrill()const{return (Drill>=63&&Drill<=65)||Drill==67||Drill==68;}
-    void ObserveGrip(const FPerformer& Actor,const Sand::Game& G)const{
+    void ObserveGrip(const FPerformer& Actor,const FPerformer& Rival,const Sand::Game& G)const{
         if(PointDrill()&&DuelAt&&G.a.swing){
             const FVector Axis=Actor.Sword?Actor.Sword->GetUpVector():FVector::ZeroVector;
             const FVector Grip=Actor.Sword?Actor.Sword->GetComponentLocation():FVector::ZeroVector;
@@ -29,6 +29,41 @@ struct FArenaTake {
         }
         if(ExchangeDrill()&&DuelAt){
             const auto& B=G.b;
+            if(B.turningCut()&&B.hasShield()&&Rival.Sword&&Rival.Shield&&Rival.GroundShield.Hull.Num()){
+                // Measure the finite swept segment, not the ray through
+                // the hilt, against the actual board triangles in this pose.
+                const auto* Panel=Rival.Shield->GetProcMeshSection(0);
+                if(Panel){
+                    Sand::FallingBlade::Frame Shape;
+                    Sand::FallingBlade::weapon(Shape,B.edgeSchool(),B.weapon!=0,B.fittings.hand==2);
+                    const auto& Board=Rival.Shield->GetComponentTransform();
+                    const auto& Grip=Rival.Sword->GetComponentTransform();
+                    double Room=1.e6;
+                    for(int E=0;E<=Shape.extras;++E){
+                        const auto Edge=Shape.edge(E);
+                        const FVector U=Board.InverseTransformPosition(Grip.TransformPosition(WorldPoint(Edge.a)));
+                        const FVector V=Board.InverseTransformPosition(Grip.TransformPosition(WorldPoint(Edge.b)));
+                        const auto& Indices=Panel->ProcIndexBuffer;
+                        for(int T=0;T+2<Indices.Num();T+=3){
+                            FVector P[3];
+                            for(int K=0;K<3;++K)P[K]=Panel->ProcVertexBuffer[Indices[T+K]].Position;
+                            FVector A,C;
+                            double D=0;
+                            if(!FMath::SegmentTriangleIntersection(U,V,P[0],P[1],P[2],A,C)){
+                                D=FMath::Min(FVector::DistSquared(U,FMath::ClosestPointOnTriangleToPoint(U,P[0],P[1],P[2])),
+                                             FVector::DistSquared(V,FMath::ClosestPointOnTriangleToPoint(V,P[0],P[1],P[2])));
+                                for(int K=0;K<3;++K){
+                                    FMath::SegmentDistToSegmentSafe(U,V,P[K],P[(K+1)%3],A,C);
+                                    D=FMath::Min(D,FVector::DistSquared(A,C));
+                                }
+                            }
+                            Room=FMath::Min(Room,FMath::Sqrt(D)-Edge.radius*100.);
+                        }
+                    }
+                    UE_LOG(LogTemp,Display,TEXT("ARENA_RIM f=%d wheel=%d clearance_mm=%.2f"),
+                        Number,B.wheel,Room*10.);
+                }
+            }
             UE_LOG(LogTemp,Display,TEXT("ARENA_EXCHANGE f=%d hard=%d range=%.3f step=%.3f a=%u wind=%.3f b=%u reply=%.3f wheel=%d yaw=%.3f dodge=%.3f block=%d catch=%d damageA=%.2f damageB=%.2f phase=%d draw=%.2f ready=%d read=%d retreat=%.2f stamina=%.1f guard=%.1f cool=%.2f counter=%u parry=%.3f aim=%.2f sidestep=%.3f contact=%d"),
                 Number,int(G.hardStory()),G.distance(),B.speed*Sand::dot(B.face,B.stride),G.a.swingSerial,
                 G.a.swing,B.swingSerial,B.swing,B.wheel,atan2f(B.face.y,B.face.x),B.dodge,int(B.block),

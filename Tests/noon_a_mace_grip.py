@@ -18,7 +18,7 @@ here = Path(__file__).resolve().parent
 root = next(p for p in here.parents if (p / "Source/BBAEBIUS/Armory.inl").is_file())
 source = root / "Source/BBAEBIUS"
 armory = (source / "Armory.inl").read_text(encoding="utf-8-sig")
-fit = armory[armory.index("static Sand::BladeMount FitHeldBlade("):armory.index("void FPerformer::Weapons(")]
+fit = armory[armory.index("static Sand::AttackMotion HeldMotion("):armory.index("void FPerformer::Weapons(")]
 begin = armory.index("    FVector Lateral=Side;", armory.index("void FPerformer::Weapons("))
 end = armory.index("    if(!F.swing&&(F.trauma.falling()", begin)
 branch = armory[begin:end]
@@ -41,6 +41,7 @@ using FName=const char*;
 struct FVector {
     double X=0,Y=0,Z=0;
     FVector operator*(double k)const{return {X*k,Y*k,Z*k};}
+    FVector operator-(FVector p)const{return {X-p.X,Y-p.Y,Z-p.Z};}
     static const FVector ForwardVector;
 };
 const FVector FVector::ForwardVector{1,0,0};
@@ -60,25 +61,34 @@ struct USkeletalMeshComponent {
 struct Tool {
     V pivot{};
     FVector GetComponentLocation()const{return WorldPoint(pivot);}
+    const USkeletalMeshComponent* parent=nullptr;
+    const USkeletalMeshComponent* GetAttachParent()const{return parent;}
+    bool IsVisible()const{return true;}
+    const Tool& GetComponentTransform()const{return *this;}
+    FVector TransformPosition(FVector v)const{return WorldPoint(pivot+metres(v));}
 };
 struct PoseView {
     PerformanceCue Cue{};
     int Current=0,Previous=0;
     float Weight=0,Mix=0,Stride=0,GuardLift=0;
 };
+struct FPerformer {
+    Tool *Sword=nullptr,*Shield=nullptr;
+    PoseView* Pose=nullptr;
+    USkeletalMeshComponent* Skin=nullptr;
+    struct { bool Released=false; FVector Hull[2]{}; } GroundShield;
+    int Style=0,Equipment=0;
+};
 __FIT__
-struct Check {
+struct Check : FPerformer {
     USkeletalMeshComponent skin{};
     Tool tool{};
     PoseView pose{};
     V z{},x{};
     bool parent=false;
-    void aim(const Fighter& F,int Equipment){
-        auto* Pose=&pose;
-        auto* Skin=&skin;
-        auto* Sword=&tool;
+    void aim(const Fighter& F,int gear){
+        Pose=&pose;Skin=&skin;Sword=&tool;Equipment=gear;
         const bool Extra=false;
-        const int Style=0;
         const FVector Side{0,1,0};
         FVector Axis{};
         auto FollowParent=[&](Tool* item){assert(item==Sword);parent=true;};
