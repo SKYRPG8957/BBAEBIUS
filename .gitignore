@@ -41,3 +41,7 @@ Thumbs.db
 Config/DefaultCrypto.ini
 Config/DefaultEncryption.ini
 /Content/BBAEBIUS/Generated/
+# Local character from the private Headland project
+/Content/Headland/
+__pycache__/
+/MinwooBuild/

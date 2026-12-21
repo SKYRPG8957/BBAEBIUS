@@ -1,0 +1,51 @@
+{
+  "130568": {
+    "author": "benfree",
+    "page": "https://freesound.org/people/benfree/sounds/130568/",
+    "license": "CC0-1.0",
+    "source": "https://cdn.freesound.org/previews/130/130568_2024417-hq.mp3",
+    "sha256": "b75957f07b5702256004beb31a59a8dd762785a197e2133bbf8fcf7d92fc6714"
+  },
+  "160493": {
+    "author": "Bansemer",
+    "page": "https://freesound.org/people/Bansemer/sounds/160493/",
+    "license": "CC0-1.0",
+    "source": "https://cdn.freesound.org/previews/160/160493_341440-hq.mp3",
+    "sha256": "0c5028d21ec5f4aced402795c40ac99ec003794c79ced3255d97157ec44ad18a"
+  },
+  "504621": {
+    "author": "NeoSpica",
+    "page": "https://freesound.org/people/NeoSpica/sounds/504621/",
+    "license": "CC0-1.0",
+    "source": "https://cdn.freesound.org/previews/504/504621_7704891-hq.mp3",
+    "sha256": "f50512b9c3ab549220bf3fcf68033a617befbd2e86296ab08c473bc91606a2e7"
+  },
+  "684446": {
+    "author": "gbnelso",
+    "page": "https://freesound.org/people/gbnelso/sounds/684446/",
+    "license": "CC0-1.0",
+    "source": "https://cdn.freesound.org/previews/684/684446_12716775-hq.mp3",
+    "sha256": "48459c264502a714f93ada0c5468691d3b3564c55274d5ace9b619c90bff6aff"
+  },
+  "0124": {
+    "source": "https://bigsoundbank.com/UPLOAD/mp3/0124.mp3?v=d",
+    "page": "https://bigsoundbank.com/rain-and-storm-s0124.html",
+    "author": "Joseph SARDIN",
+    "sha256": "102f5ef7cf5a8b15d2f4bcd806291b5aeafbe1409109f1a35410f319d1238fdf",
+    "license": "CC0-1.0"
+  },
+  "0908": {
+    "source": "https://bigsoundbank.com/UPLOAD/ogg/0908.ogg?v=d",
+    "page": "https://bigsoundbank.com/wind-in-tall-grass-s0908.html",
+    "author": "Joseph SARDIN",
+    "sha256": "5c70fe1b6575a759a9a1db4659e2545b447c5f8e385206fe44359212a4faa262",
+    "license": "CC0-1.0"
+  },
+  "1290": {
+    "source": "https://bigsoundbank.com/UPLOAD/ogg/1290.ogg?v=d",
+    "page": "https://bigsoundbank.com/rain-on-puddle-s1290.html",
+    "author": "Joseph SARDIN",
+    "sha256": "72a8ebd83b33f3cd27ccc7b17a9c44b73f7aea0161de68176c182167839b3dbc",
+    "license": "CC0-1.0"
+  }
+}

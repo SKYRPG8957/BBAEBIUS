@@ -1,0 +1,62 @@
+// The player owns yaw, pitch, shoulder, view distance and lens.
+// Only the height of the support follows the animated pose.
+struct FFieldCamera{
+    float Distance=248.f,Shoulder=1.f,Bank=0.f,Height=158.f;
+    bool Fresh=true,First=false;
+    int Mode=0;
+    void Controls(bool Toggle,int Wheel){
+        if(Toggle){
+            Mode=(Mode+1)%4;
+            First=Mode==1;
+            Shoulder=Mode==2?-1.f:1.f;
+            Distance=Mode==3?385.f:248.f;
+            Fresh=true;
+        }
+        if(Wheel>0){
+            if(Distance<=110.f){First=true;Mode=1;Fresh=true;}
+            else Distance=FMath::Max(110.f,Distance-35.f);
+        }else if(Wheel<0){
+            if(First){First=false;Mode=0;Shoulder=1.f;Fresh=true;}
+            else Distance=FMath::Min(515.f,Distance+35.f);
+        }
+    }
+    void Frame(const Sand::Game& G,float Dt,const FVector& Head,float Saddle,FVector& Eye,FVector& Look,float& Lens){
+        const auto& A=G.a;
+        const FVector Z=FVector::UpVector;
+        const FVector Base=WorldPoint(A.p),Front=WorldPoint(G.forward())*.01;
+        const FVector Side=Z^Front;
+        const FVector Ray=Front*FMath::Cos(G.elevation)-Z*FMath::Sin(G.elevation);
+        const float Low=Sand::cap(A.trauma.low);
+        const float Pose=FMath::Clamp(float(Head.Z-Base.Z),34.f,205.f+Saddle);
+        const float Rest=158.f+Saddle-114.f*Low;
+        const float Target=First?Pose:FMath::Lerp(Rest,Pose,.22f);
+        if(Fresh||FMath::Abs(Height-Target)>65.f)Height=Target;
+        else Height=FMath::Lerp(Height,Target,1.f-FMath::Exp(-Dt*(First?22.f:12.f)));
+        if(First){
+            const FVector Body=WorldPoint(A.face)*.01;
+            Eye=FVector(Head.X,Head.Y,Base.Z+Height+5.f)+Body*16.+Ray*6.;
+            Lens=91.f;
+        }else{
+            const float Length=Distance+(A.mounted?75.f:0.f);
+            FVector Anchor=Base+Z*(Height+8.f);
+            FVector Arm=-Ray*Length+Side*(Shoulder*FMath::Min(53.f,Length*.27f));
+            float Ratio=1.f;
+            if(Arm.Z<0)Ratio=FMath::Clamp(float((Anchor.Z-23.)/-Arm.Z),0.f,1.f);
+            // Stop the boom inside the arena wall. Never rotate the view to compensate.
+            const double Wall=G.radius()*100.+55.;
+            if((Anchor+Arm*Ratio).Size2D()>Wall){
+                float Lo=0.f,Hi=Ratio;
+                for(int N=0;N<10;++N){
+                    float Mid=(Lo+Hi)*.5f;
+                    if((Anchor+Arm*Mid).Size2D()<Wall)Lo=Mid;else Hi=Mid;
+                }
+                Ratio=Lo;
+            }
+            Eye=Anchor+Arm*Ratio;
+            Lens=80.f;
+        }
+        Eye.Z=FMath::Max(Eye.Z,20.);
+        Look=Eye+Ray*800.;
+        Bank=0;Fresh=false;
+    }
+};

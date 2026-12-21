@@ -29,4 +29,5 @@ private:
     UPROPERTY() TObjectPtr<class ACameraActor> ViewCamera;
     UPROPERTY() TObjectPtr<class UProceduralMeshComponent> Geometry;
     UPROPERTY() TObjectPtr<class USoundWaveProcedural> CrowdSound;
+    UPROPERTY() TObjectPtr<class UAudioComponent> ArenaSound;
 };

@@ -6,7 +6,7 @@ public class BBAEBIUS : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent"
+            "Core", "CoreUObject", "Engine", "InputCore", "SlateCore", "ProceduralMeshComponent", "HairStrandsCore", "Niagara", "RenderCore", "RHI"
         });
     }
 }

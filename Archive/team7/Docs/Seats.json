@@ -1,0 +1,34 @@
+{
+  "A1": {
+    "task": "통합 및 배포",
+    "files": ["AGENTS.md", "README.md", "GAME_DESIGN.md", "BBAEBIUS.uproject", "Config/", "Source/BBAEBIUS/ArenaMode.cpp", "Source/BBAEBIUS/BBAEBIUS.Build.cs", "Scripts/Package.ps1", "Scripts/Team.py", "Docs/Seats.json", ".github/"]
+  },
+  "A2": {
+    "task": "독립 검증과 성능",
+    "files": ["Tests/", "Scripts/test.sh", "Scripts/VerifyArena.ps1", "Scripts/CheckProject.py", "Docs/WINDOWS_QA.md", "Source/BBAEBIUS/Kinetics.inl", "Source/BBAEBIUS/BladeStudy.inl"]
+  },
+  "B1": {
+    "task": "전투와 진행",
+    "files": ["Source/BBAEBIUS/Duel.h", "Source/BBAEBIUS/Contact.h", "Source/BBAEBIUS/EdgeRig.inl", "Source/BBAEBIUS/Response.h", "Scripts/ImpactData.py", "Docs/IMPACT.md"]
+  },
+  "B2": {
+    "task": "피격 모션과 래그돌",
+    "files": ["Source/BBAEBIUS/Impact.inl", "Source/BBAEBIUS/CastMotion.cpp", "Source/BBAEBIUS/CastMotion.h", "Source/BBAEBIUS/Recorded.h", "Source/BBAEBIUS/Recorded.inl", "Scripts/Retarget.py", "Scripts/BraceMotion.py", "Scripts/FoldData.py"]
+  },
+  "C1": {
+    "task": "캐릭터와 장비",
+    "files": ["Source/BBAEBIUS/Portrait.inl", "Source/BBAEBIUS/Performer.inl", "Source/BBAEBIUS/Armory.inl", "Source/BBAEBIUS/Arms.h", "Scripts/SculptFaces.py", "Scripts/BuildFaces.py", "Scripts/FaceQA.py", "Scripts/StageCast.py"]
+  },
+  "C2": {
+    "task": "말과 카메라",
+    "files": ["Source/BBAEBIUS/FieldCamera.inl", "Source/BBAEBIUS/Stable.inl", "Source/BBAEBIUS/Weather.inl", "Scripts/Coat.py", "Scripts/ImportHorse.py", "Scripts/BuildTack.py"]
+  },
+  "D1": {
+    "task": "건축과 날씨",
+    "files": ["Source/BBAEBIUS/Forum.inl", "Source/BBAEBIUS/Portico.inl", "Source/BBAEBIUS/Squall.inl", "Source/BBAEBIUS/Afterglow.inl", "Scripts/BuildColiseum.py", "Scripts/BuildWeather.py", "Scripts/Surfaces.py"]
+  },
+  "D2": {
+    "task": "관객과 음향",
+    "files": ["Source/BBAEBIUS/Audience.inl", "Source/BBAEBIUS/Host.inl", "Source/BBAEBIUS/ArenaAudio.h", "Source/BBAEBIUS/Terraces.h", "Scripts/BuildCrowd.py", "Scripts/CrowdSource.py", "Scripts/CrowdBake.py"]
+  }
+}
