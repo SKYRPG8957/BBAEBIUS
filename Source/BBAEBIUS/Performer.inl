@@ -588,7 +588,10 @@ struct FPerformer {
     USkeletalMeshComponent* Skin=nullptr;
     UGroomComponent* Hair=nullptr;
     UMaterialInstanceDynamic* Locks=nullptr;
-    bool Strands=false,HairSet=false;
+    bool Strands=false,HairSet=false,CardHair=false;
+    // A severed head keeps its groom. Hide strands only while they are still
+    // attached to the neck of a body that has lost its head.
+    bool HairShown()const{return Strands&&Hair&&(!Head||Hair->GetAttachParent()!=Skin);}
     int LowLOD=0;
     UCastMotion* Pose=nullptr;
     // Keep the cut in both moving frames. Skin can be ragdolled and the
@@ -788,7 +791,8 @@ struct FPerformer {
         // Do not rebuild the fighter (or its damage state) on a graphics change.
         const bool Bare=Style==-1&&(!Sand::ArenaKit::active(Equipment)||Sand::ArenaKit::protagonist(Equipment))&&!(Equipment&4);
         const bool Want=Bare&&!Low&&GMaxRHIFeatureLevel>=ERHIFeatureLevel::SM6;
-        if(HairSet&&Want==Strands)return;
+        // Once the head has left, its hair belongs to the detached piece.
+        if(HairSet&&(Head||Want==Strands))return;
         HairSet=true;
         Strands=Want;
         auto* Model=Skin->GetSkeletalMeshAsset();
@@ -804,6 +808,15 @@ struct FPerformer {
             Hair->SimulationSettings.SolverSettings.bEnableSimulation=false;
             Hair->SetGroomAsset(Island<UGroomAsset>(TEXT("Cast/G_Portrait29")));
             Hair->SetScatterSceneLighting(false);
+            // Few strands grow above the right ear, so at play distance the
+            // bare scalp showed through. Cover it with wider roots and keep
+            // the tips fine. The silhouette and the strand count are unchanged.
+            for(auto& Fibres:Hair->GroomGroupsDesc){
+                Fibres.HairTipScale=.55f;
+                Fibres.HairTipScale_Override=true;
+            }
+            Hair->SetHairRootScale(1.15f);
+            Hair->SetHairWidth(.046f);
             if(auto* Fiber=ArenaFinish(TEXT("M_ArenaLocks"))){
                 Locks=UMaterialInstanceDynamic::Create(Fiber,Hair);
                 const int Slots=FMath::Max(1,Hair->GetNumMaterials());
@@ -813,9 +826,10 @@ struct FPerformer {
             Hair->RegisterComponent();
             Hair->AddTickPrerequisiteComponent(Skin);
         }
-        if(Hair)Hair->SetVisibility(Strands&&!Head,false);
+        if(Hair)Hair->SetVisibility(HairShown(),false);
         const int Cards=Skin->GetMaterialIndex(TEXT("Locks"));
         const bool Show=(Bare&&!Strands)||(Style==-2&&Sand::ArenaKit::protagonist(Equipment));
+        CardHair=Show;
         if(Cards>=0)for(int L=0;L<Model->GetLODNum();++L)Skin->ShowMaterialSection(Cards,Cards,Show,L);
     }
     void Init(UWorld* W,int32 Outfit,USkeletalMesh* AlternateBody=nullptr,bool Low=false){

@@ -1856,7 +1856,7 @@ void FPerformer::Separate(FName Bone,Sand::V Push){
     Piece->bPauseAnims=true;
     const int Cards=Piece->GetMaterialIndex("Locks");
     if(Cards>=0)for(int L=0;L<Piece->GetSkeletalMeshAsset()->GetLODNum();L++)
-        Piece->ShowMaterialSection(Cards,Cards,false,L);
+        Piece->ShowMaterialSection(Cards,Cards,Crown&&CardHair,L);
     if(Crown&&CastHead)Piece->HideBoneByName("head",PBO_None);
     Piece->SetVisibility(true);
     TArray<USceneComponent*> Items;

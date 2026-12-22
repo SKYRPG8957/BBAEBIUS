@@ -405,6 +405,9 @@ struct WristStop {
 struct SpearReach {
     V wrist{};
     float weight=0;
+    // Torso only, in radians. Positive turn draws the right shoulder back,
+    // positive lean carries the chest forward. The wrist goal stays put.
+    float turn=0,lean=0;
     // The same two-bone solve also lifts or drops the sword hand. Fade out
     // at level aim so the unmodified lunge keeps its authored wrist travel.
     static SpearReach sword(const Fighter& f,float kick){
@@ -472,7 +475,16 @@ struct SpearReach {
         const float dip=sinf(f.pointPitch);
         const V out{69-9*fatigue-6*sq(dip),16,124-4*fatigue-30*dip};
         const V grip=mix(mix(rear,out,drive),V{25,32,107},withdraw)-V{8,0,3}*cap(kick);
-        return {grip,upright*hold*(1-ease((t-.128f)/.151f))};
+        SpearReach pose{grip,upright*hold*(1-ease((t-.128f)/.151f))};
+        // Lead with the shoulder. Coil behind the hand and unwind just before
+        // the wrist drives. The captured lunge already turns the shoulder in,
+        // so return to it at extension. Turning past it folds the elbow.
+        const float unwind=ease((t+lead+.035f)/(lead+.075f));
+        const float settle=1-ease((t-.066f)/.205f);
+        const float effort=upright*hold*settle*(1-.45f*fatigue);
+        pose.turn=effort*.44f*(1-unwind)*(1-.35f*cap(kick));
+        pose.lean=effort*(.02f*unwind-.06f*(1-unwind));
+        return pose;
     }
 };
 

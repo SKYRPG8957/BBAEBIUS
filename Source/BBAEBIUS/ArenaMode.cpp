@@ -3342,7 +3342,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     Post.DepthOfFieldFocalDistance=395;
     bool ShotChange=false;
     const bool Eyes=Game.field&&Runtime->Director.First&&!Runtime->Title&&!Hero.Head&&!FinalView&&!LossView;
-    if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&!Hero.Head&&Hero.Strands,false);
+    if(Hero.Hair)Hero.Hair->SetVisibility(!Eyes&&Hero.HairShown(),false);
     if(Hero.Helm)Hero.Helm->SetVisibility(!Eyes&&!Hero.Head,false);
     if(Hero.CastHead&&!Hero.Head)Hero.CastHead->SetVisibility(!Eyes,false);
     const float Harm=Runtime->Title?0.f:Sand::cap(Game.a.flash*3.f+Game.a.trauma.dizzy*.24f+

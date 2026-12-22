@@ -2039,6 +2039,21 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
         RaiseMace(Out);
         if(Spear.weight>0&&Coda.reach<=0){
+            if((FMath::Abs(Spear.turn)>.001f||FMath::Abs(Spear.lean)>.001f)&&Out.Pose.GetNumBones()==65){
+                // Put the chest behind the point before solving the arm. The
+                // wrist goal is in component space and does not follow it.
+                auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
+                const auto Parent=Bone(1)*Bone(0);
+                const auto Twist=FQuat(FVector::UpVector,Spear.turn)*FQuat(FVector::RightVector,Spear.lean);
+                auto& Chest=Bone(2);
+                const auto Basis=Parent.GetRotation();
+                Chest.SetRotation((Basis.Inverse()*Twist*Basis*Chest.GetRotation()).GetNormalized());
+                // Keep the eyes on the rival through the whole turn.
+                const auto Root=(Chest*Parent).GetRotation();
+                auto& Neck=Bone(3);
+                const auto Look=FQuat::Slerp(FQuat::Identity,Twist.Inverse(),.82);
+                Neck.SetRotation((Root.Inverse()*Look*Root*Neck.GetRotation()).GetNormalized());
+            }
             const auto& P=Spear.wrist;
             Reach(Out,6,FVector(P.x,P.y,P.z),Spear.weight,1);
         }
