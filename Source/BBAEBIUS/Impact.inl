@@ -42,9 +42,11 @@ static UPhysicsAsset* MakeImpactRig(USkeletalMesh* Model,UObject* Owner,const US
             // Put both anchors on the actual pivot and centre the flexion
             // arc between the release pose and extension. Chaos should not
             // have to kick the knee straight on the first physics substep.
-            const FTransform A=Release->GetSocketTransform(Bone,RTS_Component);
-            const FTransform B=Release->GetSocketTransform(Parent,RTS_Component);
-            if(A.GetScale3D().Equals(FVector::OneVector,.01)&&B.GetScale3D().Equals(FVector::OneVector,.01)){
+            FTransform A=Release->GetSocketTransform(Bone,RTS_Component);
+            FTransform B=Release->GetSocketTransform(Parent,RTS_Component);
+            // A heavier build only widens a bone. A hidden one is near zero.
+            if(A.GetScale3D().GetAbsMin()>.5&&B.GetScale3D().GetAbsMin()>.5){
+                A.SetScale3D(FVector::OneVector);B.SetScale3D(FVector::OneVector);
                 const FQuat Now=(Pivot.GetRelativeTransform(Bind)*A).GetRotation();
                 const FQuat Straight=(Pivot.GetRelativeTransform(Ref(Parent))*B).GetRotation();
                 FQuat Arc=(Now*Straight.Inverse()).GetNormalized();

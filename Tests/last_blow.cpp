@@ -125,6 +125,21 @@ int main(){
         assert(end.call>=fall.contact+fall.settle+fall.rise-.001f);
     }
     {
+        // The stroke hangs, never stops, and is back at full speed before
+        // the first cut away. Every other ending and a skip stay in real time.
+        auto g=arena();LastBlow end;
+        assert(end.pace(g)==1);
+        close(g,end,Slash,BladeLine::FromLeft);
+        g.wait=0;assert(end.pace(g)>.2f&&end.pace(g)<.35f);
+        float last=0,real=0;
+        for(;g.wait<.27f;g.wait+=end.pace(g)/240,real+=1.f/240){
+            assert(end.pace(g)>=last);last=end.pace(g);
+        }
+        assert(real>.45f&&real<.9f&&end.pace(g)==1);
+        g.wait=.05f;end.skipped=true;assert(end.pace(g)==1);
+        end.skipped=false;end.style=Style::Fall;assert(end.pace(g)==1);
+    }
+    {
         auto g=arena();LastBlow end;
         close(g,end,Slash,BladeLine::FromLeft);
         g.a.legLost=true;g.a.hop=.4f;

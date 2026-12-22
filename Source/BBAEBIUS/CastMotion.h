@@ -5,6 +5,7 @@
 #include "Footing.h"
 #include "BodyReaction.h"
 #include "Performance.h"
+#include "Physique.h"
 #include "RideDrive.h"
 #include "LastBlow.h"
 #include "GripRelay.h"
@@ -107,6 +108,8 @@ public:
     TArray<FTransform> Snapshot;
     Sand::LastBlow::Gesture Coda;
     Sand::GripRelay Relay;
+    Sand::Physique Figure;
+    float Manner=0,Pace=0; // authored standing habit, faded out by combat
     float Oath=0,SealHand=0,SealLift=0;
     float At=0,From=0,Mix=1,Weight=0,GuardLift=0,Down=0,Stride=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;

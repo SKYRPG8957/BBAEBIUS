@@ -2590,7 +2590,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     }
 #endif
     if(Runtime->Dailies.Active()){
-        DeltaSeconds=1.f/Runtime->Dailies.Rate;
+        DeltaSeconds=Runtime->Closing.pace(Runtime->Duel)/Runtime->Dailies.Rate;
         if(!Runtime->Dailies.Begin(*Runtime))return;
     }
     Runtime->FrameStep=FMath::Clamp(DeltaSeconds,0.f,.12f);
@@ -2618,6 +2618,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     float MotionRate=1;
     if(!Runtime->Verify && !Runtime->InputTest && !Runtime->Title){
         if(Runtime->Slow>0&&!Game.playerView)MotionRate=.26f;
+        if(Game.playerView&&!Runtime->MatchCast)MotionRate=Runtime->Closing.pace(Game);
         if(!Game.playerView&&Game.phase!=Sand::Fight)MotionRate=.34f+.66f*Sand::cap((Game.wait-.32f)*2);
         if(Runtime->Paused)MotionRate=.0001f;
     }

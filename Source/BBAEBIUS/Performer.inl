@@ -851,6 +851,12 @@ struct FPerformer {
         Skin->SetBoundsScale(1.4f);
         Skin->RegisterComponent();
         Pose=CastChecked<UCastMotion>(Skin->GetAnimInstance());
+        // One body mesh, many builds. The player, the king, actors on set and
+        // spectators keep the authored figure.
+        if(!Extra&&Style>=0&&Style<10&&!(Equipment&8)){
+            Pose->Figure=Sand::Physique::of(Kit,(Equipment&32)!=0,Style);
+            Skin->SetWorldScale3D(FVector(Pose->Figure.stature));
+        }
         for(const TCHAR* Name:{TEXT("idle"),TEXT("walk"),TEXT("jog"),TEXT("run"),TEXT("attack"),TEXT("attack2"),
             TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash")}){
             FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
@@ -1011,6 +1017,15 @@ struct FPerformer {
         Pose->Relay=Title?Sand::GripRelay{}:Sand::GripRelay::read(F);
         Pose->Labor=F.trauma.fatigue+.65f*(1-F.breath*.01f);
         Pose->Flinch=F.trauma.dizzy;
+        if(!Pose->Figure.plain){
+            const bool Busy=F.swing>0||F.held||F.block||F.stun>0||F.broken>0||F.dodge>0||F.mounted||F.prone()||
+                F.posture.busy()||F.trauma.falling()||F.hp<=0;
+            Pose->Manner=FMath::FInterpTo(Pose->Manner,Busy?0.f:1.f,Dt,Busy?11.f:2.6f);
+            Pose->Pace=FMath::Fmod(Pose->Pace+Dt*(1.35f+3.1f*Sand::cap(F.speed/2.4f)),2.f*UE_PI);
+            const float Tall=F.mounted?1.f:Pose->Figure.stature;
+            const float Now=float(Skin->GetComponentScale().Z);
+            if(!Fallen&&FMath::Abs(Now-Tall)>.0005f)Skin->SetWorldScale3D(FVector(FMath::FInterpTo(Now,Tall,Dt,6.f)));
+        }
         Pose->Crawl=Pose->Crawl*Pose->Crawl*(3-2*Pose->Crawl);
         Pose->Drag=sinf(Time*6.2f);
         const bool Seated=F.mounted&&F.hp>0&&!F.legLost&&!F.bothLegsLost&&!F.ankle;

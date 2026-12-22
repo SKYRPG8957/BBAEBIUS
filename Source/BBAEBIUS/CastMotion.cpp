@@ -1021,6 +1021,8 @@ struct FCastProxy final : FAnimInstanceProxy {
             }
         }
     } Board;
+    Sand::Physique Figure;
+    float Manner=0,Pace=0,Size=1;
     float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
     virtual void PreUpdate(UAnimInstance* In,float Dt) override{
@@ -1041,6 +1043,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             Support={};SupportedPose.Reset();
             A=B=nullptr;Hurt.clear();Steps={};return;
         }
+        Figure=State->Figure;Manner=State->Manner;Pace=State->Pace;Size=float(In->GetSkelMeshComponent()->GetComponentScale().Z);
         Body=State->Body;
         Coda=State->Coda;
         if(Relay.left!=State->Relay.left||State->Relay.moving)WeaponHistory=ShieldHistory={};
@@ -1734,7 +1737,48 @@ struct FCastProxy final : FAnimInstanceProxy {
             Bone(I+2).SetRotation((Parent(I).GetRotation().Inverse()*Facing).GetNormalized());
         }
     }
+    // Runs after every solver. Joint positions are kept exactly: a child
+    // undoes its parent's section before it takes its own.
+    void Fill(FCompactPose& Bones)const{
+        if(Figure.plain||Bones.GetNumBones()!=65)return;
+        const auto& Limits=Bones.GetBoneContainer();
+        const double Life=1./FMath::Max(.5f,Size);
+        auto Of=[&](int I){
+            // Fingers and face joints follow the hand or the head they grow from.
+            while(I>=Sand::Physique::Bones)I=Limits.GetParentBoneIndex(FCompactPoseBoneIndex(I)).GetInt();
+            if(Sand::Physique::lifesize(I))return FVector(Life);
+            const auto G=Figure.girth(I);
+            return FVector(G.depth,G.width,1.);
+        };
+        for(int I=1;I<65;++I){
+            const FCompactPoseBoneIndex Id(I);
+            const int Parent=Limits.GetParentBoneIndex(Id).GetInt();
+            const FVector Above=Parent>0?Of(Parent):FVector::OneVector;
+            auto& Bone=Bones[Id];
+            // A finger keeps its place on the resized palm.
+            if(I<Sand::Physique::Bones)Bone.SetTranslation(Bone.GetTranslation()/Above);
+            Bone.SetScale3D(Bone.GetScale3D()*Of(I)/Above);
+        }
+    }
+    void Stand(FPoseContext& Out)const{
+        if(Figure.plain||Manner<=.001f||Out.Pose.GetNumBones()!=65)return;
+        auto Turn=[&](int Id,const FVector& Axis,float Angle){
+            auto& Bone=Out.Pose[FCompactPoseBoneIndex(Id)];
+            Bone.SetRotation((FQuat(Axis,Angle)*Bone.GetRotation()).GetNormalized());
+        };
+        // Heavy men roll their shoulders over the loaded leg. The eyes stay level.
+        const float Roll=Figure.sway*Manner*FMath::Sin(Pace);
+        Turn(2,FVector::RightVector,Figure.stoop*Manner);
+        Turn(3,FVector::RightVector,-.72f*Figure.stoop*Manner);
+        Turn(2,FVector::ForwardVector,Roll);
+        Turn(3,FVector::ForwardVector,-.8f*Roll);
+    }
     virtual bool Evaluate(FPoseContext& Out) override{
+        const bool Done=Compose(Out);
+        if(Branch==INDEX_NONE)Fill(Out.Pose);
+        return Done;
+    }
+    bool Compose(FPoseContext& Out){
         if(Branch!=INDEX_NONE){
             Out.ResetToRefPose();
             if(Frozen.Num()!=Out.Pose.GetNumBones()||!Frozen.IsValidIndex(Branch))return true;
@@ -1833,6 +1877,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             Chest.SetRotation(FQuat(FVector::RightVector,Labor*(.12+.052*Drag))*Chest.GetRotation());
             Neck.SetRotation(FQuat(FVector::ForwardVector,.19*Flinch*Drag)*Neck.GetRotation());
         }
+        Stand(Out);
         // A short additive bow and a socket-space IK target for the signet.
         // The underlying spine, wrist rotation and fingers retain the team's idle take.
         if(Oath>0 && Out.Pose.GetNumBones()==65){

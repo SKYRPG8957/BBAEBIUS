@@ -51,6 +51,15 @@ struct LastBlow {
 
     static float ease(float u){u=cap(u);return u*u*(3.f-2.f*u);}
     static float between(float t,float a,float b){return ease((t-a)/(b-a));}
+    // The deciding stroke hangs for a moment, then the world catches up. The
+    // verdict clock is scaled with it, and full speed is back before the cut
+    // to the fallen man, so his last words keep their own time.
+    // A fall without a stroke (bleeding, a distant collapse) stays in real time.
+    float pace(const Game& g)const{
+        if(!playing(g)||skipped||style==Style::None||style==Style::Fall)return 1.f;
+        const float low=style==Style::Hammer?.22f:.28f;
+        return low+(1.f-low)*between(g.wait,.10f,.27f);
+    }
     static bool grounded(const Fighter& f){
         return f.hp>0&&!f.headLost&&!f.prone()&&!f.hop&&!f.mounted&&!f.legLost&&
             !f.dodge&&!f.stun&&!f.broken&&!f.knock&&!f.trauma.falling()&&
@@ -257,12 +266,15 @@ struct VictoryLens {
             const float gap=single?0.f:cap(span-2.12f,0,4);
             // Leave the floor in frame for the last beat of the fall.
             const float settle=cap((1.05f+floor-spine.z)/.8f);
-            const float tracked=single?3.24f:3.28f+.29f*settle+.75f*gap+1.61f*height;
+            // Open tight and low on the stroke, then release into the fall.
+            const float strike=single||g.a.mounted||ending.style==LastBlow::Style::Fall?0.f:
+                1.f-LastBlow::between(t,.13f,.64f);
+            const float tracked=(single?3.24f:3.28f+.29f*settle+.75f*gap+1.61f*height)*(1.f-.27f*strike);
             const float travel=ease-.5f;
             side=axis.right()*(tracked+.18f*travel);
             advance=axis*(-.39f+.82f*travel);
-            advance.z=(floor+1.04f+height*.48f-.21f*ease+1.21f*low)-center.z;
-            lens=57.f+1.8f*ease;
+            advance.z=(floor+1.04f+height*.48f-.21f*ease+1.21f*low-.34f*strike)-center.z;
+            lens=57.f+1.8f*ease-5.f*strike;
         }else{
             const float rise=LastBlow::between(t,ending.call,ending.call+2.7f);
             const V front=g.a.face;
