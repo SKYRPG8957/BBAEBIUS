@@ -360,14 +360,14 @@ namespace Bbaebius {
             if(state==3){
                 mode=SelectMode("Lite",false);Panel(true);
                 Item<TextBlock>("Location").Text=@"%LOCALAPPDATA%\BBAEBIUS\Game";
-                Item<TextBlock>("Info").Text=Words.Text("런처 1.4    ·    1.2.3\n게임 시작 전에 자동으로 업데이트합니다.","Launcher 1.4    ·    1.2.3\nUpdates are installed before play.");
+                Item<TextBlock>("Info").Text=Words.Text("런처 1.4    ·    1.2.4\n게임 시작 전에 자동으로 업데이트합니다.","Launcher 1.4    ·    1.2.4\nUpdates are installed before play.");
                 return;
             }
-            version.Text="v1.2.3";
+            version.Text="v1.2.4";
             if(state==0){current=true;Ready();}
             else if(state==1)Fail(new WebException());
             else {Busy(Words.Text("게임 다운로드 중","Downloading game"));rate.Text="22.8 MB/s    64%";}
-            version.Text="v1.2.3"; line.Width=state==2?224:state==0?350:0;
+            version.Text="v1.2.4"; line.Width=state==2?224:state==0?350:0;
         }
 #endif
     }

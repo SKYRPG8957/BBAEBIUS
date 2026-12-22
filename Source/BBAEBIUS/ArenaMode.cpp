@@ -288,6 +288,10 @@ struct FArenaGraphics : Sand::DisplayProfile {
         Number(TEXT("r.Shadow.Virtual.ResolutionLodBiasDirectionalMoving"),Bias[Preset]);
         Integer(TEXT("r.VolumetricFog.GridPixelSize"),Economy?24:Preset==Balanced?16:8);
         Integer(TEXT("r.VolumetricFog.GridSizeZ"),Economy?48:Preset==Balanced?64:128);
+        // Fine grids also fog the cells hidden behind a fighter. Otherwise a lightning
+        // flash leaves a pale outline wherever a body or the frame edge moves away.
+        Integer(TEXT("r.VolumetricFog.ConservativeDepth"),int(Economy||Preset==Balanced));
+        Number(TEXT("r.VolumetricFog.HistoryWeight"),Economy||Preset==Balanced?.9f:.8f);
         Integer(TEXT("r.SSR.Quality"),Low?0:Economy?1:Preset==Balanced?2:4);
         Limit();
         UE_LOG(LogTemp,Display,TEXT("ARENA_QUALITY preset=%d textures=%d shadow=%d ceiling=%d pool_mb=%d"),
