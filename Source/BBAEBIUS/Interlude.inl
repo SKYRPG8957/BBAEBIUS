@@ -9,6 +9,7 @@ struct FInterludeStage {
         std::string Name;
         FPerformer Body;
         FString Look;
+        bool Mail=false;
         TUniquePtr<Sand::Mantle> Wool;
         UProceduralMeshComponent *Cape=nullptr,*Hood=nullptr;
         TArray<FVector> Points,Normals;
@@ -152,8 +153,9 @@ struct FInterludeStage {
         }else if(Kind=="shawl"){
             // Folded in the chest, or hanging from a fist.
             if(P.is("hung"))for(int I=0;I<26;++I)for(int J=0;J<22;++J){
-                auto P3=[&](int i,int j){const float a=i/26.f-.5f,t=j/22.f,w=.035f+.36f*powf(t,.75f);
-                    return V{a*w*2,.030f*sinf(17*a+2*t)*t+.045f*sinf(7*a+5*t)*t,.02f-.78f*t+.05f*t*cosf(9*a)};};
+                auto P3=[&](int i,int j){// Gathered in the fist, then falling in deep folds.
+                    const float a=i/26.f-.5f,t=j/22.f,w=.022f+.145f*powf(t,.62f),f=.012f+.030f*powf(t,.5f);
+                    return V{a*w*2,f*sinf(26*a+1.6f*t)+.35f*f*sinf(47*a-2*t)+.03f*t*sinf(5*a+4*t),.03f-.74f*t+.045f*t*cosf(8*a+1)};};
                 for(int S=0;S<2;++S){const Tint C=shade(0x8e1d16,.84f+.18f*sinf(I*1.1f+J*.2f));
                     if(S)M.quad(P3(I,J),P3(I+1,J),P3(I+1,J+1),P3(I,J+1),C);else M.quad(P3(I,J+1),P3(I+1,J+1),P3(I+1,J),P3(I,J),C);}
             }
@@ -261,6 +263,7 @@ struct FInterludeStage {
         }
         if(P.is("cape")){
             R->Wool=MakeUnique<Sand::Mantle>();
+            R->Mail=P.is("mail");
             auto* C=R->Cape=NewObject<UProceduralMeshComponent>(Set);
             C->SetupAttachment(Set->GetRootComponent());
             C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -272,17 +275,43 @@ struct FInterludeStage {
             }
             C->RegisterComponent();
             // The roll of wool at the collar hides the seam.
-            Sand::Mesh Roll;Sand::V Prev{};
-            for(int K=0;K<=26;++K){
-                const float A=-2.62f+5.24f*K/26;
-                const Sand::V P3{-.004f-.112f*cosf(A),.190f*sinf(A),.332f-.050f*powf(fabsf(sinf(A*.5f)),2.f)*2.f-.03f*Sand::cap(fabsf(A)-2.f)};
-                if(K)Roll.rod(Prev,P3,.026f+.004f*sinf(K*2.1f),.026f+.004f*sinf((K+1)*2.1f),Sand::shade(0x7a1a14,.9f+.1f*sinf(K*1.9f)),12);
-                Prev=P3;
+            // Turned over and twisted by hand: soft ridges wind round it.
+            Sand::Mesh Roll;
+            constexpr int Along=168,Around=20;
+            auto Path=[](double A){
+                FVector Sum(0);
+                for(int K=-3;K<=3;++K){
+                    const double T=FMath::UnwindRadians(A+K*.07);
+                    Sum+=Collar(T,.4)-FVector(.8*FMath::Cos(T),0,0);
+                }
+                return Sum/7*.01;
+            };
+            TArray<FVector> Tube,Core;Tube.SetNum(Along*Around);Core.SetNum(Along);
+            for(int I=0;I<Along;++I){
+                const double A=UE_DOUBLE_PI*2*I/Along-UE_DOUBLE_PI;Core[I]=Path(A);
+                const FVector T=(Path(A+.03)-Path(A-.03)).GetSafeNormal(),Side=(T^FVector::UpVector).GetSafeNormal(),Lift=Side^T;
+                for(int J=0;J<Around;++J){
+                    const double F=UE_DOUBLE_PI*2*J/Around,Ridge=.09*FMath::Sin(4*F+9*A)+.05*FMath::Sin(7*F-5*A+1)+.05*FMath::Sin(6*A);
+                    Tube[I*Around+J]=Core[I]+(Side*(FMath::Cos(F)*.0215)+Lift*(FMath::Sin(F)*.0165))*(1+Ridge);
+                }
+            }
+            auto Tap=[&](int I,int J)->const FVector&{return Tube[(I+Along)%Along*Around+(J+Around)%Around];};
+            auto Stitch=[&](int I,int J){
+                const FVector P3=Tap(I,J);FVector N=((Tap(I,J+1)-Tap(I,J-1))^(Tap(I+1,J)-Tap(I-1,J))).GetSafeNormal();
+                if((N|(P3-Core[I%Along]))<0)N=-N;
+                Roll.put({float(P3.X),float(P3.Y),float(P3.Z)},{float(N.X),float(N.Y),float(N.Z)},Sand::shade(0x7a1a14,.95f+.07f*sinf(I*.35f+J*1.26f)));
+            };
+            // Same winding as Mesh::rod: seen from outside, clockwise.
+            const bool Flip=(((Tap(0,1)-Tap(0,0))^(Tap(1,0)-Tap(0,0)))|(Tap(0,0)-Core[0]))>0;
+            for(int I=0;I<Along;++I)for(int J=0;J<Around;++J){
+                const int Next=J+1,Ahead=I+1;
+                if(Flip){Stitch(I,J);Stitch(I,Next);Stitch(Ahead,J);Stitch(Ahead,J);Stitch(I,Next);Stitch(Ahead,Next);}
+                else{Stitch(I,J);Stitch(Ahead,J);Stitch(I,Next);Stitch(I,Next);Stitch(Ahead,J);Stitch(Ahead,Next);}
             }
             auto* Neck=ForgePart(B.Skin,TEXT("spine_01"),Roll);
             Neck->SetMaterial(0,ArenaFinish(TEXT("M_ArenaVertex")));
             Roll.size=0;
-            Roll.rod({.118f,0,.262f},{.129f,0,.262f},.026f,.022f,Sand::Brass,22);
+            Roll.rod({.128f,0,.345f},{.150f,0,.343f},.029f,.024f,Sand::Brass,26);Roll.rod({.150f,0,.343f},{.156f,0,.343f},.014f,.009f,Sand::Brass,18);
             ForgePart(B.Skin,TEXT("spine_01"),Roll);
         }
         Cast.Add(MoveTemp(R));
@@ -300,14 +329,16 @@ struct FInterludeStage {
         if(Outside){
             const double CX=S.value("set","centre",0,0),CY=S.value("set","centre",0,1);
             FInterludeWorld::Ground(Set,CX,CY,Low);
-            FInterludeWorld::Facade(Set,Low);
+            FInterludeWorld::Facade(Set,Low,S.stage=="rim");
             FInterludeWorld::Farm(Set);
             const double Radius=S.value("set","crop",0,0,34)*(Low?.55:1);
             const double Clear=S.value("set","clear",0,0,1.9);
-            if(Radius>1)Crop.Sow(Set,CX,CY,Radius,[&](double X,double Y){
+            // A second mown strip, "set.lane y half", keeps stalks off the lens.
+            const double Lane=S.value("set","lane",0,0,0),Half=S.value("set","lane",0,1,0);
+            if(Radius>1)Crop.Sow(Set,CX,CY,Radius,-FRotator(-S.value("sun","at",0,1,16),S.value("sun","at",0,0,-130),0).Vector(),Low,S.value("set","shade",0,0,1)>.5f,[&](double X,double Y){
                 const double Off=FMath::Abs(Y-FInterludeWorld::Path(X));
                 const double Yard=FMath::Sqrt(FMath::Square((X-10)/9.5)+FMath::Square((Y-8)/7.5));
-                return Off>Clear+.35*FInterludeWorld::Noise(X*.8,Y*.8)&&Yard>1&&FMath::Sqrt(FMath::Square(X-FInterludeWorld::Reach)+Y*Y)>250;
+                return FMath::Abs(Y-Lane)>=Half&&Off>Clear+.35*FInterludeWorld::Noise(X*.8,Y*.8)&&Yard>1&&FMath::Sqrt(FMath::Square(X-FInterludeWorld::Reach)+Y*Y)>250;
             });
             FRandomStream R(4);
             TArray<FVector4> Tall,Broad,Rock;
@@ -410,7 +441,7 @@ struct FInterludeStage {
             const int I=T->event(float(Time));
             if(I>=0){const auto& K=T->keys[I];P.Over=TakeOf(K.word[0]);P.TimeOver=Clip(R,K,Time);P.Layer=Read(N,"layer",0,1);}
         }
-        P.Hip=Vec(N,"hip");
+        P.Hip=Vec(N,"hip");P.Paired=Read(N,"pair")>.5f;P.Clasped=Read(N,"clasp")>.5f;
         static const char* Joints[19]={"root","pelvis","spine","neck","head","clavr","armr","elbowr","wristr","thighr","kneer","ankler",
             "clavl","arml","elbowl","wristl","thighl","kneel","anklel"};
         for(int I=1;I<19;++I)if(Scene.has(N,Joints[I]))P.Turn[I]=Bend(Vec(N,Joints[I]));
@@ -449,6 +480,46 @@ struct FInterludeStage {
         B.Skin->TickAnimation(Dt,false);
         B.Skin->RefreshBoneTransforms();
         if(R.Cape)Weave(R,Dt);
+#if !UE_BUILD_SHIPPING
+        Survey(R);
+#endif
+    }
+#if !UE_BUILD_SHIPPING
+    // Offline check: the posed skin and its joints, for measuring overlaps.
+    void Survey(FRole& R){
+        static const FString Into=[]{FString F;FParse::Value(FCommandLine::Get(),TEXT("ArenaSkinDump="),F);return F;}();
+        if(Into.IsEmpty())return;
+        auto* Skin=R.Body.Skin;auto* Model=Skin->GetSkeletalMeshAsset();
+        const auto* Data=Model->GetResourceForRendering();
+        if(!Data||!Data->LODRenderData.Num()||Data->PendingFirstLODIdx!=0)return;
+        const auto& LOD=Data->LODRenderData[0];const auto* Weights=LOD.GetSkinWeightVertexBuffer();
+        TArray<FMatrix44f> Ref;Skin->GetCurrentRefToLocalMatrices(Ref,0);
+        TArray<FVector3f> P;USkinnedMeshComponent::ComputeSkinnedPositions(Skin,P,Ref,LOD,*Weights);
+        TArray<uint8> Out;auto Put=[&](const void* D,int32 N){Out.Append(static_cast<const uint8*>(D),N);};
+        const int32 Head[3]={P.Num(),65,int32(Time*1000)};Put(Head,12);
+        for(int32 I=0;I<65;++I){
+            const FMatrix44f M=FMatrix44f(Skin->GetSocketTransform(Model->GetRefSkeleton().GetBoneName(I),RTS_Component).ToMatrixNoScale());
+            Put(&M,64);
+        }
+        const auto* Buffer=Weights->GetDataVertexBuffer();
+        for(int32 S=0;S<LOD.RenderSections.Num();++S){
+            const auto& Part=LOD.RenderSections[S];
+            for(uint32 V=Part.BaseVertexIndex;V<Part.BaseVertexIndex+Part.NumVertices;++V){
+                uint32 Start=0,Count=0;Weights->GetVertexInfluenceOffsetCount(V,Start,Count);
+                uint32 Best=0;int32 Joint=0;
+                for(uint32 K=0;K<Count;++K){const uint32 W=Buffer->GetBoneWeight(Start,Count,K);if(W>Best){Best=W;Joint=Part.BoneMap[Buffer->GetBoneIndex(Start,Count,K)];}}
+                const int32 Id[2]={Joint,S};Put(&P[V],12);Put(Id,8);
+            }
+        }
+        FFileHelper::SaveArrayToFile(Out,*(Into/FString::Printf(TEXT("%s_%06d.bin"),UTF8_TO_TCHAR(R.Name.c_str()),int32(Time*1000))));
+    }
+#endif
+    // The line where wool rests on the shoulders, chest bone space, measured on
+    // the skin every 15 degrees from the nape round to the throat.
+    static FVector Collar(double A,double Lift){
+        static constexpr double Top[]={33.5,35.5,38.4,40.2,41.3,41.8,41.7,41.4,40.7,39.4,37.4,35.0,34.0,34.0};
+        const double T=FMath::Min(12.,FMath::Abs(A)*12/UE_DOUBLE_PI);const int K=int(T);
+        return FVector(-1-13.5*FMath::Cos(A),18*FMath::Sin(A),FMath::Lerp(Top[K],Top[K+1],T-K)+Lift);
     }
     void Weave(FRole& R,float Dt){
         using M=Sand::Mantle;
@@ -456,17 +527,35 @@ struct FInterludeStage {
         const FTransform To=R.Cape->GetComponentTransform();
         auto Metre=[&](FVector P){P=To.InverseTransformPosition(P)*.01;return M::Vec{float(P.X),float(P.Y),float(P.Z)};};
         const FTransform Chest=Skin->GetSocketTransform(TEXT("spine_01"));
+        // A lifted arm sheds the wool behind its shoulder instead of wearing it under the armpit.
+        auto Reach=[&](const TCHAR* Upper,const TCHAR* Fore){
+            const FVector A=Skin->GetSocketLocation(Upper),D=Skin->GetSocketLocation(Fore)-A;
+            return 1.45-.62*FMath::SmoothStep(-.45,.45,D.Z/FMath::Max(1.,D.Size()));
+        };
+        const double Right=Reach(TEXT("upperarm_r"),TEXT("lowerarm_r")),Left=Reach(TEXT("upperarm_l"),TEXT("lowerarm_l"));
+        const double Off=R.Mail?4.6:1.6;
         M::Vec Line[M::Columns];
         for(int I=0;I<M::Columns;++I){
-            const double A=(-1.30+2.60*I/(M::Columns-1));
-            Line[I]=Metre(Chest.TransformPosition(FVector(-1.2-11.8*FMath::Cos(A),19.8*FMath::Sin(A),33.6-3.4*FMath::Abs(FMath::Sin(A)))));
+            const double T=2.*I/(M::Columns-1)-1,A=T*(T<0?Left:Right);
+            Line[I]=Metre(Chest.TransformPosition(Collar(A,R.Mail?1.2:1.)-FVector(Off*FMath::Cos(A),0,0)));
         }
         auto Joint=[&](const TCHAR* Name){return Metre(Skin->GetSocketLocation(Name));};
         const auto Hip=Joint(TEXT("pelvis")),Top=Metre(Chest.TransformPosition(FVector(-1,0,24)));
-        std::vector<M::Bone> Bones={{Hip,Top,.158f},{Joint(TEXT("thigh_l")),Joint(TEXT("calf_l")),.105f},{Joint(TEXT("thigh_r")),Joint(TEXT("calf_r")),.105f},
+        const FTransform Pelvis=Skin->GetSocketTransform(TEXT("pelvis"));
+        const float Bulk=R.Mail?.026f:.006f;
+        auto Flank=[&](double Side){return M::Bone{Metre(Pelvis.TransformPosition(FVector(1.5,10*Side,-4))),Metre(Chest.TransformPosition(FVector(-.5,9*Side,25))),.165f+Bulk};};
+        std::vector<M::Bone> Bones={{Hip,Top,.158f+Bulk},Flank(1),Flank(-1),{Joint(TEXT("thigh_l")),Joint(TEXT("calf_l")),.105f},{Joint(TEXT("thigh_r")),Joint(TEXT("calf_r")),.105f},
             {Joint(TEXT("calf_l")),Joint(TEXT("foot_l")),.075f},{Joint(TEXT("calf_r")),Joint(TEXT("foot_r")),.075f},
-            {Joint(TEXT("upperarm_l")),Joint(TEXT("lowerarm_l")),.068f},{Joint(TEXT("upperarm_r")),Joint(TEXT("lowerarm_r")),.068f},
-            {Joint(TEXT("lowerarm_l")),Joint(TEXT("hand_l")),.052f},{Joint(TEXT("lowerarm_r")),Joint(TEXT("hand_r")),.052f}};
+};
+        for(int I=0;I<2;++I){
+            const auto A=Joint(I?TEXT("upperarm_l"):TEXT("upperarm_r")),E=Joint(I?TEXT("lowerarm_l"):TEXT("lowerarm_r"));
+            // Threads are a hand apart, so the round of the shoulder needs room between them.
+            const auto In=Top+(A-Top)*(R.Mail?.55f:.36f);
+            Bones.push_back({A,A+(E-A)*.30f,.112f});Bones.push_back({In,A,R.Mail?.100f:.114f});
+            // Under a raised arm the wool falls free instead of riding up on it.
+            if(E.z>A.z-.02f)continue;
+            Bones.push_back({A,E,.068f});Bones.push_back({E,Joint(I?TEXT("hand_l"):TEXT("hand_r")),.052f});
+        }
         const auto Behind=To.InverseTransformVectorNoScale(-Skin->GetForwardVector());
         const FVector Wind=Vec("set","wind",FVector(1.2,.4,0));
         const float Floor=float(To.InverseTransformPosition(Skin->GetComponentLocation()).Z*.01)+Read("set","hem",0,0); // raked sand stands proud of the floor
@@ -476,21 +565,58 @@ struct FInterludeStage {
             W.live=false;
             for(int I=0;I<66;++I)W.step(Line,Back,Bones,Air2,Read("set","gust",0,.6f),Floor,1/30.f);
         }else W.step(Line,Back,Bones,Air2,Read("set","gust",0,.6f),Floor,Dt);
-        constexpr int C=M::Columns,H=M::Rows+1,Count=M::Count;
-        auto At=[&](int I,int J){I=FMath::Clamp(I,0,C-1);J=FMath::Clamp(J,0,H-1);const auto& P=W.p[M::id(I,J)];return FVector(P.x,P.y,P.z)*100;};
+        // The solver's threads are a hand apart. The surface drawn over them is
+        // a cubic spline, so folds are round instead of faceted.
+        constexpr int Fine=4,Cols=M::Columns,Lines=M::Rows+1,C=(Cols-1)*Fine+1,H=(Lines-1)*Fine+1,Count=C*H;
+        auto Knot=[&](int I,int J)->FVector{
+            auto Raw=[&](int A,int B){const auto& P=W.p[M::id(A,B)];return FVector(P.x,P.y,P.z)*100;};
+            auto Row=[&](int B){return I<0?Raw(0,B)*2-Raw(1,B):I>=Cols?Raw(Cols-1,B)*2-Raw(Cols-2,B):Raw(I,B);};
+            return J<0?Row(0)*2-Row(1):J>=Lines?Row(Lines-1)*2-Row(Lines-2):Row(J);
+        };
+        static TArray<FVector> Knots,Across;
+        Knots.SetNumUninitialized((Cols+2)*(Lines+2));Across.SetNumUninitialized(C*(Lines+2));
+        for(int J=0;J<Lines+2;++J)for(int I=0;I<Cols+2;++I)Knots[J*(Cols+2)+I]=Knot(I-1,J-1);
+        auto Spline=[](const FVector& A,const FVector& B,const FVector& C2,const FVector& D,double T){
+            const double S=1-T,T2=T*T,T3=T2*T;
+            return (A*(S*S*S)+B*(3*T3-6*T2+4)+C2*(-3*T3+3*T2+3*T+1)+D*T3)/6;
+        };
+        for(int J=0;J<Lines+2;++J)for(int I=0;I<C;++I){
+            const int K=FMath::Min(I/Fine,Cols-2);const FVector* P=&Knots[J*(Cols+2)+K];
+            Across[J*C+I]=Spline(P[0],P[1],P[2],P[3],double(I)/Fine-K);
+        }
+        static TArray<FVector> Skin3;Skin3.SetNumUninitialized(Count);
+        for(int J=0;J<H;++J)for(int I=0;I<C;++I){
+            const int K=FMath::Min(J/Fine,Lines-2);const FVector* P=&Across[K*C+I];
+            Skin3[J*C+I]=Spline(P[0],P[C],P[2*C],P[3*C],double(J)/Fine-K);
+        }
+        // Rounding the threads also cuts corners. Over bare shoulders the drawn
+        // cloth keeps its distance from the skin on its own.
+        if(!R.Mail)for(int Side=0;Side<2;++Side){
+            const auto Arm=Joint(Side?TEXT("upperarm_l"):TEXT("upperarm_r")),Root=Top+(Arm-Top)*.2f;
+            const FVector From=FVector(Root.x,Root.y,Root.z)*100,Line3=FVector(Arm.x,Arm.y,Arm.z)*100-From;
+            const FVector Dome=(FVector(Top.x,Top.y,Top.z)*100-FVector(Hip.x,Hip.y,Hip.z)*100).GetSafeNormal();
+            for(int J=1;J<=Fine*5;++J)for(int I=0;I<C;++I){
+                FVector& P3=Skin3[J*C+I];
+                const double T=FMath::Clamp(((P3-From)|Line3)/FMath::Max(1.,Line3.SizeSquared()),0.,1.);
+                const FVector Out=P3-(From+Line3*T);const double Far=Out.Size(),Clear=12.2;
+                if(Far>=Clear||Far<1||(Out|Dome)<-4)continue;
+                P3+=Out*((Clear-Far)/Far*FMath::Min(1.,J/3.)*(1-FMath::SmoothStep(Fine*3.,Fine*5.,double(J))));
+            }
+        }
+        auto At=[&](int I,int J)->const FVector&{return Skin3[FMath::Clamp(J,0,H-1)*C+FMath::Clamp(I,0,C-1)];};
         R.Points.SetNum(Count*2);R.Normals.SetNum(Count*2);
         TArray<FVector2D> UV;TArray<int32> I3;TArray<FColor> Tone;
         const bool First=R.Cape->GetNumSections()==0;
         for(int J=0;J<H;++J)for(int I=0;I<C;++I){
             const FVector N=((At(I+1,J)-At(I-1,J))^(At(I,J+1)-At(I,J-1))).GetSafeNormal();
-            const int K=M::id(I,J);
+            const int K=J*C+I;
             R.Points[K]=At(I,J)+N*.35;R.Normals[K]=N;R.Points[K+Count]=At(I,J)-N*.35;R.Normals[K+Count]=-N;
         }
         for(int S=0;S<2;++S)for(int J=0;J<H;++J)for(int I=0;I<C;++I){
-            UV.Emplace(I*.085,J*.085);
+            UV.Emplace(I*.085/Fine,J*.085/Fine);
             Tone.Add(FColor(255,255,255,0));
             if(First&&I+1<C&&J+1<H){
-                const int A=M::id(I,J)+S*Count,B=A+1,D=A+C,E=D+1;
+                const int A=J*C+I+S*Count,B=A+1,D=A+C,E=D+1;
                 if(S)I3.Append({A,B,D,B,E,D});else I3.Append({A,D,B,B,D,E});
             }
         }
@@ -667,10 +793,13 @@ struct FInterludeStage {
         Dt*=Slow;
         for(auto& R:Cast)Act(*R,Dt);
         for(auto& T:Things){
-            const FTransform Base=Mount(T.Name);
+            FTransform Base=Mount(T.Name);
             const FTransform Own(Bend(Vec(T.Name,"turn")),Riding(T.Name)?Vec(T.Name,"at"):Ground(Vec(T.Name,"at"),Outside),
                 FVector(Read(T.Name,"size",0,1)));
-            T.Part->SetWorldTransform(Own*Base);
+            FTransform At=Own*Base;
+            // Loose cloth hangs down, whichever way the hand is turned.
+            if(Read(T.Name,"plumb")>.5f)At.SetRotation(Frame().GetRotation()*Own.GetRotation());
+            T.Part->SetWorldTransform(At);
             T.Part->SetVisibility(Read(T.Name,"show",0,1)>=.5f,true);
         }
         Weather(Dt,H.Weather.Sun,H.Weather.Fog,H.Weather.Sky);

@@ -56,4 +56,25 @@ static void folded(){
         assert(std::isfinite(p.x)&&p.z>=.011f+w.pile*i&&p.z<.6f);
     }
 }
-int main(){read();refuse();cloth();folded();std::puts("interlude: script, refusals and mantle");}
+static void layers(){
+    // Folds blown across each other rest layer on layer. They never cross.
+    Mantle w;Mantle::Vec line[Mantle::Columns];
+    float nearest=1,crease=0;
+    for(int k=0;k<360;++k){
+        const float t=k/60.f,lift=t<2?0:.5f*std::sin((t-2)*1.4f),wide=t<2?1.45f:.83f;
+        for(int i=0;i<Mantle::Columns;++i){
+            const float u=2.f*i/(Mantle::Columns-1)-1,a=u*(u<0?1.45f:wide);
+            line[i]={-.13f*std::cos(a),.18f*std::sin(a),1.42f+lift};
+        }
+        w.step(line,{-1,0,0},{{{0,0,.95f+lift},{0,0,1.38f+lift},.17f}},{t<2?-1.f:-9.f,t<4?0.f:4.f,-2.2f},1,0,1/60.f);
+        if(k<30)continue;
+        for(int a=Mantle::Columns*3;a<Mantle::Count;++a)for(int b=a+1;b<Mantle::Count;++b)
+            if(b/Mantle::Columns-a/Mantle::Columns>2||std::abs(b%Mantle::Columns-a%Mantle::Columns)>2)
+                nearest=std::min(nearest,(w.p[a]-w.p[b]).len());
+        for(int j=1;j<Mantle::Rows;++j)for(int i=1;i+1<Mantle::Columns;++i)
+            crease=std::max(crease,(w.p[Mantle::id(i-1,j)]+w.p[Mantle::id(i+1,j)]-w.p[Mantle::id(i,j)]*2).len());
+    }
+    std::printf("layers %.1f mm apart, sharpest crease %.1f mm\n",nearest*1000,crease*1000);
+    assert(nearest>.018f);
+}
+int main(){read();refuse();cloth();folded();layers();std::puts("interlude: script, refusals and mantle");}

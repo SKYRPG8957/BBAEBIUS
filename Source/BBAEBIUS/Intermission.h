@@ -10,15 +10,15 @@ struct Intermission {
     struct Page {
         int level;Shot shots[2];
         const char* cue;float speak;          // key in the voice bank, seconds into the page
-        const wchar_t *ko,*en;float write;    // a silent line of narration
+        const wchar_t* line;float write;      // a silent line of narration
     };
     static constexpr float Fade=.42f;
     static constexpr Page pages[]={
         {4,{{InterludeScripts::wake,.4f,4.2f},{InterludeScripts::urn,0,4.9f}},"shop.rest",5.0f,
-            L"콜로세움 지하, 네 번째 아침.",L"Beneath the Colosseum. The fourth morning.",.7f},
+            L"콜로세움 지하, 네 번째 아침.",.7f},
         {11,{{InterludeScripts::hands,0,4.0f},{InterludeScripts::chest,1.9f,4.1f}},"",0,
-            L"떠나던 날, 할머니의 숄은 아직 따뜻했다.",L"The day he left, her shawl was still warm.",4.3f},
-        {18,{{InterludeScripts::steps,0,7.4f},{nullptr,0,0}},"shop.steps",3.7f,L"",L"",0},
+            L"떠나던 날, 할머니의 숄은 아직 따뜻했다.",4.3f},
+        {18,{{InterludeScripts::steps,0,7.4f},{nullptr,0,0}},"shop.steps",3.7f,L"",0},
     };
     static constexpr int Count=int(sizeof(pages)/sizeof(pages[0]));
     int index=-1;
@@ -61,7 +61,7 @@ struct Intermission {
         return cap(v);
     }
     float narration()const{
-        if(!active()||!page().ko[0])return 0;
+        if(!active()||!page().line[0])return 0;
         const float t=float(time)-page().write;
         return cap(t/.5f)*cap((3.4f-t)/.5f);
     }

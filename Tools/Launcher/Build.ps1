@@ -4,9 +4,9 @@ $ErrorActionPreference='Stop'
 $fw="$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319"
 $compiler=Join-Path $fw 'csc.exe'
 if(!(Test-Path $compiler)){throw '.NET Framework 4.8 x64 is required'}
-$out=Join-Path $PSScriptRoot '../../Saved/Delivery/Release-1.2.4'
+$out=Join-Path $PSScriptRoot '../../Saved/Delivery/Release-1.2.5'
 
-if($Check){$out=Join-Path $PSScriptRoot '../../Saved/Perf/Roar124/LauncherChecks'}
+if($Check){$out=Join-Path $PSScriptRoot '../../Saved/Perf/Saga125/LauncherChecks'}
 New-Item -Type Directory -Force -Path $out |Out-Null
 $resource=$null
 Push-Location $PSScriptRoot

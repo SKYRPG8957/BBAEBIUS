@@ -3911,7 +3911,7 @@ void AArenaHUD::DrawHUD()
         DrawRect(C::Black,0,0,W,Band+1);
         DrawRect(C::Black,0,H-Band-1,W,Band+1);
         const float Told=R.Pages.narration();
-        if(Told>0)Text(FString(Sand::Language::english?R.Pages.page().en:R.Pages.page().ko),720,690,21,C(.96f,.90f,.78f,Told));
+        if(Told>0)Text(FString(Sand::Language::authored(R.Pages.page().line)),720,690,21,C(.96f,.90f,.78f,Told));
         else if(!SpokenLine.IsEmpty())Say(FString(),SpokenLine,690);
         DrawRect(C(0,0,0,R.Pages.black()),0,0,W,H);
         Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1270,770,14,Paper);

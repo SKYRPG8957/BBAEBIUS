@@ -86,12 +86,15 @@ struct FInterludeWorld {
         }
         Add(Set,P,I,N,UV,C,ArenaFinish(TEXT("M_ArenaVertex")),true);
     }
-    // Ripe barley. Tufts share a few meshes and lean with one travelling wind.
+    // Ripe wheat. Curved stalks, ears built from paired grains, long awns and
+    // dry leaves. Close to the lens every grain is modelled, farther out a
+    // lighter ear stands in. Patches lean with one travelling wind.
     struct FCrop {
         struct FTuft { FVector At; double Turn,Size; };
         TArray<TArray<FTuft>> Rows;
         TArray<UInstancedStaticMeshComponent*> Beds;
-        static UStaticMesh* Sheaf(AActor* Set,int Seed){
+        static constexpr int Kinds=7; // per level of detail
+        static UStaticMesh* Sheaf(AActor* Set,int Seed,bool Fine,const FVector& Sun){
             FRandomStream R(Seed);
             FMeshDescription Mesh;
             FStaticMeshAttributes Data(Mesh);Data.Register();
@@ -99,42 +102,95 @@ struct FInterludeWorld {
             auto Tint=Data.GetVertexInstanceColors();auto UV=Data.GetVertexInstanceUVs();
             const auto Group=Mesh.CreatePolygonGroup();
             Data.GetPolygonGroupMaterialSlotNames()[Group]=TEXT("Straw");
-            auto Tri=[&](FVector A,FVector B,FVector C,FVector N,FLinearColor L){
-                FVertexInstanceID Id[3];int32 K=0;
-                for(const FVector& V:{A,B,C}){
-                    const auto P=Mesh.CreateVertex();Pos[P]=FVector3f(V);
-                    Id[K]=Mesh.CreateVertexInstance(P);Nor[Id[K]]=FVector3f(N);
-                    Tint[Id[K]]=FVector4f(L.R,L.G,L.B,0);UV.Set(Id[K],0,FVector2f(0,0));++K;
+            // Straw glows when the light is behind it, so normals lean to the sun.
+            auto Lit=[&](const FVector& Out){return (Out*.60+Sun*.72+FVector(0,0,.30)).GetSafeNormal();};
+            auto Tri3=[&](const FVector (&P)[3],const FVector (&N)[3],const FLinearColor (&L)[3]){
+                FVertexInstanceID Id[3];
+                for(int K=0;K<3;++K){
+                    const auto V=Mesh.CreateVertex();Pos[V]=FVector3f(P[K]);
+                    Id[K]=Mesh.CreateVertexInstance(V);Nor[Id[K]]=FVector3f(Lit(N[K]));
+                    Tint[Id[K]]=FVector4f(L[K].R,L[K].G,L[K].B,0);UV.Set(Id[K],0,FVector2f(0,0));
                 }
                 Mesh.CreateTriangle(Group,Id);
             };
-            for(int S=0;S<46;++S){
-                const FVector Foot(R.FRandRange(-62.f,62.f),R.FRandRange(-62.f,62.f),-4);
-                const double A=R.FRand()*UE_DOUBLE_PI*2,H=R.FRandRange(74.f,108.f),Lean=R.FRandRange(4.f,24.f);
-                const FVector D(FMath::Cos(A),FMath::Sin(A),0),W(-D.Y,D.X,0);
-                const FVector Mid=Foot+D*Lean*.25+FVector(0,0,H*.55),Top=Foot+D*Lean+FVector(0,0,H);
-                // Lean the normals over so that a low sun rakes gold through the field.
-                const FVector N=(FVector(0,0,.62)+D*.80).GetSafeNormal();
-                const FLinearColor Stem=FMath::Lerp(FLinearColor(.30f,.225f,.080f),FLinearColor(.44f,.33f,.125f),R.FRand());
-                const FLinearColor Low=Stem*.42f;
-                Tri(Foot-W*.42,Foot+W*.42,Mid+W*.34,N,Low);Tri(Foot-W*.42,Mid+W*.34,Mid-W*.34,N,Stem);
-                Tri(Mid-W*.34,Mid+W*.34,Top,N,Stem);
-                // The ear nods over, with a few long awns.
-                const FVector Nod=(D*.86+FVector(0,0,.42)).GetSafeNormal();
-                const FVector End=Top+Nod*R.FRandRange(7.f,11.f);
-                const FLinearColor Ear=FLinearColor(.56f,.40f,.155f)*R.FRandRange(.82f,1.16f);
-                const FVector Belly=(Top+End)*.5,O=W^Nod;
-                for(const FVector& V:{W,O}){
-                    Tri(Top,Belly-V*1.15,Belly+V*1.15,N,Ear);Tri(Belly-V*1.15,End,Belly+V*1.15,N,Ear);
+            auto Quad=[&](FVector A,FVector B,FVector C,FVector D,FVector Na,FVector Nb,FVector Nc,FVector Nd,FLinearColor Lo,FLinearColor Hi){
+                Tri3({A,B,C},{Na,Nb,Nc},{Lo,Lo,Hi});Tri3({A,C,D},{Na,Nc,Nd},{Lo,Hi,Hi});
+            };
+            // Awns are flat, so both faces are laid.
+            auto Awn=[&](const FVector& A,const FVector& B,const FVector& End,const FVector& N,const FLinearColor& Lo,const FLinearColor& Hi){
+                Tri3({A,B,End},{N,N,N},{Lo,Lo,Hi});Tri3({B,A,End},{N,N,N},{Lo,Lo,Hi});
+            };
+            // A grain: a pointed, six-cornered husk.
+            auto Husk=[&](const FVector& At,const FVector& Along,const FVector& Side,double Long,double Fat,const FLinearColor& L){
+                const FVector O=(Along^Side).GetSafeNormal(),Low=At,Top=At+Along*Long,Mid=At+Along*Long*.42;
+                const FVector E[4]={Side,O,-Side,-O};
+                for(int K=0;K<4;++K){
+                    const FVector& U=E[K];const FVector& V=E[(K+1)%4];
+                    Tri3({Low,Mid+U*Fat,Mid+V*Fat},{(U+V-Along).GetSafeNormal(),U,V},{L*.62f,L,L});
+                    Tri3({Mid+V*Fat,Mid+U*Fat,Top},{V,U,(U+V+Along).GetSafeNormal()},{L,L,L*1.16f});
                 }
-                for(int K=0;K<5;++K){
-                    const FVector Root=FMath::Lerp(Top,End,.2+.18*K);
-                    const FVector Tip=Root+(Nod*.93+W*R.FRandRange(-.36f,.36f)+FVector(0,0,.18))*R.FRandRange(8.f,14.f);
-                    Tri(Root-O*.10,Root+O*.10,Tip,N,Ear*1.18f);
+            };
+            const int Count=Fine?128:84,Bends=Fine?5:3,Faces=Fine?4:3;
+            for(int S=0;S<Count;++S){
+                const FVector Foot(R.FRandRange(-60.f,60.f),R.FRandRange(-60.f,60.f),-5);
+                const double A=R.FRand()*UE_DOUBLE_PI*2,H=R.FRandRange(80.f,102.f)*(S%9==0?.82:1),Lean=R.FRandRange(3.f,15.f);
+                const FVector D(FMath::Cos(A),FMath::Sin(A),0);
+                const float Age=R.FRand();
+                const FLinearColor Stem=FMath::Lerp(FLinearColor(.40f,.30f,.105f),FLinearColor(.56f,.42f,.17f),Age);
+                const FLinearColor Ear=FMath::Lerp(FLinearColor(.52f,.345f,.115f),FLinearColor(.68f,.485f,.20f),R.FRand());
+                auto At=[&](double T){return Foot+D*(Lean*T*T)+FVector(0,0,H*(T-.012*Lean/15*T*T));};
+                auto Shade=[&](double T){return Stem*float(.34+.66*FMath::SmoothStep(0.,.75,T));};
+                const FVector W(-D.Y,D.X,0);
+                for(int K=0;K<Bends;++K){
+                    const double T=double(K)/Bends,U=double(K+1)/Bends;const FVector P=At(T),Q=At(U);
+                    const double Rp=FMath::Lerp(.24,.13,T)*(Fine?1:1.5),Rq=FMath::Lerp(.24,.13,U)*(Fine?1:1.5);
+                    for(int F=0;F<Faces;++F){
+                        const double X=UE_DOUBLE_PI*2*F/Faces,Y=UE_DOUBLE_PI*2*(F+1)/Faces;
+                        const FVector M=D*FMath::Cos(X)+W*FMath::Sin(X),N=D*FMath::Cos(Y)+W*FMath::Sin(Y);
+                        Quad(P+N*Rp,P+M*Rp,Q+M*Rq,Q+N*Rq,N,M,M,N,Shade(T),Shade(U));
+                    }
                 }
-                // One dry leaf.
-                const FVector L=FMath::Lerp(Foot,Mid,.8),M=L+W*R.FRandRange(-17.f,17.f)+FVector(0,0,9),Q=M+W*(M-L).X*.4-FVector(0,0,12);
-                Tri(L-D*.7,L+D*.7,M,N,Stem*.8f);Tri(M-D*.6,M+D*.6,Q,N,Stem*.7f);
+                // The ear carries on along the stalk and nods under its weight.
+                const double Nod=R.FRandRange(.16f,.95f),Long=R.FRandRange(7.6f,10.4f);
+                FVector P=At(1);const double First=FMath::Atan2(2*Lean,H);
+                const int Pairs=Fine?9:4;
+                for(int K=0;K<Pairs;++K){
+                    const double T=(K+.5)/Pairs,Angle=First+Nod*T;
+                    const FVector Along=D*FMath::Sin(Angle)+FVector(0,0,FMath::Cos(Angle));
+                    const FVector Out=(Along^W).GetSafeNormal();
+                    const double Full=FMath::Sin(UE_DOUBLE_PI*(.16+.74*T));
+                    if(Fine)for(double Sd:{-1.,1.}){
+                        const FVector Way=(Along+W*(Sd*.34)+Out*(K%2?.10:-.10)).GetSafeNormal();
+                        const FVector Base=P+W*(Sd*.17)+Along*(Sd>0?.35:0);
+                        Husk(Base,Way,W,1.55,.36*Full+.10,Ear*R.FRandRange(.86f,1.12f));
+                        const FVector Tip=Base+Way*1.4,End=Tip+(Way*.92+Along*.35+W*R.FRandRange(-.10f,.10f)).GetSafeNormal()*R.FRandRange(6.f,9.5f);
+                        const FVector B=((End-Tip)^Out).GetSafeNormal()*.045;
+                        Awn(Tip-B,Tip+B,End,Out,Ear*1.1f,Ear*1.35f);
+                        const FVector B2=((End-Tip)^W).GetSafeNormal()*.045;
+                        Awn(Tip-B2,Tip+B2,End,W*Sd,Ear*1.1f,Ear*1.35f);
+                    }else{
+                        Husk(P,Along,W,Long/Pairs*1.5,.62*Full+.10,Ear*R.FRandRange(.86f,1.1f));
+                        const FVector End=P+(Along+W*R.FRandRange(-.30f,.30f)+Out*R.FRandRange(-.2f,.2f)).GetSafeNormal()*R.FRandRange(8.f,12.f);
+                        Awn(P-W*.11,P+W*.11,End,Out,Ear,Ear*1.3f);
+                    }
+                    P+=Along*(Long/Pairs);
+                }
+                // Dry flag leaves arch out of the stalk and hang.
+                for(int L=0;L<(Fine?2:1);++L){
+                    if(R.FRand()<.25f)continue;
+                    const double T0=R.FRandRange(.34f,.74f),Turn=R.FRand()*UE_DOUBLE_PI*2,Span=R.FRandRange(11.f,20.f),Wide=R.FRandRange(.34f,.60f);
+                    const FVector G(FMath::Cos(Turn),FMath::Sin(Turn),0),X(-G.Y,G.X,0),From=At(T0);
+                    const FLinearColor Dry=FMath::Lerp(FLinearColor(.36f,.27f,.10f),FLinearColor(.50f,.385f,.165f),R.FRand());
+                    const int Parts=Fine?5:3;
+                    auto Leaf=[&](double U){return From+G*(Span*U*(1-.18*U))+FVector(0,0,Span*(.95*U-1.45*U*U));};
+                    auto Half=[&](double U){return Wide*FMath::Sqrt(FMath::Max(0.,1-U*U))*(.55+.45*FMath::Min(1.,U*4));};
+                    for(int K=0;K<Parts;++K){
+                        const double U=double(K)/Parts,V=double(K+1)/Parts;
+                        const FVector N=((Leaf(V)-Leaf(U))^X).GetSafeNormal();
+                        Quad(Leaf(U)-X*Half(U),Leaf(U)+X*Half(U),Leaf(V)+X*Half(V),Leaf(V)-X*Half(V),N,N,N,N,Dry,Dry*1.08f);
+                        Quad(Leaf(U)+X*Half(U),Leaf(U)-X*Half(U),Leaf(V)-X*Half(V),Leaf(V)+X*Half(V),-N,-N,-N,-N,Dry,Dry*1.08f);
+                    }
+                }
             }
             auto* Out=NewObject<UStaticMesh>(Set);
             auto& Slot=Out->GetStaticMaterials().Emplace_GetRef(ArenaFinish(TEXT("M_ArenaVertex")),TEXT("Straw"));
@@ -144,25 +200,29 @@ struct FInterludeWorld {
             Options.bCommitMeshDescription=false;Options.bFastBuild=true;Options.bMarkPackageDirty=false;
             return Out->BuildFromMeshDescriptions(All,Options)?Out:nullptr;
         }
-        template<class Clear> void Sow(AActor* Set,double CX,double CY,double Radius,Clear Keep){
+        template<class Clear> void Sow(AActor* Set,double CX,double CY,double Radius,const FVector& Sun,bool Low,bool Shade,Clear Keep){
             FRandomStream R(771);
-            for(int K=0;K<5;++K){
+            for(int K=0;K<Kinds*2;++K){
                 auto* Bed=NewObject<UInstancedStaticMeshComponent>(Set);
                 Bed->SetupAttachment(Set->GetRootComponent());
-                Bed->SetStaticMesh(Sheaf(Set,31+K));
-                Bed->SetMaterial(0,ArenaFinish(TEXT("M_ArenaVertex")));
                 Bed->SetCollisionEnabled(ECollisionEnabled::NoCollision);
                 Bed->SetMobility(EComponentMobility::Movable);
                 Beds.Add(Bed);Rows.AddDefaulted();
             }
-            const int Half=int(Radius/.92);
+            const double Step=.90,Close=Low?0:7.5;
+            const int Half=int(Radius/Step);
             for(int I=-Half;I<=Half;++I)for(int J=-Half;J<=Half;++J){
-                const double X=CX+I*.92+R.FRandRange(-.34f,.34f),Y=CY+J*.92+R.FRandRange(-.34f,.34f);
-                if(FMath::Square(X-CX)+FMath::Square(Y-CY)>Radius*Radius||!Keep(X,Y))continue;
-                const int K=R.RandHelper(5);
-                Rows[K].Add({FVector(X*100,Y*100,Land(X,Y)*100),R.FRand()*UE_DOUBLE_PI*2,R.FRandRange(.82f,1.13f)});
+                const double X=CX+I*Step+R.FRandRange(-.22f,.22f),Y=CY+J*Step+R.FRandRange(-.22f,.22f);
+                const double D2=FMath::Square(X-CX)+FMath::Square(Y-CY);
+                if(D2>Radius*Radius||!Keep(X,Y))continue;
+                // No turning: the normals carry this scene's sun.
+                Rows[R.RandHelper(Kinds)+(D2<Close*Close?0:Kinds)].Add({FVector(X*100,Y*100,Land(X,Y)*100),0.,R.FRandRange(.86f,1.10f)});
             }
-            for(int K=0;K<5;++K){
+            for(int K=0;K<Kinds*2;++K){
+                if(!Rows[K].Num())continue;
+                Beds[K]->SetStaticMesh(Sheaf(Set,31+K,K<Kinds,Sun));
+                Beds[K]->SetMaterial(0,ArenaFinish(TEXT("M_ArenaVertex")));
+                Beds[K]->SetCastShadow(Shade);
                 TArray<FTransform> T;Place(K,0,FVector2D(1,0),0,T);
                 Beds[K]->AddInstances(T,false);Beds[K]->RegisterComponent();
             }
@@ -183,6 +243,7 @@ struct FInterludeWorld {
         void Blow(double Time,FVector2D Wind,double Gust){
             TArray<FTransform> T;
             for(int K=0;K<Beds.Num();++K){
+                if(!Rows[K].Num())continue;
                 Place(K,Time,Wind,Gust,T);
                 Beds[K]->BatchUpdateInstancesTransforms(0,T,false,true,false);
             }
@@ -271,7 +332,7 @@ struct FInterludeWorld {
         Bits->SetMaterial(0,ArenaFinish(TEXT("M_ArenaVertex")));
     }
     // Four storeys of arches around the bowl the matches use.
-    static void Facade(AActor* Set,bool Low){
+    static void Facade(AActor* Set,bool Low,bool Climb){
         FMasonry Block,Trim,Dark,Metal,Mast,Cloth;
         constexpr int Bays=80;
         const double Span=2*UE_DOUBLE_PI/Bays;
@@ -297,6 +358,8 @@ struct FInterludeWorld {
                 const double Lo=Floors[F],Hi=Floors[F+1],Tall=Hi-Lo;
                 Belt(Trim,R+22,Hi-96,250,34);Belt(Trim,R+40,Hi-62,300,38);
                 Belt(Block,R-40,Hi-24,170,24);
+                // Nothing of the arcade stands behind the great gate.
+                if(F<2&&X.X<0&&FMath::Abs(X.Y*R)<1500)continue;
                 if(F==4){
                     Belt(Block,R-60,Lo,150,Tall-96);
                     Put(Trim,R+24,-W*.5,Lo,52,118,Tall-90);
@@ -339,7 +402,17 @@ struct FInterludeWorld {
                     Trim.Block({X-905,S*1870+Y,3240},{66,0,0},{0,92,0},{0,0,52});
                 }
                 Metal.Block({X-872,S*1870,2500},{14,0,0},{0,170,0},{0,0,170});
-                Cloth.Face({X-890,S*1870-190,2230},{X-890,S*1870+190,2230},{X-930,S*1870+165,760},{X-930,S*1870-165,760});
+                // Heavy banners on a pole, folded, with a cut hem.
+                Metal.Block({X-930,S*1870,2275},{11,0,0},{0,236,0},{0,0,11});
+                constexpr int Across=28,Down=14;
+                auto Hang=[&](int I,int J){
+                    const double U=double(I)/Across*2-1,T=double(J)/Down;
+                    const double Fold=FMath::Sin(U*9.4+S)+.45*FMath::Sin(U*17.3+T*2.2);
+                    const double Hem=J==Down?58*FMath::Abs(FMath::Frac((I+.0)/7)*2-1):0;
+                    return FVector(X-932-(9+20*T)*Fold-16*T,S*1870+U*(196-14*T),2268-1500*T+Hem);
+                };
+                for(int I=0;I<Across;++I)for(int J=0;J<Down;++J)
+                    Cloth.Face(Hang(I,J),Hang(I+1,J),Hang(I+1,J+1),Hang(I,J+1));
             }
             LayStoneArch(Block,Trim,{X-300,0,1900},{1,0,0},{0,1,0},1310,190,520,27,60);
             for(int K=0;K<18;++K){
@@ -352,7 +425,7 @@ struct FInterludeWorld {
             Dark.Block({X+210,0,1650},{12,0,0},{0,1320,0},{0,0,1660});
             // Oak leaves, one a little open on the dark.
             for(double S:{-1.,1.})for(int K=0;K<9;++K){
-                const double Y=S*(80+K*139),H=1900+FMath::Sqrt(FMath::Max(0.,1290.*1290-Y*Y))-40;
+                const double Y=S*(80+K*139),H=1900+FMath::Sqrt(FMath::Max(0.,1310.*1310-FMath::Square(FMath::Max(0.,FMath::Abs(Y)-66))))+30;
                 Mast.Block({X+30-(S>0?26*(8-K):0),Y,H*.5},{16,0,0},{0,66,0},{0,0,H*.5});
                 for(int J=0;J<6;++J)if(420+J*430<H)Metal.Block({X+8-(S>0?26*(8-K):0),Y,300+J*430.},{9,0,0},{0,69,0},{0,0,22});
             }
@@ -370,7 +443,9 @@ struct FInterludeWorld {
                 Cloth.Face(V(T,-1),V(T,1),V(U,1),V(U,-1));
             }
         }
-        // Buttress and the open stair, wide enough to feel exposed.
+        // Buttress and the open stair, wide enough to feel exposed. From the
+        // road it would only read as a stray slab, so it stands for the climb.
+        if(Climb){
         const double Foot=StairFoot()*100,SY=StairY*100;
         const int Steps=int((Rim-Landing)/Rise);
         Block.Block({Foot-450,SY,(Landing*100-200)*.5},{450,0,0},{0,400,0},{0,0,(Landing*100+200)*.5});
@@ -382,6 +457,7 @@ struct FInterludeWorld {
             Block.Block({X+1,SY,(H-6.8)*.5-40},{Run*50,0,0},{0,318,0},{0,0,(H-6.8)*.5+40});
             if(K%14==3)for(double S:{-1.,1.})
                 Block.Block({X,SY+S*362,(H+34)*.5-60},{Run*50*7,0,0},{0,40,0},{0,0,(H+34)*.5+60});
+        }
         }
         // A low parapet and iron braziers around the rim. The stair opens it.
         for(int I=0;I<220;++I){

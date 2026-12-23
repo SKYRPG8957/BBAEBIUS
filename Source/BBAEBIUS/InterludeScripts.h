@@ -53,8 +53,8 @@ urn.at 0 0.1 0.55 0.44
 lead.at 0 -0.62 0.5 0
 lead.yaw 0 4
 lead.play 0 gather 1.9 0.12
-lead.neck 0 6 0 0 | 3 2 0 0 | 6 10 0 0
-lead.spine 0 -10 0 0
+lead.neck 0 -10 0 0 | 3 -15 0 0 | 6 -8 0 0
+lead.spine 0 -12 0 0
 lead.brow 0 0.35
 lead.cheek 0 0 | 2.6 0.1 | 3.6 0.6
 lead.holdr 0 -0.14 0.7 0.62 1 | 1.1 -0.03 0.66 0.6 1 | 4.4 -0.03 0.66 0.6 1 | 5.4 -0.16 0.72 0.58 1
@@ -65,7 +65,7 @@ lead.grip 0 0.25 0.4
 lead.jaw 0 0 | 0.9 0 | 1 0.3 | 1.2 0.05 | 1.4 0.3 | 1.7 0.05 | 2 0.25 | 2.3 0.3 | 2.6 0 | 3 0.3 | 3.3 0.1 | 3.6 0.35 | 4 0.05 | 4.2 0
 fill.at 0 1.5 -0.9 1.1
 fill.power 0 90 7200 50 560
-cam.eye 0 1.35 -0.95 0.72 | 6 1.2 -0.82 0.74
+cam.eye 0 1.38 -0.95 0.6 | 6 1.22 -0.84 0.62
 cam.aim 0 -0.2 0.52 0.74
 cam.lens 0 40
 cam.focus 0 -0.05 2.6
@@ -95,7 +95,7 @@ gran.tip 0 -90
 gran.yaw 0 180
 gran.play 0 idle 0 0.4
 gran.breath 0 1.6 0.22
-gran.holdl 0 0.55 1.12 0.76 1
+gran.holdl 0 0.26 1.26 0.6 1
 gran.neck 0 16 0 0
 lead.at 0 0.42 -0.1 0
 lead.yaw 0 72
@@ -151,10 +151,12 @@ box.at 0 -0.05 0.15 0
 fold.at 0 -0.05 0.15 0.2
 fold.show 0 1 | 2.2 0
 shawl.show 0 0 | 2.2 1
-shawl.on 0 lead spine_01
+shawl.on 0 lead hand_l
 stool.at 0 0.62 0.95 0
 urn.at 0 0.62 0.95 0.44
-shawl.at 0 40 4 -22 | 2.2 44 4 -22 | 2.7 54 2 0 | 3.4 50 1 14 | 6 38 0 20
+shawl.plumb 0 1
+shawl.at 0 0 0 0
+shawl.turn 0 0 30 0
 lead.handr 0 40 10 58 1 | 2.2 44 8 56 1 | 2.7 54 9 82 1 | 3.4 48 9 112 1 | 6 36 8 124 1
 lead.handl 0 38 -14 60 1 | 2.2 43 -9 56 1 | 2.7 54 -7 82 1 | 3.4 48 -7 112 1 | 6 36 -8 124 1
 lead.palmr 0 -70 -20 0 0.8
@@ -190,12 +192,13 @@ set.gust 0 1.1
 dust.rate 0 18
 set.crop 0 0
 urn.on 0 lead spine_01
-urn.at 0 20 -2 -19
-lead.handl 0 24 -9 103 1
-lead.palml 0 -85 40 0 1
-lead.handr 0 24 9 111 1
-lead.palmr 0 -85 -40 0 1
-lead.grip 0 0.4 0.4
+urn.at 0 30.5 0 -15
+lead.clasp 0 1
+lead.grip 0 0.3 0.28
+lead.handl 0 23.475 -7.8 -18.5464 1
+lead.palml 0 -11.6503 -53.1301 90 1
+lead.handr 0 23.9456 13.5171 -3.52 1
+lead.palmr 0 -59.8265 180 174.2597 1
 set.centre 0 500 62 0
 lead.at 0 506 62.2 0 | 3 507.2 62.2 0 | 8 507.2 62.2 0
 lead.play 0 walk 0 0.8 | 3 idle 0 1 0.5

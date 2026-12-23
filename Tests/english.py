@@ -54,6 +54,8 @@ def main():
         if p.suffix == ".h" and p.name != "PrologueWords.h":
             for phrase in re.findall(r'L?"([^"\n]*[가-힣][^"\n]*)"', s):
                 check(phrase)
+    # authored() is a binary search, so one line out of order hides others.
+    assert list(table) == sorted(table), "Lookup phrases must stay sorted"
     hud = text(code/"ArenaMode.cpp")
     for word in ("RivalTitle.name", "RivalPlan.name", "R.Boss.title()"):
         assert "Language::authored("+word+")" in hud

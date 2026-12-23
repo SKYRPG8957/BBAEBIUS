@@ -148,6 +148,32 @@ struct Mantle {
     static int id(int i,int j){return j*Columns+i;}
     float span(int j)const{return width*(1+(flare-1)*j/float(Rows))/(Columns-1);}
     float drop()const{return fall/Rows;}
+    // Wool sewn to a short collar fans out over the first rows. Asking for the
+    // full width straight away would crumple it under the seam.
+    float seam=0;
+    float weft(int j)const{
+        const float t=std::min(1.f,j/9.f),e=t*t*(3-2*t);
+        return seam>0?std::min(seam,span(j))*(1-e)+span(j)*e:span(j);
+    }
+    // Two layers of a fold rest on each other instead of passing through.
+    static constexpr float Thick=.042f;
+    void part(){
+        for(int a=Columns*3;a<Count;++a){
+            const int i=a%Columns,j=a/Columns;
+            for(int b=a+1;b<Count;++b){
+                const Vec d=p[b]-p[a];
+                if(fabsf(d.x)>=Thick||fabsf(d.y)>=Thick||fabsf(d.z)>=Thick)continue;
+                if(b/Columns-j<=2&&abs(b%Columns-i)<=2)continue;
+                const float length=d.len();
+                if(length>=Thick||length<1e-6f)continue;
+                const Vec e=d*((Thick-length)*.5f/length);
+                p[a]=p[a]-e;p[b]=p[b]+e;
+                // Layers in contact drag each other along.
+                const Vec va=p[a]-q[a],vb=p[b]-q[b],mean=(va+vb)*.5f;
+                q[a]=p[a]-(va*.7f+mean*.3f);q[b]=p[b]-(vb*.7f+mean*.3f);
+            }
+        }
+    }
     void hang(const Vec* line,Vec back){
         for(int j=0;j<=Rows;++j)for(int i=0;i<Columns;++i){
             const float side=(i-(Columns-1)*.5f)*(span(j)-span(0));
@@ -170,6 +196,9 @@ struct Mantle {
     void step(const Vec* line,Vec back,const std::vector<Bone>& body,Vec wind,float gust,float floor,float dt){
         if(!live||(line[Columns/2]-p[Columns/2]).len()>.8f)hang(line,back);
         constexpr float Tick=1.f/240;
+        float run=0;
+        for(int i=0;i+1<Columns;++i)run+=(line[i+1]-line[i]).len();
+        seam=run/(Columns-1);
         Vec first[Columns];
         for(int i=0;i<Columns;++i)first[i]=p[i];
         left+=std::min(dt,.1f);
@@ -195,11 +224,13 @@ struct Mantle {
                 q[k]=p[k];p[k]=next;
             }
             for(int pass=0;pass<7;++pass){
+                if(pass==2||pass==5)part();
                 for(int j=0;j<=Rows;++j)for(int i=0;i<Columns;++i){
-                    if(i+1<Columns)tie(id(i,j),id(i+1,j),span(j),j?.86f:0.f);
+                    if(i+1<Columns)tie(id(i,j),id(i+1,j),weft(j),j?.86f:0.f);
+                    if(j&&i+2<Columns)tie(id(i,j),id(i+2,j),weft(j)*2,.07f);
                     if(j<Rows)tie(id(i,j),id(i,j+1),drop(),.95f);
                     if(j<Rows&&i+1<Columns){
-                        const float across=.5f*(span(j)+span(j+1)),diagonal=sqrtf(across*across+drop()*drop());
+                        const float across=.5f*(weft(j)+weft(j+1)),diagonal=sqrtf(across*across+drop()*drop());
                         tie(id(i,j),id(i+1,j+1),diagonal,.24f);tie(id(i+1,j),id(i,j+1),diagonal,.24f);
                     }
                     if(j+2<=Rows)tie(id(i,j),id(i,j+2),drop()*2,.09f);

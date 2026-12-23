@@ -11,6 +11,7 @@
 #include "Misc/CommandLine.h"
 #include "ProceduralMeshComponent.h"
 #include "TwoBoneIK.h"
+#include "ArmClear.h"
 #include "Sandal.inl"
 #include "GroundPose.inl"
 #include "LandingPose.h"
@@ -1783,6 +1784,79 @@ struct FCastProxy final : FAnimInstanceProxy {
         Turn(2,FVector::ForwardVector,Roll);
         Turn(3,FVector::ForwardVector,-.8f*Roll);
     }
+    using FArm=Sand::ArmClear;
+    static FArm::P3 Pt(const FVector& P){return {float(P.X),float(P.Y),float(P.Z)};}
+    static FVector Pt(FArm::P3 P){return FVector(P.x,P.y,P.z);}
+    // Chest, belly and head of the current pose, in component space.
+    FArm Solid(FCompactPose& Bones,double Wrap)const{
+        auto Bone=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        auto Of=[](const FTransform& T){return FArm::Joint{Pt(T.GetLocation()),Pt(T.GetUnitAxis(EAxis::X)),Pt(T.GetUnitAxis(EAxis::Y)),Pt(T.GetUnitAxis(EAxis::Z))};};
+        const FTransform Hips=Bone(1)*Bone(0),Chest=Bone(2)*Hips,Skull=Bone(4)*Bone(3)*Chest;
+        FArm Trunk;Trunk.hips=Of(Hips);Trunk.chest=Of(Chest);Trunk.skull=Of(Skull);
+        Trunk.broad=float(Wrap)*(Figure.plain?1.f:Figure.chest);Trunk.deep=float(Wrap)*(Figure.plain?1.f:.45f*Figure.belly+.55f*Figure.chest);
+        Trunk.limb=Figure.plain?1.f:.5f*(Figure.arm+Figure.fore);
+        return Trunk;
+    }
+    // Lays a solved arm onto the bones and leaves the hand turned as it was.
+    static void Lay(FCompactPose& Bones,int Root,const FArm::Arm& To){
+        auto Bone=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        const FTransform Parent=Bone(Root-1)*Bone(2)*Bone(1)*Bone(0);
+        FTransform Upper=Bone(Root)*Parent,Lower=Bone(Root+1)*Upper,Hand=Bone(Root+2)*Lower;
+        const FQuat Held=Hand.GetRotation();
+        auto Align=[](FTransform& Part,const FVector& From,const FVector& Goal){
+            Part.SetRotation((FQuat::FindBetweenNormals(From.GetSafeNormal(),Goal.GetSafeNormal())*Part.GetRotation()).GetNormalized());
+        };
+        Align(Upper,Lower.GetLocation()-Upper.GetLocation(),Pt(To.elbow)-Upper.GetLocation());
+        Bone(Root).SetRotation(Upper.GetRelativeTransform(Parent).GetRotation());
+        Lower=Bone(Root+1)*Upper;Hand=Bone(Root+2)*Lower;
+        Align(Lower,Hand.GetLocation()-Lower.GetLocation(),Pt(To.wrist)-Lower.GetLocation());
+        Bone(Root+1).SetRotation(Lower.GetRelativeTransform(Upper).GetRotation());
+        Bone(Root+2).SetRotation((Lower.GetRotation().Inverse()*Held).GetNormalized());
+    }
+    static FArm::Arm Limb(FCompactPose& Bones,int Root){
+        auto Bone=[&](int I)->FTransform&{return Bones[FCompactPoseBoneIndex(I)];};
+        const FTransform Upper=Bone(Root)*Bone(Root-1)*Bone(2)*Bone(1)*Bone(0),Lower=Bone(Root+1)*Upper,Hand=Bone(Root+2)*Lower;
+        return {Pt(Upper.GetLocation()),Pt(Lower.GetLocation()),Pt(Hand.GetLocation())};
+    }
+    // In a bout the hands carry weapons and stay exactly where they are. Only
+    // the elbows swing clear of the armour.
+    void FreeElbows(FCompactPose& Bones)const{
+        if(Bones.GetNumBones()!=65)return;
+        const FArm Trunk=Solid(Bones,1.04);
+        for(int Root:{6,13}){
+            auto Arm=Limb(Bones,Root);
+            if(Trunk.overlap(Arm)<=0)continue;
+            Arm.elbow=Trunk.elbow(Arm);Lay(Bones,Root,Arm);
+        }
+    }
+    void StageArms(FPoseContext& Out)const{
+        const FArm Trunk=Solid(Out.Pose,1.);
+        FArm::Arm Now[2]={Limb(Out.Pose,6),Limb(Out.Pose,13)};
+        const FTransform Held=Out.Pose[FCompactPoseBoneIndex(2)]*Out.Pose[FCompactPoseBoneIndex(1)]*Out.Pose[FCompactPoseBoneIndex(0)];
+        FArm::P3 Goal[2],Pole[2];
+        for(int I=0;I<2;++I){
+            Goal[I]=Now[I].wrist;Pole[I]=Now[I].elbow-Now[I].shoulder;
+            if(Staged.HandWeight[I]>.001f){
+                const FVector Aim=Staged.Clasped?Held.TransformPosition(Staged.Hand[I]):Staged.Hand[I];
+                Goal[I]=Pt(FMath::Lerp(Pt(Now[I].wrist),Aim,double(Staged.HandWeight[I])));
+                const FArm::P3 Hang{-.25f,I?-.74f:.74f,-1};
+                Pole[I]=Pole[I].unit()*(1-Staged.HandWeight[I])+Hang*Staged.HandWeight[I];
+            }
+        }
+        auto Solve=[&](int I,FArm::P3 Shift,const FArm::Arm* Other){
+            const float A=(Now[I].elbow-Now[I].shoulder).len(),B=(Now[I].wrist-Now[I].elbow).len();
+            return Trunk.solve(Now[I].shoulder,Goal[I]+Shift,Pole[I],A,B,Other);
+        };
+        FArm::P3 Shift;FArm::Arm Arm[2];
+        for(int K=0;K<(Staged.Paired?8:1);++K){
+            Arm[0]=Solve(0,Shift,nullptr);Arm[1]=Solve(1,Shift,&Arm[0]);
+            // One haft: whatever stops one hand moves both.
+            const auto R=Arm[0].wrist-(Goal[0]+Shift),L=Arm[1].wrist-(Goal[1]+Shift);
+            if(R.len()<.15f&&L.len()<.15f)break;
+            Shift=Shift+(R+L)*.6f;
+        }
+        for(int I=0;I<2;++I)Lay(Out.Pose,I?13:6,Arm[I]);
+    }
     // Story scenes. The takes supply weight and fingers, the authored turns
     // supply intent, and the contacts are solved last so nothing slides.
     void Perform(FPoseContext& Out){
@@ -1816,17 +1890,20 @@ struct FCastProxy final : FAnimInstanceProxy {
                     FMath::Lerp(Now.GetLocation(),Staged.Foot[I],double(Staged.FootWeight[I])));
                 OnTread(Out,N,Goal);
             }
-            if(Staged.HandWeight[I]>.001f)Reach(Out,I?13:6,Staged.Hand[I],Staged.HandWeight[I],I?-1:1);
+        }
+        StageArms(Out);
+        for(int I=0;I<2;++I){
             if(Staged.PalmWeight[I]>.001f){
                 const int N=I?13:6;
                 const auto Arm=Bone(N+1)*Bone(N)*Bone(N-1)*Bone(2)*Bone(1)*Bone(0);
                 Bone(N+2).SetRotation(FQuat::Slerp(Bone(N+2).GetRotation(),
-                    Arm.GetRotation().Inverse()*Staged.Palm[I],double(Staged.PalmWeight[I])).GetNormalized());
+                    Arm.GetRotation().Inverse()*(Staged.Clasped?(Bone(2)*Bone(1)*Bone(0)).GetRotation()*Staged.Palm[I]:Staged.Palm[I]),double(Staged.PalmWeight[I])).GetNormalized());
             }
         }
     }
     virtual bool Evaluate(FPoseContext& Out) override{
         const bool Done=Compose(Out);
+        if(Branch==INDEX_NONE&&!Staged.On&&Done&&A)FreeElbows(Out.Pose);
         if(Branch==INDEX_NONE)Fill(Out.Pose);
         return Done;
     }

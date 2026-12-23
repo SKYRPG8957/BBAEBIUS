@@ -94,6 +94,8 @@ struct FStagedPose {
     // 0 right, 1 left.
     FVector Hand[2]={FVector::ZeroVector,FVector::ZeroVector},Foot[2]={FVector::ZeroVector,FVector::ZeroVector};
     FQuat Palm[2]={FQuat::Identity,FQuat::Identity},Sole[2]={FQuat::Identity,FQuat::Identity};
+    bool Paired=false; // both hands on one haft
+    bool Clasped=false; // hand goals and palms are given in chest bone space
     float HandWeight[2]={0,0},PalmWeight[2]={0,0},FootWeight[2]={0,0};
     FStagedPose(){for(auto& Q:Turn)Q=FQuat::Identity;}
 };
