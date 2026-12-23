@@ -1022,6 +1022,8 @@ struct FCastProxy final : FAnimInstanceProxy {
         }
     } Board;
     Sand::Physique Figure;
+    FStagedPose Staged;
+    UAnimSequence* StagedOver=nullptr;
     float Manner=0,Pace=0,Size=1;
     float TimeA=0,TimeB=0,T=0,Down=0,Brace=0,GuardLift=0,Ready=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;
     explicit FCastProxy(UAnimInstance* In):FAnimInstanceProxy(In){}
@@ -1037,6 +1039,14 @@ struct FCastProxy final : FAnimInstanceProxy {
             Support={};SupportedPose.Reset();
             Hurt.clear();Steps={};
             if(Branch!=State->Branch){Branch=State->Branch;Frozen=State->Snapshot;}
+            return;
+        }
+        Staged=State->Staged;
+        if(Staged.On){
+            Support={};SupportedPose.Reset();Hurt.clear();Steps={};
+            auto Take=[&](int32 I){return State->Takes.IsValidIndex(I)?State->Takes[I].Get():nullptr;};
+            A=Take(Staged.A);B=Take(Staged.B);StagedOver=Take(Staged.Over);
+            Figure=State->Figure;Size=float(In->GetSkelMeshComponent()->GetComponentScale().Z);
             return;
         }
         if(!State->Takes.IsValidIndex(State->Current)){
@@ -1773,6 +1783,48 @@ struct FCastProxy final : FAnimInstanceProxy {
         Turn(2,FVector::ForwardVector,Roll);
         Turn(3,FVector::ForwardVector,-.8f*Roll);
     }
+    // Story scenes. The takes supply weight and fingers, the authored turns
+    // supply intent, and the contacts are solved last so nothing slides.
+    void Perform(FPoseContext& Out){
+        Sample(Out,A,Staged.TimeA);
+        if(B&&Staged.Mix<.999f){
+            FPoseContext Old(Out);Sample(Old,B,Staged.TimeB);
+            for(FCompactPoseBoneIndex Id:Out.Pose.ForEachBoneIndex()){
+                FTransform Joint;Joint.Blend(Old.Pose[Id],Out.Pose[Id],Staged.Mix);Out.Pose[Id]=Joint;
+            }
+        }
+        if(Out.Pose.GetNumBones()!=65)return;
+        const auto& Bones=Out.Pose.GetBoneContainer();
+        if(StagedOver&&Staged.Layer>.001f){
+            FPoseContext Upper(Out);Sample(Upper,StagedOver,Staged.TimeOver);
+            for(FCompactPoseBoneIndex Id:Out.Pose.ForEachBoneIndex()){
+                auto Up=Id;
+                while(Up.GetInt()>2)Up=Bones.GetParentBoneIndex(Up);
+                if(Up.GetInt()!=2)continue;
+                FTransform Joint;Joint.Blend(Out.Pose[Id],Upper.Pose[Id],Staged.Layer);Out.Pose[Id]=Joint;
+            }
+        }
+        auto Bone=[&](int I)->FTransform&{return Out.Pose[FCompactPoseBoneIndex(I)];};
+        Bone(1).AddToTranslation(Staged.Hip);
+        for(int I=1;I<19;++I)
+            Bone(I).SetRotation((Staged.Turn[I]*Bone(I).GetRotation()).GetNormalized());
+        for(int I=0;I<2;++I){
+            if(Staged.FootWeight[I]>.001f){
+                const int N=I?16:9;
+                const FTransform Now=Bone(N+2)*Bone(N+1)*Bone(N)*Bone(1)*Bone(0);
+                const FTransform Goal((Staged.Sole[I]*Now.GetRotation()).GetNormalized(),
+                    FMath::Lerp(Now.GetLocation(),Staged.Foot[I],double(Staged.FootWeight[I])));
+                OnTread(Out,N,Goal);
+            }
+            if(Staged.HandWeight[I]>.001f)Reach(Out,I?13:6,Staged.Hand[I],Staged.HandWeight[I],I?-1:1);
+            if(Staged.PalmWeight[I]>.001f){
+                const int N=I?13:6;
+                const auto Arm=Bone(N+1)*Bone(N)*Bone(N-1)*Bone(2)*Bone(1)*Bone(0);
+                Bone(N+2).SetRotation(FQuat::Slerp(Bone(N+2).GetRotation(),
+                    Arm.GetRotation().Inverse()*Staged.Palm[I],double(Staged.PalmWeight[I])).GetNormalized());
+            }
+        }
+    }
     virtual bool Evaluate(FPoseContext& Out) override{
         const bool Done=Compose(Out);
         if(Branch==INDEX_NONE)Fill(Out.Pose);
@@ -1800,6 +1852,7 @@ struct FCastProxy final : FAnimInstanceProxy {
             return true;
         }
         if(!A){Out.ResetToRefPose();return true;}
+        if(Staged.On){Perform(Out);return true;}
         Sample(Out,A,TimeA);
         const bool Weighted=Out.Pose.GetNumBones()==65&&Hurt.entering;
         if(B && (T<.999f||Weighted)){

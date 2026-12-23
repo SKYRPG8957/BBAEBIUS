@@ -263,6 +263,18 @@ struct FArenaTake {
             const int F=(Number-DuelAt)*30/Rate;
             return F%53>=5&&F%53<25?(Drill==79?Heavy:Light):0;
         }
+        if(Drill==83){
+            // Back step, landing and a run of light cuts on an open floor.
+            if(G.roundTime<=0)return 0;
+            if(!DuelAt){
+                DuelAt=Number;G.a.p={};G.yaw=0;G.drift={};G.b.p={3.4f,0,0};G.a.face={1,0,0};
+                G.scriptedOpponent=true;G.b.root=25;G.b.block=false;
+            }
+            const int F=(Number-DuelAt)*30/Rate;
+            if(F==116){G.a.p={};G.a.face={1,0,0};}
+            if(F>=20&&F<100)return Back|(F==24||F==64?Dodge:0);
+            return F>=120&&(F-120)%34<8?Light:0;
+        }
         if(Drill==77||Drill==78){
             if(G.roundTime<=0)return 0;
             if(!DuelAt){

@@ -137,6 +137,7 @@ int ReadButtons(APlayerController* PC)
 #include "ContractSet.inl"
 #include "ArmoryScene.inl"
 #include "BossEntrance.h"
+#include "Intermission.h"
 #include "StoryEpilogueScene.inl"
 #include "StoryEpilogueAudio.inl"
 #include "GroundContact.inl"
@@ -158,6 +159,7 @@ int ReadButtons(APlayerController* PC)
 #include "ArenaShade.inl"
 #include "MountedContact.h"
 #include "CameraTuning.h"
+#include "Interlude.inl"
 // Session controls use the same resolver as F5. A requested mode is never
 // reported as active until the runtime has accepted it at this viewport size.
 struct FArenaGraphics : Sand::DisplayProfile {
@@ -676,8 +678,11 @@ struct FArenaRuntime
     Sand::ArenaMix Mixer;
     FArmoryScene Store;
     Sand::BossEntrance Boss;
+    Sand::Intermission Pages;
+    const char* PageShown=nullptr;
     Sand::DuelVitals Vitals;
     Sand::StoryEpilogue Curtain;
+    FInterludeStage Tale;
     Sand::BoutResult Outcome;
     FStoryEpilogueScene Ending;
     FStoryEpilogueAudio EndingAudio;
@@ -725,7 +730,7 @@ struct FArenaRuntime
     FString SaveLabel;
     Folio::Page Menu() const {
         using Page=Folio::Page;
-        const bool Busy=Story.active()||((Arrival.active()||Curtain.active()||Boss.active())&&!Paused)||Verify||Reel||InputTest||TeamTest;
+        const bool Busy=Story.active()||((Arrival.active()||Curtain.active()||Boss.active()||Pages.active())&&!Paused)||Verify||Reel||InputTest||TeamTest;
         const auto Base=Folio::menu(Busy,Title,Paused,Help,Confirm);
         if(Busy||Base!=Page::Outside||Duel.wait<=.85f||Closing.playing(Duel)||
            Loss.playing(Duel)||(ShowEpilogue&&(Closing.owns(Duel)||Loss.owns(Duel))))return Base;
@@ -1355,7 +1360,7 @@ struct FArenaRuntime
             if(Arrival.active())Arrival.finish(Duel);
             Store.Close();
             Visit={};ReturnFade=Entrance=Slow=Intro=0;
-            Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};
+            Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};Pages=Sand::Intermission{};
             Duel.restart();Director.Fresh=true;Transition=true;Title=true;StartMenu.flip(false);
             Resume();return;
         case Task::Quality:
@@ -1798,14 +1803,21 @@ struct FArenaRuntime
             if(Outcome.bout!=Duel.boutId){
                 Outcome.reset(Duel.boutId);ShowEpilogue=false;
                 if(Boss.bout!=Duel.boutId)Boss.live=false;
+                Pages.cancel();
             }
             if(!Paused&&!Arrival.active()&&!Story.active()){
                 const auto Start=Outcome.take(Duel);
                 if(Start.started())ShowEpilogue=Start.grandmother||Start.phase==Sand::Champion;
                 if(ShowEpilogue&&!Closing.playing(Duel)&&!Loss.playing(Duel)&&Curtain.begin(Duel,PC->IsInputKeyDown(EKeys::SpaceBar)))ShowEpilogue=false;
-                if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
+                // A page of the story comes before the rival's own entrance.
+                bool Turn=!NoonCheck&&!Dailies.Active();
+#if !UE_BUILD_SHIPPING
+                Turn|=Dailies.Active()&&FParse::Param(FCommandLine::Get(),TEXT("ArenaPages"));
+#endif
+                if(Turn&&!Curtain.active()&&!Boss.active())Pages.begin(Duel);
+                if(!Pages.active()&&Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
             }
-            if((Curtain.active()||Boss.active())&&!Paused){
+            if((Curtain.active()||Boss.active()||Pages.active())&&!Paused){
                 BlockedButtons=Keys;Duel.clearAudioEvents();
                 if(Press(EKeys::M))SoundToggle();
                 if(Press(EKeys::Escape)||Press(EKeys::P)||(!NoonCheck&&!Dailies.Active()&&LostFocus())){
@@ -1816,6 +1828,13 @@ struct FArenaRuntime
                 if(Curtain.active()){
                     Curtain.advance(Duel,Dt,Skip||PC->IsInputKeyDown(EKeys::SpaceBar),false);
                     if(!Curtain.active()){Ending.Close();Director.Fresh=true;Duel.prev=Keys;}
+                }else if(Pages.active()){
+                    Pages.advance(Dt,Skip);
+                    if(!Pages.active()){
+                        Track.voices.stop();Director.Fresh=true;Intro=0;Duel.prev=Keys;
+                        // The rival enters on this very frame, or the bare match flashes up.
+                        if(Duel.a.hp>0&&Duel.b.hp>0)Boss.present(Duel);
+                    }
                 }else{
                     Boss.advance(Dt,Skip);
                     if(Boss.footfalls&&Mixer.ready)Mixer.play(6+3*(int(Boss.time*2)&1),3,.32f,0,.92f);
@@ -1890,7 +1909,7 @@ struct FArenaRuntime
                 if(Press(EKeys::Enter)){
                     if(Confirm){
                         if(Title){PC->ConsoleCommand(TEXT("quit"));return;}
-                        Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};
+                        Ending.Close();Curtain=Sand::StoryEpilogue{};Boss=Sand::BossEntrance{};Pages=Sand::Intermission{};
                         Duel.restart();Title=true;Paused=Confirm=false;StartMenu.flip(false);
                     }else if(Help)Help=false;
                     else{
@@ -1911,7 +1930,7 @@ struct FArenaRuntime
         if(Meter.Run)Keys=Meter.Input(Duel);
         if(Dailies.Active())Keys=Dailies.Keys=Dailies.Buttons(Duel,Dt,InArmory());
         Duel.clearAudioEvents();
-        if(Paused||Curtain.active()||Boss.active()){Blade.cancel();return;}
+        if(Paused||Curtain.active()||Boss.active()||Pages.active()){Blade.cancel();return;}
         Clock+=Dt;
         if(Title){Blade.cancel();Duel.time+=Dt;return;}
         if(Entrance>0){
@@ -2609,7 +2628,7 @@ void AArenaHUD::Tick(float DeltaSeconds)
     if(Runtime->TrialScene.Trainer&&!Runtime->ChoosingTrial())Runtime->TrialScene.Close();
     auto* PrivateCast=Runtime->MatchCast.Get();
     const bool OutOfField=Runtime->Title||Runtime->InArmory()||Runtime->Curtain.active()||
-        Runtime->Arrival.active()||Runtime->Boss.active();
+        Runtime->Arrival.active()||Runtime->Boss.active()||Runtime->Pages.active();
     if(Runtime->GearScene&&(Runtime->GearScene!=Game.boutId||OutOfField)){
         Runtime->RetireGear();
     }
@@ -2633,6 +2652,50 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Runtime->Audio(CrowdSound);return;
     }
     float Dt=Runtime->Verify?1.f/60:DeltaSeconds;
+#if !UE_BUILD_SHIPPING
+    // Offline film stage: play one scene file instead of the match.
+    static const FString TaleFile=[]{FString F;FParse::Value(FCommandLine::Get(),TEXT("ArenaScene="),F);return F;}();
+    if(Runtime->Dailies.Active()&&!TaleFile.IsEmpty()){
+        auto& Tale=Runtime->Tale;
+        if(!Tale.Active()){
+            FString Text;
+            const bool Read=FFileHelper::LoadFileToString(Text,*TaleFile);
+            if(!Read||!Tale.Open(GetWorld(),Sand::Interlude::parse(TCHAR_TO_UTF8(*Text)),Runtime->Weather.Sun,Runtime->Weather.Fog,false)){
+                FPlatformMisc::RequestExitWithStatus(false,9);return;
+            }
+            FParse::Value(FCommandLine::Get(),TEXT("ArenaSceneAt="),Tale.Time);
+        }
+        int32 Width,Height;PlayerOwner->GetViewportSize(Width,Height);
+        if(Tale.Scene.has("set","rain")){
+            // Rain is drawn around the last lens position with the match sprites.
+            const FVector Here=ViewCamera->GetActorLocation(),There=Here+ViewCamera->GetActorForwardVector()*100;
+            Game.climate.rain=Tale.Read("set","rain");Game.climate.snow=Tale.Read("set","snow");Game.climate.water=1;
+            Runtime->Weather.Render(Geometry,Game,Here,There,float(Tale.Time),0,false);
+        }
+        Tale.Frame(GetWorld(),ViewCamera,*Runtime,Runtime->Dailies.Number<Runtime->Dailies.First?0.f:1.f/Runtime->Dailies.Rate,
+            Height>0?float(Width)/Height:1.77778f);
+        Runtime->Audio(CrowdSound);return;
+    }
+#endif
+    if(Runtime->Pages.active()&&!Runtime->Title){
+        auto& Tale=Runtime->Tale;
+        const auto& Shot=Runtime->Pages.showing();
+        if(Runtime->PageShown!=Shot.script){
+            Runtime->PageShown=Shot.script;
+            if(!Tale.Open(GetWorld(),Sand::Interlude::parse(Shot.script),Runtime->Weather.Sun,Runtime->Weather.Fog,Runtime->Graphics.IsLite()))
+                Runtime->Pages.cancel();
+            Tale.Time=Shot.from;
+        }
+        if(Tale.Active()){
+            int32 Width,Height;PlayerOwner->GetViewportSize(Width,Height);
+            Tale.Frame(GetWorld(),ViewCamera,*Runtime,FMath::Min(Dt,.12f),Height>0?float(Width)/Height:1.77778f);
+            Runtime->Audio(CrowdSound);return;
+        }
+    }else if(Runtime->PageShown){
+        // Hand the sun, the fog and the lens back to the arena.
+        Runtime->Tale.Close(Runtime->Weather.Sun,Runtime->Weather.Fog);
+        Runtime->PageShown=nullptr;Runtime->Director.Fresh=true;
+    }
     if(Runtime->Curtain.active()){
         int32 Width,Height;PlayerOwner->GetViewportSize(Width,Height);
         if(Runtime->Ending.Frame(GetWorld(),ViewCamera,*Runtime,Game,Runtime->Curtain,
@@ -2730,6 +2793,11 @@ void AArenaHUD::Tick(float DeltaSeconds)
         Reply=Runtime->Loss.pose(Game,Portrait);
     }
     const auto& ShownRival=ShowingBoss?BossView.rival:LossView?Portrait:Game.b;
+    // A hop of relief once the rival is down. The closing shot places it after
+    // the winner's call. Elsewhere it waits for the slow motion to pass.
+    const bool Won=(Game.phase==Sand::Reward||Game.phase==Sand::Champion)&&Game.wait>.95f&&Game.wait<Runtime->VictorySpan();
+    Hero.Joy=Runtime->Title||AtCourt||ShowingBoss||LossView||Dressing||Game.a.mounted||Game.a.hp<=0?0.f:
+        Runtime->Closing.owns(Game)?Runtime->Closing.joy(Game):Won?Game.wait-.95f:0.f;
     Hero.Update(GetWorld(),ShownHero,Choice?FPrivateCast::Style(*Choice,true):-1,Runtime->Clock,Dt,Runtime->Title||AtCourt,Gear,Runtime->Steed.Pose(),nullptr,Contest&&!Dressing,Runtime->Graphics.IsLite());
     if(Runtime->Title&&!Dressing)Runtime->OpenPortrait(Hero.Skin,Dt);
     Hero.Pose->Stirrups.Set(Hero.Skin,Game.a.mounted&&Game.a.hp>0?Runtime->Steed.Horse:nullptr,Runtime->Steed.Facing);
@@ -3836,6 +3904,17 @@ void AArenaHUD::DrawHUD()
         if(!R.Curtain.won||R.Curtain.time<2.85)
             Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1270,756,14,Paper);
         DrawRect(C(0,0,0,R.Curtain.fade()),0,0,W,H);
+        return;
+    }
+    if(!R.Paused&&R.Pages.active()){
+        const float Band=FMath::Max(.075f*H,(H-W/2.32f)*.5f);
+        DrawRect(C::Black,0,0,W,Band+1);
+        DrawRect(C::Black,0,H-Band-1,W,Band+1);
+        const float Told=R.Pages.narration();
+        if(Told>0)Text(FString(Sand::Language::english?R.Pages.page().en:R.Pages.page().ko),720,690,21,C(.96f,.90f,.78f,Told));
+        else if(!SpokenLine.IsEmpty())Say(FString(),SpokenLine,690);
+        DrawRect(C(0,0,0,R.Pages.black()),0,0,W,H);
+        Text(BBA_TEXT("SPACE   건너뛰기","SPACE   Skip"),1270,770,14,Paper);
         return;
     }
     if(!R.Paused&&R.Boss.active()){

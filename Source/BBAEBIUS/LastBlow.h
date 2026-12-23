@@ -114,6 +114,13 @@ struct LastBlow {
         voiced=true;
         span=fmaxf(span,g.wait+cap(seconds,0,5.f)+.08f+Fade);
     }
+    // Seconds into the winner's hop, which follows the call. A rival who was
+    // given last words is not danced over.
+    static constexpr float Relief=.24f;
+    float joy(const Game& g)const{
+        if(!playing(g)||skipped||farewell>0||g.a.mounted||g.wait<=call+Relief)return 0;
+        return g.wait-call-Relief;
+    }
     bool skip(const Game& g){
         if(!playing(g)||skipped||g.wait<.60f)return false;
         skipped=true;span=fminf(span,g.wait+Fade);
@@ -164,6 +171,11 @@ struct LastBlow {
         if(facing>0){
             p.gaze=look*cap(.60f-.104f*d.len(),.13f,.49f);
             p.look=look*cap(dot(g.a.face.right(),d.unit()),-.46f,.46f);
+        }
+        const float cheer=joy(g)>0?between(t,call+Relief,call+Relief+.24f):0;
+        if(cheer>0){
+            p.rest*=1.f-cheer;p.reach=cheer;p.wrist=V{16,38,176};
+            return p;
         }
         if(style==Style::Fall)return p;
         actor.swing=remaining(t);

@@ -66,7 +66,7 @@ void LoadTracks(){
 bool KingSpeaking()const{return !Title&&!Paused&&Track.king();}
 void SyncTrack(){
     using Show=Sand::SceneVoices;
-    const auto Where=Show::classify(Duel,Title,Arrival,Boss.active(),Curtain.active(),InArmory());
+    const auto Where=Show::classify(Duel,Title,Arrival,Boss.active()||Pages.active(),Curtain.active(),InArmory());
     Track.begin(Duel,Where,Paused,Muted,Tune.score,MatchCast?0:Tune.dialogue);
     if(MatchCast&&Track.voices.active())Track.voices.stop();
     Mixer.bed.music=Track.ownsMusic()?0.f:Sand::cap(Tune.score*.01f);
@@ -105,6 +105,7 @@ void SceneSound(){
 #endif
     if(Paused||MatchCast||Practice.Course.active)return;
     if(Arrival.active())Track.entrance(Arrival.shot);
+    else if(Pages.active()){if(Pages.call)Track.line(Pages.page().cue,true);}
     else if(Boss.active()){
         if(Boss.call){
             Track.introduce(Duel.level);

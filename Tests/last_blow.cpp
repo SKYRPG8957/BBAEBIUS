@@ -197,6 +197,12 @@ int main(){
         g.wait=1;assert(end.playing(g)&&end.defer(g));
         g.wait=end.call;end.speech(g,3.505f);
         assert(end.span>=g.wait+3.505f+LastBlow::Fade);
+        g.wait=end.call+LastBlow::Relief;assert(end.joy(g)==0);
+        g.wait+=.5f;assert(fabsf(end.joy(g)-.5f)<.001f);
+        g.a.mounted=true;assert(end.joy(g)==0);g.a.mounted=false;
+        // Neither a skipped scene nor a rival with last words gets a hop.
+        end.farewell=1;assert(end.joy(g)==0);end.farewell=0;
+        end.skipped=true;assert(end.joy(g)==0);end.skipped=false;
         g.wait=end.span;assert(!end.playing(g));
         g.phase=Reward;assert(!end.owns(g));
     }

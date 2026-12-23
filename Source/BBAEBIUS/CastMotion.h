@@ -82,6 +82,22 @@ public:
     UPROPERTY() uint32 Checksum=0;
 };
 
+// A directed performance for story scenes. It replaces the combat pose for the
+// frames it is set: two takes, an optional upper-body take, hand-authored joint
+// turns in each parent's frame, and wrist and sole targets in component space.
+struct FStagedPose {
+    bool On=false;
+    int32 A=0,B=INDEX_NONE,Over=INDEX_NONE;
+    float TimeA=0,TimeB=0,TimeOver=0,Mix=1,Layer=0;
+    FVector Hip=FVector::ZeroVector;
+    FQuat Turn[19];
+    // 0 right, 1 left.
+    FVector Hand[2]={FVector::ZeroVector,FVector::ZeroVector},Foot[2]={FVector::ZeroVector,FVector::ZeroVector};
+    FQuat Palm[2]={FQuat::Identity,FQuat::Identity},Sole[2]={FQuat::Identity,FQuat::Identity};
+    float HandWeight[2]={0,0},PalmWeight[2]={0,0},FootWeight[2]={0,0};
+    FStagedPose(){for(auto& Q:Turn)Q=FQuat::Identity;}
+};
+
 UCLASS(Transient)
 class UCastMotion final : public UAnimInstance
 {
@@ -109,6 +125,7 @@ public:
     Sand::LastBlow::Gesture Coda;
     Sand::GripRelay Relay;
     Sand::Physique Figure;
+    FStagedPose Staged;
     float Manner=0,Pace=0; // authored standing habit, faded out by combat
     float Oath=0,SealHand=0,SealLift=0;
     float At=0,From=0,Mix=1,Weight=0,GuardLift=0,Down=0,Stride=0,Seat=0,Lean=0,Crawl=0,Drag=0,Tilt=0,Labor=0,Flinch=0,Crowd=0,Beat=0;

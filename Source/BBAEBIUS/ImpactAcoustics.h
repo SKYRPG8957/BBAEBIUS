@@ -14,6 +14,7 @@ struct ImpactAcoustics {
     ImpactRoute route;
     ImpactRoute::Panels panels;
     unsigned variants[6]{};
+    int lately[2]{-1,-1};
     struct Stats {int submitted=0,layers=0,dropped=0,split=0;} stats;
     struct Layer {
         int take=0,start=0,stop=0; // start in source ms, stop in output ms
@@ -27,6 +28,17 @@ struct ImpactAcoustics {
             if(count<7&&amplitude>.001f)layers[count++]={id,start,stop,amplitude,speed,cutoff,ms*.001f};
         }
     };
+    // Heavier blows draw from the heavier end of a family, and neither of the
+    // two takes heard last can return. Repeats are what made fights sound canned.
+    int forged(CloseFoley::Family f,float force,unsigned n){
+        const int reach=f.count>4?3:2;
+        const int low=int(cap(force)*float(f.count-reach)+.5f);
+        int id=f.first+low+int(n*5%unsigned(reach));
+        for(int i=0;i<f.count&&(id==lately[0]||id==lately[1]);++i)
+            id=f.first+(id-f.first+1)%f.count;
+        lately[1]=lately[0];lately[0]=id;
+        return id;
+    }
     static int freeChannels(const ArenaMix& m){
         int n=0;for(const auto& v:m.voices)n+=v.id<0;return n;
     }
@@ -64,7 +76,8 @@ struct ImpactAcoustics {
         switch(p.surface){
         case Surface::Air:
             // The fast, softer air portion. 16/17 contain a metallic scrape.
-            a.add(18+int(n%2),n%2?57:36,235,.32f,pitch*(p.action==Thrust?1.22f:low),.54f*high);
+            a.add(forged(p.heavy?CloseFoley::Heavy:CloseFoley::Light,p.force,n),0,520,p.heavy?.62f:.46f,
+                  pitch*(p.action==Thrust?1.18f:1.f),.80f*high);
             a.add(cloth,folds[cloth-12],148,.067f,.83f*pitch,.29f,13);
             break;
         case Surface::Wood:{
@@ -72,8 +85,8 @@ struct ImpactAcoustics {
             // knock, with the low flex following the bite of the edge.
             const bool both=p.gear.shieldBroke&&p.gear.weaponBroke;
             const float mass=p.heavy?.77f:.91f;
-            a.add(24,28,104,.53f+.14f*fracture,pitch*mass,.72f*high);
-            a.add(31,7,126,.49f,pitch*mass,.34f,1);
+            a.add(forged(CloseFoley::Board,p.force*(p.heavy?1.f:.6f),n),0,520,.92f+.14f*fracture,.5f+.5f*pitch,.90f*high);
+            a.add(31,7,126,.30f,pitch*mass,.34f,1);
             a.add(25,113,p.heavy?162:135,p.heavy?.48f:.31f,pitch*mass,.24f,3);
             // A double break needs all four remaining layers. Keep the
             // splinter and the snapped blade ahead of ornamental tails.
@@ -92,8 +105,8 @@ struct ImpactAcoustics {
             const float level=metal==22?.86f:1.f;
             const float tone=p.parry?1.09f:p.heavy?.81f:.96f;
             const float ring=cap(.66f*p.gear.ring+.22f*p.force+.12f*p.parry);
-            a.add(metal,0,194,level*(.41f+.15f*ring),pitch*tone,.79f*high);
-            a.add(24,28,86,.31f+.08f*p.force,pitch*1.08f,.56f,1);
+            a.add(forged(CloseFoley::Steel,p.force*(p.heavy?1.f:.65f),n),0,430,.68f+.14f*ring,.5f+.5f*pitch*tone,.94f*high);
+            a.add(metal,0,150,level*(.16f+.06f*ring),pitch*tone,.70f*high,2);
             a.add(25,113,p.heavy?164:134,p.heavy?.42f:.28f,pitch*(p.heavy?.77f:.92f),.25f,3);
             if(!p.breaks()){
                 const float release=p.parry?22.f:p.heavy?42.f:32.f;
@@ -109,8 +122,8 @@ struct ImpactAcoustics {
         }
         case Surface::Armor:
             // A short plate chatter, distinct from a freely ringing shield.
-            a.add(24,28,91,.31f,pitch*1.18f,.59f);
-            a.add(26,30,98,.51f,pitch*.72f,.73f*high,1.5f);
+            a.add(forged(CloseFoley::Plate,p.force*(p.heavy?1.f:.6f),n),0,540,.95f,.5f+.5f*pitch,.92f*high);
+            a.add(26,30,98,.24f,pitch*.72f,.73f*high,1.5f);
             a.add(25,110,169,p.heavy?.47f:.31f,low*pitch,.25f,3);
             a.add(metal,0,102,.20f,pitch*.62f,.73f*high,6);
             a.add(27,97,305,.25f+.10f*drag,pitch*.87f,.73f*high,27);
@@ -122,11 +135,13 @@ struct ImpactAcoustics {
             const bool blunt=p.action==Smash||p.action==Swing||p.action==Bash||p.action==Trip;
             const float weight=limb?.94f:p.zone==Head?1.08f:1.f;
             if(blunt){
-                a.add(31,10,126,p.heavy?.66f:.53f,pitch*.72f,.48f);
+                a.add(forged(CloseFoley::Maul,p.force,n),0,560,(p.heavy?1.04f:.86f)*weight,.55f+.45f*pitch,.90f*high);
+                a.add(31,10,126,.26f,pitch*.72f,.48f);
                 a.add(25,114,p.heavy?196:155,(p.heavy?.74f:.48f)*weight,pitch*low,.31f,3);
                 a.add(cloth,folds[cloth-12],171,.26f,pitch*.79f,.51f,14);
             }else if(point){
-                a.add(13,49,115,.54f,pitch*1.12f,.64f);
+                a.add(forged(CloseFoley::Cut,.25f*p.force,n),0,340,.80f*weight,1.08f*(.5f+.5f*pitch),.92f*high);
+                a.add(13,49,115,.26f,pitch*1.12f,.64f);
                 a.add(25,114,134,.46f*weight,pitch*1.12f,.39f,4);
                 a.add(20,62,153,.29f,pitch*.86f,.57f*high,22);
             }else{
@@ -135,9 +150,10 @@ struct ImpactAcoustics {
                 constexpr int takes[]={19,18,16,20,17};
                 constexpr int at[]={57,42,146,63,194};
                 const unsigned id=n%5;
-                a.add(cloth,folds[cloth-12],138,p.heavy?.52f:.41f,pitch*.90f,.51f);
+                a.add(forged(CloseFoley::Cut,p.force*(p.heavy?1.f:.7f),n),0,430,(p.heavy?1.02f:.86f)*weight,.5f+.5f*pitch,.94f*high);
+                a.add(cloth,folds[cloth-12],138,p.heavy?.30f:.24f,pitch*.90f,.51f);
                 a.add(25,114,p.heavy?170:138,(p.heavy?.52f:.34f)*weight,pitch*.96f,.32f,3);
-                a.add(takes[id],at[id],190,.39f+.12f*drag,pitch*(limb?1.03f:.83f),
+                a.add(takes[id],at[id],190,.20f+.12f*drag,pitch*(limb?1.03f:.83f),
                     .66f*high,id%2?2.f:9.f);
                 if(p.heavy)a.add(6,1,85,.23f,pitch*.87f,.42f,1);
             }

@@ -785,7 +785,18 @@ struct FPerformer {
     float Pain=0,LastFlash=0,Cycle=0;
     Sand::FootCadence Cadence;
     Sand::EvadeBlend Evasion;
-    enum EAct { Idle,Walk,Jog,Run,Cut,Lunge,Heavy,Block,Roll,Hurt,Dash };
+    enum EAct { Idle,Walk,Jog,Run,Cut,Lunge,Heavy,Block,Roll,Hurt,Dash,
+        AirStep,Chest,Chop,Fall,Gather,Leap,Land,Wake };
+    // Alternate performances share the slot, clock and contact of the act they
+    // replace, so timing, reach and damage never depend on which one plays.
+    UAnimSequence* Usual[11]={};
+    float Touchdown=0,Joy=0; // Joy counts the seconds of a won bout.
+    int Cuts=0;
+    void Recast(int Slot,int Alternate){
+        auto& Take=Pose->Takes[Slot];
+        if(!Usual[Slot])Usual[Slot]=Take;
+        Take=Alternate>=0?Pose->Takes[Alternate].Get():Usual[Slot];
+    }
     void FitHair(bool Low){
         // Reuse the skinned hair cards whenever strand rendering is unavailable.
         // Do not rebuild the fighter (or its damage state) on a graphics change.
@@ -858,7 +869,8 @@ struct FPerformer {
             Skin->SetWorldScale3D(FVector(Pose->Figure.stature));
         }
         for(const TCHAR* Name:{TEXT("idle"),TEXT("walk"),TEXT("jog"),TEXT("run"),TEXT("attack"),TEXT("attack2"),
-            TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash")}){
+            TEXT("attack3"),TEXT("guard"),TEXT("roll"),TEXT("hurt"),TEXT("dash"),
+            TEXT("airStep"),TEXT("chest"),TEXT("chop"),TEXT("fall"),TEXT("gather"),TEXT("jump"),TEXT("land"),TEXT("wake")}){
             FString Root=Pose->Takes.Num()<4?TEXT("Cast/Portrait24/"):TEXT("Cast/Littoral41/");
             Pose->Takes.Add(Island<UAnimSequence>(Root+TEXT("A_Minwoo_")+Name));
         }
@@ -1009,7 +1021,11 @@ struct FPerformer {
         if(!OffHorse){
             // Lift only the visual root. The fall and its horizontal
             // displacement already come from the combat substeps.
-            const float Height=Saddle+100.f*F.launchHeight();
+            float Height=Saddle+100.f*F.launchHeight();
+            if(Joy>0&&Pose->Current==Leap){
+                const float Hopped=Joy/Pose->Takes[Leap]->GetPlayLength(),Air=(Hopped-floorf(Hopped))/.68f;
+                if(Hopped<2&&Air<1)Height+=118.f*Air*(1-Air);
+            }
             Skin->SetWorldLocationAndRotation(WorldPoint(F.p)+FVector(0,0,Height),Face);
         }
         Pose->Crawl=F.trauma.low;
@@ -1133,6 +1149,24 @@ struct FPerformer {
             Act=Hurt;U=Pain>0?1-Pain/.36f:.55f+.07f*sinf(T*7);
         }else if((F.block&&!ShieldStep.moving)||F.recoil)Act=Block;
         else if(!F.mounted && F.speed>.12f)Act=F.speed<1.6f?Walk:F.speed<3.6f?Jog:Run;
+        const bool Whole=!Extra&&!F.mounted&&!F.legLost&&!F.ankle&&!F.prone();
+        const bool Hop=Whole&&F.evading()&&!F.evade.roll&&dot(F.face,F.dashDir)<-.55f;
+        if(Hop)Touchdown=.24f;
+        else if(Touchdown>0){
+            // A back step ends on both feet before the guard comes up again.
+            if(Act==Idle&&Whole){Act=Land;U=1-Touchdown/.24f;}
+            Touchdown=Act==Land?FMath::Max(0.f,Touchdown-Dt):0;
+        }
+        if(Joy>0&&Act==Idle&&Whole&&!Title){
+            const float Length=Pose->Takes[Leap]->GetPlayLength(),Hopped=Joy/Length;
+            if(Hopped<2){Act=Leap;U=Hopped-floorf(Hopped);}
+        }
+        if(Pose->Current!=Act&&!Title){
+            if(Act==Dash)Recast(Dash,Hop?AirStep:-1);
+            // A short forehand from the woodpile breaks up repeated cuts.
+            if(Act==Cut)Recast(Cut,Whole&&!F.weapon&&++Cuts%3==0?Chop:-1);
+            if(Act==Hurt)Recast(Hurt,Whole&&F.trauma.descending()?Fall:-1);
+        }
         const float Span=Pose->Takes[Act]->GetPlayLength();
         const bool Evading=Act==Roll||Act==Dash;
         const bool Repeat=Evading&&Pose->Current==Act&&Pose->At>U*Span+.001f;

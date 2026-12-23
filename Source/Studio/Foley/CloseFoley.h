@@ -7,7 +7,10 @@ namespace Sand {
 // Immutable little-endian data owned by the HUD. No allocation, streaming or
 // combat randomness in the mixer. All delays below count stereo frames.
 struct CloseFoley {
-    static constexpr int Rate=48000, Count=34, Capacity=28;
+    static constexpr int Rate=48000, Count=71, Capacity=28;
+    // Forged takes follow the recordings. One family per struck material.
+    struct Family {int first,count;};
+    static constexpr Family Board{34,6},Steel{40,6},Plate{46,5},Cut{51,5},Maul{56,4},Light{60,4},Heavy{64,4},Fall{68,3};
     struct Take {const uint8_t* start=nullptr; int frames=0;} takes[Count];
     struct Voice {
         int id=-1;
@@ -20,6 +23,7 @@ struct CloseFoley {
     float chamber[2][8192]={},previous=0,breathing[2]={},reverb=0,level=0;
     int write=0,links=0,stop=0,last[Count]={};
     float takeLevel=1;
+    bool dropping[2]{};
     unsigned issued=0;
     unsigned accents[2]{};
     bool ready=false;
@@ -139,6 +143,11 @@ struct CloseFoley {
             float pan=i?.88f*side:0,gain=i?falloff:1;
             float away=i?cap(d/18.f):0;
             float wait=i?d/343.f:0;
+            // The whole weight of a toppled fighter meets the sand.
+            const bool drop=f.trauma.descending();
+            if(dropping[i]&&!drop&&f.trauma.falling())
+                play(Fall.first,Fall.count,gain*.62f,pan,.98f,wait,.86f-away*.4f);
+            dropping[i]=drop;
             if((g.steps&(1<<i))&&!f.mounted&&!f.prone()&&!f.knock){
                 int foot=(g.rightStep>>i)&1;
                 bool stone=story.enabled&&f.p.x<ArenaStory::Entry::Front;
